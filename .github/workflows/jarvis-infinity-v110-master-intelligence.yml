@@ -26,6 +26,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: jarvis-ultimate-qa-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-verify:
     runs-on: ubuntu-latest
@@ -41,6 +45,12 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
+
+      - name: Guard upgrade against committed credentials
+        env:
+          QA_BEFORE: ${{ github.event.before }}
+        run: python3 ci/upgrade-quality-guard.py
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -77,6 +87,23 @@ jobs:
 
       - name: Run Mandatory V111 Unit Tests
         run: bash ci/gradle-retry-download.sh :app:testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Android static analysis and dependency inventory
+        id: quality_lint
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          mkdir -p quality-report
+          set +e
+          bash ci/gradle-retry-download.sh :app:lintDebug --no-daemon --stacktrace > quality-report/lint.log 2>&1
+          lint_rc=$?
+          bash ci/gradle-retry-download.sh :app:dependencies --configuration debugRuntimeClasspath --no-daemon > quality-report/dependencies.txt 2>&1
+          deps_rc=$?
+          printf 'lint_exit=%s\ndependency_inventory_exit=%s\n' "$lint_rc" "$deps_rc" > quality-report/static-status.txt
+          if [[ "$lint_rc" -ne 0 || "$deps_rc" -ne 0 ]]; then
+            echo "Static diagnostics failed; review before release. Existing runtime gates remain mandatory." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
 
       - name: Detect Owner Release Signing Configuration
         id: signing_check
@@ -154,6 +181,24 @@ jobs:
       - name: Generate feature-by-feature master qualification report
         if: always()
         run: python3 ci/master-runtime-report.py
+
+      - name: Collect measured performance and static diagnostics
+        if: always()
+        env:
+          QA_LINT_OUTCOME: ${{ steps.quality_lint.outcome }}
+        run: python3 ci/upgrade-quality-report.py
+
+      - name: Upload additional quality diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: JARVIS-UPGRADE-QUALITY-REPORT
+          path: |
+            quality-report/
+            app/build/reports/lint-results-debug.xml
+            app/build/reports/lint-results-debug.html
+          if-no-files-found: warn
+          retention-days: 30
 
       - name: Upload Android runtime diagnostics
         if: always()
