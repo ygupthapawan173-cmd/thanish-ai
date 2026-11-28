@@ -1,0 +1,47 @@
+package com.example
+
+import com.example.voice.HandsFreeWakePolicy
+import com.example.voice.VoiceRecoveryPolicy
+import com.example.voice.VoiceSpeechPolicy
+import com.example.data.RenderQuality
+import org.junit.Assert.*
+import org.junit.Test
+
+class V113ExpandedPolicyTest {
+    @Test fun wakeTranscriptPositiveAndNegativeBoundaries() {
+        for (s in listOf("Hey JARVIS", "hey jarvis open settings", "హే జార్విస్")) {
+            assertTrue("Missed transcript: $s", HandsFreeWakePolicy.matchesPartialWake(s))
+        }
+        val falsePositives = listOf("hey jarvisian", "I said hey jarvis yesterday", "jarvis documentation", "hello everyone", "hey driver", "silence").filter {
+            HandsFreeWakePolicy.matchesPartialWake(it)
+        }
+        assertTrue("False triggers in transcript matcher (not acoustic KWS): $falsePositives", falsePositives.isEmpty())
+    }
+    @Test fun wakeConfidenceRejectsLowOrMissingConfidence() {
+        assertTrue(HandsFreeWakePolicy.accept("hey jarvis", listOf(0.95,0.95),0.8))
+        assertFalse(HandsFreeWakePolicy.accept("hey jarvis", listOf(0.95,0.1),0.8))
+        assertFalse(HandsFreeWakePolicy.accept("hey jarvis", listOf(0.95),0.8))
+        assertFalse(HandsFreeWakePolicy.accept("hey driver", listOf(0.95,0.95),0.8))
+    }
+    @Test fun voiceRetryAndPrivacyBoundary() {
+        for (code in listOf(3,5,8,11)) {
+            assertTrue(VoiceRecoveryPolicy.retryable(code,true,0))
+            assertTrue(VoiceRecoveryPolicy.retryable(code,true,1))
+            assertFalse(VoiceRecoveryPolicy.retryable(code,true,2))
+        }
+        assertFalse(VoiceRecoveryPolicy.retryable(9,true,0))
+        assertFalse(VoiceRecoveryPolicy.retryable(7,false,0))
+    }
+    @Test fun languageSelectionForMixedCommands() {
+        assertEquals("te-IN", VoiceSpeechPolicy.language("బాస్ volume increase", "en-IN"))
+        assertEquals("en-IN", VoiceSpeechPolicy.language("Open settings", "te-IN"))
+        assertEquals("te-IN", VoiceSpeechPolicy.language("Hello", "en-IN", "te-IN"))
+    }
+    @Test fun renderSafetyOverridesHighDetail() {
+        assertTrue(RenderQuality.HIGH.reduced(false,false,true))
+        assertTrue(RenderQuality.HIGH.reduced(true,false,false))
+        assertTrue(RenderQuality.ADAPTIVE.reduced(false,true,false))
+        assertTrue(RenderQuality.SAVER.reduced(false,false,false))
+        assertFalse(RenderQuality.HIGH.reduced(false,false,false))
+    }
+}
