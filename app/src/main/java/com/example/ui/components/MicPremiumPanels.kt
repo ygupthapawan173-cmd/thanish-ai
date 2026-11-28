@@ -56,7 +56,14 @@ fun MicEngineCommandCenter(viewModel: PanduViewModel, detailed: Boolean = false)
     Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp, highlighted = true).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("15 ENGINE COMMAND CENTER", color = OmegaColors.NeonCyan, fontSize = 14.sp, fontWeight = FontWeight.Bold)
         Text("$observed / ${EngineId.entries.size} engines with recorded events · not a QA pass count", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-        EngineId.entries.chunked(if (detailed) 2 else 3).forEach { group ->
+        val sections = listOf(
+            "VOICE & AI" to listOf(EngineId.VOICE, EngineId.SPEECH_RECOGNITION, EngineId.AI_BRAIN, EngineId.API, EngineId.INTERNET_SEARCH),
+            "ACTIONS" to listOf(EngineId.MOBILE_CONTROL, EngineId.VISION, EngineId.AUTOMATION),
+            "SYSTEM & RELIABILITY" to listOf(EngineId.UI_RENDERING, EngineId.BATTERY, EngineId.BACKGROUND, EngineId.SECURITY, EngineId.RECOVERY, EngineId.PERFORMANCE, EngineId.TESTING)
+        )
+        sections.forEach { (heading, engines) ->
+            Text(heading, color = if (heading == "VOICE & AI") OmegaColors.VioletAccent else OmegaColors.NeonCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            engines.chunked(if (detailed) 2 else 3).forEach { group ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 group.forEach { id ->
                     val data = core.engines[id]
@@ -92,6 +99,7 @@ fun MicEngineCommandCenter(viewModel: PanduViewModel, detailed: Boolean = false)
                 }
                 repeat((if (detailed) 2 else 3) - group.size) { Spacer(Modifier.weight(1f)) }
             }
+        }
         }
         Text("Runtime observations do not establish feature verification.", color = OmegaColors.MutedSlate, fontSize = 10.sp)
     }

@@ -654,12 +654,8 @@ fun VoiceTabScreen(
                     viewModel.toggleBackgroundWake(checked)
                 }
                 Text("Offline wake · no cloud audio needed", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-                BrainToggleRow("Cloud Audio Streaming Consent", s.cloudAudioConsentGranted) { checked ->
-                    viewModel.updateSettings { it.copy(cloudAudioConsentGranted = checked) }
-                }
-                BrainToggleRow("Screen-Lock Local Wake ONLY", s.screenLockWakeEnabled) { checked ->
-                    viewModel.updateSettings { it.copy(screenLockWakeEnabled = checked) }
-                }
+                OutlinedButton(onClick = { viewModel.openSettingsPage(8) }, modifier = Modifier.fillMaxWidth()) { Text("Wake & Listening Settings") }
+                OutlinedButton(onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) { Text("Install Offline Voice") }
 
                 Spacer(Modifier.height(8.dp))
                 Text(

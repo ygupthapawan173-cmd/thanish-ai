@@ -49,7 +49,7 @@ internal fun OfflineHdVoiceSettings(uiState: PanduUiState, viewModel: PanduViewM
                 }
                 OutlinedButton(enabled = !busy, onClick = {
                     busy = true
-                    scope.launch { try { note = if (OfflineHdVoicePacks.remove(context, pack)) "Pack removed" else "Remove failed" } finally { busy = false; revision++ } }
+                    scope.launch { try { note = if (OfflineHdVoicePacks.remove(context, pack)) { viewModel.refreshLocalAck(); "Pack removed" } else "Remove failed" } finally { busy = false; revision++ } }
                 }) { Text("Delete", fontSize = 11.sp) }
             }
         }

@@ -109,7 +109,8 @@ class TeluguTtsController(
             onSpeechFinishedCallback?.invoke()
             return
         }
-        val useLocal = !cloudPreview && pack != null && (s.offlineVoicePreferred || localOnly || offlinePreview || geminiKey.isBlank())
+        val cooling = SystemClock.elapsedRealtime() < cooldownUntil
+        val useLocal = !cloudPreview && pack != null && (s.offlineVoicePreferred || localOnly || offlinePreview || geminiKey.isBlank() || cooling)
         if (privacyBlocked(s, cloud = !useLocal)) {
             lastSpeechSucceeded = false
             _ttsStatus.value = "Speech paused for privacy / lock-screen policy"
@@ -118,7 +119,8 @@ class TeluguTtsController(
         }
         val now = SystemClock.elapsedRealtime()
         if (!useLocal && now < cooldownUntil) {
-            _ttsStatus.value = "Voice reconnecting in ${(cooldownUntil - now) / 1000L + 1L}s"
+            lastSpeechSucceeded = false
+            _ttsStatus.value = "Cloud voice cooling down for ${(cooldownUntil - now) / 1000L + 1L}s. Install an offline voice pack for quota-independent replies."
             onSpeechFinishedCallback?.invoke()
             return
         }
@@ -158,13 +160,17 @@ class TeluguTtsController(
                         OfflineHdVoicePacks.synthesize(appContext, pack!!, clean, s.offlineEnglishSpeaker)
                     } ?: Result.failure(java.io.IOException("Offline synthesis timed out"))
                 }
-                if (result.isFailure && !offlinePreview && !localOnly && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s)) {
+                if (result.isFailure && !offlinePreview && !localOnly && SystemClock.elapsedRealtime() >= cooldownUntil && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s)) {
                     cloudInUse = true
                     if (geminiKey.isNotBlank()) {
                         voiceProvider = "Gemini"
                         speaker = s.geminiTtsVoice
                         result = withTimeoutOrNull(timeoutMs) { GeminiSpeechOutput.synthesize(geminiKey, clean, speaker, langCode) }
                             ?: Result.failure(java.io.IOException("Gemini voice timed out"))
+                    }
+                    val cloudError = result.exceptionOrNull()
+                    if (cloudError is GeminiVoiceRateLimitException) {
+                        cooldownUntil = SystemClock.elapsedRealtime() + cloudError.retryAfterMs
                     }
                     if (result.isFailure && !cloudPreview && !useLocal && pack != null && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s, cloud = false)) {
                         cloudInUse = false
@@ -184,8 +190,10 @@ class TeluguTtsController(
 
                 val bytes = result.getOrElse { err ->
                     val msg = err.message.orEmpty()
-                    if ("HTTP 429" in msg || "timed out" in msg.lowercase()) {
-                        cooldownUntil = SystemClock.elapsedRealtime() + 8_000L
+                    if (err is GeminiVoiceRateLimitException) {
+                        cooldownUntil = maxOf(cooldownUntil, SystemClock.elapsedRealtime() + err.retryAfterMs)
+                    } else if ("timed out" in msg.lowercase()) {
+                        cooldownUntil = maxOf(cooldownUntil, SystemClock.elapsedRealtime() + 8_000L)
                     }
                     complete(token, success = false, status = msg.ifBlank { "Voice synthesis failed" })
                     return@launch

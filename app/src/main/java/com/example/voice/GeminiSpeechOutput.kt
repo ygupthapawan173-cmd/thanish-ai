@@ -15,6 +15,8 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.TimeUnit
 
+internal class GeminiVoiceRateLimitException(val retryAfterMs: Long) : IOException("Gemini speech HTTP 429 — rate limited; offline voice recommended")
+
 /** Gemini direct speech generation. Never sends a gateway credential to Google. */
 internal object GeminiSpeechOutput {
     private val http = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS)
@@ -31,6 +33,10 @@ internal object GeminiSpeechOutput {
                 .header("x-goog-api-key", key)
                 .post(body.toString().toRequestBody("application/json".toMediaType())).build()
             http.newCall(req).execute().use { response ->
+                if (response.code == 429) {
+                    val seconds = response.header("Retry-After")?.toLongOrNull()?.coerceIn(15L, 3600L) ?: 60L
+                    throw GeminiVoiceRateLimitException(seconds * 1000L)
+                }
                 if (!response.isSuccessful) throw IOException("Gemini speech HTTP ${response.code}")
                 val json = JSONObject(response.body?.string().orEmpty())
                 val parts = json.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")

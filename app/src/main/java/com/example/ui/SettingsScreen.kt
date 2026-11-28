@@ -77,7 +77,9 @@ private val SETTINGS_SECTIONS = listOf(
     SettingsSectionMeta(4, "Permissions Manager", "Microphone, Notifications, Camera, Contacts, Accessibility", "permissions mic notification camera accessibility"),
     SettingsSectionMeta(5, "Privacy & Security", "Confirm actions, biometric gate, keystore & lock-screen guard", "privacy security biometric keystore"),
     SettingsSectionMeta(6, "Self-Upgrade Center", "Verify signed GitHub releases, SHA-256 & install", "update upgrade release sha256 apk"),
-    SettingsSectionMeta(7, "About JARVIS INFINITY", "Developer Guptha, Version & legal attributions", "about guptha version developer license")
+    SettingsSectionMeta(7, "About", "Version · Developer · Licenses", "about guptha version developer license"),
+    SettingsSectionMeta(8, "Wake & Listening", "Hey JARVIS · screen lock", "wake yes boss listening porcupine background"),
+    SettingsSectionMeta(9, "Offline Voice Packs", "Download · Select · Preview", "offline packs english telugu voice download")
 )
 
 @Composable
@@ -94,7 +96,7 @@ fun SettingsTabScreen(
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
-        if (page in 0..7) {
+        if (page in SETTINGS_SECTIONS.indices) {
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -143,7 +145,7 @@ fun SettingsTabScreen(
                     )
                 }
             }
-            val visible = SETTINGS_SECTIONS.filter { sec ->
+            val visible = listOf(0, 2, 1, 8, 9, 3, 4, 5, 6, 7).map { SETTINGS_SECTIONS[it] }.filter { sec ->
                 SettingsSearchPolicy.matches(searchQuery, sec.title, sec.subtitle, sec.aliases)
             }
             if (visible.isEmpty()) item { Text("No matching settings. Try another search.", color = OmegaColors.IceWhite, modifier = Modifier.fillMaxWidth().omegaGlassCard().padding(16.dp)) }
@@ -169,7 +171,13 @@ fun SettingsTabScreen(
                         6 -> Icons.Rounded.Settings
                         else -> Icons.Rounded.Home
                     }
-                    Icon(sectionIcon, contentDescription = null, tint = OmegaColors.NeonCyan,
+                    val accent = when (sec.index) {
+                        0, 2 -> OmegaColors.VioletAccent
+                        3, 4 -> OmegaColors.EmeraldLive
+                        5 -> OmegaColors.AmberWarn
+                        else -> OmegaColors.NeonCyan
+                    }
+                    Icon(sectionIcon, contentDescription = null, tint = accent,
                         modifier = Modifier.size(36.dp).omegaGlassCard(10.dp, highlighted = true).padding(8.dp))
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -183,7 +191,7 @@ fun SettingsTabScreen(
             return@LazyColumn
         }
 
-        // Render active category page 0..7
+        // Stable page IDs preserve existing navigation deep links.
         when (page) {
             0 -> item { ApiSlotManagerSection(uiState, viewModel) }
             1 -> item { VoicePreferencesSection(uiState, viewModel) }
@@ -193,6 +201,8 @@ fun SettingsTabScreen(
             5 -> item { PrivacySecuritySection(uiState, viewModel) }
             6 -> item { SelfUpgradeSection(uiState, viewModel) }
             7 -> item { AboutSection() }
+            8 -> item { WakeSettingsSection(uiState, viewModel) }
+            9 -> item { Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp)) { OfflineHdVoiceSettings(uiState, viewModel) } }
         }
         item { Spacer(Modifier.height(10.dp)) }
     }
@@ -344,15 +354,26 @@ private fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduViewM
     Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp)) {
         val s = uiState.settings
         BrainToggleRow("Cloud Audio Streaming Consent", s.cloudAudioConsentGranted) { checked -> viewModel.updateSettings { it.copy(cloudAudioConsentGranted = checked) } }
-        BrainToggleRow("Screen-Lock Local Wake ONLY", s.screenLockWakeEnabled) { checked -> viewModel.updateSettings { it.copy(screenLockWakeEnabled = checked) } }
         BrainToggleRow("Auto-Speak Replies", s.autoSpeak) { checked -> viewModel.updateSettings { it.copy(autoSpeak = checked) } }
         BrainToggleRow("Live Audio Session Mode", s.useLiveSessionAudio) { checked -> viewModel.updateSettings { it.copy(useLiveSessionAudio = checked) } }
-        OfflineHdVoiceSettings(uiState, viewModel)
-        PorcupineSetupPanel()
+        OutlinedButton(onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) { Text("Offline Voice Packs") }
         Spacer(Modifier.height(8.dp))
         OutlinedButton(onClick = { viewModel.navigateTo(JarvisTab.VOICE) }, modifier = Modifier.fillMaxWidth()) {
             Text("Open Full Voice Tab", color = OmegaColors.NeonCyan)
         }
+    }
+}
+
+@Composable
+private fun WakeSettingsSection(uiState: PanduUiState, viewModel: PanduViewModel) {
+    val s = uiState.settings
+    Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        BrainToggleRow("Hey JARVIS", s.wakeWordEnabled) { viewModel.toggleBackgroundWake(it) }
+        BrainToggleRow("Screen-lock local wake", s.screenLockWakeEnabled) { checked -> viewModel.updateSettings { it.copy(screenLockWakeEnabled = checked) } }
+        Text(uiState.bgServiceStatus, color = OmegaColors.MutedSlate, fontSize = 11.sp)
+        OutlinedButton(onClick = { viewModel.testYesBossAck() }, modifier = Modifier.fillMaxWidth()) { Text("Test Yes Boss") }
+        OutlinedButton(onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) { Text("Install spoken wake voice") }
+        PorcupineSetupPanel()
     }
 }
 
