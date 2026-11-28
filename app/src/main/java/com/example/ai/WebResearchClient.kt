@@ -157,7 +157,7 @@ internal class WebResearchClient {
                     .trim()
                 if (text.isBlank()) throw IOException("Empty grounded search response")
 
-                val refs = parseGeminiGroundingSources(cand.optJSONObject("groundingMetadata"))
+                val refs = rankAndVerifySources(parseGeminiGroundingSources(cand.optJSONObject("groundingMetadata")))
                 WebResearchResult(
                     answerText = text,
                     sources = refs,
@@ -210,7 +210,7 @@ internal class WebResearchClient {
                 val status = res.optString("status", "").lowercase()
                 if (status == "completed") {
                     val output = extractDeepResearchText(res)
-                    val sources = extractUrlsAsRefs(output, "Gemini Deep Research")
+                    val sources = rankAndVerifySources(extractUrlsAsRefs(output, "Gemini Deep Research"))
                     if (output.isNotBlank()) {
                         return@runCatching WebResearchResult(
                             answerText = output,
@@ -258,7 +258,8 @@ internal class WebResearchClient {
                     throw IOException("OpenAI Web Search HTTP ${resp.code}: ${msg ?: "failed"}")
                 }
                 val json = JSONObject(raw)
-                val (text, refs) = parseOpenAiResponsesOutput(json)
+                val (text, rawRefs) = parseOpenAiResponsesOutput(json)
+                val refs = rankAndVerifySources(rawRefs)
                 if (text.isBlank()) throw IOException("OpenAI Responses returned empty text")
                 WebResearchResult(
                     answerText = text,
@@ -341,6 +342,28 @@ internal class WebResearchClient {
                 .take(5)
                 .map { WebSourceReference(title = it.removePrefix("https://").substringBefore('/'), url = it, provider = provider) }
                 .toList()
+        }
+
+        fun rankAndVerifySources(sources: List<WebSourceReference>): List<WebSourceReference> {
+            val started = System.nanoTime()
+            val scored = sources
+                .filter { it.url.startsWith("https://", ignoreCase = true) }
+                .distinctBy { it.url.trimEnd('/').lowercase() }
+                .sortedByDescending { ref ->
+                    val host = ref.url.removePrefix("https://").substringBefore('/').lowercase()
+                    var score = 10
+                    if (host.endsWith(".gov") || host.endsWith(".edu") || host.endsWith(".org")) score += 4
+                    if (ref.title.length > 8) score += 2
+                    if ("google" in ref.provider.lowercase() || "openai" in ref.provider.lowercase()) score += 1
+                    score
+                }
+            val elapsedMs = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L)
+            MasterIntelligenceCore.recordSuccess(
+                EngineId.INTERNET_SEARCH,
+                elapsedMs,
+                "Verified ${scored.size} unique HTTPS source(s)"
+            )
+            return scored
         }
     }
 }

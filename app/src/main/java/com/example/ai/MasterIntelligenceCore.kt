@@ -1,0 +1,273 @@
+package com.example.ai
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Canonical registry of all 15 JARVIS V112 INFINITY ABSOLUTE engines.
+ */
+enum class EngineId(val displayName: String, val priority: Int) {
+    VOICE("Voice Engine", 1),
+    AI_BRAIN("AI Brain Engine", 1),
+    API("API Engine", 2),
+    SPEECH_RECOGNITION("Speech Recognition Engine", 1),
+    MOBILE_CONTROL("Mobile Control Engine", 2),
+    VISION("Vision Engine", 3),
+    INTERNET_SEARCH("Internet Search Engine", 2),
+    UI_RENDERING("UI Rendering Engine", 3),
+    BATTERY("Battery Engine", 1),
+    BACKGROUND("Background Engine", 2),
+    SECURITY("Security Engine", 1),
+    RECOVERY("Recovery Engine", 1),
+    AUTOMATION("Automation Engine", 3),
+    PERFORMANCE("Performance Engine", 2),
+    TESTING("Testing Engine", 4)
+}
+
+enum class EngineHealthState(val label: String) {
+    OPTIMAL("Optimal"),
+    DEGRADED("Degraded"),
+    ISOLATED("Isolated (Circuit Open)"),
+    STANDBY("Standby")
+}
+
+enum class ComputeBudget(
+    val label: String,
+    val maxParallelTasks: Int,
+    val particleScale: Float,
+    val targetFrameMs: Long,
+    val allowDeepThinking: Boolean
+) {
+    FULL("Full Performance", 4, 1.0f, 16L, true),
+    BALANCED("Balanced", 3, 0.85f, 16L, true),
+    ECO("Energy Saver", 2, 0.55f, 33L, false),
+    THERMAL_GUARD("Thermal Guard", 1, 0.35f, 33L, false)
+}
+
+data class SystemResourceSnapshot(
+    val batteryPercent: Int = 100,
+    val isCharging: Boolean = false,
+    val powerSaveMode: Boolean = false,
+    val thermalSevere: Boolean = false,
+    val freeRamMb: Long = 1024L,
+    val totalRamMb: Long = 4096L,
+    val cpuCores: Int = Runtime.getRuntime().availableProcessors().coerceAtLeast(2),
+    val updatedAtMs: Long = System.currentTimeMillis()
+) {
+    val lowBattery: Boolean get() = !isCharging && batteryPercent <= 18
+    val lowMemory: Boolean get() = totalRamMb > 0L && (freeRamMb * 100L / totalRamMb) <= 15L
+}
+
+data class EngineTelemetry(
+    val engine: EngineId,
+    val health: EngineHealthState = EngineHealthState.STANDBY,
+    val lastLatencyMs: Long = 0L,
+    val emaLatencyMs: Long = 0L,
+    val successCount: Long = 0L,
+    val failureCount: Long = 0L,
+    val consecutiveFailures: Int = 0,
+    val isolatedUntilMs: Long = 0L,
+    val lastDetail: String = "Initialized",
+    val updatedAtMs: Long = 0L
+)
+
+data class MasterCoreSnapshot(
+    val budget: ComputeBudget = ComputeBudget.FULL,
+    val resources: SystemResourceSnapshot = SystemResourceSnapshot(),
+    val engines: Map<EngineId, EngineTelemetry> = emptyMap(),
+    val healthyEngineCount: Int = EngineId.entries.size,
+    val isolatedEngineCount: Int = 0,
+    val lastSelfTestSummary: String = "Not run"
+)
+
+/**
+ * Pure JVM-testable energy & thermal budgeting policy.
+ */
+object EnergyThermalPolicy {
+    fun evaluateBudget(resources: SystemResourceSnapshot): ComputeBudget = when {
+        resources.thermalSevere -> ComputeBudget.THERMAL_GUARD
+        resources.powerSaveMode || resources.lowBattery || resources.lowMemory -> ComputeBudget.ECO
+        !resources.isCharging && resources.batteryPercent <= 40 -> ComputeBudget.BALANCED
+        else -> ComputeBudget.FULL
+    }
+}
+
+/**
+ * V112 MASTER INTELLIGENCE CORE (MIC):
+ * Centralized controller connecting all 15 engines with runtime telemetry,
+ * priority scheduling, resource budgeting, health monitoring, fault isolation,
+ * and adaptive optimization.
+ */
+object MasterIntelligenceCore {
+
+    private const val CIRCUIT_OPEN_THRESHOLD = 3
+    private const val CIRCUIT_COOLDOWN_MS = 30_000L
+
+    private val telemetryMap = ConcurrentHashMap<EngineId, EngineTelemetry>().apply {
+        EngineId.entries.forEach { put(it, EngineTelemetry(engine = it)) }
+    }
+    private val activeTasks = AtomicInteger(0)
+    private val lastTrimAtMs = AtomicLong(0L)
+
+    @Volatile
+    private var currentResources = SystemResourceSnapshot()
+
+    private val _snapshot = MutableStateFlow(buildSnapshot())
+    val snapshot: StateFlow<MasterCoreSnapshot> = _snapshot.asStateFlow()
+
+    fun currentBudget(): ComputeBudget = EnergyThermalPolicy.evaluateBudget(currentResources)
+
+    fun currentResources(): SystemResourceSnapshot = currentResources
+
+    fun updateResources(resources: SystemResourceSnapshot) {
+        currentResources = resources
+        recordSuccess(
+            EngineId.BATTERY,
+            0L,
+            "Battery ${resources.batteryPercent}%${if (resources.isCharging) " (Charging)" else ""} • ${currentBudget().label}"
+        )
+        recordSuccess(
+            EngineId.PERFORMANCE,
+            0L,
+            "CPU ${resources.cpuCores} cores • Free RAM ${resources.freeRamMb}MB"
+        )
+        if (resources.lowMemory) {
+            val now = System.currentTimeMillis()
+            if (now - lastTrimAtMs.get() > 15_000L) {
+                lastTrimAtMs.set(now)
+                com.example.voice.VoiceResponseCache.clear()
+            }
+        }
+        publishSnapshot()
+    }
+
+    fun isEngineAvailable(engine: EngineId, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val cur = telemetryMap[engine] ?: return true
+        return cur.health != EngineHealthState.ISOLATED || nowMs >= cur.isolatedUntilMs
+    }
+
+    fun tryAcquireExecutionSlot(engine: EngineId, nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!isEngineAvailable(engine, nowMs)) return false
+        val budget = currentBudget()
+        // Priority-1 engines (Voice, AI Brain, Speech, Battery, Security, Recovery) bypass non-critical cap.
+        if (engine.priority > 1 && activeTasks.get() >= budget.maxParallelTasks) {
+            return false
+        }
+        activeTasks.incrementAndGet()
+        return true
+    }
+
+    fun releaseExecutionSlot() {
+        activeTasks.updateAndGet { cur -> (cur - 1).coerceAtLeast(0) }
+    }
+
+    fun recordSuccess(engine: EngineId, latencyMs: Long, detail: String = "OK") {
+        val now = System.currentTimeMillis()
+        val safeLatency = latencyMs.coerceAtLeast(0L)
+        telemetryMap.compute(engine) { _, prev ->
+            val base = prev ?: EngineTelemetry(engine = engine)
+            val nextEma = when {
+                safeLatency == 0L -> base.emaLatencyMs
+                base.emaLatencyMs == 0L -> safeLatency
+                else -> (base.emaLatencyMs * 3L + safeLatency) / 4L
+            }
+            base.copy(
+                health = EngineHealthState.OPTIMAL,
+                lastLatencyMs = if (safeLatency > 0L) safeLatency else base.lastLatencyMs,
+                emaLatencyMs = nextEma,
+                successCount = base.successCount + 1L,
+                consecutiveFailures = 0,
+                isolatedUntilMs = 0L,
+                lastDetail = detail.take(120),
+                updatedAtMs = now
+            )
+        }
+        publishSnapshot()
+    }
+
+    fun recordFailure(engine: EngineId, error: String, latencyMs: Long = 0L) {
+        val now = System.currentTimeMillis()
+        telemetryMap.compute(engine) { _, prev ->
+            val base = prev ?: EngineTelemetry(engine = engine)
+            val fails = base.consecutiveFailures + 1
+            val isolated = fails >= CIRCUIT_OPEN_THRESHOLD
+            base.copy(
+                health = if (isolated) EngineHealthState.ISOLATED else EngineHealthState.DEGRADED,
+                lastLatencyMs = if (latencyMs > 0L) latencyMs else base.lastLatencyMs,
+                failureCount = base.failureCount + 1L,
+                consecutiveFailures = fails,
+                isolatedUntilMs = if (isolated) now + CIRCUIT_COOLDOWN_MS else 0L,
+                lastDetail = error.take(120),
+                updatedAtMs = now
+            )
+        }
+        publishSnapshot()
+    }
+
+    fun resetCircuit(engine: EngineId) {
+        telemetryMap.computeIfPresent(engine) { _, base ->
+            base.copy(
+                health = EngineHealthState.STANDBY,
+                consecutiveFailures = 0,
+                isolatedUntilMs = 0L,
+                lastDetail = "Circuit reset by Recovery Engine"
+            )
+        }
+        publishSnapshot()
+    }
+
+    /**
+     * Runs non-fabricated runtime diagnostics across all 15 engines and applies
+     * bounded corrective resets to any expired circuit breakers.
+     */
+    fun runSelfDiagnostics(nowMs: Long = System.currentTimeMillis()): MasterCoreSnapshot {
+        val started = System.nanoTime()
+        var recovered = 0
+        EngineId.entries.forEach { id ->
+            val t = telemetryMap[id]
+            if (t != null && t.health == EngineHealthState.ISOLATED && nowMs >= t.isolatedUntilMs) {
+                resetCircuit(id)
+                recovered++
+            }
+        }
+        val elapsedMs = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L)
+        val summary = "Checked ${EngineId.entries.size} engines in ${elapsedMs}ms" +
+            if (recovered > 0) " • Recovered $recovered circuit(s)" else ""
+        recordSuccess(EngineId.TESTING, elapsedMs, summary)
+        val snap = buildSnapshot(summary)
+        _snapshot.value = snap
+        return snap
+    }
+
+    fun adaptiveThreadCount(): Int {
+        val cores = currentResources.cpuCores.coerceAtLeast(2)
+        return when (currentBudget()) {
+            ComputeBudget.FULL -> cores.coerceIn(2, 6)
+            ComputeBudget.BALANCED -> (cores - 1).coerceIn(2, 4)
+            ComputeBudget.ECO -> 2
+            ComputeBudget.THERMAL_GUARD -> 1
+        }
+    }
+
+    private fun buildSnapshot(selfTestSummary: String? = null): MasterCoreSnapshot {
+        val map = telemetryMap.toMap()
+        val isolated = map.values.count { it.health == EngineHealthState.ISOLATED }
+        val healthy = map.values.count { it.health != EngineHealthState.ISOLATED }
+        return MasterCoreSnapshot(
+            budget = currentBudget(),
+            resources = currentResources,
+            engines = map,
+            healthyEngineCount = healthy,
+            isolatedEngineCount = isolated,
+            lastSelfTestSummary = selfTestSummary ?: _snapshot.value.lastSelfTestSummary
+        )
+    }
+
+    private fun publishSnapshot() {
+        _snapshot.value = buildSnapshot()
+    }
+}

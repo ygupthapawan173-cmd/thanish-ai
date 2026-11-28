@@ -11,6 +11,7 @@ import androidx.core.content.ContextCompat
 import com.example.data.RenderQuality
 
 val LocalReducedRendering = staticCompositionLocalOf { false }
+val LocalParticleScale = staticCompositionLocalOf { 1.0f }
 
 @Composable
 fun InfinityRenderQuality(quality: RenderQuality, content: @Composable () -> Unit) {
@@ -45,5 +46,10 @@ fun InfinityRenderQuality(quality: RenderQuality, content: @Composable () -> Uni
         readBattery(registration.getOrNull())
         onDispose { if (registration.isSuccess) runCatching { context.unregisterReceiver(receiver) } }
     }
-    CompositionLocalProvider(LocalReducedRendering provides quality.reduced(saver, low, thermal), content = content)
+    val particleScale = quality.adaptiveParticleScale()
+    CompositionLocalProvider(
+        LocalReducedRendering provides quality.reduced(saver, low, thermal),
+        LocalParticleScale provides particleScale,
+        content = content
+    )
 }

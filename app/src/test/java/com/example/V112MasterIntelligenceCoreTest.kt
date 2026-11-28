@@ -1,0 +1,129 @@
+package com.example
+
+import com.example.ai.ComputeBudget
+import com.example.ai.EnergyThermalPolicy
+import com.example.ai.EngineHealthState
+import com.example.ai.EngineId
+import com.example.ai.MasterAiBrain
+import com.example.ai.MasterIntelligenceCore
+import com.example.ai.SystemResourceSnapshot
+import com.example.ai.WebResearchClient
+import com.example.ai.WebSourceReference
+import com.example.control.VisionEncodingPolicy
+import com.example.data.IntelligenceMode
+import com.example.data.RenderQuality
+import com.example.omega.AutomationTaskGraph
+import com.example.omega.ScheduledTaskNode
+import com.example.security.SecurityExecutionPolicy
+import com.example.voice.PcmVadWindow
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class V112MasterIntelligenceCoreTest {
+
+    @Test
+    fun energyThermalPolicy_allocatesBudgetByDeviceState() {
+        assertEquals(
+            ComputeBudget.FULL,
+            EnergyThermalPolicy.evaluateBudget(SystemResourceSnapshot(batteryPercent = 85, isCharging = false))
+        )
+        assertEquals(
+            ComputeBudget.BALANCED,
+            EnergyThermalPolicy.evaluateBudget(SystemResourceSnapshot(batteryPercent = 30, isCharging = false))
+        )
+        assertEquals(
+            ComputeBudget.ECO,
+            EnergyThermalPolicy.evaluateBudget(SystemResourceSnapshot(batteryPercent = 12, isCharging = false))
+        )
+        assertEquals(
+            ComputeBudget.THERMAL_GUARD,
+            EnergyThermalPolicy.evaluateBudget(SystemResourceSnapshot(batteryPercent = 90, thermalSevere = true))
+        )
+    }
+
+    @Test
+    fun masterIntelligenceCore_isolatesRepeatedFailuresAndRecoversOnDiagnosticReset() {
+        val testEngine = EngineId.VISION
+        MasterIntelligenceCore.resetCircuit(testEngine)
+        assertTrue(MasterIntelligenceCore.isEngineAvailable(testEngine))
+
+        repeat(3) {
+            MasterIntelligenceCore.recordFailure(testEngine, "Simulated failure $it", 12L)
+        }
+        val isolatedSnap = MasterIntelligenceCore.snapshot.value
+        assertEquals(EngineHealthState.ISOLATED, isolatedSnap.engines[testEngine]?.health)
+        assertFalse(MasterIntelligenceCore.isEngineAvailable(testEngine))
+
+        // Advance time past 30s cooldown and run self-diagnostics
+        val futureSnap = MasterIntelligenceCore.runSelfDiagnostics(System.currentTimeMillis() + 35_000L)
+        assertEquals(EngineHealthState.STANDBY, futureSnap.engines[testEngine]?.health)
+        assertTrue(MasterIntelligenceCore.isEngineAvailable(testEngine))
+    }
+
+    @Test
+    fun masterAiBrain_respectsThermalBudgetCap() {
+        MasterIntelligenceCore.updateResources(SystemResourceSnapshot(batteryPercent = 80, thermalSevere = true))
+        val plan = MasterAiBrain.classifyAndPlan(
+            userMessage = "Explain Kotlin coroutines and SQL indexing",
+            configuredMode = IntelligenceMode.DEEP
+        )
+        assertEquals(IntelligenceMode.SMART, plan.intelligenceMode)
+        MasterIntelligenceCore.updateResources(SystemResourceSnapshot(batteryPercent = 95, thermalSevere = false))
+    }
+
+    @Test
+    fun adaptiveAcousticProcessor_handlesNoiseAndEmitsVadFrames() {
+        val window = PcmVadWindow()
+        val pcm = ByteArray(1024) { idx -> if (idx % 2 == 0) 0x20 else 0x01 }
+        var frames = 0
+        window.feed(pcm, pcm.size) { frames++ }
+        assertEquals(1, frames)
+        assertTrue(window.lastFrameRms >= 0f)
+    }
+
+    @Test
+    fun visionAndRenderQuality_adaptToComputeBudget() {
+        val fullProfile = VisionEncodingPolicy.adaptiveProfile(ComputeBudget.FULL, highDetailText = true)
+        val guardProfile = VisionEncodingPolicy.adaptiveProfile(ComputeBudget.THERMAL_GUARD, highDetailText = true)
+        assertTrue(fullProfile.maxDimension > guardProfile.maxDimension)
+        assertTrue(fullProfile.jpegQuality > guardProfile.jpegQuality)
+        assertTrue(RenderQuality.ADAPTIVE.adaptiveParticleScale(ComputeBudget.FULL) > RenderQuality.ADAPTIVE.adaptiveParticleScale(ComputeBudget.THERMAL_GUARD))
+    }
+
+    @Test
+    fun webResearch_ranksAndDeduplicatesHttpsSources() {
+        val ranked = WebResearchClient.rankAndVerifySources(
+            listOf(
+                WebSourceReference("Blog", "https://example.com/post/", "Web"),
+                WebSourceReference("Duplicate", "https://example.com/post", "Web"),
+                WebSourceReference("Insecure", "http://example.com/bad", "Web"),
+                WebSourceReference("Official Docs", "https://developer.android.com/guide", "Google Search")
+            )
+        )
+        assertEquals(2, ranked.size)
+        assertTrue(ranked.none { it.url.startsWith("http://") })
+    }
+
+    @Test
+    fun automationTaskGraph_executesDependenciesInOrder() = runBlocking {
+        val log = mutableListOf<String>()
+        val results = AutomationTaskGraph.execute(
+            listOf(
+                ScheduledTaskNode("step1") { log.add("1"); "ok1" },
+                ScheduledTaskNode("step2", dependencies = setOf("step1")) { log.add("2"); "ok2" }
+            )
+        )
+        assertEquals(listOf("1", "2"), log)
+        assertEquals("ok2", results["step2"])
+    }
+
+    @Test
+    fun securityExecutionPolicy_blocksCloudAudioWhenLockedOrMuted() {
+        assertFalse(SecurityExecutionPolicy.validateCloudAudioAccess(micGranted = true, micMuted = true, deviceLocked = false, cloudConsentGranted = true))
+        assertFalse(SecurityExecutionPolicy.validateCloudAudioAccess(micGranted = true, micMuted = false, deviceLocked = true, cloudConsentGranted = true))
+        assertTrue(SecurityExecutionPolicy.validateCloudAudioAccess(micGranted = true, micMuted = false, deviceLocked = false, cloudConsentGranted = true))
+    }
+}

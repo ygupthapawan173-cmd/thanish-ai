@@ -137,6 +137,12 @@ class VoiceInputController(
                 if (token != generation || !cloudAllowed()) return@post
                 val locale = AutoLanguageSession.recordRecognizedText(transcript)
                 lastLocale = locale
+                val latency = (SystemClock.elapsedRealtime() - startedAtMs).coerceAtLeast(1L)
+                com.example.ai.MasterIntelligenceCore.recordSuccess(
+                    com.example.ai.EngineId.SPEECH_RECOGNITION,
+                    latency,
+                    "${engine.label} ($locale • ${latency}ms)"
+                )
                 stopInternal()
                 _state.value = VoiceInputState(partialTranscript = transcript, activeLocale = locale, activeEngine = engine.label, diagnosticsNote = "Captured")
                 onFinalTranscript(transcript)

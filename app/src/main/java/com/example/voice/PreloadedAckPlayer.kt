@@ -34,7 +34,10 @@ object PreloadedAckPlayer {
         private set
 
     private val warmLock = Mutex()
+    private val ramAckCache = ConcurrentHashMap<String, ByteArray>()
     @Volatile private var profile = "legacy"
+    @Volatile var predictiveReady: Boolean = false
+        private set
 
     private val warmChimePcm: ShortArray by lazy {
         val sampleRate = 22050
@@ -53,21 +56,50 @@ object PreloadedAckPlayer {
         return File(dir, "yes_boss_" + profile + ".wav")
     }
 
+    fun preparePredictiveReadiness(context: Context) {
+        val pack = selectedPack
+        val key = profile
+        if (ramAckCache.containsKey(key)) {
+            predictiveReady = true
+            return
+        }
+        if (pack != null && OfflineHdVoicePacks.installed(context, pack)) {
+            val f = cacheFile(context, "en-IN")
+            if (f.isFile && f.length() in 101L..2_000_000L) {
+                runCatching { f.readBytes() }.getOrNull()?.let { bytes ->
+                    if (bytes.isNotEmpty()) {
+                        ramAckCache[key] = bytes
+                        predictiveReady = true
+                    }
+                }
+            }
+        }
+        // Touch chime buffer so lazy PCM synthesis is ready in RAM before wake
+        warmChimePcm.size
+    }
+
     fun warmLocalAckCache(context: Context, english: String, speaker: Int) {
         val pack = OfflineHdVoicePacks.choose(context, "en-IN", english)
         selectedPack = pack
         profile = (pack?.id ?: "none") + "_" + speaker
-        if (pack == null) return
+        if (pack == null) {
+            preparePredictiveReadiness(context)
+            return
+        }
         val target = cacheFile(context, "en-IN")
         scope.launch { warmLock.withLock {
             if (!target.isFile || target.length() <= 100L) {
                 OfflineHdVoicePacks.synthesize(context, pack, "Yes Boss.", speaker).onSuccess { bytes ->
+                    ramAckCache[profile] = bytes
+                    predictiveReady = true
                     runCatching {
                         val tmp = File(target.parentFile, target.name + ".tmp")
                         tmp.writeBytes(bytes)
                         check(tmp.renameTo(target))
                     }
                 }
+            } else {
+                preparePredictiveReadiness(context)
             }
         } }
     }
@@ -79,12 +111,20 @@ object PreloadedAckPlayer {
         onDone: () -> Unit
     ) {
         lastMeasuredAckMs = 0L
+        val ramBytes = ramAckCache[profile]
+        if (ramBytes != null && ramBytes.isNotEmpty()) {
+            usingCachedSarvamAudio = true
+            playCachedMp3(ramBytes, wakeDetectedAtElapsedMs, onDone)
+            return
+        }
         val pack = selectedPack
         val cached = if (pack != null && OfflineHdVoicePacks.installed(context, pack)) cacheFile(context, languageTag).takeIf { it.isFile && it.length() > 100L } else null
 
         if (cached != null) {
             val bytes = runCatching { cached.takeIf { it.length() <= 2_000_000 }?.readBytes() }.getOrNull()
             if (bytes != null && bytes.isNotEmpty()) {
+                ramAckCache[profile] = bytes
+                predictiveReady = true
                 usingCachedSarvamAudio = true
                 playCachedMp3(bytes, wakeDetectedAtElapsedMs, onDone)
                 return
@@ -121,7 +161,16 @@ object PreloadedAckPlayer {
                     override fun close() {}
                 })
                 player.setOnPreparedListener { mp ->
-                    runCatching { mp.start(); lastMeasuredAckMs = (SystemClock.elapsedRealtime() - wakeDetectedAtMs).coerceAtLeast(1L) }.onFailure { doneOnce() }
+                    runCatching {
+                        mp.start()
+                        val elapsed = (SystemClock.elapsedRealtime() - wakeDetectedAtMs).coerceAtLeast(1L)
+                        lastMeasuredAckMs = elapsed
+                        com.example.ai.MasterIntelligenceCore.recordSuccess(
+                            com.example.ai.EngineId.VOICE,
+                            elapsed,
+                            if (usingCachedSarvamAudio) "RAM HD Ack (${elapsed}ms)" else "Instant Chime (${elapsed}ms)"
+                        )
+                    }.onFailure { doneOnce() }
                 }
                 player.setOnCompletionListener { doneOnce() }
                 player.setOnErrorListener { _, _, _ -> doneOnce(); true }

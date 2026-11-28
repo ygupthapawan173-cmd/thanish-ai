@@ -254,10 +254,20 @@ class OnlineBackgroundVoiceService : Service() {
             } })
         sherpaWake = session
         try {
+            PreloadedAckPlayer.preparePredictiveReadiness(this)
             session.start()
+            com.example.ai.MasterIntelligenceCore.recordSuccess(
+                com.example.ai.EngineId.BACKGROUND,
+                0L,
+                "Sherpa INT8 wake armed"
+            )
             publish("Preparing Sherpa INT8 wake")
         } catch (error: Exception) {
             Log.e("OmegaWake", "Sherpa start failed", error)
+            com.example.ai.MasterIntelligenceCore.recordFailure(
+                com.example.ai.EngineId.BACKGROUND,
+                error.message ?: "Sherpa wake start failed"
+            )
             releaseWake()
             sherpaRetryAt = SystemClock.elapsedRealtime() + 60_000L
             retryAt = sherpaRetryAt

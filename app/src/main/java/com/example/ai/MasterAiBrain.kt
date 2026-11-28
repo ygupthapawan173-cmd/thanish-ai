@@ -146,7 +146,9 @@ object MasterAiBrain {
             else -> KnowledgeDomain.GENERAL_KNOWLEDGE
         }
 
-        val effectiveMode = when {
+        val startedNs = System.nanoTime()
+        val budget = MasterIntelligenceCore.currentBudget()
+        val rawMode = when {
             domain in setOf(KnowledgeDomain.DEEP_RESEARCH, KnowledgeDomain.MULTI_SOURCE_ANALYSIS, KnowledgeDomain.PROBLEM_SOLVING) ->
                 IntelligenceMode.DEEP
             configuredMode == IntelligenceMode.FAST -> IntelligenceMode.FAST
@@ -155,6 +157,11 @@ object MasterAiBrain {
                 KnowledgeDomain.SCIENTIFIC, KnowledgeDomain.LOGICAL_THINKING
             ) -> IntelligenceMode.DEEP
             else -> IntelligenceMode.SMART
+        }
+        val effectiveMode = if (!budget.allowDeepThinking && rawMode == IntelligenceMode.DEEP && domain != KnowledgeDomain.DEEP_RESEARCH) {
+            IntelligenceMode.SMART
+        } else {
+            rawMode
         }
 
         val needsSearch = webSearchEnabled && (
@@ -175,6 +182,12 @@ object MasterAiBrain {
             (domain == KnowledgeDomain.DEEP_RESEARCH || (effectiveMode == IntelligenceMode.DEEP && needsSearch && q.length > 90))
 
         val instruction = buildWorkflowInstruction(domain, effectiveMode, lang)
+        val planLatencyMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(1L)
+        MasterIntelligenceCore.recordSuccess(
+            EngineId.AI_BRAIN,
+            planLatencyMs,
+            "${domain.label} • ${effectiveMode.label} (${budget.label})"
+        )
         return BrainTaskPlan(
             domain = domain,
             intelligenceMode = effectiveMode,

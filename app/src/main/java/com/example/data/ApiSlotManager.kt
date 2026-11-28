@@ -213,6 +213,11 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
             }
         }
         saveSlots(list)
+        if (httpCode in 200..299 && error == null) {
+            com.example.ai.MasterIntelligenceCore.recordSuccess(com.example.ai.EngineId.API, latencyMs, "Slot $id HTTP $httpCode")
+        } else if (httpCode > 0 || error != null) {
+            com.example.ai.MasterIntelligenceCore.recordFailure(com.example.ai.EngineId.API, error ?: "Slot $id HTTP $httpCode", latencyMs)
+        }
     }
 
     fun getOrderedChatSlots(): List<ApiSlot> {

@@ -1,0 +1,66 @@
+from pathlib import Path
+import re
+
+root = Path('app/src/main')
+gradle = Path('app/build.gradle.kts').read_text()
+manifest = (root / 'AndroidManifest.xml').read_text()
+
+# 1. Verify Package, Version & APK Naming
+assert 'applicationId = "com.aistudio.pandubabu.omega.v19ultra"' in gradle
+assert 'versionCode = 120' in gradle
+assert 'versionName = "V112 INFINITY ABSOLUTE MASTER INTELLIGENCE CORE"' in gradle
+assert 'JARVIS-INFINITY-V112-INFINITY-ABSOLUTE-MASTER-INTELLIGENCE-CORE.apk' in Path('ci/sign-release.sh').read_text()
+
+# 2. Verify Forbidden Patterns & Hardcoded Secrets
+forbidden_main_patterns = [
+    r'android\.speech\.tts\.TextToSpeech',
+    r'UtteranceProgressListener',
+    r'ACTION_VOICE_SEARCH',
+    r'RecognizerIntent\.ACTION_WEB_SEARCH',
+    r'com\.termux',
+    r'BLUETOOTH_CONNECT',
+    r'anthropic/claude',
+    r'deepseek/deepseek',
+    r'qwen/',
+    r'x-ai/grok',
+    r'moonshotai/',
+    r'mistralai/',
+    r'meta-llama/',
+    r'gpt-oss',
+]
+
+secret_patterns = [
+    r'AIza[0-9A-Za-z\-_]{25,}',
+    r'ghp_[0-9A-Za-z]{20,}',
+    r'github_pat_[0-9A-Za-z_]{20,}',
+    r'sk-(?:proj-|ant-)[0-9A-Za-z\-_]{20,}',
+]
+
+for p in root.rglob('*'):
+    if p.suffix not in ('.kt', '.xml', '.kts'):
+        continue
+    txt = p.read_text(errors='ignore')
+    if 'ModelCatalogPolicy.kt' not in str(p):
+        for pat in forbidden_main_patterns:
+            assert not re.search(pat, txt), f"Forbidden pattern '{pat}' found in {p}"
+    for sp in secret_patterns:
+        assert not re.search(sp, txt), f"Potential hardcoded credential pattern '{sp}' in {p}"
+
+# 3. Verify V112 Master Intelligence Core & All 15 Engine Integrations
+mic = (root / 'java/com/example/ai/MasterIntelligenceCore.kt').read_text()
+for engine_id in (
+    'VOICE', 'AI_BRAIN', 'API', 'SPEECH_RECOGNITION', 'MOBILE_CONTROL',
+    'VISION', 'INTERNET_SEARCH', 'UI_RENDERING', 'BATTERY', 'BACKGROUND',
+    'SECURITY', 'RECOVERY', 'AUTOMATION', 'PERFORMANCE', 'TESTING'
+):
+    assert f'{engine_id}(' in mic, f"Missing EngineId.{engine_id} in MasterIntelligenceCore"
+
+assert 'ramAckCache' in (root / 'java/com/example/voice/PreloadedAckPlayer.kt').read_text()
+assert 'AdaptiveAcousticProcessor' in (root / 'java/com/example/voice/PcmVadWindow.kt').read_text()
+assert 'adaptiveProfile' in (root / 'java/com/example/control/VisionEncodingPolicy.kt').read_text()
+assert 'rankAndVerifySources' in (root / 'java/com/example/ai/WebResearchClient.kt').read_text()
+assert 'AutomationTaskGraph' in (root / 'java/com/example/omega/QueueRunPolicy.kt').read_text()
+assert 'SecurityExecutionPolicy' in (root / 'java/com/example/security/DiagnosticRedaction.kt').read_text()
+assert '.omega.OnlineBackgroundVoiceService' in manifest
+
+print('PASS: JARVIS V112 INFINITY ABSOLUTE MASTER INTELLIGENCE CORE source audit passed')

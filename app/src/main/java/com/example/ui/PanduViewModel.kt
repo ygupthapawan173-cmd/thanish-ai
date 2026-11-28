@@ -211,6 +211,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     init {
         slotManager.syncPrimarySettingsToSlots()
         refreshLocalAck()
+        com.example.ai.MasterIntelligenceCore.runSelfDiagnostics()
 
         viewModelScope.launch {
             preferences.settings.collect { s ->
@@ -891,14 +892,39 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         val phonePerm = ContextCompat.checkSelfPermission(appContext, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
         val calPerm = ContextCompat.checkSelfPermission(appContext, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
 
+        val batteryPct = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100) ?: 100
+        val charging = bm?.isCharging == true
+        val freeRam = mem.availMem / (1024L * 1024L)
+        val totalRam = mem.totalMem / (1024L * 1024L)
+        val powerSave = pm?.isPowerSaveMode == true
+        val thermalSevere = Build.VERSION.SDK_INT >= 29 &&
+            (pm?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE) >= PowerManager.THERMAL_STATUS_SEVERE
+
+        com.example.ai.MasterIntelligenceCore.updateResources(
+            com.example.ai.SystemResourceSnapshot(
+                batteryPercent = batteryPct,
+                isCharging = charging,
+                powerSaveMode = powerSave,
+                thermalSevere = thermalSevere,
+                freeRamMb = freeRam,
+                totalRamMb = totalRam
+            )
+        )
+        com.example.security.SecurityExecutionPolicy.validateCloudAudioAccess(
+            micGranted = micPerm,
+            micMuted = _uiState.value.settings.micPrivacyMuted,
+            deviceLocked = runCatching { appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked }.getOrDefault(false),
+            cloudConsentGranted = _uiState.value.settings.cloudAudioConsentGranted
+        )
+
         _uiState.update {
             it.copy(
-                batteryPercent = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100) ?: 100,
-                isCharging = bm?.isCharging == true,
+                batteryPercent = batteryPct,
+                isCharging = charging,
                 mediaVolumePercent = actionExecutor.phoneControl.getMediaVolumePercent(),
                 installedApps = actionExecutor.phoneControl.getInstalledLauncherApps(),
-                ramFreeMb = mem.availMem / (1024L * 1024L),
-                ramTotalMb = mem.totalMem / (1024L * 1024L),
+                ramFreeMb = freeRam,
+                ramTotalMb = totalRam,
                 internetValidated = validated,
                 networkLabel = netType,
                 notificationAccessGranted = notifListenerEnabled,

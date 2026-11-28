@@ -41,9 +41,14 @@ object ConnectionRecoveryManager {
 
     suspend fun <T> runWithAutoRecovery(
         maxAttempts: Int = 3,
+        engine: EngineId = EngineId.RECOVERY,
         onRecovering: (Int, Long) -> Unit = { _, _ -> },
         block: suspend () -> Result<T>
     ): Result<T> {
+        if (!MasterIntelligenceCore.isEngineAvailable(engine)) {
+            return Result.failure(IllegalStateException("${engine.displayName} is temporarily isolated for fault protection."))
+        }
+        val started = System.nanoTime()
         var lastResult = block()
         var attempt = 0
         while (lastResult.isFailure && attempt < maxAttempts) {
@@ -52,8 +57,15 @@ object ConnectionRecoveryManager {
             val waitMs = backoffForAttempt(attempt)
             attempt++
             onRecovering(attempt, waitMs)
+            MasterIntelligenceCore.recordFailure(EngineId.RECOVERY, "Recovery attempt #$attempt (${waitMs}ms)")
             delay(waitMs)
             lastResult = block()
+        }
+        val elapsedMs = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L)
+        if (lastResult.isSuccess) {
+            MasterIntelligenceCore.recordSuccess(engine, elapsedMs, "Recovered/OK in ${elapsedMs}ms")
+        } else {
+            MasterIntelligenceCore.recordFailure(engine, lastResult.exceptionOrNull()?.message ?: "Recovery exhausted", elapsedMs)
         }
         return lastResult
     }

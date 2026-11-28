@@ -63,6 +63,7 @@ class DeviceActionExecutor(
         AgentHudBus.updateState(AgentHudState.Active(statusLabel, isThinking = true, audioAmplitude = 0.55f))
         onActionLog(statusLabel)
 
+        val startedNs = System.nanoTime()
         coroutineContext.ensureActive()
         var screenshotBase64: String? = null
         val confirmSensitive = preferences.settings.value.confirmSensitiveActions
@@ -130,7 +131,22 @@ class DeviceActionExecutor(
         }
 
         coroutineContext.ensureActive()
-        return ToolExecutionOutput(JSONObject().put("result", message), screenshotBase64)
+        val elapsedMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(1L)
+        val verifiedOk = !message.startsWith("Action ") && !message.contains("is OFF", ignoreCase = true) && !message.startsWith("Unknown tool")
+        if (verifiedOk) {
+            com.example.ai.MasterIntelligenceCore.recordSuccess(
+                com.example.ai.EngineId.MOBILE_CONTROL,
+                elapsedMs,
+                "$name verified (${elapsedMs}ms)"
+            )
+        } else {
+            com.example.ai.MasterIntelligenceCore.recordFailure(
+                com.example.ai.EngineId.MOBILE_CONTROL,
+                "$name: $message",
+                elapsedMs
+            )
+        }
+        return ToolExecutionOutput(JSONObject().put("result", message).put("verified", verifiedOk), screenshotBase64)
     }
 
     suspend fun executeRoutineByName(query: String, onActionLog: (String) -> Unit = {}): String {

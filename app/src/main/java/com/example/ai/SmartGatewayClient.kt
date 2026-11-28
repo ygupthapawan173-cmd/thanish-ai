@@ -35,6 +35,7 @@ internal class SmartGatewayClient(private val networkAllowed: () -> Boolean = { 
     }
 
     private val client = OkHttpClient.Builder()
+        .connectionPool(okhttp3.ConnectionPool(6, 5, TimeUnit.MINUTES))
         .followRedirects(false)
         .followSslRedirects(false)
         .retryOnConnectionFailure(false)
@@ -163,7 +164,9 @@ internal class SmartGatewayClient(private val networkAllowed: () -> Boolean = { 
                     val promptTok = usage?.optLong("prompt_tokens", -1)?.takeIf { it >= 0 }
                     val outTok = usage?.optLong("completion_tokens", -1)?.takeIf { it >= 0 }
                     if (text.isBlank()) throw IOException("OpenAI returned empty text")
-                    ApiQuotaTracker.recordSuccess(actualModel, promptTok, outTok, (now() - started).coerceAtLeast(0L))
+                    val latency = (now() - started).coerceAtLeast(1L)
+                    ApiQuotaTracker.recordSuccess(actualModel, promptTok, outTok, latency)
+                    MasterIntelligenceCore.recordSuccess(EngineId.API, latency, "OpenAI $actualModel (${latency}ms)")
                     Reply(text, actualModel, r.code)
                 }
             }

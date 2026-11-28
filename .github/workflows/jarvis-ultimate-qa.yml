@@ -17,7 +17,7 @@ permissions:
   contents: read
 jobs:
   android:
-    uses: ./.github/workflows/jarvis-infinity-v110-master-intelligence.yml
+    uses: ./.github/workflows/jarvis-infinity-v112-master-intelligence.yml
     with:
       long_soak: ${{ inputs.long_soak }}
       ultimate: true
