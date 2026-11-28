@@ -516,7 +516,9 @@ jobs:
         env:
           QA_BEFORE: ${{ github.event.before }}
           JARVIS_CI_GEMINI_KEY: ${{ secrets.JARVIS_CI_GEMINI_KEY }}
-        run: python3 ci/upgrade-review.py
+        run: |
+          python3 -m unittest discover -s ci -p test_upgrade_review_response.py
+          python3 ci/upgrade-review.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

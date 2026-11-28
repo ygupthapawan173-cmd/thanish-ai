@@ -1,5 +1,6 @@
 """Upgrade metadata, permission change detection and bounded advisory AI review."""
 import json, os, pathlib, re, subprocess, urllib.request, urllib.error, xml.etree.ElementTree as ET
+from upgrade_review_response import parse_findings
 out=pathlib.Path("upgrade-review"); out.mkdir(exist_ok=True)
 def git(*args):
     return subprocess.check_output(["git",*args],text=True,errors="replace")
@@ -31,13 +32,12 @@ if key and diff and len(diff)<=24000 and not secret.search(diff):
         with urllib.request.urlopen(req,timeout=45) as r:
             data=json.loads(r.read(1000000))
         answer=json.loads("".join(x.get("text","") for x in data["candidates"][0]["content"]["parts"] if not x.get("thought")))
-        findings=answer.get("findings")
-        if not isinstance(findings,list): raise ValueError()
-        report["ai_review"]={"status":"ADVISORY","findings":[{"severity":str(x.get("severity","unknown"))[:40],"description":secret.sub("[REDACTED]",str(x.get("description","")))[:600]} for x in findings[:5] if isinstance(x,dict)]}
+        findings=parse_findings(answer)
+        report["ai_review"]={"status":"ADVISORY","findings":[{"severity":secret.sub("[REDACTED]",x["severity"])[:40],"description":secret.sub("[REDACTED]",x["description"])[:600]} for x in findings]}
     except urllib.error.HTTPError as e:
         report["ai_review"]={"status":"NOT_TESTED","reason":"HTTP "+str(e.code)}
-    except (ValueError,KeyError,IndexError,TypeError,OSError):
-        report["ai_review"]={"status":"NOT_TESTED","reason":"provider response unavailable"}
+    except (ValueError,KeyError,IndexError,TypeError,AttributeError,OSError):
+        report["ai_review"]={"status":"NOT_TESTED","reason":"provider response unavailable or invalid review schema"}
 else:
     report["ai_review"]["reason"]="No key, no Kotlin change, diff too large or sensitive content"
 (out/"upgrade-review.json").write_text(json.dumps(report,indent=2)+"\n")
