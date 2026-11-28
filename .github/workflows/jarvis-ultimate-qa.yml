@@ -1,7 +1,5 @@
-name: JARVIS ULTIMATE QA
+name: JARVIS ULTIMATE QA (manual legacy entry)
 on:
-  push:
-    branches: [ v111-ultra-voice-liquid-sapphire-test ]
   workflow_dispatch:
     inputs:
       long_soak:

@@ -1,6 +1,8 @@
-name: JARVIS INFINITY V111 ULTRA VOICE LIQUID SAPPHIRE
+name: JARVIS ULTIMATE QA
 
 on:
+  push:
+    branches: [ v111-ultra-voice-liquid-sapphire-test ]
   workflow_dispatch:
     inputs:
       long_soak:
@@ -8,6 +10,10 @@ on:
         type: boolean
         default: false
 
+      cloud_tests:
+        description: 'Run configured provider tests (may consume quota)'
+        type: boolean
+        default: true
   workflow_call:
     inputs:
       long_soak:
@@ -25,7 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 130
     env:
-      JARVIS_ULTIMATE: ${{ inputs.ultimate || false }}
+      JARVIS_ULTIMATE: true
       JARVIS_LONG_SOAK: ${{ inputs.long_soak || false }}
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
@@ -140,7 +146,7 @@ jobs:
           script: bash ci/android-runtime-check.sh
 
       - name: Authenticated Gemini chat and speech smoke test (explicit CI key)
-        if: inputs.ultimate != true
+        if: false
         env:
           JARVIS_CI_GEMINI_KEY: ${{ secrets.JARVIS_CI_GEMINI_KEY }}
         run: python3 ci/gemini-authenticated-check.py | tee runtime-report/gemini.txt
@@ -228,3 +234,29 @@ jobs:
           path: source-out/
           if-no-files-found: error
           retention-days: 90
+
+  provider-api:
+    if: github.event_name == 'push' || inputs.cloud_tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install 'websockets==15.0.1'
+      - name: Bounded authenticated provider QA
+        env:
+          JARVIS_ALLOW_NO_KEYS: ${{ github.event_name == 'push' }}
+          JARVIS_CI_GEMINI_KEY: ${{ secrets.JARVIS_CI_GEMINI_KEY }}
+          JARVIS_CI_OPENAI_KEY: ${{ secrets.JARVIS_CI_OPENAI_KEY }}
+          JARVIS_CI_SARVAM_KEY: ${{ secrets.JARVIS_CI_SARVAM_KEY }}
+        run: python3 ci/ultimate-provider-check.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: JARVIS-ULTIMATE-PROVIDER-REPORT
+          path: ultimate-report/
+          if-no-files-found: warn

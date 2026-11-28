@@ -105,7 +105,7 @@ object PreloadedAckPlayer {
         playInstantChime(wakeDetectedAtElapsedMs, onDone)
     }
 
-    private fun playCachedMp3(bytes: ByteArray, wakeDetectedAtMs: Long, onDone: () -> Unit) {
+    private fun playCachedMp3(bytes: ByteArray, wakeDetectedAtMs: Long, onDone: () -> Unit, allowChimeFallback: Boolean = true) {
         main.post {
             val player = MediaPlayer()
             val attrs = AudioAttributes.Builder()
@@ -140,44 +140,30 @@ object PreloadedAckPlayer {
                 player.prepareAsync()
             }.onFailure {
                 runCatching { player.release() }
-                playInstantChime(wakeDetectedAtMs, onDone)
+                if (allowChimeFallback) playInstantChime(wakeDetectedAtMs, onDone) else onDone()
             }
         }
     }
 
     private fun playInstantChime(wakeDetectedAtMs: Long, onDone: () -> Unit) {
-        Thread {
-            runCatching {
-                val track = AudioTrack.Builder()
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build()
-                    )
-                    .setAudioFormat(
-                        AudioFormat.Builder()
-                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                            .setSampleRate(22050)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                            .build()
-                    )
-                    .setBufferSizeInBytes(warmChimePcm.size * 2)
-                    .setTransferMode(AudioTrack.MODE_STATIC)
-                    .build()
-                try {
-                    check(track.state == AudioTrack.STATE_INITIALIZED)
-                    check(track.write(warmChimePcm, 0, warmChimePcm.size) == warmChimePcm.size)
-                    track.play()
-                    check(track.playState == AudioTrack.PLAYSTATE_PLAYING)
-                    lastMeasuredAckMs = (SystemClock.elapsedRealtime() - wakeDetectedAtMs).coerceAtLeast(1L)
-                    Thread.sleep(240L)
-                } finally {
-                    runCatching { track.stop() }
-                    track.release()
-                }
-            }
-            main.post { onDone() }
-        }.start()
+        // PCM WAV uses the same MediaPlayer path as the tested neural voice playback.
+        // Report latency only when MediaPlayer.start() succeeds.
+        val pcm = warmChimePcm
+        val bytes = java.nio.ByteBuffer.allocate(44 + pcm.size * 2)
+            .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        bytes.put("RIFF".toByteArray(Charsets.US_ASCII))
+        bytes.putInt(36 + pcm.size * 2)
+        bytes.put("WAVEfmt ".toByteArray(Charsets.US_ASCII))
+        bytes.putInt(16)
+        bytes.putShort(1)
+        bytes.putShort(1)
+        bytes.putInt(22050)
+        bytes.putInt(44100)
+        bytes.putShort(2)
+        bytes.putShort(16)
+        bytes.put("data".toByteArray(Charsets.US_ASCII))
+        bytes.putInt(pcm.size * 2)
+        pcm.forEach { bytes.putShort(it) }
+        playCachedMp3(bytes.array(), wakeDetectedAtMs, onDone, allowChimeFallback = false)
     }
 }
