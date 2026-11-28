@@ -146,6 +146,9 @@ run_test cached-spoken-ack 'com.example.MasterFeatureRuntimeTest#cachedSpokenAck
 run_test explicit-local-command 'com.example.MasterFeatureRuntimeTest#explicitLocalCommandExecution'
 run_test waveform-pipeline 'com.example.MasterFeatureRuntimeTest#waveformSignalPipeline'
 run_test volume-battery 'com.example.MasterFeatureRuntimeTest#mediaVolumeAndBattery'
+run_test expanded-settings 'com.example.V113ExpandedRuntimeTest#newSettingsPersistAndToggleBothWays'
+run_test expanded-wake-handoff 'com.example.V113ExpandedRuntimeTest#wakeTimestampSurvivesHandoff'
+run_test expanded-speaker-ownership 'com.example.V113ExpandedRuntimeTest#independentSpeakerOwnersDoNotReleaseEachOther'
 if [ "${JARVIS_ULTIMATE:-false}" = "true" ]; then
   run_test stress-1000 'com.example.UltimateQaRuntimeTest#seededCommandPolicyStress'
   run_test safety-policy 'com.example.UltimateQaRuntimeTest#privacyAndExecutionBounds'
@@ -186,7 +189,9 @@ else
     adb shell dumpsys meminfo "$PKG" >> runtime-report/soak-memory.txt
     sleep 5
   done
-  if [ "$stable" = true ]; then echo "PASS stability-${soak}s" >> runtime-report/test-results.txt
+  if [ "$stable" = true ]; then
+    echo "PASS stability-${soak}s" >> runtime-report/test-results.txt
+    if [ "$soak" -eq 3600 ]; then echo "PASS stability-600s" >> runtime-report/test-results.txt; fi
   else echo "FAIL stability" >> runtime-report/test-results.txt; failures=$((failures+1)); fi
 fi
 for p in kitten kokoro telugu; do

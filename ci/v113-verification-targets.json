@@ -73,7 +73,8 @@
     "name": "False wake prevention",
     "expected": "Play 20 non-wake phrases and background noise; zero false triggers",
     "evidence": [
-      "r:Hey JARVIS"
+      "r:Hey JARVIS",
+      "u:com.example.V113ExpandedPolicyTest#wakeTranscriptPositiveAndNegativeBoundaries"
     ],
     "full_scope": false
   },
@@ -82,7 +83,9 @@
     "group": "Wake",
     "name": "Reaction latency",
     "expected": "Measure phrase end to audible onset, target <=500 ms; report distribution",
-    "evidence": [],
+    "evidence": [
+      "r:Wake timestamp handoff"
+    ],
     "full_scope": false
   },
   {
@@ -128,7 +131,9 @@
     "group": "Natural voice",
     "name": "Automatic reply language",
     "expected": "Ask Telugu and English alternately, confirm matching spoken language",
-    "evidence": [],
+    "evidence": [
+      "u:com.example.V113ExpandedPolicyTest#languageSelectionForMixedCommands"
+    ],
     "full_scope": false
   },
   {
@@ -249,7 +254,8 @@
     "name": "Speech recovery",
     "expected": "Induce recognition failure and verify retry",
     "evidence": [
-      "r:Microphone recovery"
+      "r:Microphone recovery",
+      "u:com.example.V113ExpandedPolicyTest#voiceRetryAndPrivacyBoundary"
     ],
     "full_scope": false
   },
@@ -348,7 +354,9 @@
     "group": "Orb",
     "name": "Efficient rendering",
     "expected": "Measure frame timing and thermal/battery behavior",
-    "evidence": [],
+    "evidence": [
+      "u:com.example.V113ExpandedPolicyTest#renderSafetyOverridesHighDetail"
+    ],
     "full_scope": false
   },
   {
@@ -568,7 +576,9 @@
     "group": "Settings",
     "name": "Appearance",
     "expected": "Change render mode; confirm actual visual behavior",
-    "evidence": [],
+    "evidence": [
+      "r:Expanded settings persistence"
+    ],
     "full_scope": false
   },
   {
@@ -613,7 +623,8 @@
     "name": "Autosave and no duplicates",
     "expected": "Toggle settings, relaunch and confirm values; inspect duplicates",
     "evidence": [
-      "r:Settings autosave"
+      "r:Settings autosave",
+      "r:Expanded settings persistence"
     ],
     "full_scope": false
   },
@@ -658,7 +669,9 @@
     "group": "Intelligence",
     "name": "Resource allocation",
     "expected": "Observe engine resource allocation under concurrent load",
-    "evidence": [],
+    "evidence": [
+      "u:com.example.V112MasterIntelligenceCoreTest#energyThermalPolicy_allocatesBudgetByDeviceState"
+    ],
     "full_scope": false
   },
   {
@@ -666,7 +679,9 @@
     "group": "Intelligence",
     "name": "Scheduling",
     "expected": "Verify approved task executes on schedule",
-    "evidence": [],
+    "evidence": [
+      "u:com.example.V112MasterIntelligenceCoreTest#automationTaskGraph_executesDependenciesInOrder"
+    ],
     "full_scope": false
   },
   {
@@ -690,7 +705,9 @@
     "group": "Intelligence",
     "name": "Engine isolation",
     "expected": "Induce engine failure; verify others survive",
-    "evidence": [],
+    "evidence": [
+      "u:com.example.V112MasterIntelligenceCoreTest#masterIntelligenceCore_isolatesRepeatedFailuresAndRecoversOnDiagnosticReset"
+    ],
     "full_scope": false
   },
   {
