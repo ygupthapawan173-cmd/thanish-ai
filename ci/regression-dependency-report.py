@@ -14,7 +14,7 @@ def tests(p):
             if m: result[m[2]]=m[1]
     return result
 repo=os.environ["GITHUB_REPOSITORY"]; run=os.environ["GITHUB_RUN_ID"]; branch=os.environ["GITHUB_REF_NAME"]
-r=gh("api","-X","GET",f"repos/{repo}/actions/runs","-f","branch="+branch,"-f","status=success","-f","per_page=30")
+r=gh("api","-X","GET",f"repos/{repo}/actions/runs","-f","branch="+("v112-master-intelligence-test" if branch=="v113-premium-voice-refinement-test" else branch),"-f","status=success","-f","per_page=30")
 baseline=None
 if r.returncode==0:
     for candidate in json.loads(r.stdout).get("workflow_runs",[]):
@@ -22,9 +22,9 @@ if r.returncode==0:
         a=gh("api",f"repos/{repo}/actions/runs/{candidate['id']}/artifacts")
         if a.returncode: continue
         names={x["name"] for x in json.loads(a.stdout).get("artifacts",[]) if not x.get("expired")}
-        if {"JARVIS-INFINITY-V111-ULTRA-VOICE-LIQUID-SAPPHIRE","JARVIS-V111-ANDROID16-RUNTIME-REPORT"}<=names:
+        if {"JARVIS-INFINITY-V112-INFINITY-ABSOLUTE-MASTER-INTELLIGENCE-CORE","JARVIS-V112-ANDROID16-RUNTIME-REPORT"}<=names:
             baseline={"id":candidate["id"],"sha":candidate["head_sha"],"url":candidate["html_url"]}
-            gh("run","download",str(candidate["id"]),"--name","JARVIS-V111-ANDROID16-RUNTIME-REPORT","--dir","baseline/runtime")
+            gh("run","download",str(candidate["id"]),"--name","JARVIS-V112-ANDROID16-RUNTIME-REPORT","--dir","baseline/runtime")
             gh("run","download",str(candidate["id"]),"--name","JARVIS-UPGRADE-QUALITY-REPORT","--dir","baseline/quality")
             break
 current=tests(pathlib.Path("current/runtime/test-results.txt")); prior=tests(pathlib.Path("baseline/runtime/test-results.txt"))

@@ -23,7 +23,7 @@ actual=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$T/cert.txt" | t
 [[ "$actual" == "${RELEASE_CERT_SHA256,,}" ]]
 [[ $(grep -c '^Signer #[0-9]* certificate SHA-256 digest:' "$T/cert.txt") == 1 ]]
 "$BT/aapt" dump badging "$T/signed.apk" | grep -F "name='com.aistudio.pandubabu.omega.v19ultra'"
-"$BT/aapt" dump badging "$T/signed.apk" | grep -F "versionName='V112 INFINITY ABSOLUTE MASTER INTELLIGENCE CORE'"
+"$BT/aapt" dump badging "$T/signed.apk" | grep -F "versionName='V113 PREMIUM VOICE INTELLIGENCE'"
 mkdir -p "${1:?Specify output directory}"
-cp "$T/signed.apk" "$1/JARVIS-INFINITY-V112-INFINITY-ABSOLUTE-MASTER-INTELLIGENCE-CORE.apk"
-(cd "$1"; sha256sum JARVIS-INFINITY-V112-INFINITY-ABSOLUTE-MASTER-INTELLIGENCE-CORE.apk > SHA256SUMS.txt)
+cp "$T/signed.apk" "$1/JARVIS-INFINITY-V113-PREMIUM-VOICE-INTELLIGENCE.apk"
+(cd "$1"; sha256sum JARVIS-INFINITY-V113-PREMIUM-VOICE-INTELLIGENCE.apk > SHA256SUMS.txt)

@@ -17,8 +17,8 @@ android {
         minSdk = 24
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 120
-        versionName = "V112 INFINITY ABSOLUTE MASTER INTELLIGENCE CORE"
+        versionCode = 121
+        versionName = "V113 PREMIUM VOICE INTELLIGENCE"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
