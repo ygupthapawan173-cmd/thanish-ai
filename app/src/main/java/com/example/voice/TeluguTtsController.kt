@@ -91,22 +91,25 @@ class TeluguTtsController(
         return !ownerAllowed || AgentHudBus.isMainMicBusy.value
     }
 
-    fun speak(rawText: String, offlinePreview: Boolean = false) {
+    fun speak(rawText: String, offlinePreview: Boolean = false, previewLanguage: String? = null, cloudPreview: Boolean = false) {
         stop()
         if (released) return
         val s = cloudSettings?.invoke() ?: OmegaSettings()
-        val clean = SarvamVoiceClient.normalizeForSarvamSpeech(
-            rawText,
-            SarvamVoiceClient.detectLanguageCode(rawText, s.languageTag) == "te-IN"
-        )
+        val langCode = VoiceSpeechPolicy.language(rawText, configuredLocale, previewLanguage)
+        val clean = SarvamVoiceClient.normalizeForSarvamSpeech(rawText, langCode == "te-IN")
         if (clean.isBlank()) {
             onSpeechFinishedCallback?.invoke()
             return
         }
         val geminiKey = effectiveGeminiKey(s)
-        val langCode = SarvamVoiceClient.detectLanguageCode(clean, s.languageTag)
         val pack = OfflineHdVoicePacks.choose(appContext, langCode, s.englishVoicePack)
-        val useLocal = pack != null && (s.offlineVoicePreferred || localOnly || offlinePreview || geminiKey.isBlank())
+        if ((offlinePreview && pack == null) || (cloudPreview && geminiKey.isBlank())) {
+            lastSpeechSucceeded = false
+            _ttsStatus.value = if (offlinePreview) "Download the requested offline voice pack first" else "Add a Gemini API key for premium voice preview"
+            onSpeechFinishedCallback?.invoke()
+            return
+        }
+        val useLocal = !cloudPreview && pack != null && (s.offlineVoicePreferred || localOnly || offlinePreview || geminiKey.isBlank())
         if (privacyBlocked(s, cloud = !useLocal)) {
             lastSpeechSucceeded = false
             _ttsStatus.value = "Speech paused for privacy / lock-screen policy"
@@ -160,10 +163,10 @@ class TeluguTtsController(
                     if (geminiKey.isNotBlank()) {
                         voiceProvider = "Gemini"
                         speaker = s.geminiTtsVoice
-                        result = withTimeoutOrNull(timeoutMs) { GeminiSpeechOutput.synthesize(geminiKey, clean, speaker) }
+                        result = withTimeoutOrNull(timeoutMs) { GeminiSpeechOutput.synthesize(geminiKey, clean, speaker, langCode) }
                             ?: Result.failure(java.io.IOException("Gemini voice timed out"))
                     }
-                    if (result.isFailure && !useLocal && pack != null && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s, cloud = false)) {
+                    if (result.isFailure && !cloudPreview && !useLocal && pack != null && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s, cloud = false)) {
                         cloudInUse = false
                         voiceProvider = "Offline"
                         speaker = pack.label

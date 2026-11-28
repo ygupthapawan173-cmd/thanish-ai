@@ -81,17 +81,19 @@ object PreloadedAckPlayer {
     fun warmLocalAckCache(context: Context, english: String, speaker: Int) {
         val pack = OfflineHdVoicePacks.choose(context, "en-IN", english)
         selectedPack = pack
-        profile = (pack?.id ?: "none") + "_" + speaker
+        val requestedProfile = (pack?.id ?: "none") + "_" + speaker
+        if (profile != requestedProfile) predictiveReady = false
+        profile = requestedProfile
         if (pack == null) {
             preparePredictiveReadiness(context)
             return
         }
-        val target = cacheFile(context, "en-IN")
+        val target = File(File(context.applicationContext.filesDir, "local_ack_cache").apply { mkdirs() }, "yes_boss_" + requestedProfile + ".wav")
         scope.launch { warmLock.withLock {
             if (!target.isFile || target.length() <= 100L) {
                 OfflineHdVoicePacks.synthesize(context, pack, "Yes Boss.", speaker).onSuccess { bytes ->
-                    ramAckCache[profile] = bytes
-                    predictiveReady = true
+                    ramAckCache[requestedProfile] = bytes
+                    if (profile == requestedProfile) predictiveReady = true
                     runCatching {
                         val tmp = File(target.parentFile, target.name + ".tmp")
                         tmp.writeBytes(bytes)
@@ -99,7 +101,7 @@ object PreloadedAckPlayer {
                     }
                 }
             } else {
-                preparePredictiveReadiness(context)
+                if (profile == requestedProfile) preparePredictiveReadiness(context)
             }
         } }
     }
@@ -178,7 +180,10 @@ object PreloadedAckPlayer {
                 player.prepareAsync()
             }.onFailure {
                 runCatching { player.release() }
-                if (allowChimeFallback) playInstantChime(wakeDetectedAtMs, onDone) else onDone()
+                if (allowChimeFallback) {
+                    usingCachedSarvamAudio = false
+                    playInstantChime(wakeDetectedAtMs, onDone)
+                } else onDone()
             }
         }
     }

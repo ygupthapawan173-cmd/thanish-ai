@@ -563,15 +563,19 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     measuredAckLatencyMs = PreloadedAckPlayer.lastMeasuredAckMs,
                     ackUsingSarvamCache = PreloadedAckPlayer.usingCachedSarvamAudio,
-                    statusBanner = "Yes Boss ack played in ${PreloadedAckPlayer.lastMeasuredAckMs}ms (${if (PreloadedAckPlayer.usingCachedSarvamAudio) "Cached offline voice" else "Instant Chime"})"
+                    statusBanner = if (PreloadedAckPlayer.usingCachedSarvamAudio) "Spoken ack started in ${PreloadedAckPlayer.lastMeasuredAckMs}ms" else "Chime only — download an English HD voice pack for spoken Yes Boss"
                 )
             }
             refreshDerivedMetrics()
         }
     }
 
-    fun previewOfflineVoice(telugu: Boolean) {
-        ttsController.speak(if (telugu) "నమస్కారం బాస్! నేను మీ జార్విస్‌ని." else "Yes boss! All systems are ready.", offlinePreview = true)
+    fun previewOfflineVoice(telugu: Boolean) = previewVoice(telugu, true)
+
+    fun previewVoice(telugu: Boolean, offline: Boolean) {
+        val locale = if (telugu) "te-IN" else "en-IN"
+        ttsController.configure(locale)
+        ttsController.speak(if (telugu) "నమస్కారం బాస్! నేను మీ జార్విస్‌ని. మీకు ఎలా సహాయం చేయగలను?" else "Yes boss! All systems are ready. How can I help you?", offlinePreview = offline, previewLanguage = locale, cloudPreview = !offline)
     }
 
     fun refreshLocalAck() {

@@ -19,10 +19,10 @@ import java.util.concurrent.TimeUnit
 internal object GeminiSpeechOutput {
     private val http = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS)
         .callTimeout(22, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build()
-    suspend fun synthesize(key: String, text: String, voice: String = "Charon"): Result<ByteArray> = withContext(Dispatchers.IO) {
+    suspend fun synthesize(key: String, text: String, voice: String = "Charon", language: String = VoiceSpeechPolicy.language(text, "auto")): Result<ByteArray> = withContext(Dispatchers.IO) {
         runCatching {
             val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts",
-                JSONArray().put(JSONObject().put("text", text.take(1500))))))
+                JSONArray().put(JSONObject().put("text", VoiceSpeechPolicy.geminiPrompt(text, language))))))
                 .put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("AUDIO"))
                     .put("speechConfig", JSONObject().put("voiceConfig", JSONObject()
                         .put("prebuiltVoiceConfig", JSONObject().put("voiceName", voice.takeIf { it in setOf("Fenrir", "Charon", "Kore", "Aoede") } ?: "Charon")))))

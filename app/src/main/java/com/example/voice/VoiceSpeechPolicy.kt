@@ -1,0 +1,16 @@
+package com.example.voice
+
+internal object VoiceSpeechPolicy {
+    fun language(text: String, configured: String, preview: String? = null): String {
+        if (preview == "te-IN" || preview == "en-IN") return preview
+        if (text.any { it in '\u0C00'..'\u0C7F' }) return "te-IN"
+        if (text.any { it in 'A'..'Z' || it in 'a'..'z' }) return "en-IN"
+        return if (configured.startsWith("te")) "te-IN" else "en-IN"
+    }
+    fun geminiPrompt(text: String, language: String): String {
+        val style = if (language == "te-IN")
+            "Speak naturally in conversational Andhra Telugu. Pronounce Telugu words clearly and preserve English words with natural English pronunciation. Avoid robotic syllable timing."
+        else "Speak in natural conversational Indian English, with clear pronunciation and relaxed pacing."
+        return "$style Read only the following text aloud, without adding commentary:\n\n" + text.take(1500)
+    }
+}

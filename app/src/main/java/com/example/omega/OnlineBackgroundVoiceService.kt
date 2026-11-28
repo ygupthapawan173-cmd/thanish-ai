@@ -532,8 +532,8 @@ class OnlineBackgroundVoiceService : Service() {
         @Suppress("DEPRECATION")
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, CHANNEL) else Notification.Builder(this)
         return builder
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("JARVIS INFINITY V111")
+            .setSmallIcon(com.example.R.drawable.mic_ic_jarvis_helmet)
+            .setContentTitle("JARVIS INFINITY ${com.example.BuildConfig.VERSION_NAME.substringBefore(' ')}")
             .setContentText(message)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setOngoing(true)
