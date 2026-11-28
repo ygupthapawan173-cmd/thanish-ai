@@ -260,3 +260,74 @@ jobs:
           name: JARVIS-ULTIMATE-PROVIDER-REPORT
           path: ultimate-report/
           if-no-files-found: warn
+
+  immediate-repair:
+    needs: [build-and-verify, provider-api]
+    if: ${{ always() && github.ref == 'refs/heads/v111-ultra-voice-liquid-sapphire-test' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (needs.build-and-verify.result == 'failure' || needs.provider-api.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: write
+    concurrency:
+      group: jarvis-immediate-repair-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Check current HEAD and bounded repair eligibility
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RESULT: ${{ needs.build-and-verify.result }}
+        run: |
+          set -euo pipefail
+          branch=v111-ultra-voice-liquid-sapphire-test
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$branch" --jq .object.sha)
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            echo "Superseded run; no repair." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ "$BUILD_RESULT" != failure ]]; then
+            echo "Provider-only failure: inspect provider report; no speculative source edit." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if git log -2 --format=%s | grep -c '^QA auto-repair:' | grep -qx 2; then
+            echo "Two consecutive automatic corrections attempted; stop for diagnosis." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[] | select(.name == "build-and-verify" and .conclusion == "failure") | .id' | head -1)
+          if [[ -z "$id" ]]; then
+            echo "Failed job log unavailable; no source edit." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" > "$RUNNER_TEMP/jarvis-failure.log"
+          echo "eligible=true" >> "$GITHUB_OUTPUT"
+      - name: Prepare bounded AI repair from failed checks
+        if: steps.gate.outputs.eligible == 'true'
+        id: repair
+        env:
+          JARVIS_CI_GEMINI_KEY: ${{ secrets.JARVIS_CI_GEMINI_KEY }}
+        run: python3 ci/immediate-qa-repair.py "$RUNNER_TEMP/jarvis-failure.log"
+      - name: Commit correction to test branch and dispatch mandatory QA
+        if: steps.repair.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          branch=v111-ultra-voice-liquid-sapphire-test
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$branch" --jq .object.sha)
+          [[ "$current" == "$GITHUB_SHA" ]] || exit 0
+          git diff --check
+          git config user.name "jarvis-qa-repair[bot]"
+          git config user.email "jarvis-qa-repair[bot]@users.noreply.github.com"
+          git add -u -- app/src/main/java/com/example/
+          git diff --cached --quiet && exit 0
+          git commit -m "QA auto-repair: bounded correction for run $GITHUB_RUN_ID"
+          gh auth setup-git
+          git push origin "HEAD:refs/heads/$branch"
+          gh workflow run jarvis-infinity-v110-master-intelligence.yml --ref "$branch" -f cloud_tests=true
+          echo "Corrective commit pushed; mandatory QA dispatched. Not yet qualified." >> "$GITHUB_STEP_SUMMARY"
