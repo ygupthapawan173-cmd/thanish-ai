@@ -106,6 +106,8 @@ run_test wake-lifecycle 'com.example.WakeDeviceRuntimeTest#foregroundServiceSurv
 run_test settings-persistence 'com.example.MasterFeatureRuntimeTest#settingsPersistence'
 run_test slot-policy 'com.example.MasterFeatureRuntimeTest#apiSlotRecoveryPolicy'
 run_test ack-chime 'com.example.MasterFeatureRuntimeTest#ackChimeReaction'
+run_test cached-spoken-ack 'com.example.MasterFeatureRuntimeTest#cachedSpokenAckPlayback'
+run_test explicit-local-command 'com.example.MasterFeatureRuntimeTest#explicitLocalCommandExecution'
 run_test waveform-pipeline 'com.example.MasterFeatureRuntimeTest#waveformSignalPipeline'
 run_test volume-battery 'com.example.MasterFeatureRuntimeTest#mediaVolumeAndBattery'
 if [ "${JARVIS_ULTIMATE:-false}" = "true" ]; then

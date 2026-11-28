@@ -21,14 +21,26 @@ class HapticFeedbackHelper(context: Context) {
     private fun vibrateOneShot(ms: Long, amp: Int) {
         runCatching {
             val v = vibrator ?: return
-            if (v.hasVibrator()) v.vibrate(VibrationEffect.createOneShot(ms, amp))
+            if (v.hasVibrator()) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) v.vibrate(VibrationEffect.createOneShot(ms, amp))
+                else {
+                    @Suppress("DEPRECATION")
+                    v.vibrate(ms)
+                }
+            }
         }
     }
 
     private fun vibrate(timings: LongArray, amps: IntArray) {
         runCatching {
             val v = vibrator ?: return
-            if (v.hasVibrator()) v.vibrate(VibrationEffect.createWaveform(timings, amps, -1))
+            if (v.hasVibrator()) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) v.vibrate(VibrationEffect.createWaveform(timings, amps, -1))
+                else {
+                    @Suppress("DEPRECATION")
+                    v.vibrate(timings, -1)
+                }
+            }
         }
     }
 }

@@ -18,6 +18,8 @@ class OmegaQuickTileService : TileService() {
         }
     }
 
+    // The Intent overload is needed below API 34; API 34+ uses PendingIntent.
+    @android.annotation.SuppressLint("StartActivityAndCollapseDeprecated")
     override fun onClick() {
         super.onClick()
         val intent = Intent(this, MainActivity::class.java).apply {

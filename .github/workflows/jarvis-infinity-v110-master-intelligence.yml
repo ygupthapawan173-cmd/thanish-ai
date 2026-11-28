@@ -448,7 +448,6 @@ jobs:
       - name: Android static analysis and dependency inventory
         if: always() && !cancelled()
         id: quality_lint
-        continue-on-error: true
         timeout-minutes: 15
         run: |
           mkdir -p quality-report

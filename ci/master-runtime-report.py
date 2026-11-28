@@ -18,6 +18,8 @@ add("Background and screen-off wake","wake-lifecycle","Emulator service lifecycl
 add("Settings autosave","settings-persistence","Production preferences saved and reopened")
 add("API switching policy","slot-policy","Dummy credentials, persisted slots, simulated HTTP 429; no network")
 add("Wake acknowledgment chime","ack-chime","Actual AudioTrack start, <=2s from injected timestamp; not spoken Yes Boss")
+add("Cached neural Yes Boss playback","cached-spoken-ack","Actual cached neural synthesis and playback-start measurement after injected event; not human wake or audible latency")
+add("Explicit command text to device execution","explicit-local-command","Actual volume and battery via production local command router; not microphone recognition")
 add("Voice waveform signal pipeline","waveform-pipeline","Production FFT data; not visual animation")
 add("Media volume and battery read","volume-battery","Actual emulator system values")
 add("60-second stability","stability-60s","Repeated foreground/resume and unchanged PID")

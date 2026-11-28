@@ -67,6 +67,48 @@ class MasterFeatureRuntimeTest {
         Log.i("JarvisMaster","ack local playback start ms=$ms (excludes wake detection)")
         assertTrue("Ack playback did not start or took more than 2 seconds",ms in 1L..2000L)
     }
+    @Test fun explicitLocalCommandExecution() = kotlinx.coroutines.runBlocking {
+        val prefs = OmegaPreferences(context)
+        val db = AppDatabase(context)
+        val am = context.getSystemService(AudioManager::class.java)
+        val old = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+        try {
+            val router = com.example.ai.LocalCommandRouter(com.example.control.DeviceActionExecutor(context, db, prefs))
+            val result = router.executeExplicit("Hey Jarvis, volume 50")
+            assertEquals("set_media_volume", result?.executedTool)
+            assertEquals(am.getStreamMaxVolume(AudioManager.STREAM_MUSIC) / 2, am.getStreamVolume(AudioManager.STREAM_MUSIC))
+            val battery = router.executeExplicit("battery entha")
+            assertEquals("get_battery_status", battery?.executedTool)
+            assertTrue(battery?.replyText?.contains("%") == true)
+            assertNull(router.executeExplicit("open settings and call someone"))
+        } finally {
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, old, 0)
+            prefs.close()
+            db.close()
+        }
+    }
+
+    @Test fun cachedSpokenAckPlayback() = kotlinx.coroutines.runBlocking {
+        val pack = com.example.voice.OfflineHdVoicePacks.Pack.KITTEN
+        com.example.voice.OfflineHdVoicePacks.install(context, pack).getOrThrow()
+        try {
+            PreloadedAckPlayer.warmLocalAckCache(context, "kitten", 0)
+            val file = java.io.File(context.filesDir, "local_ack_cache/yes_boss_" + pack.id + "_0.wav")
+            val end = SystemClock.elapsedRealtime() + 120_000
+            while ((!file.isFile || file.length() <= 100) && SystemClock.elapsedRealtime() < end) kotlinx.coroutines.delay(250)
+            assertTrue("Spoken acknowledgment cache missing", file.isFile && file.length() > 100)
+            val done = CountDownLatch(1)
+            PreloadedAckPlayer.playImmediateAck(context, "en-IN", SystemClock.elapsedRealtime()) { done.countDown() }
+            assertTrue("Cached acknowledgment did not complete", done.await(5, TimeUnit.SECONDS))
+            assertTrue("Expected cached neural audio, not chime", PreloadedAckPlayer.usingCachedSarvamAudio)
+            val ms = PreloadedAckPlayer.lastMeasuredAckMs
+            Log.i("JarvisMaster", "cached spoken ack playback start ms=$ms (injected event, not end-to-end audible latency)")
+            assertTrue("Cached acknowledgment failed to start within 2 seconds", ms in 1L..2000L)
+        } finally {
+            com.example.voice.OfflineHdVoicePacks.remove(context, pack)
+        }
+    }
+
     @Test fun waveformSignalPipeline() {
         val pcm=ByteBuffer.allocate(1024).order(ByteOrder.LITTLE_ENDIAN)
         repeat(512) { pcm.putShort((sin(2*PI*1000*it/16000)*16000).toInt().toShort()) }

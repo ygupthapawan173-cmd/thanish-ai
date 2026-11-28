@@ -42,6 +42,9 @@ object VerifiedApkUpdater {
         val currentSigners = signers(installed)
         require(currentSigners.isNotEmpty() && currentSigners == signers(incoming)) { "APK signer mismatch" }
         require(version(incoming) > version(installed)) { "APK must have a newer version code" }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            error("Verified in-app updates require Android 8 or newer.")
+        }
         require(pm.canRequestPackageInstalls()) { "Allow installation from this app in Android settings" }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
         val intent = Intent(Intent.ACTION_VIEW).apply {
