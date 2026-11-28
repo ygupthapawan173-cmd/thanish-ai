@@ -41,7 +41,7 @@ report={"baseline":baseline,"regressions":regressions,"previous_pass_now_missing
         "current_performance":current_quality,"previous_performance":prior_quality,
         "recovery":"Previous successful candidate reference only; no automatic rollback or release.",
         "dependency_scan":{"status":"NOT_TESTED"}}
-files=list(pathlib.Path("current/quality").rglob("dependencies.txt"))
+files=list(pathlib.Path("current/static").rglob("dependencies.txt")) or list(pathlib.Path("current/quality").rglob("dependencies.txt"))
 if files:
     coords=set()
     for line in files[0].read_text(errors="replace").splitlines():
