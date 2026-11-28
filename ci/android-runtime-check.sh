@@ -71,6 +71,9 @@ for p in kitten kokoro telugu; do
   adb exec-out run-as "$PKG" cat "files/runtime-$p.wav" > "runtime-report/$p.wav"
   test -s "runtime-report/$p.wav"
 done
+adb shell am instrument -w -r -e class com.example.WakeDeviceRuntimeTest "$PKG.test/androidx.test.runner.AndroidJUnitRunner" | tee runtime-report/wake-instrumentation.txt
+grep -Eq 'OK \(2 tests\)' runtime-report/wake-instrumentation.txt
+if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' runtime-report/wake-instrumentation.txt; then exit 1; fi
 adb logcat -d -b crash > runtime-report/crashes-after-tests.txt
 if grep -F "$PKG" runtime-report/crashes-after-tests.txt; then exit 1; fi
-echo "PASS: Android 16 install, launch, Settings navigation, resume and all 3 production neural inference tests" | tee runtime-report/summary.txt
+echo "PASS: Android 16 install, launch, Settings navigation, resume and all 3 neural inference/playback tests and 2 native wake/mic lifecycle tests" | tee runtime-report/summary.txt

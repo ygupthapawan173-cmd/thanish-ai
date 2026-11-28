@@ -122,8 +122,13 @@ jobs:
           disk-size: 8192M
           disable-animations: true
           emulator-boot-timeout: 900
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim
           script: bash ci/android-runtime-check.sh
+
+      - name: Authenticated Gemini chat and speech smoke test (explicit CI key)
+        env:
+          JARVIS_CI_GEMINI_KEY: ${{ secrets.JARVIS_CI_GEMINI_KEY }}
+        run: python3 ci/gemini-authenticated-check.py | tee runtime-report/gemini.txt
 
       - name: Upload Android runtime diagnostics
         if: always()

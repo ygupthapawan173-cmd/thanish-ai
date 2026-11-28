@@ -32,21 +32,7 @@ class SherpaWakeSession(
             var detector: KeywordSpotter? = null
             var stream: com.k2fsa.sherpa.onnx.OnlineStream? = null
             try {
-                val dir = "sherpa-kws"
-                for (file in listOf("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt", "keywords.txt")) {
-                    context.assets.open("$dir/$file").use { check(it.read() != -1) { "Empty wake asset: $file" } }
-                }
-                check(context.assets.open("$dir/keywords.txt").bufferedReader().use { it.readText().contains("@HEY_JARVIS") })
-                val kws = KeywordSpotter(context.assets, KeywordSpotterConfig(
-                    featConfig = getFeatureConfig(sampleRate = 16000, featureDim = 80),
-                    modelConfig = OnlineModelConfig(
-                        transducer = OnlineTransducerModelConfig(
-                            encoder = "$dir/encoder.int8.onnx",
-                            decoder = "$dir/decoder.int8.onnx",
-                            joiner = "$dir/joiner.int8.onnx"),
-                        tokens = "$dir/tokens.txt", numThreads = 1, provider = "cpu", modelType = "zipformer2"),
-                    keywordsFile = "$dir/keywords.txt", keywordsThreshold = 0.25f, numTrailingBlanks = 2
-                ))
+                val kws = createDetector(context)
                 detector = kws
                 val input = kws.createStream()
                 stream = input
@@ -106,6 +92,27 @@ class SherpaWakeSession(
                 runCatching { detector?.release() }
             }
         }, "jarvis-sherpa-kws").start()
+    }
+
+    companion object {
+        internal fun createDetector(context: Context): KeywordSpotter {
+            val dir = "sherpa-kws"
+            for (file in listOf("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt", "keywords.txt")) {
+                context.assets.open("$dir/$file").use { check(it.read() != -1) { "Empty wake asset: $file" } }
+            }
+            check(context.assets.open("$dir/keywords.txt").bufferedReader().use { it.readText().contains("@HEY_JARVIS") })
+            val kws = KeywordSpotter(context.assets, KeywordSpotterConfig(
+                featConfig = getFeatureConfig(sampleRate = 16000, featureDim = 80),
+                modelConfig = OnlineModelConfig(
+                    transducer = OnlineTransducerModelConfig(
+                        encoder = "$dir/encoder.int8.onnx",
+                        decoder = "$dir/decoder.int8.onnx",
+                        joiner = "$dir/joiner.int8.onnx"),
+                    tokens = "$dir/tokens.txt", numThreads = 1, provider = "cpu", modelType = "zipformer2"),
+                keywordsFile = "$dir/keywords.txt", keywordsThreshold = 0.25f, numTrailingBlanks = 2
+            ))
+            return kws
+        }
     }
 
     fun stop() {
