@@ -252,7 +252,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                             painter = painterResource(icon),
                             contentDescription = null,
                             tint = if (selected) OmegaColors.NeonCyan else OmegaColors.MutedSlate,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(25.dp)
                         )
                         Spacer(Modifier.height(3.dp))
                         Text(
@@ -262,7 +262,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                                 else -> tab.label
                             },
                             color = if (selected) OmegaColors.IceWhite else OmegaColors.MutedSlate,
-                            fontSize = 10.sp,
+                            fontSize = 11.sp,
                             overflow = TextOverflow.Ellipsis,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                             maxLines = 1

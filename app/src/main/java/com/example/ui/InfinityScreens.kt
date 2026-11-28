@@ -163,7 +163,7 @@ fun HomeTabScreen(
                         Text(if (uiState.isListening) "Stop Mic" else "Listen", maxLines = 1)
                     }
 
-                    OutlinedButton(
+                    OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), 
                         onClick = { viewModel.toggleLiveSession(useOpenAi = uiState.openAiLiveState.isConnected || uiState.openAiLiveState.isConnecting || (!(uiState.liveDuplexState.isConnected || uiState.liveDuplexState.isConnecting) && uiState.settings.activeProvider == AiProvider.OPENAI)) },
                         modifier = Modifier.weight(1f)
                     ) {
@@ -367,7 +367,7 @@ fun DashboardTabScreen(
                     Text("Live Telemetry Dashboard", color = OmegaColors.IceWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     Text("${uiState.indicators.size} indicators • Tap a tile to configure", color = OmegaColors.MutedSlate, fontSize = 12.sp)
                 }
-                OutlinedButton(onClick = { viewModel.refreshSystemMetrics() }) {
+                OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.refreshSystemMetrics() }) {
                     Text("Refresh", color = OmegaColors.NeonCyan, fontSize = 12.sp)
                 }
             }
@@ -445,7 +445,7 @@ fun AiBrainTabScreen(
                 Spacer(Modifier.height(10.dp))
 
                 Text("Active Provider", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
                     AiProvider.entries.forEach { provider ->
                         FilterChip(
                             selected = s.activeProvider == provider,
@@ -458,12 +458,13 @@ fun AiBrainTabScreen(
 
                 Spacer(Modifier.height(10.dp))
                 Text("Intelligence Mode", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
                     IntelligenceMode.entries.forEach { mode ->
                         FilterChip(
                             selected = s.intelligenceMode == mode,
                             onClick = { viewModel.updateSettings { it.copy(intelligenceMode = mode) } },
-                            label = { Text(mode.label) },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                            label = { Text(mode.label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2) },
                             colors = FilterChipDefaults.filterChipColors(selectedContainerColor = OmegaColors.NeonBlue, selectedLabelColor = OmegaColors.IceWhite)
                         )
                     }
@@ -588,6 +589,7 @@ fun AiBrainTabScreen(
 // ---------------------------------------------------------------------------
 // 4. VOICE SCREEN (Sarvam Telugu Voice + Online/Offline Wake + Live Audio)
 // ---------------------------------------------------------------------------
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun VoiceTabScreen(
     uiState: PanduUiState,
@@ -609,7 +611,7 @@ fun VoiceTabScreen(
                 Spacer(Modifier.height(10.dp))
 
                 Text("Language Mode", color = OmegaColors.MutedSlate, fontSize = 12.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
                     listOf("auto" to "TE + EN Auto", "te-IN" to "Telugu", "en-IN" to "English").forEach { (tag, label) ->
                         FilterChip(
                             selected = s.languageTag == tag,
@@ -631,10 +633,10 @@ fun VoiceTabScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Preview Offline Telugu Voice") }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(onClick = { viewModel.previewVoice(true, false) }, modifier = Modifier.weight(1f)) { Text("Cloud Telugu") }
-                    OutlinedButton(onClick = { viewModel.previewVoice(false, false) }, modifier = Modifier.weight(1f)) { Text("Cloud English") }
+                    OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.previewVoice(true, false) }, modifier = Modifier.weight(1f)) { Text("Cloud Telugu") }
+                    OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.previewVoice(false, false) }, modifier = Modifier.weight(1f)) { Text("Cloud English") }
                 }
-                OutlinedButton(onClick = { viewModel.previewOfflineVoice(false) }, modifier = Modifier.fillMaxWidth()) { Text("Offline English") }
+                OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.previewOfflineVoice(false) }, modifier = Modifier.fillMaxWidth()) { Text("Offline English") }
 
                 uiState.voiceTestStatus?.let {
                     Spacer(Modifier.height(6.dp))
@@ -654,8 +656,8 @@ fun VoiceTabScreen(
                     viewModel.toggleBackgroundWake(checked)
                 }
                 Text("Offline wake · no cloud audio needed", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-                OutlinedButton(onClick = { viewModel.openSettingsPage(8) }, modifier = Modifier.fillMaxWidth()) { Text("Wake & Listening Settings") }
-                OutlinedButton(onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) { Text("Install Offline Voice") }
+                OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.openSettingsPage(8) }, modifier = Modifier.fillMaxWidth()) { Text("Wake & Listening Settings") }
+                OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) { Text("Install Offline Voice") }
 
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -665,7 +667,7 @@ fun VoiceTabScreen(
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(onClick = { viewModel.testYesBossAck() }, modifier = Modifier.weight(1f)) {
+                    OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.testYesBossAck() }, modifier = Modifier.weight(1f)) {
                         Text("Test Yes Boss", color = OmegaColors.NeonCyan, maxLines = 1)
                     }
                     Button(
@@ -714,7 +716,7 @@ fun VoiceTabScreen(
                     ) {
                         Text(if (uiState.liveDuplexState.isConnected) "Stop Gemini Live" else "Start Gemini Live", fontSize = 12.sp)
                     }
-                    OutlinedButton(
+                    OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), 
                         onClick = { viewModel.toggleLiveSession(useOpenAi = true) },
                         modifier = Modifier.weight(1f)
                     ) {
@@ -765,7 +767,7 @@ fun ControlTabScreen(
                         Spacer(Modifier.width(6.dp))
                         Text(if (uiState.flashlightOn) "Flashlight ON" else "Flashlight OFF")
                     }
-                    OutlinedButton(onClick = onOpenCamera, modifier = Modifier.weight(1f)) {
+                    OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = onOpenCamera, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Rounded.CameraAlt, contentDescription = null, tint = OmegaColors.NeonCyan, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Vision Camera", color = OmegaColors.NeonCyan)
@@ -851,7 +853,7 @@ fun ControlTabScreen(
                         Spacer(Modifier.width(6.dp))
                         Text("Open Dialer")
                     }
-                    OutlinedButton(
+                    OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), 
                         onClick = { if (callTarget.isNotBlank()) viewModel.openSmsDraft(callTarget, smsBody) },
                         modifier = Modifier.weight(1f)
                     ) {
@@ -875,7 +877,7 @@ fun ControlTabScreen(
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(onClick = { viewModel.openAccessibilitySettings() }, modifier = Modifier.weight(1f)) {
+                    OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.openAccessibilitySettings() }, modifier = Modifier.weight(1f)) {
                         Text("Accessibility Settings", color = OmegaColors.NeonCyan, fontSize = 12.sp)
                     }
                     Button(
@@ -926,7 +928,7 @@ fun ControlTabScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = OmegaColors.NeonBlue),
                         modifier = Modifier.weight(1f)
                     ) { Text("Schedule Torch OFF") }
-                    OutlinedButton(
+                    OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), 
                         onClick = { viewModel.saveFlashlightSchedule(schedName, schedHour.toIntOrNull() ?: 6, schedMinute.toIntOrNull() ?: 0, turnOn = true) },
                         modifier = Modifier.weight(1f)
                     ) { Text("Torch ON", color = OmegaColors.NeonCyan) }

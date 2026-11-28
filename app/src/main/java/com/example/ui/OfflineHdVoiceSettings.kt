@@ -46,11 +46,11 @@ internal fun OfflineHdVoiceSettings(uiState: PanduUiState, viewModel: PanduViewM
             }) { Text("Download", fontSize = 11.sp) }
             if (ready) {
                 if (pack != OfflineHdVoicePacks.Pack.TELUGU) {
-                    OutlinedButton(enabled = !busy, onClick = { viewModel.updateSettings { it.copy(englishVoicePack = pack.id) } }) {
+                    OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), enabled = !busy, onClick = { viewModel.updateSettings { it.copy(englishVoicePack = pack.id) } }) {
                         Text(if (s.englishVoicePack == pack.id) "Selected" else "Select", fontSize = 11.sp)
                     }
                 }
-                OutlinedButton(enabled = !busy, onClick = {
+                OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), enabled = !busy, onClick = {
                     busy = true
                     scope.launch { try { note = if (OfflineHdVoicePacks.remove(context, pack)) { viewModel.refreshLocalAck(); "Pack removed" } else "Remove failed" } finally { busy = false; revision++ } }
                 }) { Text("Delete", fontSize = 11.sp) }
@@ -61,8 +61,8 @@ internal fun OfflineHdVoiceSettings(uiState: PanduUiState, viewModel: PanduViewM
     var speakerDraft by remember(s.offlineEnglishSpeaker) { mutableFloatStateOf(s.offlineEnglishSpeaker.toFloat()) }
     Slider(value = speakerDraft, onValueChange = { speakerDraft = it }, onValueChangeFinished = { viewModel.updateSettings { it.copy(offlineEnglishSpeaker = speakerDraft.toInt()) } }, valueRange = 0f..7f, steps = 6)
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedButton(enabled = !busy, onClick = { viewModel.previewOfflineVoice(true) }) { Text("Preview Telugu") }
-        OutlinedButton(enabled = !busy, onClick = { viewModel.previewOfflineVoice(false) }) { Text("Preview English") }
+        OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), enabled = !busy, onClick = { viewModel.previewOfflineVoice(true) }) { Text("Preview Telugu") }
+        OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), enabled = !busy, onClick = { viewModel.previewOfflineVoice(false) }) { Text("Preview English") }
     }
     Text("Gemini cloud voice (API quota applies)", color = OmegaColors.IceWhite, fontSize = 13.sp)
     listOf("Fenrir", "Charon", "Kore", "Aoede").chunked(2).forEach { pair ->

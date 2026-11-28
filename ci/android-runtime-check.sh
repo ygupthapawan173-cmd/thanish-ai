@@ -106,6 +106,21 @@ root=E.parse(sys.argv[1])
 assert any(n.get("selected")=="true" and any(c.get("content-desc")==sys.argv[2] for c in n.iter("node")) for n in root.iter("node")), "Tab not selected: "+sys.argv[2]
 PY
   adb exec-out screencap -p > "runtime-report/tab-$slug.png"
+  if [ "$slug" = "ai-brain" ]; then
+    python3 - "runtime-report/tab-$slug.xml" <<'PY'
+import re,sys,xml.etree.ElementTree as E
+nodes=list(E.parse(sys.argv[1]).iter("node"))
+rects=[]
+for label in ("Fast Intelligence","Smart Intelligence","Deep Intelligence"):
+    match=next((n for n in nodes if n.get("text")==label),None)
+    assert match is not None, "Missing visible mode: "+label
+    b=list(map(int,re.findall(r"\d+",match.get("bounds",""))))
+    assert len(b)==4 and b[2]-b[0]>2*(b[3]-b[1]), "Mode label squeezed vertically: "+label
+    rects.append(b)
+assert all(a[1]<b[1] for a,b in zip(rects,rects[1:])), "Modes must be on separate rows"
+PY
+    echo "PASS brain-mode-layout" >> runtime-report/test-results.txt
+  fi
   echo "PASS tab-$slug" >> runtime-report/test-results.txt
 done
 adb logcat -d -b crash > runtime-report/crashes-before-tests.txt

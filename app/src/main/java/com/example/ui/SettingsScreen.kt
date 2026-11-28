@@ -126,7 +126,7 @@ fun SettingsTabScreen(
             item {
                 Column {
                     Text("Settings", color = OmegaColors.IceWhite, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                    Text("SAPPHIRE SYSTEM CONFIGURATION", color = OmegaColors.NeonCyan, fontSize = 12.sp)
+                    Text("Sapphire system configuration", color = OmegaColors.MutedSlate, fontSize = 13.sp)
                     Spacer(Modifier.height(8.dp))
                     Row(Modifier.fillMaxWidth().omegaGlassCard(16.dp, highlighted = true).clickable { viewModel.navigateTo(JarvisTab.DASHBOARD) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Memory, contentDescription = null, tint = OmegaColors.NeonCyan, modifier = Modifier.size(36.dp))
@@ -188,7 +188,7 @@ fun SettingsTabScreen(
                         modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha = 0.14f)).padding(8.dp))
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(sec.title, color = OmegaColors.IceWhite, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text(sec.title, color = OmegaColors.IceWhite, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         Text(sec.subtitle, color = OmegaColors.MutedSlate, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     Text("›", color = OmegaColors.NeonCyan, fontSize = 23.sp, modifier = Modifier.padding(start = 10.dp))
@@ -298,11 +298,11 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
                     }
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { viewModel.testSlotConnection(slot) }) {
+                        OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.testSlotConnection(slot) }) {
                             Text("Test Slot", color = OmegaColors.NeonCyan, fontSize = 11.sp)
                         }
                         if (!slot.id.startsWith("primary_")) {
-                            OutlinedButton(onClick = { viewModel.deleteSlot(slot.id) }) {
+                            OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.deleteSlot(slot.id) }) {
                                 Text("Remove", color = OmegaColors.CrimsonErr, fontSize = 11.sp)
                             }
                         }
@@ -374,9 +374,9 @@ private fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduViewM
         BrainToggleRow("Continuous Conversation", s.continuousConversation) { checked -> viewModel.updateSettings { it.copy(continuousConversation = checked) } }
         Text("Up to 5 follow-ups after spoken replies; stops on silence, mute or leaving app.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
         BrainToggleRow("Live Audio Session Mode", s.useLiveSessionAudio) { checked -> viewModel.updateSettings { it.copy(useLiveSessionAudio = checked) } }
-        OutlinedButton(onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) { Text("Offline Voice Packs") }
+        OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) { Text("Offline Voice Packs") }
         Spacer(Modifier.height(8.dp))
-        OutlinedButton(onClick = { viewModel.navigateTo(JarvisTab.VOICE) }, modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.navigateTo(JarvisTab.VOICE) }, modifier = Modifier.fillMaxWidth()) {
             Text("Open Full Voice Tab", color = OmegaColors.NeonCyan)
         }
     }
@@ -389,8 +389,8 @@ private fun WakeSettingsSection(uiState: PanduUiState, viewModel: PanduViewModel
         BrainToggleRow("Hey JARVIS", s.wakeWordEnabled) { viewModel.toggleBackgroundWake(it) }
         BrainToggleRow("Screen-lock local wake", s.screenLockWakeEnabled) { checked -> viewModel.updateSettings { it.copy(screenLockWakeEnabled = checked) } }
         Text(uiState.bgServiceStatus, color = OmegaColors.MutedSlate, fontSize = 11.sp)
-        OutlinedButton(onClick = { viewModel.testYesBossAck() }, modifier = Modifier.fillMaxWidth()) { Text("Test Yes Boss") }
-        OutlinedButton(onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) { Text("Install spoken wake voice") }
+        OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.testYesBossAck() }, modifier = Modifier.fillMaxWidth()) { Text("Test Yes Boss") }
+        OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) { Text("Install spoken wake voice") }
         PorcupineSetupPanel()
     }
 }
@@ -427,7 +427,7 @@ private fun BackgroundBatterySection(uiState: PanduUiState, viewModel: PanduView
             Button(onClick = { viewModel.openBatteryOptimizationSettings() }, colors = ButtonDefaults.buttonColors(containerColor = OmegaColors.NeonBlue), modifier = Modifier.weight(1f)) {
                 Text("Unrestricted Battery", fontSize = 12.sp)
             }
-            OutlinedButton(onClick = { viewModel.stopBackgroundVoiceService() }, modifier = Modifier.weight(1f)) {
+            OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.stopBackgroundVoiceService() }, modifier = Modifier.weight(1f)) {
                 Text("Stop Service", color = OmegaColors.CrimsonErr, fontSize = 12.sp)
             }
         }
@@ -444,7 +444,7 @@ private fun PrivacySecuritySection(uiState: PanduUiState, viewModel: PanduViewMo
         Spacer(Modifier.height(8.dp))
         Text("All API keys and tokens are encrypted with Android Keystore AES-256-GCM. Screen-lock wake runs locally offline only.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
         Spacer(Modifier.height(8.dp))
-        OutlinedButton(onClick = { viewModel.clearSessionContext() }, modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.clearSessionContext() }, modifier = Modifier.fillMaxWidth()) {
             Text("Clear Temporary Live Session Context", color = OmegaColors.NeonCyan)
         }
     }
@@ -526,10 +526,10 @@ private fun PorcupineSetupPanel() {
     Text("Porcupine 4.0.2 • Local Wake", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
     OutlinedTextField(value = key, onValueChange = { key = it }, label = { Text("Picovoice Access Key") },
         singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(), colors = omegaTextFieldColors())
-    OutlinedButton(onClick = {
+    OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = {
         note = runCatching { PorcupineWakeConfig.saveKey(context, key) }
             .fold({ "Key saved — restart wake service to test" }, { "Could not save key" })
     }) { Text("Save access key") }
-    OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }) { Text("Import Android Hey JARVIS .ppn") }
+    OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { picker.launch(arrayOf("*/*")) }) { Text("Import Android Hey JARVIS .ppn") }
     Text(note, color = OmegaColors.MutedSlate, fontSize = 12.sp)
 }
