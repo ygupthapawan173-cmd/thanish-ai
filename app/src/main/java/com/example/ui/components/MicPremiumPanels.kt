@@ -1,0 +1,98 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.ai.EngineId
+import com.example.ai.EngineHealthState
+import com.example.ai.MasterIntelligenceCore
+import com.example.ui.PanduUiState
+import com.example.ui.PanduViewModel
+import com.example.ui.JarvisTab
+import com.example.ui.theme.OmegaColors
+import com.example.ui.theme.omegaGlassCard
+
+@Composable
+fun MicTelemetryPanels(state: PanduUiState) {
+    val core by MasterIntelligenceCore.snapshot.collectAsState()
+    val ram = if (state.ramTotalMb > 0) "${(state.ramTotalMb - state.ramFreeMb).coerceAtLeast(0)} / ${state.ramTotalMb} MB" else "Unavailable"
+    val ack = if (state.measuredAckLatencyMs > 0) "${state.measuredAckLatencyMs} ms" else "Not measured"
+    val measured = core.engines[EngineId.BATTERY]?.updatedAtMs ?: 0L
+    val battery = if (measured > 0L) "${core.resources.batteryPercent}%" else "Unavailable"
+    val thermal = if (measured <= 0L) "Unavailable" else if (core.resources.thermalSevere) "Severe" else "Below severe"
+    val items = listOf("CPU cores" to "${Runtime.getRuntime().availableProcessors()}", "RAM used" to ram, "Battery" to battery, "Thermal" to thermal,
+        "Ack playback start" to ack, "Microphone" to (if (state.settings.micPrivacyMuted) "Muted" else if (state.isListening) "Listening" else if (state.micPermGranted) "Allowed" else "Not granted"),
+        "Network" to (if (state.internetValidated) "Validated" else "Offline"), "AI last model" to state.lastModelUsed.ifBlank { "Not used" })
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        items.chunked(2).forEach { pair ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                pair.forEach { (label, value) ->
+                    Column(Modifier.weight(1f).omegaGlassCard(12.dp).padding(8.dp)) {
+                        Text(label, color = OmegaColors.MutedSlate, fontSize = 10.sp)
+                        Text(value, color = OmegaColors.IceWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+        Text("Core budget: ${core.budget.label} · Ack is playback start, not total wake latency", color = OmegaColors.MutedSlate, fontSize = 10.sp)
+    }
+}
+
+@Composable
+fun MicEngineCommandCenter(viewModel: PanduViewModel, detailed: Boolean = false) {
+    val core by MasterIntelligenceCore.snapshot.collectAsState()
+    val observed = core.engines.values.count { it.updatedAtMs > 0L && it.successCount + it.failureCount > 0L }
+    Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp, highlighted = true).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("15 ENGINE COMMAND CENTER", color = OmegaColors.NeonCyan, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        Text("$observed / ${EngineId.entries.size} engines with recorded events · not a QA pass count", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+        EngineId.entries.chunked(if (detailed) 2 else 3).forEach { group ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                group.forEach { id ->
+                    val data = core.engines[id]
+                    val label = when {
+                        data == null || data.updatedAtMs <= 0L -> "Not observed"
+                        data.health == EngineHealthState.STANDBY -> "Standby"
+                        data.health == EngineHealthState.OPTIMAL -> "Last event OK"
+                        else -> data.health.label
+                    }
+                    val color = when (data?.health) {
+                        EngineHealthState.OPTIMAL -> if ((data?.updatedAtMs ?: 0L) > 0L) OmegaColors.EmeraldLive else OmegaColors.MutedSlate
+                        EngineHealthState.DEGRADED, EngineHealthState.ISOLATED -> OmegaColors.AmberWarn
+                        else -> OmegaColors.MutedSlate
+                    }
+                    Column(Modifier.weight(1f).omegaGlassCard(10.dp).clickable {
+                        when (id) {
+                            EngineId.VOICE, EngineId.SPEECH_RECOGNITION -> viewModel.navigateTo(JarvisTab.VOICE)
+                            EngineId.AI_BRAIN, EngineId.INTERNET_SEARCH -> viewModel.navigateTo(JarvisTab.AI_BRAIN)
+                            EngineId.API -> viewModel.openSettingsPage(0)
+                            EngineId.MOBILE_CONTROL, EngineId.VISION, EngineId.AUTOMATION -> viewModel.navigateTo(JarvisTab.CONTROL)
+                            EngineId.BATTERY, EngineId.BACKGROUND -> viewModel.openSettingsPage(3)
+                            EngineId.SECURITY -> viewModel.openSettingsPage(5)
+                            else -> if (!detailed) viewModel.navigateTo(JarvisTab.DASHBOARD) else viewModel.refreshSystemMetrics()
+                        }
+                    }.padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("${id.ordinal + 1} · ${id.displayName.removeSuffix(" Engine")}", color = OmegaColors.IceWhite, fontSize = 11.sp, maxLines = 2)
+                        Text(label, color = color, fontSize = 10.sp)
+                        if (detailed && data != null && data.updatedAtMs > 0) {
+                            Text("Events: ${data.successCount} OK / ${data.failureCount} failed", color = OmegaColors.MutedSlate, fontSize = 10.sp)
+                            if (data.lastLatencyMs > 0) Text("Last: ${data.lastLatencyMs} ms", color = OmegaColors.MutedSlate, fontSize = 10.sp)
+                        }
+                    }
+                }
+                repeat((if (detailed) 2 else 3) - group.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+        Text("Runtime observations do not establish feature verification.", color = OmegaColors.MutedSlate, fontSize = 10.sp)
+    }
+}

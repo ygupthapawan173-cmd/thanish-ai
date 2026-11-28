@@ -475,7 +475,7 @@ jobs:
         run: |
           mkdir -p quality-report
           set +e
-          bash ci/gradle-retry-download.sh :app:lintDebug --no-daemon --stacktrace > quality-report/lint.log 2>&1
+          bash ci/gradle-retry-download.sh :app:lintDebug --no-daemon --max-workers=2 --stacktrace > quality-report/lint.log 2>&1
           lint_rc=$?
           bash ci/gradle-retry-download.sh :app:dependencies --configuration debugRuntimeClasspath --no-daemon > quality-report/dependencies.txt 2>&1
           deps_rc=$?

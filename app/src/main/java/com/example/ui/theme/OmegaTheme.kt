@@ -20,15 +20,15 @@ import androidx.compose.ui.unit.dp
 
 /** V111 Liquid Sapphire palette. Frosted gradient surfaces, no expensive live blur. */
 object OmegaColors {
-    val DeepNavy = Color(0xFF254E88)
-    val SurfaceNavy = Color(0xFF285181)
-    val ElevatedNavy = Color(0xFF34659A)
-    val BorderBlue = Color(0xFF9EC9EF)
+    val DeepNavy = Color(0xFF040A16)
+    val SurfaceNavy = Color(0xFF091A30)
+    val ElevatedNavy = Color(0xFF102947)
+    val BorderBlue = Color(0xFF287EAA)
 
-    val NeonBlue = Color(0xFF174FBD)
-    val NeonCyan = Color(0xFFDDF8FF)
+    val NeonBlue = Color(0xFF1463D9)
+    val NeonCyan = Color(0xFF65E9FF)
     val IceWhite = Color(0xFFE8F4FF)
-    val MutedSlate = Color(0xFFDFEFFF)
+    val MutedSlate = Color(0xFFA9BED9)
 
     val EmeraldLive = Color(0xFF10B981)
     val AmberWarn = Color(0xFFF59E0B)
@@ -68,7 +68,7 @@ fun OmegaNavyBackdrop(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(OmegaColors.DeepNavy, Color(0xFF3C6FA9), Color(0xFF6CA5D4))
+                    colors = listOf(OmegaColors.DeepNavy, Color(0xFF07172F), Color(0xFF120E2A))
                 )
             )
     ) {
@@ -82,8 +82,8 @@ fun Modifier.omegaGlassCard(
 ): Modifier = this
     .clip(RoundedCornerShape(cornerRadius))
     .background(Brush.linearGradient(
-        if (highlighted) listOf(Color(0xFF3B6CA2), Color(0xFF285281))
-        else listOf(Color(0xFF325F92), Color(0xFF244C7C))
+        if (highlighted) listOf(Color(0xFF153B60), Color(0xFF10213C))
+        else listOf(Color(0xFF101F36), Color(0xFF080F23))
     ))
     .border(
         width = 1.dp,

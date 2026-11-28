@@ -71,6 +71,9 @@ import com.example.data.AiProvider
 import com.example.data.IntelligenceMode
 import com.example.omega.TimeAutomationScheduler
 import com.example.ui.components.AiFaceVisualizer
+import com.example.ui.components.SapphireMicOrb
+import com.example.ui.components.MicTelemetryPanels
+import com.example.ui.components.MicEngineCommandCenter
 import com.example.ui.components.ParticleRibbonWaveform
 import com.example.ui.theme.OmegaColors
 import com.example.ui.theme.omegaGlassCard
@@ -109,11 +112,11 @@ fun HomeTabScreen(
                     Text(if (uiState.settings.micPrivacyMuted) "MIC MUTED" else if (uiState.micPermGranted) "MIC ALLOWED" else "MIC REQUIRED", color = OmegaColors.IceWhite, fontSize = 10.sp,
                         modifier = Modifier.omegaGlassCard(10.dp).padding(horizontal = 8.dp, vertical = 5.dp))
                 }
-                AiFaceVisualizer(
-                    activityState = uiState.aiActivityState,
-                    audioAmplitude = uiState.audioAmplitude,
-                    size = 208.dp,
-                    onTap = { viewModel.toggleVoiceListening() }
+                SapphireMicOrb(
+                    rawAmplitude = uiState.audioAmplitude,
+                    listeningState = uiState.aiActivityState,
+                    orbSize = 248.dp,
+                    onOrbClick = { viewModel.toggleVoiceListening() }
                 )
 
                 Text(uiState.aiActivityState.label.uppercase(), color = OmegaColors.NeonCyan, fontSize = 12.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
@@ -190,6 +193,9 @@ fun HomeTabScreen(
                 }
             }
         }
+
+        item { MicTelemetryPanels(uiState) }
+        item { MicEngineCommandCenter(viewModel) }
 
         // Attached Camera/Vision Preview
         uiState.visionBitmap?.let { bmp ->
@@ -368,6 +374,7 @@ fun DashboardTabScreen(
             }
         }
 
+        item { MicEngineCommandCenter(viewModel, detailed = true) }
         items(uiState.indicators.chunked(2)) { pair ->
             Row(
                 modifier = Modifier.fillMaxWidth(),

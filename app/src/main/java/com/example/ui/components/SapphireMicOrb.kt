@@ -1,0 +1,430 @@
+package com.example.ui.components
+
+import android.graphics.RuntimeShader
+import android.os.Build
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.ai.AiActivityState
+import com.example.ai.MasterIntelligenceCore
+import com.example.control.AgentHudBus
+import androidx.compose.runtime.collectAsState
+import com.example.ui.theme.JarvisColors
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+private data class EnergyParticle(
+    val orbitRadiusFactor: Float,
+    val baseAngleDeg: Float,
+    val speedDegPerSec: Float,
+    val sizeDp: Float,
+    val isViolet: Boolean,
+    val phase: Float
+)
+
+/**
+ * 3D Animated Sapphire MIC Orb with:
+ *  - Native AGSL RuntimeShader volumetric sapphire plasma & Fresnel core (Android 13+/16)
+ *  - Automatic Compose Canvas volumetric fallback on Android 10-12
+ *  - Counter-rotating segmented holographic HUD rings & cardinal markers
+ *  - Dynamic orbital energy particles scaled by adaptive GPU tier
+ *  - Holographic light pedestal base
+ *  - Real voice amplitude reactivity and lifecycle-aware FPS pacing
+ */
+@Composable
+fun SapphireMicOrb(
+    rawAmplitude: Float,
+    listeningState: AiActivityState,
+    onOrbClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    orbSize: Dp = 188.dp
+) {
+    val amplitude = rawAmplitude.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
+    val context = LocalContext.current
+    val reduced = LocalReducedRendering.current
+    val foreground by AgentHudBus.isAppInForeground.collectAsState()
+    val core by MasterIntelligenceCore.snapshot.collectAsState()
+    val frameMs = if (reduced) 100L else core.budget.targetFrameMs.coerceIn(16L, 100L)
+    val particleScale = if (reduced) 0.15f else core.budget.particleScale.coerceIn(0f, 1f)
+    val shaderQuality = if (reduced) 0.35f else particleScale
+    val isActive = listeningState != AiActivityState.STANDBY
+
+    // Load AGSL RuntimeShader once on API 33+
+    val orbShader = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching {
+                val src = context.resources.openRawResource(R.raw.mic_sapphire_orb)
+                    .bufferedReader().use { it.readText() }
+                RuntimeShader(src)
+            }.getOrNull()
+        } else {
+            null
+        }
+    }
+
+    // Deterministic orbital particles (zero allocation during draw)
+    val particles = remember {
+        List(36) { idx ->
+            EnergyParticle(
+                orbitRadiusFactor = 0.36f + (idx % 7) * 0.022f,
+                baseAngleDeg = (idx * 37.5f) % 360f,
+                speedDegPerSec = (if (idx % 2 == 0) 1f else -1f) * (14f + (idx % 5) * 9f),
+                sizeDp = 1.4f + (idx % 3) * 0.9f,
+                isViolet = idx % 3 == 0,
+                phase = idx * 0.7f
+            )
+        }
+    }
+
+    // Adaptive FPS animation clock: pauses completely when backgrounded to save battery & GPU
+    var timeSeconds by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(frameMs, foreground, isActive) {
+        if (!foreground) return@LaunchedEffect
+        val minFrameNanos = (if (isActive) frameMs else maxOf(frameMs, 66L)) * 1_000_000L
+        var lastTick = 0L
+        var lastEmit = 0L
+        while (true) {
+            withFrameNanos { frameNanos ->
+                if (lastTick == 0L) {
+                    lastTick = frameNanos
+                    lastEmit = frameNanos
+                } else if (frameNanos - lastEmit >= minFrameNanos) {
+                    val dt = ((frameNanos - lastTick) / 1_000_000_000f).coerceIn(0f, 0.1f)
+                    timeSeconds += dt
+                    lastTick = frameNanos
+                    lastEmit = frameNanos
+                }
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .size(orbSize)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onOrbClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val center = Offset(size.width * 0.5f, size.height * 0.46f)
+            val minDim = size.minDimension
+
+            // 1. Holographic Pedestal Base beneath the Orb
+            drawHolographicPedestal(center, minDim, amplitude, timeSeconds)
+
+            // 2. Rotating Holographic HUD Rings & Segmented Radar Ticks
+            drawHolographicRings(center, minDim, timeSeconds, amplitude, isActive)
+
+            // 3. 3D Volumetric Sapphire Core (AGSL on API 33+ or Canvas Fallback)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && orbShader != null) {
+                orbShader.setFloatUniform("iResolution", size.width, size.height)
+                orbShader.setFloatUniform("iTime", timeSeconds)
+                orbShader.setFloatUniform("iAmplitude", amplitude)
+                orbShader.setFloatUniform("iQuality", shaderQuality)
+                orbShader.setFloatUniform("iActive", if (isActive) 1.0f else 0.25f)
+                drawRect(brush = ShaderBrush(orbShader))
+            } else {
+                drawCanvasFallbackSapphireOrb(center, minDim * 0.33f, timeSeconds, amplitude)
+            }
+
+            // 4. Adaptive Orbital Energy Particles
+            val activeParticles = (particles.size * particleScale).toInt().coerceIn(0, particles.size)
+            for (i in 0 until activeParticles) {
+                val p = particles[i]
+                val angleRad = Math.toRadians((p.baseAngleDeg + timeSeconds * p.speedDegPerSec).toDouble())
+                val wobble = sin(timeSeconds * 2.2f + p.phase) * minDim * 0.014f
+                val rad = minDim * p.orbitRadiusFactor + wobble + amplitude * minDim * 0.03f
+                val px = center.x + cos(angleRad).toFloat() * rad
+                val py = center.y + sin(angleRad).toFloat() * rad * 0.96f
+                val alpha = (0.45f + 0.55f * sin(timeSeconds * 3f + p.phase).coerceAtLeast(0f))
+                    .coerceIn(0.2f, 1f)
+                val pColor = if (p.isViolet) JarvisColors.SoftViolet else JarvisColors.BrightCyan
+                drawCircle(
+                    color = pColor.copy(alpha = alpha * 0.35f),
+                    radius = p.sizeDp.dp.toPx() * 2.4f,
+                    center = Offset(px, py)
+                )
+                drawCircle(
+                    color = Color.White.copy(alpha = alpha),
+                    radius = p.sizeDp.dp.toPx(),
+                    center = Offset(px, py)
+                )
+            }
+        }
+
+        // Centered MIC Typography overlaid cleanly over sapphire sphere center
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.offset(y = (-6).dp)
+        ) {
+            Text(
+                text = "MIC",
+                style = TextStyle(
+                    brush = Brush.verticalGradient(
+                        listOf(Color.White, JarvisColors.BrightCyan, JarvisColors.ElectricCyan)
+                    ),
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 3.sp
+                )
+            )
+            Text(
+                text = "MASTER\nINTELLIGENCE\nCORE",
+                color = JarvisColors.BrightCyan.copy(alpha = 0.92f),
+                fontSize = 7.5.sp,
+                lineHeight = 9.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.4.sp,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+private fun DrawScope.drawHolographicPedestal(
+    orbCenter: Offset,
+    minDim: Float,
+    amplitude: Float,
+    timeSec: Float
+) {
+    val pedestalCenter = Offset(orbCenter.x, size.height * 0.88f)
+    val glowPulse = 0.72f + 0.18f * sin(timeSec * 3f) + amplitude * 0.25f
+
+    // Upward vertical holographic emitter beam
+    val beamWidth = minDim * 0.34f
+    val beamPath = Path().apply {
+        moveTo(pedestalCenter.x - beamWidth * 0.55f, pedestalCenter.y)
+        lineTo(orbCenter.x - beamWidth * 0.72f, orbCenter.y + minDim * 0.24f)
+        lineTo(orbCenter.x + beamWidth * 0.72f, orbCenter.y + minDim * 0.24f)
+        lineTo(pedestalCenter.x + beamWidth * 0.55f, pedestalCenter.y)
+        close()
+    }
+    drawPath(
+        path = beamPath,
+        brush = Brush.verticalGradient(
+            colors = listOf(
+                Color.Transparent,
+                JarvisColors.ElectricCyan.copy(alpha = 0.22f * glowPulse),
+                JarvisColors.BrightCyan.copy(alpha = 0.45f * glowPulse)
+            ),
+            startY = orbCenter.y + minDim * 0.22f,
+            endY = pedestalCenter.y
+        )
+    )
+
+    // Concentric elliptical glowing pedestal rings
+    val ringWidths = listOf(0.84f, 0.62f, 0.38f)
+    val ringHeights = listOf(0.14f, 0.095f, 0.055f)
+    ringWidths.forEachIndexed { idx, wf ->
+        val w = minDim * wf
+        val h = minDim * ringHeights[idx]
+        drawOval(
+            color = if (idx == 2) JarvisColors.BrightCyan.copy(alpha = 0.85f)
+            else JarvisColors.ElectricCyan.copy(alpha = 0.42f + idx * 0.14f),
+            topLeft = Offset(pedestalCenter.x - w / 2f, pedestalCenter.y - h / 2f),
+            size = Size(w, h),
+            style = Stroke(width = (2.2f - idx * 0.4f).dp.toPx())
+        )
+    }
+}
+
+private fun DrawScope.drawHolographicRings(
+    center: Offset,
+    minDim: Float,
+    timeSec: Float,
+    amplitude: Float,
+    isActive: Boolean
+) {
+    val speedMult = if (isActive) 1.35f + amplitude * 0.8f else 0.75f
+    val outerRadius = minDim * 0.455f
+    val midRadius = minDim * 0.415f
+    val innerRadius = minDim * 0.378f
+
+    // Outer segmented cyan/violet arc ring (clockwise)
+    rotate(degrees = timeSec * 18f * speedMult, pivot = center) {
+        val rectTopLeft = Offset(center.x - outerRadius, center.y - outerRadius)
+        val rectSize = Size(outerRadius * 2, outerRadius * 2)
+        val strokeOuter = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round)
+        drawArc(
+            color = JarvisColors.ElectricCyan.copy(alpha = 0.85f),
+            startAngle = 15f,
+            sweepAngle = 72f,
+            useCenter = false,
+            topLeft = rectTopLeft,
+            size = rectSize,
+            style = strokeOuter
+        )
+        drawArc(
+            color = JarvisColors.NeonViolet.copy(alpha = 0.88f),
+            startAngle = 115f,
+            sweepAngle = 82f,
+            useCenter = false,
+            topLeft = rectTopLeft,
+            size = rectSize,
+            style = strokeOuter
+        )
+        drawArc(
+            color = JarvisColors.ElectricCyan.copy(alpha = 0.78f),
+            startAngle = 220f,
+            sweepAngle = 68f,
+            useCenter = false,
+            topLeft = rectTopLeft,
+            size = rectSize,
+            style = strokeOuter
+        )
+        drawArc(
+            color = JarvisColors.SoftViolet.copy(alpha = 0.75f),
+            startAngle = 310f,
+            sweepAngle = 48f,
+            useCenter = false,
+            topLeft = rectTopLeft,
+            size = rectSize,
+            style = strokeOuter
+        )
+    }
+
+    // Middle calibrated HUD tick marks (counter-clockwise)
+    rotate(degrees = -timeSec * 12f * speedMult, pivot = center) {
+        val tickCount = 60
+        for (i in 0 until tickCount) {
+            val angle = (i * 360f / tickCount) * (PI / 180.0)
+            val isMajor = i % 5 == 0
+            val rStart = midRadius - if (isMajor) 5.dp.toPx() else 2.5.dp.toPx()
+            val rEnd = midRadius + if (isMajor) 2.5.dp.toPx() else 1.dp.toPx()
+            val tickColor = if (i % 15 < 7) JarvisColors.ElectricCyan else JarvisColors.NeonViolet
+            drawLine(
+                color = tickColor.copy(alpha = if (isMajor) 0.78f else 0.34f),
+                start = Offset(
+                    center.x + cos(angle).toFloat() * rStart,
+                    center.y + sin(angle).toFloat() * rStart
+                ),
+                end = Offset(
+                    center.x + cos(angle).toFloat() * rEnd,
+                    center.y + sin(angle).toFloat() * rEnd
+                ),
+                strokeWidth = if (isMajor) 1.5.dp.toPx() else 0.9.dp.toPx()
+            )
+        }
+    }
+
+    // Inner glowing orbital energy ring (fast clockwise)
+    rotate(degrees = timeSec * 32f * speedMult, pivot = center) {
+        val rectTopLeft = Offset(center.x - innerRadius, center.y - innerRadius)
+        val rectSize = Size(innerRadius * 2, innerRadius * 2)
+        drawArc(
+            brush = Brush.sweepGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    JarvisColors.BrightCyan,
+                    JarvisColors.NeonViolet,
+                    Color.Transparent
+                ),
+                center = center
+            ),
+            startAngle = 0f,
+            sweepAngle = 290f,
+            useCenter = false,
+            topLeft = rectTopLeft,
+            size = rectSize,
+            style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+        )
+    }
+}
+
+private fun DrawScope.drawCanvasFallbackSapphireOrb(
+    center: Offset,
+    radius: Float,
+    timeSec: Float,
+    amplitude: Float
+) {
+    val r = radius * (1f + amplitude * 0.06f)
+    // Outer halo
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                JarvisColors.ElectricCyan.copy(alpha = 0.50f),
+                JarvisColors.NeonViolet.copy(alpha = 0.25f),
+                Color.Transparent
+            ),
+            center = center,
+            radius = r * 1.48f
+        ),
+        radius = r * 1.48f,
+        center = center
+    )
+    // Volumetric sapphire sphere
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                Color(0xFF0A2463),
+                Color(0xFF0D44B8),
+                JarvisColors.ElectricCyan
+            ),
+            center = Offset(center.x - r * 0.18f, center.y - r * 0.2f),
+            radius = r * 1.05f
+        ),
+        radius = r,
+        center = center
+    )
+    // Animated neural arcs inside sphere
+    rotate(degrees = timeSec * 28f, pivot = center) {
+        drawOval(
+            color = JarvisColors.BrightCyan.copy(alpha = 0.45f),
+            topLeft = Offset(center.x - r * 0.86f, center.y - r * 0.42f),
+            size = Size(r * 1.72f, r * 0.84f),
+            style = Stroke(width = 1.4.dp.toPx())
+        )
+    }
+    rotate(degrees = -timeSec * 22f + 55f, pivot = center) {
+        drawOval(
+            color = JarvisColors.SoftViolet.copy(alpha = 0.45f),
+            topLeft = Offset(center.x - r * 0.82f, center.y - r * 0.36f),
+            size = Size(r * 1.64f, r * 0.72f),
+            style = Stroke(width = 1.2.dp.toPx())
+        )
+    }
+    // Crisp specular glass rim
+    drawCircle(
+        color = JarvisColors.BrightCyan.copy(alpha = 0.88f),
+        radius = r,
+        center = center,
+        style = Stroke(width = 2.dp.toPx())
+    )
+}

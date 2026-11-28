@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.Manifest
+import com.example.ui.components.MicPermissionCenter
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -87,12 +88,6 @@ fun SettingsTabScreen(
     val page = uiState.settingsCategoryPage
     var searchQuery by rememberSaveable { mutableStateOf("") }
 
-    val multiPermLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) {
-        viewModel.refreshSystemMetrics()
-    }
-
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -128,7 +123,14 @@ fun SettingsTabScreen(
             item {
                 Column {
                     Text("Settings", color = OmegaColors.IceWhite, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                    Text("Personalize your JARVIS", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+                    Text("SAPPHIRE SYSTEM CONFIGURATION", color = OmegaColors.NeonCyan, fontSize = 12.sp)
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth().omegaGlassCard(16.dp, highlighted = true).clickable { viewModel.navigateTo(JarvisTab.DASHBOARD) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Memory, contentDescription = null, tint = OmegaColors.NeonCyan, modifier = Modifier.size(36.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) { Text("Master Intelligence Core", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold); Text("15 engines · Live diagnostics", color = OmegaColors.MutedSlate, fontSize = 11.sp) }
+                        Text("›", color = OmegaColors.NeonCyan, fontSize = 22.sp)
+                    }
                     Spacer(Modifier.height(6.dp))
                     OutlinedTextField(
                         value = searchQuery,
@@ -187,23 +189,7 @@ fun SettingsTabScreen(
             1 -> item { VoicePreferencesSection(uiState, viewModel) }
             2 -> item { ModelDiscoverySection(uiState, viewModel) }
             3 -> item { BackgroundBatterySection(uiState, viewModel) }
-            4 -> item {
-                PermissionsSection(
-                    uiState = uiState,
-                    viewModel = viewModel,
-                    onRequestRuntimePerms = {
-                        val list = mutableListOf(
-                            Manifest.permission.RECORD_AUDIO,
-                            Manifest.permission.CAMERA,
-                            Manifest.permission.READ_CONTACTS,
-                            Manifest.permission.CALL_PHONE,
-                            Manifest.permission.READ_CALENDAR
-                        )
-                        if (Build.VERSION.SDK_INT >= 33) list.add(Manifest.permission.POST_NOTIFICATIONS)
-                        multiPermLauncher.launch(list.toTypedArray())
-                    }
-                )
-            }
+            4 -> item { MicPermissionCenter(uiState, viewModel) }
             5 -> item { PrivacySecuritySection(uiState, viewModel) }
             6 -> item { SelfUpgradeSection(uiState, viewModel) }
             7 -> item { AboutSection() }
@@ -406,52 +392,6 @@ private fun BackgroundBatterySection(uiState: PanduUiState, viewModel: PanduView
                 Text("Stop Service", color = OmegaColors.CrimsonErr, fontSize = 12.sp)
             }
         }
-    }
-}
-
-@Composable
-private fun PermissionsSection(
-    uiState: PanduUiState,
-    viewModel: PanduViewModel,
-    onRequestRuntimePerms: () -> Unit
-) {
-    Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp)) {
-        Text("Android Permissions Status", color = OmegaColors.IceWhite, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(8.dp))
-        PermRow("Microphone (RECORD_AUDIO)", uiState.micPermGranted)
-        PermRow("Notifications (POST_NOTIFICATIONS)", uiState.notifPermGranted)
-        PermRow("Camera (Vision AI)", uiState.cameraPermGranted)
-        PermRow("Contacts (Dial Confirmation)", uiState.contactsPermGranted)
-        PermRow("Phone Call Intent", uiState.phonePermGranted)
-        PermRow("Calendar Read", uiState.calendarPermGranted)
-        PermRow("Accessibility Service", uiState.accessibilityConnected)
-        PermRow("Notification Listener", uiState.notificationAccessGranted)
-
-        Spacer(Modifier.height(10.dp))
-        Button(onClick = onRequestRuntimePerms, colors = ButtonDefaults.buttonColors(containerColor = OmegaColors.NeonBlue), modifier = Modifier.fillMaxWidth()) {
-            Text("Grant Runtime Permissions")
-        }
-        Spacer(Modifier.height(6.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            OutlinedButton(onClick = { viewModel.openAccessibilitySettings() }, modifier = Modifier.weight(1f)) {
-                Text("Accessibility", color = OmegaColors.NeonCyan, fontSize = 12.sp)
-            }
-            OutlinedButton(onClick = { viewModel.openNotificationListenerSettings() }, modifier = Modifier.weight(1f)) {
-                Text("Notifications", color = OmegaColors.NeonCyan, fontSize = 12.sp)
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        OutlinedButton(onClick = { viewModel.openAppDetailsSettings() }, modifier = Modifier.fillMaxWidth()) {
-            Text("App System Settings (Android 16 Restricted)", color = OmegaColors.MutedSlate, fontSize = 12.sp)
-        }
-    }
-}
-
-@Composable
-private fun PermRow(label: String, granted: Boolean) {
-    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, color = OmegaColors.IceWhite, fontSize = 12.sp)
-        Text(if (granted) "GRANTED" else "NEEDED", color = if (granted) OmegaColors.EmeraldLive else OmegaColors.AmberWarn, fontSize = 11.sp, fontWeight = FontWeight.Bold)
     }
 }
 

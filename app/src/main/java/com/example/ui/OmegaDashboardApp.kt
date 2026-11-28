@@ -1,6 +1,12 @@
 package com.example.ui
 
 import android.Manifest
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import com.example.R
+import com.example.ui.components.MicFirstLaunchPermissions
 import android.content.pm.PackageManager
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
@@ -70,6 +76,12 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
     val context = LocalContext.current
     val reduced = LocalReducedRendering.current
     val tabState = rememberSaveableStateHolder()
+    val haptic = LocalHapticFeedback.current
+    BackHandler(enabled = uiState.currentTab != JarvisTab.HOME) {
+        if (uiState.currentTab == JarvisTab.SETTINGS && uiState.settingsCategoryPage >= 0) viewModel.openSettingsPage(-1)
+        else viewModel.navigateTo(JarvisTab.HOME)
+    }
+    MicFirstLaunchPermissions(viewModel)
 
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicturePreview()
@@ -110,16 +122,18 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
+                Icon(painterResource(R.drawable.mic_ic_jarvis_helmet), contentDescription = null, tint = OmegaColors.NeonCyan, modifier = Modifier.size(42.dp))
+                Spacer(Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "JARVIS INFINITY",
+                        text = "J.A.R.V.I.S",
                         color = OmegaColors.IceWhite,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.8.sp
                     )
                     Text(
-                        text = "V111 · LIQUID SAPPHIRE",
+                        text = "V112 · MASTER INTELLIGENCE CORE",
                         color = OmegaColors.NeonCyan,
                         fontSize = 11.sp,
                         maxLines = 1,
@@ -210,12 +224,12 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                 JarvisTab.entries.forEach { tab ->
                     val selected = uiState.currentTab == tab
                     val icon = when (tab) {
-                        JarvisTab.HOME -> Icons.Rounded.Home
-                        JarvisTab.DASHBOARD -> Icons.Rounded.Dashboard
-                        JarvisTab.AI_BRAIN -> Icons.Rounded.Memory
-                        JarvisTab.VOICE -> Icons.Rounded.GraphicEq
-                        JarvisTab.CONTROL -> Icons.Rounded.Tune
-                        JarvisTab.SETTINGS -> Icons.Rounded.Settings
+                        JarvisTab.HOME -> R.drawable.mic_ic_nav_home
+                        JarvisTab.DASHBOARD -> R.drawable.mic_ic_nav_core
+                        JarvisTab.AI_BRAIN -> R.drawable.mic_ic_nav_brain
+                        JarvisTab.VOICE -> R.drawable.mic_ic_nav_voice
+                        JarvisTab.CONTROL -> R.drawable.mic_ic_nav_control
+                        JarvisTab.SETTINGS -> R.drawable.mic_ic_nav_settings
                     }
                     val selectedFill by animateColorAsState(
                         if (selected) OmegaColors.NeonCyan.copy(alpha = 0.19f) else androidx.compose.ui.graphics.Color.Transparent,
@@ -226,22 +240,22 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                             .heightIn(min = 52.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(selectedFill)
-                            .selectable(selected = selected, role = Role.Tab, onClick = { viewModel.navigateTo(tab) })
+                            .selectable(selected = selected, role = Role.Tab, onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); viewModel.navigateTo(tab) })
                             .padding(vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
                         Icon(
-                            imageVector = icon,
+                            painter = painterResource(icon),
                             contentDescription = tab.label,
                             tint = if (selected) OmegaColors.NeonCyan else OmegaColors.MutedSlate,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(24.dp)
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
                             text = when(tab) {
                                 JarvisTab.AI_BRAIN -> "Brain"
-                                JarvisTab.DASHBOARD -> "Dash"
+                                JarvisTab.DASHBOARD -> "Core"
                                 else -> tab.label
                             },
                             color = if (selected) OmegaColors.IceWhite else OmegaColors.MutedSlate,
