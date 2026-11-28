@@ -376,3 +376,177 @@ jobs:
           git push origin "HEAD:refs/heads/$branch"
           gh workflow run jarvis-infinity-v110-master-intelligence.yml --ref "$branch" -f cloud_tests=true
           echo "Corrective commit pushed; mandatory QA dispatched. Not yet qualified." >> "$GITHUB_STEP_SUMMARY"
+
+  compatibility:
+    needs: build-and-verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [33, 34, 35]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: JARVIS-INFINITY-V111-ULTRA-VOICE-LIQUID-SAPPHIRE
+          path: candidate
+      - name: Verify candidate checksum
+        run: (cd candidate && sha256sum -c SHA256SUMS.txt)
+      - name: Enable KVM
+        run: |
+          test -e /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo chmod a+rw /dev/kvm
+      - name: Android compatibility install, launch and resume
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim
+          script: bash ci/compatibility-smoke.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: JARVIS-ANDROID-API-${{ matrix.api }}-SMOKE
+          path: compatibility-report/
+          if-no-files-found: warn
+
+  code-security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+          cache-read-only: true
+      - name: Install Android SDK and provision existing dependencies
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-36' 'build-tools;35.0.0'
+          bash ci/provision-neural-vad.sh
+          bash ci/provision-sherpa-kws.sh
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: java-kotlin
+          build-mode: manual
+      - name: Compile Kotlin for CodeQL extraction
+        run: bash ci/gradle-retry-download.sh :app:compileDebugKotlin --no-daemon --no-build-cache --rerun-tasks
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:java-kotlin
+
+  upgrade-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Existing credential guard
+        env:
+          QA_BEFORE: ${{ github.event.before }}
+        run: python3 ci/upgrade-quality-guard.py
+      - name: Changed modules, permissions, version and bounded AI review
+        env:
+          QA_BEFORE: ${{ github.event.before }}
+          JARVIS_CI_GEMINI_KEY: ${{ secrets.JARVIS_CI_GEMINI_KEY }}
+        run: python3 ci/upgrade-review.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: JARVIS-UPGRADE-REVIEW
+          path: upgrade-review/
+          if-no-files-found: warn
+
+  regression-and-dependencies:
+    needs: build-and-verify
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download current diagnostics
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p current
+          gh run download "$GITHUB_RUN_ID" --name JARVIS-V111-ANDROID16-RUNTIME-REPORT --dir current/runtime || true
+          gh run download "$GITHUB_RUN_ID" --name JARVIS-UPGRADE-QUALITY-REPORT --dir current/quality || true
+      - name: Compare prior successful candidate and query OSV
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ci/regression-dependency-report.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: JARVIS-REGRESSION-AND-DEPENDENCY-REPORT
+          path: regression-report/
+          if-no-files-found: warn
+
+  candidate-provenance:
+    needs: [build-and-verify, provider-api, compatibility, code-security, upgrade-review, regression-and-dependencies]
+    if: ${{ always() && !cancelled() && needs.build-and-verify.result == 'success' && needs.provider-api.result == 'success' && needs.compatibility.result == 'success' && needs.code-security.result == 'success' && needs.upgrade-review.result == 'success' && needs.regression-and-dependencies.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: JARVIS-INFINITY-V111-ULTRA-VOICE-LIQUID-SAPPHIRE
+          path: candidate
+      - name: Recheck candidate bytes
+        run: (cd candidate && sha256sum -c SHA256SUMS.txt)
+      - name: Attest APK build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: candidate/JARVIS-INFINITY-V111-ULTRA-VOICE-LIQUID-SAPPHIRE.apk
+      - name: Candidate is not a public release
+        run: echo "CI jobs succeeded and APK provenance was generated. Review vulnerability/AI/permission reports, signing and physical tests before owner release approval." >> "$GITHUB_STEP_SUMMARY"
+
+  failure-issue:
+    needs: [build-and-verify, provider-api, compatibility, code-security, upgrade-review, regression-and-dependencies, candidate-provenance, immediate-repair]
+    if: ${{ always() && !cancelled() && github.ref == 'refs/heads/v111-ultra-voice-liquid-sapphire-test' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Classify failures and open deduplicated issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ci/qa-failure-issue.py
