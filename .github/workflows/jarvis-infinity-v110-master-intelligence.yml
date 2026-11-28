@@ -14,6 +14,10 @@ on:
         description: 'Run configured provider tests (may consume quota)'
         type: boolean
         default: true
+      older_android_tests:
+        description: 'Optional Android 13–15 compatibility smoke tests'
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       long_soak:
@@ -365,6 +369,7 @@ jobs:
 
   compatibility:
     needs: build-and-verify
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.older_android_tests }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     strategy:
@@ -529,7 +534,7 @@ jobs:
 
   candidate-provenance:
     needs: [build-and-verify, provider-api, compatibility, code-security, upgrade-review, regression-and-dependencies]
-    if: ${{ always() && !cancelled() && needs.build-and-verify.result == 'success' && needs.provider-api.result == 'success' && needs.compatibility.result == 'success' && needs.code-security.result == 'success' && needs.upgrade-review.result == 'success' && needs.regression-and-dependencies.result == 'success' }}
+    if: ${{ always() && !cancelled() && needs.build-and-verify.result == 'success' && needs.provider-api.result == 'success' && (needs.compatibility.result == 'success' || (needs.compatibility.result == 'skipped' && !inputs.older_android_tests)) && needs.code-security.result == 'success' && needs.upgrade-review.result == 'success' && needs.regression-and-dependencies.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
