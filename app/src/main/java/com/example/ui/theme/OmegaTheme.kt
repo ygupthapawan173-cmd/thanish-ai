@@ -20,20 +20,20 @@ import androidx.compose.ui.unit.dp
 
 /** V111 Liquid Sapphire palette. Frosted gradient surfaces, no expensive live blur. */
 object OmegaColors {
-    val DeepNavy = Color(0xFF040A16)
-    val SurfaceNavy = Color(0xFF091A30)
-    val ElevatedNavy = Color(0xFF102947)
+    val DeepNavy = Color(0xFF030817)
+    val SurfaceNavy = Color(0xFF0B1932)
+    val ElevatedNavy = Color(0xFF152C4E)
     val BorderBlue = Color(0xFF287EAA)
 
-    val NeonBlue = Color(0xFF126BFF)
-    val VioletAccent = Color(0xFF985AFF)
+    val NeonBlue = Color(0xFF235FE0)
+    val VioletAccent = Color(0xFFB29AFF)
     val NeonCyan = Color(0xFF65E9FF)
     val IceWhite = Color(0xFFE8F4FF)
     val MutedSlate = Color(0xFFA9BED9)
 
-    val EmeraldLive = Color(0xFF10B981)
-    val AmberWarn = Color(0xFFF59E0B)
-    val CrimsonErr = Color(0xFFF43F5E)
+    val EmeraldLive = Color(0xFF42E5AD)
+    val AmberWarn = Color(0xFFFFC467)
+    val CrimsonErr = Color(0xFFFF738D)
 }
 
 @Composable
@@ -69,7 +69,7 @@ fun OmegaNavyBackdrop(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(OmegaColors.DeepNavy, Color(0xFF07172F), Color(0xFF120E2A))
+                    colors = listOf(OmegaColors.DeepNavy, Color(0xFF0B1E39), Color(0xFF18112D), OmegaColors.DeepNavy)
                 )
             )
     ) {
@@ -83,11 +83,11 @@ fun Modifier.omegaGlassCard(
 ): Modifier = this
     .clip(RoundedCornerShape(cornerRadius))
     .background(Brush.linearGradient(
-        if (highlighted) listOf(Color(0xFF153B60), Color(0xFF1C2045), Color(0xFF10213C))
-        else listOf(Color(0xFF10243C), Color(0xFF11152E), Color(0xFF080F23))
+        if (highlighted) listOf(Color(0xFF173958), Color(0xFF202348), Color(0xFF101B32))
+        else listOf(Color(0xFF11243D), Color(0xFF141D35), Color(0xFF0B1326))
     ))
     .border(
         width = 1.dp,
-        color = if (highlighted) OmegaColors.NeonCyan.copy(alpha = 0.55f) else OmegaColors.BorderBlue.copy(alpha = 0.48f),
+        brush = Brush.linearGradient(if (highlighted) listOf(OmegaColors.NeonCyan.copy(alpha = 0.55f), OmegaColors.NeonBlue.copy(alpha = 0.28f), OmegaColors.VioletAccent.copy(alpha = 0.55f)) else listOf(OmegaColors.BorderBlue.copy(alpha = 0.55f), OmegaColors.VioletAccent.copy(alpha = 0.18f))),
         shape = RoundedCornerShape(cornerRadius)
     )

@@ -152,10 +152,13 @@ fun SettingsTabScreen(
             if (visible.isEmpty()) item { Text("No matching settings. Try another search.", color = OmegaColors.IceWhite, modifier = Modifier.fillMaxWidth().omegaGlassCard().padding(16.dp)) }
             items(visible.size) { idx ->
                 val sec = visible[idx]
+                val group = when (sec.index) { 0, 2 -> "AI & API"; 1, 8, 9 -> "VOICE & WAKE"; 10, 3 -> "APPEARANCE & PERFORMANCE"; else -> "SYSTEM & SECURITY" }
+                val previousGroup = visible.getOrNull(idx - 1)?.let { prev -> when (prev.index) { 0, 2 -> "AI & API"; 1, 8, 9 -> "VOICE & WAKE"; 10, 3 -> "APPEARANCE & PERFORMANCE"; else -> "SYSTEM & SECURITY" } }
+                if (group != previousGroup) Text(group, color = OmegaColors.NeonCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 4.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .omegaGlassCard(18.dp)
+                        .omegaGlassCard(16.dp)
                         .heightIn(min = 56.dp)
                         .clickable { viewModel.openSettingsPage(sec.index) }
                         .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -170,6 +173,9 @@ fun SettingsTabScreen(
                         4 -> Icons.Rounded.Notifications
                         5 -> Icons.Rounded.Tune
                         6 -> Icons.Rounded.Settings
+                        8 -> Icons.Rounded.Notifications
+                        9 -> Icons.Rounded.GraphicEq
+                        10 -> Icons.Rounded.AutoAwesome
                         else -> Icons.Rounded.Home
                     }
                     val accent = when (sec.index) {
@@ -179,11 +185,11 @@ fun SettingsTabScreen(
                         else -> OmegaColors.NeonCyan
                     }
                     Icon(sectionIcon, contentDescription = null, tint = accent,
-                        modifier = Modifier.size(36.dp).omegaGlassCard(10.dp, highlighted = true).padding(8.dp))
+                        modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha = 0.14f)).padding(8.dp))
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(sec.title, color = OmegaColors.IceWhite, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        Text(sec.subtitle, color = OmegaColors.MutedSlate, fontSize = 12.sp)
+                        Text(sec.subtitle, color = OmegaColors.MutedSlate, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     Text("›", color = OmegaColors.NeonCyan, fontSize = 23.sp, modifier = Modifier.padding(start = 10.dp))
                 }

@@ -103,23 +103,23 @@ fun HomeTabScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .omegaGlassCard(cornerRadius = 22.dp, highlighted = uiState.isListening || uiState.isThinking)
-                    .padding(16.dp),
+                    .omegaGlassCard(cornerRadius = 24.dp, highlighted = uiState.isListening || uiState.isThinking || uiState.isSpeaking)
+                    .padding(14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("VOICE ASSISTANT", color = OmegaColors.NeonCyan, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
-                    Text(if (uiState.settings.micPrivacyMuted) "MIC MUTED" else if (uiState.micPermGranted) "MIC ALLOWED" else "MIC REQUIRED", color = OmegaColors.IceWhite, fontSize = 10.sp,
+                    Text("VOICE ASSISTANT", color = OmegaColors.NeonCyan, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
+                    Text(if (uiState.settings.micPrivacyMuted) "MIC MUTED" else if (uiState.micPermGranted) "MIC ALLOWED" else "MIC REQUIRED", color = if (uiState.settings.micPrivacyMuted || !uiState.micPermGranted) OmegaColors.AmberWarn else OmegaColors.EmeraldLive, fontSize = 10.sp,
                         modifier = Modifier.omegaGlassCard(10.dp).padding(horizontal = 8.dp, vertical = 5.dp))
                 }
                 SapphireMicOrb(
                     rawAmplitude = uiState.audioAmplitude,
                     listeningState = uiState.aiActivityState,
-                    orbSize = 248.dp,
+                    orbSize = 236.dp,
                     onOrbClick = { viewModel.toggleVoiceListening() }
                 )
 
-                Text(uiState.aiActivityState.label.uppercase(), color = OmegaColors.NeonCyan, fontSize = 12.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
+                Text(uiState.aiActivityState.label.uppercase(), color = when { uiState.isThinking -> OmegaColors.VioletAccent; uiState.isListening || uiState.isSpeaking -> OmegaColors.NeonCyan; else -> OmegaColors.MutedSlate }, fontSize = 12.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.omegaGlassCard(12.dp).padding(horizontal = 14.dp, vertical = 5.dp))
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = when {
@@ -142,10 +142,10 @@ fun HomeTabScreen(
                 ParticleRibbonWaveform(
                     isActive = uiState.isListening || uiState.isSpeaking || uiState.liveDuplexState.isConnected || uiState.openAiLiveState.isConnected,
                     audioAmplitude = uiState.audioAmplitude,
-                    height = 68.dp
+                    height = 48.dp
                 )
 
-                Text("LIVE AUDIO SPECTRUM", color = OmegaColors.MutedSlate, fontSize = 9.sp, letterSpacing = 0.8.sp)
+                Text("LIVE AUDIO SPECTRUM", color = OmegaColors.MutedSlate, fontSize = 10.sp, letterSpacing = 0.8.sp)
                 Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -363,8 +363,8 @@ fun DashboardTabScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text("Live Telemetry Dashboard", color = OmegaColors.IceWhite, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Column(Modifier.weight(1f)) {
+                    Text("Live Telemetry Dashboard", color = OmegaColors.IceWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     Text("${uiState.indicators.size} indicators • Tap a tile to configure", color = OmegaColors.MutedSlate, fontSize = 12.sp)
                 }
                 OutlinedButton(onClick = { viewModel.refreshSystemMetrics() }) {
@@ -400,7 +400,7 @@ fun DashboardTabScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("#${ind.id} ${ind.title}", color = OmegaColors.MutedSlate, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text(ind.title, color = OmegaColors.MutedSlate, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             Box(
                                 modifier = Modifier
                                     .size(8.dp)

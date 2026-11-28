@@ -120,17 +120,17 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(painterResource(R.drawable.mic_ic_jarvis_helmet), contentDescription = null, tint = OmegaColors.NeonCyan, modifier = Modifier.size(42.dp))
+                Icon(painterResource(R.drawable.mic_ic_jarvis_helmet), contentDescription = null, tint = OmegaColors.NeonCyan, modifier = Modifier.size(36.dp))
                 Spacer(Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "J.A.R.V.I.S",
                         color = OmegaColors.IceWhite,
-                        fontSize = 18.sp,
+                        fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.8.sp
                     )
@@ -146,7 +146,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                 val activeNow = uiState.isListening || uiState.isThinking || uiState.isSpeaking ||
                     uiState.liveDuplexState.isConnected || uiState.openAiLiveState.isConnected
                 if (!activeNow) {
-                    Text(if (uiState.internetValidated) "ONLINE" else "OFFLINE", color = OmegaColors.IceWhite, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
+                    Text(if (uiState.internetValidated) "ONLINE" else "OFFLINE", color = if (uiState.internetValidated) OmegaColors.EmeraldLive else OmegaColors.AmberWarn, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.omegaGlassCard(12.dp).padding(horizontal = 10.dp, vertical = 7.dp))
                 }
                 if (activeNow) {
@@ -216,8 +216,8 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
-                    .omegaGlassCard(cornerRadius = 24.dp, highlighted = true)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .omegaGlassCard(cornerRadius = 22.dp, highlighted = false)
                     .selectableGroup()
                     .padding(horizontal = 4.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
@@ -234,7 +234,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                         JarvisTab.SETTINGS -> R.drawable.mic_ic_nav_settings
                     }
                     val selectedFill by animateColorAsState(
-                        if (selected) OmegaColors.NeonCyan.copy(alpha = 0.19f) else androidx.compose.ui.graphics.Color.Transparent,
+                        if (selected) OmegaColors.NeonBlue.copy(alpha = 0.28f) else androidx.compose.ui.graphics.Color.Transparent,
                         animationSpec = tween(if (reduced) 0 else 150), label = "navFill")
                     Column(
                         modifier = Modifier
@@ -254,7 +254,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                             tint = if (selected) OmegaColors.NeonCyan else OmegaColors.MutedSlate,
                             modifier = Modifier.size(24.dp)
                         )
-                        Spacer(Modifier.height(2.dp))
+                        Spacer(Modifier.height(3.dp))
                         Text(
                             text = when(tab) {
                                 JarvisTab.AI_BRAIN -> "Brain"

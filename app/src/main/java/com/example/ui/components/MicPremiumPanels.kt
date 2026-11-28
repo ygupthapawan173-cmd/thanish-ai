@@ -54,7 +54,7 @@ fun MicEngineCommandCenter(viewModel: PanduViewModel, detailed: Boolean = false)
     val core by MasterIntelligenceCore.snapshot.collectAsState()
     val observed = core.engines.values.count { it.updatedAtMs > 0L && it.successCount + it.failureCount > 0L }
     Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp, highlighted = true).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("15 ENGINE COMMAND CENTER", color = OmegaColors.NeonCyan, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        Text("15 ENGINE COMMAND CENTER", color = OmegaColors.NeonCyan, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Text("$observed / ${EngineId.entries.size} engines with recorded events · not a QA pass count", color = OmegaColors.MutedSlate, fontSize = 11.sp)
         val sections = listOf(
             "VOICE & AI" to listOf(EngineId.VOICE, EngineId.SPEECH_RECOGNITION, EngineId.AI_BRAIN, EngineId.API, EngineId.INTERNET_SEARCH),
@@ -89,7 +89,7 @@ fun MicEngineCommandCenter(viewModel: PanduViewModel, detailed: Boolean = false)
                             else -> if (!detailed) viewModel.navigateTo(JarvisTab.DASHBOARD) else viewModel.refreshSystemMetrics()
                         }
                     }.padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("${id.ordinal + 1} · ${id.displayName.removeSuffix(" Engine")}", color = OmegaColors.IceWhite, fontSize = 11.sp, maxLines = 2)
+                        Text(id.displayName.removeSuffix(" Engine"), color = OmegaColors.IceWhite, fontSize = 11.sp, maxLines = 2)
                         Text(label, color = color, fontSize = 10.sp)
                         if (detailed && data != null && data.updatedAtMs > 0) {
                             Text("Events: ${data.successCount} OK / ${data.failureCount} failed", color = OmegaColors.MutedSlate, fontSize = 10.sp)
