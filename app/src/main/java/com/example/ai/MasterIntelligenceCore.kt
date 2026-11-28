@@ -116,7 +116,10 @@ object MasterIntelligenceCore {
     @Volatile
     private var currentResources = SystemResourceSnapshot()
 
-    private val _snapshot = MutableStateFlow(buildSnapshot())
+    @Volatile
+    private var lastSelfTestSummary = "Not run"
+
+    private val _snapshot = MutableStateFlow(buildSnapshot("Not run"))
     val snapshot: StateFlow<MasterCoreSnapshot> = _snapshot.asStateFlow()
 
     fun currentBudget(): ComputeBudget = EnergyThermalPolicy.evaluateBudget(currentResources)
@@ -239,6 +242,7 @@ object MasterIntelligenceCore {
             if (recovered > 0) " • Recovered $recovered circuit(s)" else ""
         recordSuccess(EngineId.TESTING, elapsedMs, summary)
         val snap = buildSnapshot(summary)
+        lastSelfTestSummary = summary
         _snapshot.value = snap
         return snap
     }
@@ -263,7 +267,7 @@ object MasterIntelligenceCore {
             engines = map,
             healthyEngineCount = healthy,
             isolatedEngineCount = isolated,
-            lastSelfTestSummary = selfTestSummary ?: _snapshot.value.lastSelfTestSummary
+            lastSelfTestSummary = selfTestSummary ?: lastSelfTestSummary
         )
     }
 

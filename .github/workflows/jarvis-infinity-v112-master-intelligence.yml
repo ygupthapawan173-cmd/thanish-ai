@@ -342,11 +342,19 @@ jobs:
           python3 - "$GITHUB_REPOSITORY" "$id" "$RUNNER_TEMP/jarvis-failure.log" <<'PYEOF'
           import os, re, sys, urllib.request
           repo, job_id, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
+          class NoAuthRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+                  if new_req is not None:
+                      new_req.headers.pop("Authorization", None)
+                      new_req.unredirected_hdrs.pop("Authorization", None)
+                  return new_req
+          opener = urllib.request.build_opener(NoAuthRedirect())
           req = urllib.request.Request(
               f"https://api.github.com/repos/{repo}/actions/jobs/{job_id}/logs",
               headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": "application/vnd.github+json", "User-Agent": "jarvis-qa-repair"}
           )
-          with urllib.request.urlopen(req, timeout=60) as resp:
+          with opener.open(req, timeout=60) as resp:
               raw = resp.read(8 * 1024 * 1024).decode("utf-8", errors="replace")
           clean = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", raw)
           clean = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", clean)
