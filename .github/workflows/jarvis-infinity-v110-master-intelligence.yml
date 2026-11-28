@@ -1,8 +1,6 @@
 name: JARVIS INFINITY V111 ULTRA VOICE LIQUID SAPPHIRE
 
 on:
-  push:
-    branches: [ v111-ultra-voice-liquid-sapphire-test ]
   workflow_dispatch:
     inputs:
       long_soak:
@@ -142,6 +140,7 @@ jobs:
           script: bash ci/android-runtime-check.sh
 
       - name: Authenticated Gemini chat and speech smoke test (explicit CI key)
+        if: inputs.ultimate != true
         env:
           JARVIS_CI_GEMINI_KEY: ${{ secrets.JARVIS_CI_GEMINI_KEY }}
         run: python3 ci/gemini-authenticated-check.py | tee runtime-report/gemini.txt

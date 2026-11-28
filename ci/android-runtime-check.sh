@@ -131,12 +131,12 @@ if [ "${JARVIS_ULTIMATE:-false}" = "true" ]; then
     echo "FAIL network-toggle-survival" >> runtime-report/test-results.txt; failures=$((failures+1))
   fi
 fi
-# A long soak is opt-in on a dedicated emulator; normal builds do a 60-second foreground/resume stability check.
-if [ "${JARVIS_LONG_SOAK:-false}" = "true" ]; then soak=3600; else soak=60; fi
+# Ultimate default: 10-minute endurance; explicit manual extended run: 60 minutes.
+if [ "${JARVIS_LONG_SOAK:-false}" = "true" ]; then soak=3600; elif [ "${JARVIS_ULTIMATE:-false}" = "true" ]; then soak=600; else soak=60; fi
 adb shell am start -W -n "$ACT" > runtime-report/soak-launch.txt
 pid=$(adb shell pidof "$PKG" | tr -d '\r')
 if [ -z "$pid" ]; then
-  echo "FAIL stability" >> runtime-report/test-results.txt; failures=$((failures+1))
+  echo "FAIL stability-${soak}s" >> runtime-report/test-results.txt; failures=$((failures+1))
 else
   end=$((SECONDS+soak))
   stable=true

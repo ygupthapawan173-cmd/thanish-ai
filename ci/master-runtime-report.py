@@ -21,6 +21,7 @@ add("Wake acknowledgment chime","ack-chime","Actual AudioTrack start, <=2s from 
 add("Voice waveform signal pipeline","waveform-pipeline","Production FFT data; not visual animation")
 add("Media volume and battery read","volume-battery","Actual emulator system values")
 add("60-second stability","stability-60s","Repeated foreground/resume and unchanged PID")
+add("10-minute stability","stability-600s","Automatic Ultimate QA endurance; same app PID and repeated foreground/resume")
 add("60-minute stability","stability-3600s","Opt-in manual emulator soak; not physical battery life")
 add("1000 command protocol stress","stress-1000","Seeded production parser cases; not 1000 live AI requests")
 add("Safety protocol bounds","safety-policy","Production parser and execution bound checks; not full security audit")

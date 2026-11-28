@@ -1,5 +1,7 @@
 name: JARVIS ULTIMATE QA
 on:
+  push:
+    branches: [ v111-ultra-voice-liquid-sapphire-test ]
   workflow_dispatch:
     inputs:
       long_soak:
@@ -10,6 +12,9 @@ on:
         description: 'Run live provider checks using configured CI secrets (may consume quota)'
         type: boolean
         default: false
+concurrency:
+  group: jarvis-ultimate-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -20,7 +25,7 @@ jobs:
       ultimate: true
     secrets: inherit
   provider-api:
-    if: inputs.cloud_tests
+    if: github.event_name == 'push' || inputs.cloud_tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -33,6 +38,7 @@ jobs:
       - run: python3 -m pip install 'websockets==15.0.1'
       - name: Bounded authenticated provider QA
         env:
+          JARVIS_ALLOW_NO_KEYS: ${{ github.event_name == 'push' }}
           JARVIS_CI_GEMINI_KEY: ${{ secrets.JARVIS_CI_GEMINI_KEY }}
           JARVIS_CI_OPENAI_KEY: ${{ secrets.JARVIS_CI_OPENAI_KEY }}
           JARVIS_CI_SARVAM_KEY: ${{ secrets.JARVIS_CI_SARVAM_KEY }}

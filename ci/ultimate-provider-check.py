@@ -85,4 +85,4 @@ body="\n".join(md)+"\n"
 if os.environ.get("GITHUB_STEP_SUMMARY"):
     with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:f.write(body)
 if any(r["status"]=="FAIL" for r in rows): raise SystemExit(1)
-if all(r["status"]=="NOT_TESTED" for r in rows): raise SystemExit("No configured provider CI secrets")
+if all(r["status"]=="NOT_TESTED" for r in rows) and os.environ.get("JARVIS_ALLOW_NO_KEYS","").lower()!="true": raise SystemExit("No configured provider CI secrets")
