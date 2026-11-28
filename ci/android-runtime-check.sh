@@ -13,6 +13,7 @@ collect() {
   adb shell getprop > runtime-report/device.txt 2>&1 || true
 }
 trap collect EXIT
+ : > runtime-report/test-results.txt
 adb wait-for-device
 adb logcat -c
 adb shell input keyevent 82
@@ -56,6 +57,21 @@ adb shell input keyevent KEYCODE_HOME
 sleep 3
 adb shell am start -W -n "$ACT" | tee runtime-report/resume.txt
 adb shell pidof "$PKG"
+echo "PASS install-launch-settings-resume" >> runtime-report/test-results.txt
+# Actual tab selections are checked in UI hierarchy and captured for review.
+for tab in Home Dashboard "AI Brain" Voice Control Settings; do
+  slug=$(echo "$tab" | tr '[:upper:] ' '[:lower:]-')
+  tap_label "$tab" "runtime-report/before-$slug.xml"
+  adb shell uiautomator dump /sdcard/runtime-ui.xml >/dev/null
+  adb pull /sdcard/runtime-ui.xml "runtime-report/tab-$slug.xml" >/dev/null
+  python3 - "runtime-report/tab-$slug.xml" "$tab" <<'PY'
+import sys,xml.etree.ElementTree as E
+root=E.parse(sys.argv[1])
+assert any(n.get("selected")=="true" and any(c.get("content-desc")==sys.argv[2] for c in n.iter("node")) for n in root.iter("node")), "Tab not selected: "+sys.argv[2]
+PY
+  adb exec-out screencap -p > "runtime-report/tab-$slug.png"
+  echo "PASS tab-$slug" >> runtime-report/test-results.txt
+done
 adb logcat -d -b crash > runtime-report/crashes-before-tests.txt
 if grep -F "$PKG" runtime-report/crashes-before-tests.txt; then echo "App crashed"; exit 1; fi
 # Owner release is smoke-tested above; instrumentation uses matching debug signature.
@@ -87,6 +103,31 @@ run_test kokoro 'com.example.OfflineVoiceRuntimeTest#kokoroEnglish'
 run_test synthetic-wake 'com.example.OfflineVoiceRuntimeTest#syntheticWake'
 run_test mic 'com.example.WakeDeviceRuntimeTest#nativeMicStartsAndReleases'
 run_test wake-lifecycle 'com.example.WakeDeviceRuntimeTest#foregroundServiceSurvivesBackgroundAndScreenOff'
+run_test settings-persistence 'com.example.MasterFeatureRuntimeTest#settingsPersistence'
+run_test slot-policy 'com.example.MasterFeatureRuntimeTest#apiSlotRecoveryPolicy'
+run_test ack-chime 'com.example.MasterFeatureRuntimeTest#ackChimeReaction'
+run_test waveform-pipeline 'com.example.MasterFeatureRuntimeTest#waveformSignalPipeline'
+run_test volume-battery 'com.example.MasterFeatureRuntimeTest#mediaVolumeAndBattery'
+# A long soak is opt-in on a dedicated emulator; normal builds do a 60-second foreground/resume stability check.
+if [ "${JARVIS_LONG_SOAK:-false}" = "true" ]; then soak=3600; else soak=60; fi
+adb shell am start -W -n "$ACT" > runtime-report/soak-launch.txt
+pid=$(adb shell pidof "$PKG" | tr -d '\r')
+if [ -z "$pid" ]; then
+  echo "FAIL stability" >> runtime-report/test-results.txt; failures=$((failures+1))
+else
+  end=$((SECONDS+soak))
+  stable=true
+  while [ "$SECONDS" -lt "$end" ]; do
+    adb shell input keyevent KEYCODE_HOME
+    sleep 5
+    adb shell am start -W -n "$ACT" >/dev/null
+    if [ "$(adb shell pidof "$PKG" | tr -d '\r')" != "$pid" ]; then stable=false; break; fi
+    adb shell dumpsys meminfo "$PKG" >> runtime-report/soak-memory.txt
+    sleep 5
+  done
+  if [ "$stable" = true ]; then echo "PASS stability-${soak}s" >> runtime-report/test-results.txt
+  else echo "FAIL stability" >> runtime-report/test-results.txt; failures=$((failures+1)); fi
+fi
 for p in kitten kokoro telugu; do
   if ! adb exec-out run-as "$PKG" cat "files/runtime-$p.wav" > "runtime-report/$p.wav" || ! test -s "runtime-report/$p.wav"; then
     echo "FAIL $p missing WAV" | tee -a runtime-report/test-results.txt
@@ -99,4 +140,4 @@ if [ "$failures" -ne 0 ]; then
 fi
 adb logcat -d -b crash > runtime-report/crashes-after-tests.txt
 if grep -F "$PKG" runtime-report/crashes-after-tests.txt; then exit 1; fi
-echo "PASS: Android 16 install, launch, Settings navigation, resume and all 3 neural inference/playback tests, synthetic wake and 2 native wake/mic lifecycle tests" | tee runtime-report/summary.txt
+echo "PASS: all mandatory Android 16 runtime checks" | tee runtime-report/summary.txt

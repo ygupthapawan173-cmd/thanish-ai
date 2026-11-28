@@ -89,6 +89,7 @@ object PreloadedAckPlayer {
         wakeDetectedAtElapsedMs: Long = SystemClock.elapsedRealtime(),
         onDone: () -> Unit
     ) {
+        lastMeasuredAckMs = 0L
         val cached = cacheFile(context, languageTag).takeIf { it.exists() && it.length() > 100L }
             ?: cacheFile(context, "en-IN").takeIf { it.exists() && it.length() > 100L }
 
@@ -164,11 +165,17 @@ object PreloadedAckPlayer {
                     .setBufferSizeInBytes(warmChimePcm.size * 2)
                     .setTransferMode(AudioTrack.MODE_STATIC)
                     .build()
-                track.write(warmChimePcm, 0, warmChimePcm.size)
-                lastMeasuredAckMs = (SystemClock.elapsedRealtime() - wakeDetectedAtMs).coerceAtLeast(1L)
-                track.play()
-                Thread.sleep(240L)
-                runCatching { track.stop(); track.release() }
+                try {
+                    check(track.state == AudioTrack.STATE_INITIALIZED)
+                    check(track.write(warmChimePcm, 0, warmChimePcm.size) == warmChimePcm.size)
+                    track.play()
+                    check(track.playState == AudioTrack.PLAYSTATE_PLAYING)
+                    lastMeasuredAckMs = (SystemClock.elapsedRealtime() - wakeDetectedAtMs).coerceAtLeast(1L)
+                    Thread.sleep(240L)
+                } finally {
+                    runCatching { track.stop() }
+                    track.release()
+                }
             }
             main.post { onDone() }
         }.start()

@@ -4,6 +4,11 @@ on:
   push:
     branches: [ v111-ultra-voice-liquid-sapphire-test ]
   workflow_dispatch:
+    inputs:
+      long_soak:
+        description: 'Run additional 60-minute emulator foreground/resume stability test'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -11,8 +16,9 @@ permissions:
 jobs:
   build-and-verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 130
     env:
+      JARVIS_LONG_SOAK: ${{ inputs.long_soak || false }}
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
@@ -129,6 +135,10 @@ jobs:
         env:
           JARVIS_CI_GEMINI_KEY: ${{ secrets.JARVIS_CI_GEMINI_KEY }}
         run: python3 ci/gemini-authenticated-check.py | tee runtime-report/gemini.txt
+
+      - name: Generate feature-by-feature master qualification report
+        if: always()
+        run: python3 ci/master-runtime-report.py
 
       - name: Upload Android runtime diagnostics
         if: always()

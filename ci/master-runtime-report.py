@@ -1,0 +1,38 @@
+import json, pathlib, os
+p=pathlib.Path("runtime-report")
+p.mkdir(exist_ok=True)
+results={}
+if (p/"test-results.txt").exists():
+    for line in (p/"test-results.txt").read_text().splitlines():
+        parts=line.split(maxsplit=1)
+        if len(parts)==2 and parts[0] in ("PASS","FAIL"): results[parts[1]]=parts[0]
+features=[]
+def add(name,key=None,scope="",status=None):
+    features.append(dict(feature=name,status=status or results.get(key,"NOT_TESTED"),scope=scope,evidence=key))
+add("Install, launch, settings, resume","install-launch-settings-resume","Exact candidate APK smoke")
+for t in ("home","dashboard","ai-brain","voice","control","settings"): add(t+" tab","tab-"+t,"Selected UI hierarchy and screenshot; not all functions")
+for n,k in (("SYSPIN Telugu","telugu"),("Kitten English","kitten"),("Kokoro English","kokoro")): add(n,k,"Actual download, native inference, non-silent WAV and playback completion")
+add("Hey JARVIS","synthetic-wake","Synthetic positive and silence negative; not human speech")
+add("Microphone recovery","mic","Emulated audio capture")
+add("Background and screen-off wake","wake-lifecycle","Emulator service lifecycle")
+add("Settings autosave","settings-persistence","Production preferences saved and reopened")
+add("API switching policy","slot-policy","Dummy credentials, persisted slots, simulated HTTP 429; no network")
+add("Wake acknowledgment chime","ack-chime","Actual AudioTrack start, <=2s from injected timestamp; not spoken Yes Boss")
+add("Voice waveform signal pipeline","waveform-pipeline","Production FFT data; not visual animation")
+add("Media volume and battery read","volume-battery","Actual emulator system values")
+add("60-second stability","stability-60s","Repeated foreground/resume and unchanged PID")
+add("60-minute stability","stability-3600s","Opt-in manual emulator soak; not physical battery life")
+gemini=(p/"gemini.txt").read_text() if (p/"gemini.txt").exists() else ""
+add("Gemini REST chat",scope="Authenticated external endpoint smoke only",status="PASS" if "PASS authenticated Gemini chat" in gemini else "NOT_TESTED")
+add("Gemini REST Telugu TTS",scope="Authenticated external endpoint smoke only",status="PASS" if "PASS authenticated Gemini Telugu TTS" in gemini else "NOT_TESTED")
+for name in ("Spoken Yes Boss on actual wake","End-to-end wake reaction latency <500ms","Orb/aura visual reaction","Live waveform animation","Telugu + English recognition","Continuous conversation","Gemini Live duplex","OpenAI chat","Live model discovery","Network API fallback","Master AI Brain routing","Live web search","Deep thinking","Camera vision","Open apps by voice","Physical flashlight","Calls and messages","Accessibility automation","Smart notifications","Scheduled automation","Physical secure lock-screen wake","Physical microphone and speaker","Natural pronunciation","Physical battery drain"):
+    add(name,scope="Requires additional end-to-end, authenticated or physical-device verification")
+report=dict(commit=os.environ.get("GITHUB_SHA"),run=os.environ.get("GITHUB_RUN_ID"),features=features)
+(p/"master-feature-report.json").write_text(json.dumps(report,indent=2))
+md=["# JARVIS Master Feature Qualification","","PASS applies only to the stated scope. NOT_TESTED is not PASS.","","| Feature | Status | Scope |","|---|---|---|"]
+md.extend("| "+f["feature"]+" | "+f["status"]+" | "+f["scope"]+" |" for f in features)
+body="\n".join(md)+"\n"
+(p/"master-feature-report.md").write_text(body)
+if os.environ.get("GITHUB_STEP_SUMMARY"):
+    with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:f.write(body)
+print(body)
