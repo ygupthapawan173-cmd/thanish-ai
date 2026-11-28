@@ -16,11 +16,12 @@ android {
         applicationId = "com.aistudio.pandubabu.omega.v19ultra"
         minSdk = 24
         targetSdk = 36
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = 119
         versionName = "V111 ULTRA VOICE LIQUID SAPPHIRE"
 
         ndk {
-            abiFilters += listOf("arm64-v8a")
+            abiFilters += listOf("arm64-v8a", "x86_64")
         }
 
         buildConfigField("String", "GEMINI_API_KEY", "\"$geminiApiKey\"")
@@ -116,6 +117,8 @@ dependencies {
     implementation("ai.picovoice:porcupine-android:4.0.2")
     implementation(files("libs/sherpa-onnx-static-link-onnxruntime-2.0.3.aar"))
 
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

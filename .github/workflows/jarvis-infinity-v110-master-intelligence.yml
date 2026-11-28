@@ -11,7 +11,7 @@ permissions:
 jobs:
   build-and-verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 65
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
@@ -99,6 +99,40 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging out/JARVIS-INFINITY-V111-ULTRA-VOICE-LIQUID-SAPPHIRE.apk | grep -F "versionName='V111 ULTRA VOICE LIQUID SAPPHIRE'"
           (cd out && sha256sum JARVIS-INFINITY-V111-ULTRA-VOICE-LIQUID-SAPPHIRE.apk > SHA256SUMS.txt)
           cat out/SHA256SUMS.txt
+
+      - name: Build runtime test APKs
+        run: bash ci/gradle-retry-download.sh :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon --stacktrace
+
+      - name: Enable KVM for Android emulator
+        run: |
+          test -e /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo chmod a+rw /dev/kvm
+
+      - name: Mandatory Android 16 runtime qualification
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          disk-size: 8192M
+          disable-animations: true
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash ci/android-runtime-check.sh
+
+      - name: Upload Android runtime diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: JARVIS-V111-ANDROID16-RUNTIME-REPORT
+          path: runtime-report/
+          if-no-files-found: warn
+          retention-days: 30
 
       - name: Upload JARVIS INFINITY V111 APK Artifact
         uses: actions/upload-artifact@v4
