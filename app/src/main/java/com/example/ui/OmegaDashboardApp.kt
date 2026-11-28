@@ -135,7 +135,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                         letterSpacing = 0.8.sp
                     )
                     Text(
-                        text = "V112 · MASTER INTELLIGENCE CORE",
+                        text = "${BuildConfig.VERSION_NAME.substringBefore(' ')} · MASTER INTELLIGENCE CORE",
                         color = OmegaColors.NeonCyan,
                         fontSize = 11.sp,
                         maxLines = 1,

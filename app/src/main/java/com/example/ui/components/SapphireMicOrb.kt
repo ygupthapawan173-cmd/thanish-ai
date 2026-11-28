@@ -164,6 +164,17 @@ fun SapphireMicOrb(
                 drawCanvasFallbackSapphireOrb(center, minDim * 0.33f, timeSeconds, amplitude)
             }
 
+            // State-specific aura, independent of shader fallback. Real activity and amplitude only.
+            val aura = when (listeningState.label.lowercase()) {
+                "thinking" -> JarvisColors.NeonViolet
+                "speaking" -> Color(0xFF72E7FF)
+                "listening" -> JarvisColors.BrightCyan
+                else -> Color(0xFF3D8BFF)
+            }
+            val pulse = if (reduced) 0f else sin(timeSeconds * (if (isActive) 4f else 1.5f)) * 0.012f
+            drawCircle(color = aura.copy(alpha = if (isActive) 0.42f else 0.16f), radius = minDim * (0.36f + pulse + amplitude * 0.025f), center = center, style = Stroke(width = 1.8.dp.toPx()))
+            drawCircle(color = aura.copy(alpha = if (isActive) 0.12f else 0.06f), radius = minDim * (0.39f + pulse), center = center, style = Stroke(width = 5.dp.toPx()))
+
             // 4. Adaptive Orbital Energy Particles
             val activeParticles = (particles.size * particleScale).toInt().coerceIn(0, particles.size)
             for (i in 0 until activeParticles) {

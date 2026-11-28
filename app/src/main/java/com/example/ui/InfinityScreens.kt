@@ -194,8 +194,7 @@ fun HomeTabScreen(
             }
         }
 
-        item { MicTelemetryPanels(uiState) }
-        item { MicEngineCommandCenter(viewModel) }
+        // Detailed telemetry belongs to Core, not the conversation screen.
 
         // Attached Camera/Vision Preview
         uiState.visionBitmap?.let { bmp ->
@@ -374,8 +373,10 @@ fun DashboardTabScreen(
             }
         }
 
+        item { MicTelemetryPanels(uiState) }
         item { MicEngineCommandCenter(viewModel, detailed = true) }
-        items(uiState.indicators.chunked(2)) { pair ->
+        item { Text("SYSTEM DETAILS", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+        items(uiState.indicators.filterNot { it.id in setOf("14", "15") }.chunked(2)) { pair ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -629,6 +630,11 @@ fun VoiceTabScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = OmegaColors.NeonBlue),
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Preview Offline Telugu Voice") }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = { viewModel.previewVoice(true, false) }, modifier = Modifier.weight(1f)) { Text("Cloud Telugu") }
+                    OutlinedButton(onClick = { viewModel.previewVoice(false, false) }, modifier = Modifier.weight(1f)) { Text("Cloud English") }
+                }
+                OutlinedButton(onClick = { viewModel.previewOfflineVoice(false) }, modifier = Modifier.fillMaxWidth()) { Text("Offline English") }
 
                 uiState.voiceTestStatus?.let {
                     Spacer(Modifier.height(6.dp))
@@ -647,9 +653,7 @@ fun VoiceTabScreen(
                 BrainToggleRow("Hey JARVIS Wake Service", s.wakeWordEnabled) { checked ->
                     viewModel.toggleBackgroundWake(checked)
                 }
-                BrainToggleRow("Online Wake Priority (Saaras V4)", s.onlineWakePriority) { checked ->
-                    viewModel.updateSettings { it.copy(onlineWakePriority = checked) }
-                }
+                Text("Offline wake · no cloud audio needed", color = OmegaColors.MutedSlate, fontSize = 11.sp)
                 BrainToggleRow("Cloud Audio Streaming Consent", s.cloudAudioConsentGranted) { checked ->
                     viewModel.updateSettings { it.copy(cloudAudioConsentGranted = checked) }
                 }
@@ -659,7 +663,7 @@ fun VoiceTabScreen(
 
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Last measured 'Yes Boss' ack: ${if (uiState.measuredAckLatencyMs > 0) "${uiState.measuredAckLatencyMs}ms" else "Not measured yet"} • Target 300–500ms • ${if (uiState.ackUsingSarvamCache) "Preloaded Offline Audio" else "Local Fast Chime"}",
+                    "Ack playback start: ${if (uiState.measuredAckLatencyMs > 0) "${uiState.measuredAckLatencyMs}ms" else "Not measured yet"} • ${if (uiState.ackUsingSarvamCache) "Spoken offline audio" else "Chime fallback"}",
                     color = OmegaColors.MutedSlate,
                     fontSize = 11.sp
                 )

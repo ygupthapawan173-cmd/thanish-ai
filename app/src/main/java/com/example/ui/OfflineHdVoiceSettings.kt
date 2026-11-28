@@ -23,7 +23,7 @@ internal fun OfflineHdVoiceSettings(uiState: PanduUiState, viewModel: PanduViewM
     Text("Download once; speech synthesis has no API cost. English uses an offline pronunciation lexicon. Telugu is experimental.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
     Row {
         Text("Prefer installed offline voices", color = OmegaColors.IceWhite, modifier = Modifier.weight(1f))
-        Switch(checked = s.offlineVoicePreferred, onCheckedChange = { checked -> viewModel.updateSettings { it.copy(offlineVoicePreferred = checked) } })
+        Switch(checked = s.offlineVoicePreferred, onCheckedChange = { checked -> viewModel.updateSettings { it.copy(offlineVoicePreferred = checked) } }, colors = com.example.ui.theme.omegaSwitchColors())
     }
     OfflineHdVoicePacks.Pack.entries.forEach { pack ->
         val ready = remember(revision, pack) { OfflineHdVoicePacks.installed(context, pack) }

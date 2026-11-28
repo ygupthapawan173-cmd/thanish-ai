@@ -92,7 +92,7 @@ fun SettingsTabScreen(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
         if (page in 0..7) {
             item {
@@ -153,9 +153,9 @@ fun SettingsTabScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .omegaGlassCard(18.dp)
-                        .heightIn(min = 72.dp)
+                        .heightIn(min = 56.dp)
                         .clickable { viewModel.openSettingsPage(sec.index) }
-                        .padding(14.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -170,7 +170,7 @@ fun SettingsTabScreen(
                         else -> Icons.Rounded.Home
                     }
                     Icon(sectionIcon, contentDescription = null, tint = OmegaColors.NeonCyan,
-                        modifier = Modifier.size(42.dp).omegaGlassCard(12.dp, highlighted = true).padding(10.dp))
+                        modifier = Modifier.size(36.dp).omegaGlassCard(10.dp, highlighted = true).padding(8.dp))
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(sec.title, color = OmegaColors.IceWhite, fontSize = 14.sp, fontWeight = FontWeight.Bold)

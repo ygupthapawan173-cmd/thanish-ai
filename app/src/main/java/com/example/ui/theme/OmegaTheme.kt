@@ -25,7 +25,8 @@ object OmegaColors {
     val ElevatedNavy = Color(0xFF102947)
     val BorderBlue = Color(0xFF287EAA)
 
-    val NeonBlue = Color(0xFF1463D9)
+    val NeonBlue = Color(0xFF126BFF)
+    val VioletAccent = Color(0xFF985AFF)
     val NeonCyan = Color(0xFF65E9FF)
     val IceWhite = Color(0xFFE8F4FF)
     val MutedSlate = Color(0xFFA9BED9)
@@ -82,8 +83,8 @@ fun Modifier.omegaGlassCard(
 ): Modifier = this
     .clip(RoundedCornerShape(cornerRadius))
     .background(Brush.linearGradient(
-        if (highlighted) listOf(Color(0xFF153B60), Color(0xFF10213C))
-        else listOf(Color(0xFF101F36), Color(0xFF080F23))
+        if (highlighted) listOf(Color(0xFF153B60), Color(0xFF1C2045), Color(0xFF10213C))
+        else listOf(Color(0xFF10243C), Color(0xFF11152E), Color(0xFF080F23))
     ))
     .border(
         width = 1.dp,
