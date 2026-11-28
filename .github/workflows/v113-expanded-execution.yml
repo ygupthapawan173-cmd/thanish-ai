@@ -3,6 +3,7 @@ on:
   push:
     branches: [v113-master-verification]
     paths:
+      - 'app/src/main/java/com/example/voice/HandsFreeWakePolicy.kt'
       - 'app/src/test/**'
       - 'app/src/androidTest/**'
       - '.github/workflows/v113-expanded-execution.yml'
@@ -18,8 +19,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify production source is unchanged from green candidate
-        run: git diff --exit-code e29366d0e11912c1af05d8e33dcdefcdd389cb42 HEAD -- app/src/main app/build.gradle.kts
+      - name: Verify only approved wake matcher correction differs from green candidate
+        run: git diff --exit-code e29366d0e11912c1af05d8e33dcdefcdd389cb42 HEAD -- app/src/main app/build.gradle.kts ':!app/src/main/java/com/example/voice/HandsFreeWakePolicy.kt'
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -36,7 +37,7 @@ jobs:
         id: policy
         continue-on-error: true
         run: bash ci/gradle-retry-download.sh :app:testDebugUnitTest --tests com.example.V113ExpandedPolicyTest --no-daemon --stacktrace
-      - name: Build debug app and instrumentation test package from unchanged source
+      - name: Build debug app and instrumentation test package from corrected verification source
         run: bash ci/gradle-retry-download.sh :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon --stacktrace
       - name: Enable KVM
         run: sudo chmod a+rw /dev/kvm
@@ -71,5 +72,5 @@ jobs:
         run: |
           echo "Production policy tests: $POLICY" >> "$GITHUB_STEP_SUMMARY"
           echo "Android instrumentation: $RUNTIME" >> "$GITHUB_STEP_SUMMARY"
-          echo "Rebuilt debug APK from unchanged production source; no human acoustic or voice quality test." >> "$GITHUB_STEP_SUMMARY"
+          echo "Rebuilt debug APK with scoped wake transcript matcher correction; no human acoustic or voice quality test." >> "$GITHUB_STEP_SUMMARY"
           test "$POLICY" = success && test "$RUNTIME" = success

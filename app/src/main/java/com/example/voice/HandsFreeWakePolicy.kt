@@ -23,10 +23,16 @@ internal object HandsFreeWakePolicy {
         "okay jarvis"
     )
 
+    // Match only an explicit leading greeting and complete wake phrase.
+    // Use one matcher for detection and command extraction; longest aliases first.
     private val WAKE_PREFIX_REGEX = Regex(
-        "^(?:hey|hi|ok|okay|hello)?\\s*(?:jarvis|jervis|jar\\s*vis|jar\\s*vice|jarvish|jarves|జార్విస్)[,:\\s]*",
+        "^(?:" + (phrases + "హే జార్విస్").sortedByDescending { it.length }
+            .joinToString("|") { Regex.escape(it) } + ")(?=$|[\\s,:.!?;])",
         RegexOption.IGNORE_CASE
     )
+
+    private fun normalizedTranscript(text: String): String =
+        text.trim().replace(Regex("\\s+"), " ")
 
     fun accept(text: String, confidence: List<Double>, threshold: Double): Boolean {
         val heard = text.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
@@ -35,17 +41,13 @@ internal object HandsFreeWakePolicy {
             confidence.all { AudioCapturePolicy.confidenceAccepted(it, threshold) }
     }
 
-    fun matchesPartialWake(transcript: String): Boolean {
-        val clean = transcript.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
-        if (clean.isEmpty()) return false
-        return phrases.any { clean.startsWith(it) || " $it" in " $clean" } ||
-            "హే జార్విస్" in clean ||
-            clean.startsWith("jarvis ")
-    }
+    fun matchesPartialWake(transcript: String): Boolean =
+        WAKE_PREFIX_REGEX.find(normalizedTranscript(transcript)) != null
 
     fun stripWakePrefix(transcript: String): String {
-        val stripped = WAKE_PREFIX_REGEX.replace(transcript.trim(), "").trim()
-        return if (stripped == transcript.trim()) "" else stripped
+        val clean = normalizedTranscript(transcript)
+        val match = WAKE_PREFIX_REGEX.find(clean) ?: return ""
+        return clean.substring(match.range.last + 1).trimStart(' ', ',', ':', '.', '!', '?', ';')
     }
 
     fun foregroundBusy(inForeground: Boolean, micBusy: Boolean, ttsBusy: Boolean, thinking: Boolean): Boolean =

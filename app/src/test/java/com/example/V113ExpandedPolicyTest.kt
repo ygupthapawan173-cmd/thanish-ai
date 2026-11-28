@@ -17,6 +17,16 @@ class V113ExpandedPolicyTest {
         }
         assertTrue("False triggers in transcript matcher (not acoustic KWS): $falsePositives", falsePositives.isEmpty())
     }
+    @Test fun wakeExtractionUsesSameStrictBoundary() {
+        assertEquals("open settings", HandsFreeWakePolicy.stripWakePrefix("Hey JARVIS, open settings"))
+        assertEquals("volume 50", HandsFreeWakePolicy.stripWakePrefix("hey javis: volume 50"))
+        assertEquals("వాల్యూమ్ పెంచు", HandsFreeWakePolicy.stripWakePrefix("హే జార్విస్, వాల్యూమ్ పెంచు"))
+        assertEquals("", HandsFreeWakePolicy.stripWakePrefix("Hey Jarvis"))
+        assertEquals("", HandsFreeWakePolicy.stripWakePrefix("hey jarvisian open settings"))
+        assertEquals("", HandsFreeWakePolicy.stripWakePrefix("I said hey jarvis yesterday"))
+        assertFalse(HandsFreeWakePolicy.matchesPartialWake("hey jarvisian"))
+        assertTrue(HandsFreeWakePolicy.matchesPartialWake("  HEY   JARVIS, open settings"))
+    }
     @Test fun wakeConfidenceRejectsLowOrMissingConfidence() {
         assertTrue(HandsFreeWakePolicy.accept("hey jarvis", listOf(0.95,0.95),0.8))
         assertFalse(HandsFreeWakePolicy.accept("hey jarvis", listOf(0.95,0.1),0.8))
