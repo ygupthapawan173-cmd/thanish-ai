@@ -57,7 +57,7 @@ internal class PcmVadWindow {
             frame[used++] = ((b shl 8) or lowByte).toShort() / 32768f
             lowByte = -1
             if (used == frame.size) {
-                lastFrameRms = acoustic.processFrame(frame)
+                lastFrameRms = acoustic.processFrame(frame.copyOf())
                 val input = FloatArray(576)
                 context.copyInto(input)
                 frame.copyInto(input, 64)
