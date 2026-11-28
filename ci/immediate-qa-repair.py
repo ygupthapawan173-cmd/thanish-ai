@@ -24,9 +24,12 @@ if not KEY:
 def allowed(p):
     return (p.is_file() and not p.is_symlink() and p.suffix == ".kt"
             and p.is_relative_to(ROOT)
-            and p.relative_to(ROOT).parts[0] in {"voice", "ui", "omega"}
+            and p.relative_to(ROOT).parts[0] in {"ai", "autonomous", "control", "data", "omega", "security", "ui", "voice"}
             and not re.search(r"auth|secret|key|token|provider|api|permission|security|preference|network|update|accessibility|payment", p.name, re.I))
-log = pathlib.Path(sys.argv[1]).read_text(errors="replace")
+raw_log = pathlib.Path(sys.argv[1]).read_text(errors="replace")
+# Sanitize ANSI escape sequences and non-printable control characters; treat log strictly as untrusted text.
+log = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", raw_log)
+log = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", log)
 # Only compiler diagnostics and a specifically recognized runtime assertion are sent.
 candidates = set()
 evidence = []

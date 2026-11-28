@@ -36,7 +36,7 @@ object AutomationTaskGraph {
         val remaining = nodes.associateBy { it.id }.toMutableMap()
 
         while (remaining.isNotEmpty()) {
-            val ready = remaining.values.filter { node -> node.dependencies.all { it in results } }
+            val ready = remaining.values.filter { node -> node.dependencies.all { results.containsKey(it) } }
             if (ready.isEmpty()) {
                 throw IllegalStateException("Cyclic or unsatisfied automation task dependency detected")
             }
