@@ -22,6 +22,10 @@ add("Voice waveform signal pipeline","waveform-pipeline","Production FFT data; n
 add("Media volume and battery read","volume-battery","Actual emulator system values")
 add("60-second stability","stability-60s","Repeated foreground/resume and unchanged PID")
 add("60-minute stability","stability-3600s","Opt-in manual emulator soak; not physical battery life")
+add("1000 command protocol stress","stress-1000","Seeded production parser cases; not 1000 live AI requests")
+add("Safety protocol bounds","safety-policy","Production parser and execution bound checks; not full security audit")
+add("Network toggle survival","network-toggle-survival","Emulator Wi-Fi/data off/on and same app PID; not authenticated reconnect")
+add("24-hour endurance",scope="Dedicated physical runner not connected; not tested")
 gemini=(p/"gemini.txt").read_text() if (p/"gemini.txt").exists() else ""
 add("Gemini REST chat",scope="Authenticated external endpoint smoke only",status="PASS" if "PASS authenticated Gemini chat" in gemini else "NOT_TESTED")
 add("Gemini REST Telugu TTS",scope="Authenticated external endpoint smoke only",status="PASS" if "PASS authenticated Gemini Telugu TTS" in gemini else "NOT_TESTED")

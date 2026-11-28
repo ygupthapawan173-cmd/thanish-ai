@@ -10,6 +10,15 @@ on:
         type: boolean
         default: false
 
+  workflow_call:
+    inputs:
+      long_soak:
+        type: boolean
+        default: false
+      ultimate:
+        type: boolean
+        default: false
+
 permissions:
   contents: read
 
@@ -18,6 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 130
     env:
+      JARVIS_ULTIMATE: ${{ inputs.ultimate || false }}
       JARVIS_LONG_SOAK: ${{ inputs.long_soak || false }}
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk

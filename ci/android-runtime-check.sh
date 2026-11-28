@@ -108,6 +108,29 @@ run_test slot-policy 'com.example.MasterFeatureRuntimeTest#apiSlotRecoveryPolicy
 run_test ack-chime 'com.example.MasterFeatureRuntimeTest#ackChimeReaction'
 run_test waveform-pipeline 'com.example.MasterFeatureRuntimeTest#waveformSignalPipeline'
 run_test volume-battery 'com.example.MasterFeatureRuntimeTest#mediaVolumeAndBattery'
+if [ "${JARVIS_ULTIMATE:-false}" = "true" ]; then
+  run_test stress-1000 'com.example.UltimateQaRuntimeTest#seededCommandPolicyStress'
+  run_test safety-policy 'com.example.UltimateQaRuntimeTest#privacyAndExecutionBounds'
+  # No destructive actions, no real personal calls/messages, no external request spam.
+  adb shell am start -W -n "$ACT" > runtime-report/network-launch.txt
+  network_pid=$(adb shell pidof "$PKG" | tr -d '\r')
+  adb shell svc wifi disable
+  adb shell svc data disable
+  sleep 5
+  adb shell input keyevent KEYCODE_HOME
+  adb shell am start -W -n "$ACT" >> runtime-report/network-launch.txt
+  offline_pid=$(adb shell pidof "$PKG" | tr -d '\r')
+  adb shell svc wifi enable
+  adb shell svc data enable
+  sleep 8
+  adb shell am start -W -n "$ACT" >> runtime-report/network-launch.txt
+  online_pid=$(adb shell pidof "$PKG" | tr -d '\r')
+  if [ -n "$network_pid" ] && [ "$network_pid" = "$offline_pid" ] && [ "$network_pid" = "$online_pid" ]; then
+    echo "PASS network-toggle-survival" >> runtime-report/test-results.txt
+  else
+    echo "FAIL network-toggle-survival" >> runtime-report/test-results.txt; failures=$((failures+1))
+  fi
+fi
 # A long soak is opt-in on a dedicated emulator; normal builds do a 60-second foreground/resume stability check.
 if [ "${JARVIS_LONG_SOAK:-false}" = "true" ]; then soak=3600; else soak=60; fi
 adb shell am start -W -n "$ACT" > runtime-report/soak-launch.txt
