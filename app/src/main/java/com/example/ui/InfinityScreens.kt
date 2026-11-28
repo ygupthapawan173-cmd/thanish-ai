@@ -76,7 +76,6 @@ import com.example.ui.theme.OmegaColors
 import com.example.ui.theme.omegaGlassCard
 import com.example.ui.theme.omegaSwitchColors
 import com.example.ui.theme.omegaTextFieldColors
-import com.example.voice.SarvamVoiceClient
 
 // ---------------------------------------------------------------------------
 // 1. HOME SCREEN (Particle Globe + real FFT + answers and sources)
@@ -597,7 +596,7 @@ fun VoiceTabScreen(
         // Sarvam Telugu Premium Voice Card
         item {
             Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(18.dp, highlighted = uiState.isSpeaking).padding(14.dp)) {
-                Text("Sarvam Telugu + English Premium Voice", color = OmegaColors.IceWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("Offline HD + Gemini Premium Voice", color = OmegaColors.IceWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Text(uiState.ttsStatusNote, color = OmegaColors.NeonCyan, fontSize = 12.sp)
                 Spacer(Modifier.height(10.dp))
 
@@ -613,36 +612,16 @@ fun VoiceTabScreen(
                     }
                 }
 
-                Spacer(Modifier.height(8.dp))
-                Text("Sarvam Male Voice Profile", color = OmegaColors.MutedSlate, fontSize = 12.sp)
-                Spacer(Modifier.height(4.dp))
-                SarvamVoiceClient.MALE_SPEAKERS.forEach { profile ->
-                    val chosen = s.sarvamSpeaker == profile.id
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (chosen) OmegaColors.NeonBlue.copy(alpha = 0.22f) else OmegaColors.ElevatedNavy)
-                            .clickable { viewModel.updateSettings { it.copy(sarvamSpeaker = profile.id, sarvamModel = profile.model) } }
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(profile.label, color = OmegaColors.IceWhite, fontSize = 12.sp)
-                        if (chosen) Text("SELECTED", color = OmegaColors.NeonCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    }
-                    Spacer(Modifier.height(6.dp))
-                }
-
-                BrainToggleRow("Speak Replies Automatically (Sarvam)", s.autoSpeak) { checked ->
+                BrainToggleRow("Speak Replies Automatically", s.autoSpeak) { checked ->
                     viewModel.updateSettings { it.copy(autoSpeak = checked) }
                 }
 
                 Spacer(Modifier.height(8.dp))
                 Button(
-                    onClick = { viewModel.testSarvamVoice() },
+                    onClick = { viewModel.previewOfflineVoice(true) },
                     colors = ButtonDefaults.buttonColors(containerColor = OmegaColors.NeonBlue),
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("Test Sarvam Telugu Voice") }
+                ) { Text("Preview Offline Telugu Voice") }
 
                 uiState.voiceTestStatus?.let {
                     Spacer(Modifier.height(6.dp))
@@ -673,7 +652,7 @@ fun VoiceTabScreen(
 
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Last measured 'Yes Boss' ack: ${if (uiState.measuredAckLatencyMs > 0) "${uiState.measuredAckLatencyMs}ms" else "Not measured yet"} • Target 300–500ms • ${if (uiState.ackUsingSarvamCache) "Preloaded Sarvam Audio" else "Local Fast Chime"}",
+                    "Last measured 'Yes Boss' ack: ${if (uiState.measuredAckLatencyMs > 0) "${uiState.measuredAckLatencyMs}ms" else "Not measured yet"} • Target 300–500ms • ${if (uiState.ackUsingSarvamCache) "Preloaded Offline Audio" else "Local Fast Chime"}",
                     color = OmegaColors.MutedSlate,
                     fontSize = 11.sp
                 )

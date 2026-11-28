@@ -118,7 +118,7 @@ class VoiceInputController(
             return
         }
         val engine = VoiceEngineSelector.selectBest(true, false, true,
-            sarvamKeyProvider().isNotBlank() && (geminiKeyProvider().isBlank() || StreamingVoiceEngineKind.GEMINI_TRANSCRIBE_LIVE in tried) && StreamingVoiceEngineKind.SARVAM_SAARAS_V4 !in tried,
+            false, // Retired provider: no Sarvam network capture.
             geminiKeyProvider().isNotBlank() && StreamingVoiceEngineKind.GEMINI_TRANSCRIBE_LIVE !in tried,
             openAiKeyProvider().isNotBlank() && StreamingVoiceEngineKind.OPENAI_LIVE_TRANSCRIBE !in tried).selectedEngine
         if (engine == StreamingVoiceEngineKind.LOCAL_KEYWORD_WAKE) {
@@ -126,8 +126,7 @@ class VoiceInputController(
         }
         tried += engine
         startedAtMs = SystemClock.elapsedRealtime()
-        if (engine == StreamingVoiceEngineKind.SARVAM_SAARAS_V4) startSarvamStreaming(language)
-        else startCloudStreaming(engine)
+        startCloudStreaming(engine)
     }
 
     private fun startCloudStreaming(engine: StreamingVoiceEngineKind) {

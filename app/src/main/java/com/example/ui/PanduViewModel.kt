@@ -59,7 +59,6 @@ import com.example.omega.OnlineBackgroundVoiceService
 import com.example.omega.SmartTriggerBus
 import com.example.omega.TimeAutomationScheduler
 import com.example.voice.PreloadedAckPlayer
-import com.example.voice.SarvamVoiceClient
 import com.example.voice.StreamingVoiceEngineKind
 import com.example.voice.TeluguTtsController
 import com.example.voice.TeluguVoiceReplies
@@ -182,7 +181,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     private val voiceInputController = VoiceInputController(
         context = appContext,
         owner = "foreground-main",
-        sarvamKeyProvider = { effectiveSarvamKey() },
+        sarvamKeyProvider = { "" },
         geminiKeyProvider = { effectiveGeminiKey() },
         openAiKeyProvider = { directOpenAiVoiceKey() },
         cloudConsentProvider = { preferences.settings.value.cloudAudioConsentGranted }
@@ -211,12 +210,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         slotManager.syncPrimarySettingsToSlots()
-        PreloadedAckPlayer.warmUpSarvamAckCache(
-            appContext,
-            effectiveSarvamKey(),
-            preferences.settings.value.sarvamSpeaker,
-            preferences.settings.value.sarvamModel
-        )
+        refreshLocalAck()
 
         viewModelScope.launch {
             preferences.settings.collect { s ->
@@ -355,11 +349,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             it.baseUrl.trim().trimEnd('/') == "https://api.openai.com/v1" && it.apiKey.isNotBlank() }?.apiKey.orEmpty()
     }
 
-    private fun effectiveSarvamKey(): String {
-        val direct = preferences.settings.value.effectiveSarvamKey()
-        if (direct.isNotBlank()) return direct
-        return slotManager.getActiveSarvamKeyAndUrl().first
-    }
+    private fun effectiveSarvamKey(): String = ""
 
     fun navigateTo(tab: JarvisTab, settingsCategory: Int = -1) {
         _uiState.update { it.copy(currentTab = tab, settingsCategoryPage = settingsCategory) }
@@ -376,23 +366,17 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     fun updateSettings(transform: (OmegaSettings) -> OmegaSettings) {
         preferences.update(transform)
         slotManager.syncPrimarySettingsToSlots()
-        val s = preferences.settings.value
-        val key = effectiveSarvamKey()
-        if (key.isNotBlank()) {
-            PreloadedAckPlayer.warmUpSarvamAckCache(appContext, key, s.sarvamSpeaker, s.sarvamModel)
-        }
+        refreshLocalAck()
         refreshDerivedMetrics()
     }
 
     fun upsertSlot(slot: ApiSlot) {
+        if (slot.provider == SlotProvider.SARVAM) return
         slotManager.upsertSlot(slot)
         if (slot.provider == SlotProvider.GEMINI && slot.enabled && slot.apiKey.isNotBlank() && preferences.settings.value.geminiApiKey.isBlank()) {
             preferences.update { it.copy(geminiApiKey = slot.apiKey, geminiChatModel = slot.preferredModel) }
         } else if (slot.provider == SlotProvider.OPENAI && slot.enabled && slot.apiKey.isNotBlank() && preferences.settings.value.openAiApiKey.isBlank()) {
             preferences.update { it.copy(openAiApiKey = slot.apiKey, openAiModel = slot.preferredModel, openAiBaseUrl = slot.baseUrl) }
-        } else if (slot.provider == SlotProvider.SARVAM && slot.enabled && slot.apiKey.isNotBlank() && preferences.settings.value.sarvamApiKey.isBlank()) {
-            preferences.update { it.copy(sarvamApiKey = slot.apiKey) }
-            PreloadedAckPlayer.warmUpSarvamAckCache(appContext, slot.apiKey, preferences.settings.value.sarvamSpeaker, preferences.settings.value.sarvamModel)
         }
         refreshDerivedMetrics()
     }
@@ -408,6 +392,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun testSlotConnection(slot: ApiSlot) {
+        if (slot.provider == SlotProvider.SARVAM) return
         viewModelScope.launch {
             _uiState.update { it.copy(isTestingConnection = true, diagnosticResult = null) }
             val result = repository.testSlotConnection(slot)
@@ -577,7 +562,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     measuredAckLatencyMs = PreloadedAckPlayer.lastMeasuredAckMs,
                     ackUsingSarvamCache = PreloadedAckPlayer.usingCachedSarvamAudio,
-                    statusBanner = "Yes Boss ack played in ${PreloadedAckPlayer.lastMeasuredAckMs}ms (${if (PreloadedAckPlayer.usingCachedSarvamAudio) "Cached Sarvam" else "Instant Chime"})"
+                    statusBanner = "Yes Boss ack played in ${PreloadedAckPlayer.lastMeasuredAckMs}ms (${if (PreloadedAckPlayer.usingCachedSarvamAudio) "Cached offline voice" else "Instant Chime"})"
                 )
             }
             refreshDerivedMetrics()
@@ -588,20 +573,9 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         ttsController.speak(if (telugu) "నమస్కారం బాస్! నేను మీ జార్విస్‌ని." else "Yes boss! All systems are ready.", offlinePreview = true)
     }
 
-    fun testSarvamVoice() {
-        viewModelScope.launch {
-            val key = effectiveSarvamKey()
-            val speaker = preferences.settings.value.sarvamSpeaker
-            _uiState.update { it.copy(voiceTestStatus = "Testing Sarvam ($speaker)...") }
-            val result = SarvamVoiceClient.testConnection(key, speaker)
-            result.onSuccess { msg ->
-                _uiState.update { it.copy(voiceTestStatus = msg, statusBanner = msg) }
-                ttsController.configure("te-IN")
-                ttsController.speak("నమస్కారం బాస్! నేను జార్విస్ ఇన్ఫినిటీ. సర్వమ్ తెలుగు వాయిస్ సిద్ధంగా ఉంది.")
-            }.onFailure { err ->
-                _uiState.update { it.copy(voiceTestStatus = err.message ?: "Sarvam test failed", statusBanner = err.message) }
-            }
-        }
+    fun refreshLocalAck() {
+        val s = preferences.settings.value
+        PreloadedAckPlayer.warmLocalAckCache(appContext, s.englishVoicePack, s.offlineEnglishSpeaker)
     }
 
     fun toggleLiveSession(useOpenAi: Boolean = false) {
@@ -981,8 +955,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             DashboardIndicator("7", "Live Internet Search", if (s.webSearchGrounding) "Grounding ON" else "Grounding OFF", if (s.deepResearchEnabled) "Deep Research Ready" else "Standard Search", s.webSearchGrounding, JarvisTab.AI_BRAIN),
             DashboardIndicator("8", "Streaming Voice STT", voiceBench.selectedEngine.label, if (voiceBench.sarvamLatencyMs > 0L) "Saaras V4 ${voiceBench.sarvamLatencyMs}ms" else voiceBench.reason, voiceBench.selectedEngine != StreamingVoiceEngineKind.LOCAL_KEYWORD_WAKE || !cur.internetValidated, JarvisTab.VOICE),
             DashboardIndicator("9", "Wake Engine (FGS)", if (s.wakeWordEnabled) "Enabled" else "Off", cur.bgServiceStatus, s.wakeWordEnabled, JarvisTab.VOICE),
-            DashboardIndicator("10", "Yes Boss Ack Latency", if (PreloadedAckPlayer.lastMeasuredAckMs > 0L) "${PreloadedAckPlayer.lastMeasuredAckMs}ms" else "Tap Test Ack", if (PreloadedAckPlayer.usingCachedSarvamAudio) "Preloaded Sarvam cache" else "Instant local tone", PreloadedAckPlayer.lastMeasuredAckMs in 1L..500L, JarvisTab.VOICE),
-            DashboardIndicator("11", "Telugu Voice", if (hasGem) "Gemini configured" else if (hasSarvam) s.sarvamSpeaker else "Key Required", cur.ttsStatusNote, hasGem || hasSarvam, JarvisTab.VOICE),
+            DashboardIndicator("10", "Yes Boss Ack Latency", if (PreloadedAckPlayer.lastMeasuredAckMs > 0L) "${PreloadedAckPlayer.lastMeasuredAckMs}ms" else "Tap Test Ack", if (PreloadedAckPlayer.usingCachedSarvamAudio) "Preloaded offline voice" else "Instant local tone", PreloadedAckPlayer.lastMeasuredAckMs in 1L..500L, JarvisTab.VOICE),
+            DashboardIndicator("11", "Telugu Voice", if (com.example.voice.OfflineHdVoicePacks.installed(appContext, com.example.voice.OfflineHdVoicePacks.Pack.TELUGU)) "Offline Telugu ready" else if (hasGem) "Gemini configured" else "Download voice pack", cur.ttsStatusNote, hasGem || com.example.voice.OfflineHdVoicePacks.installed(appContext, com.example.voice.OfflineHdVoicePacks.Pack.TELUGU), JarvisTab.VOICE),
             DashboardIndicator("12", "Live Duplex Audio", if (liveConnected) "Connected" else "Standby", if (cur.liveDuplexState.isConnected) cur.liveDuplexState.activeModel else s.geminiLiveVoiceModel, liveConnected || hasGem, JarvisTab.VOICE),
             DashboardIndicator("13", "Internet Health", cur.networkLabel, if (cur.internetValidated) "Ready for live research" else "Offline fallback mode", cur.internetValidated, JarvisTab.SETTINGS, 2),
             DashboardIndicator("14", "Battery Telemetry", "${cur.batteryPercent}%", if (cur.isCharging) "Charging now" else "Discharging", cur.batteryPercent > 20 || cur.isCharging, JarvisTab.CONTROL),

@@ -21,13 +21,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlin.math.PI
 import kotlin.math.sin
 
-/**
- * Preloaded "Yes Boss" Wake Acknowledgement Player (Section 6):
- * - Caches synthesized Sarvam "Yes Boss" audio locally once credentials are configured
- *   so wake acknowledgements do NOT wait for a network TTS request.
- * - Falls back cleanly to a zero-latency in-memory warm chime PCM buffer before first Sarvam cache.
- * - Measures exact wall-clock acknowledgement latency (`lastMeasuredAckMs`) honestly on device.
- */
+/** Local pre-generated wake acknowledgment with chime fallback. No provider requests on wake. */
 object PreloadedAckPlayer {
 
     private val main = Handler(Looper.getMainLooper())
@@ -39,7 +33,6 @@ object PreloadedAckPlayer {
     @Volatile var usingCachedSarvamAudio: Boolean = false
         private set
 
-    private val memory = ConcurrentHashMap<String, ByteArray>()
     private val warmLock = Mutex()
     @Volatile private var profile = "legacy"
 
@@ -54,32 +47,28 @@ object PreloadedAckPlayer {
         }
     }
 
+    @Volatile private var selectedPack: OfflineHdVoicePacks.Pack? = null
     private fun cacheFile(context: Context, langTag: String): File {
-        val dir = File(context.applicationContext.filesDir, "ack_cache").apply { mkdirs() }
-        val lang = if (langTag.startsWith("te", true)) "te" else "en"
-        val name = "yes_boss_" + profile + "_" + lang + ".mp3"
-        return File(dir, name)
+        val dir = File(context.applicationContext.filesDir, "local_ack_cache").apply { mkdirs() }
+        return File(dir, "yes_boss_" + profile + ".wav")
     }
 
-    fun warmUpSarvamAckCache(context: Context, sarvamKey: String, speakerId: String, model: String) {
-        if (sarvamKey.isBlank()) return
-        val newProfile = MessageDigest.getInstance("SHA-256").digest("$speakerId:$model".toByteArray()).take(8).joinToString("") { "%02x".format(it) }
+    fun warmLocalAckCache(context: Context, english: String, speaker: Int) {
+        val pack = OfflineHdVoicePacks.choose(context, "en-IN", english)
+        selectedPack = pack
+        profile = (pack?.id ?: "none") + "_" + speaker
+        if (pack == null) return
+        val target = cacheFile(context, "en-IN")
         scope.launch { warmLock.withLock {
-            if (profile != newProfile) { profile = newProfile; memory.clear() }
-            val enFile = cacheFile(context, "en-IN")
-            val teFile = cacheFile(context, "te-IN")
-            if (!enFile.exists() || enFile.length() == 0L) {
-                SarvamVoiceClient.synthesize(sarvamKey, "Yes Boss", "en-IN", speakerId, model)
-                    .onSuccess { bytes -> runCatching { enFile.writeBytes(bytes) } }
+            if (!target.isFile || target.length() <= 100L) {
+                OfflineHdVoicePacks.synthesize(context, pack, "Yes Boss.", speaker).onSuccess { bytes ->
+                    runCatching {
+                        val tmp = File(target.parentFile, target.name + ".tmp")
+                        tmp.writeBytes(bytes)
+                        check(tmp.renameTo(target))
+                    }
+                }
             }
-            if (!teFile.exists() || teFile.length() == 0L) {
-                SarvamVoiceClient.synthesize(sarvamKey, "యెస్ బాస్, చెప్పండి.", "te-IN", speakerId, model)
-                    .onSuccess { bytes -> runCatching { teFile.writeBytes(bytes) } }
-            }
-            listOf(enFile, teFile).forEach { file ->
-                if (file.length() in 101..2_000_000) runCatching { memory[file.name] = file.readBytes() }
-            }
-            usingCachedSarvamAudio = memory.isNotEmpty()
         } }
     }
 
@@ -90,11 +79,11 @@ object PreloadedAckPlayer {
         onDone: () -> Unit
     ) {
         lastMeasuredAckMs = 0L
-        val cached = cacheFile(context, languageTag).takeIf { it.exists() && it.length() > 100L }
-            ?: cacheFile(context, "en-IN").takeIf { it.exists() && it.length() > 100L }
+        val pack = selectedPack
+        val cached = if (pack != null && OfflineHdVoicePacks.installed(context, pack)) cacheFile(context, languageTag).takeIf { it.isFile && it.length() > 100L } else null
 
         if (cached != null) {
-            val bytes = memory[cached.name] ?: runCatching { cached.takeIf { it.length() <= 2_000_000 }?.readBytes() }.getOrNull()
+            val bytes = runCatching { cached.takeIf { it.length() <= 2_000_000 }?.readBytes() }.getOrNull()
             if (bytes != null && bytes.isNotEmpty()) {
                 usingCachedSarvamAudio = true
                 playCachedMp3(bytes, wakeDetectedAtElapsedMs, onDone)

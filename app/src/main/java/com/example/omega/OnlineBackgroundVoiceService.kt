@@ -118,10 +118,7 @@ class OnlineBackgroundVoiceService : Service() {
         return cm.getNetworkCapabilities(net)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
     }
 
-    private fun effectiveSarvamKey(): String {
-        val s = prefs.settings.value
-        return s.sarvamApiKey.trim().ifBlank { slotManager.getActiveSarvamKeyAndUrl().first }
-    }
+    private fun effectiveSarvamKey(): String = ""
 
     private fun wakeAllowed(): Boolean {
         val s = prefs.settings.value
@@ -174,19 +171,7 @@ class OnlineBackgroundVoiceService : Service() {
 
     private fun armWake() {
         if (!wakeAllowed() || foregroundBusy()) return
-        val s = prefs.settings.value
-        val benchmark = VoiceEngineSelector.selectBest(
-            hasInternet = hasValidatedInternet(),
-            isLocked = !screenReady(),
-            cloudConsentGranted = s.cloudAudioConsentGranted && s.onlineWakePriority,
-            hasSarvamKey = effectiveSarvamKey().isNotBlank(),
-            hasGeminiKey = false // Only Saaras implements continuous online keyword capture; transcription clients are one-shot.
-        )
-        if (benchmark.selectedEngine == StreamingVoiceEngineKind.SARVAM_SAARAS_V4 && screenReady()) {
-            armOnlineSarvamWake()
-        } else {
-            armLocalWake()
-        }
+        armLocalWake()
     }
 
     private fun armLocalWake() {
@@ -365,7 +350,7 @@ class OnlineBackgroundVoiceService : Service() {
         input = VoiceInputController(
             context = this,
             owner = "background-capture",
-            sarvamKeyProvider = { effectiveSarvamKey() },
+            sarvamKeyProvider = { "" },
             geminiKeyProvider = { prefs.settings.value.effectiveGeminiKey() },
             openAiKeyProvider = { prefs.settings.value.takeIf { it.openAiBaseUrl.trim().trimEnd('/') == "https://api.openai.com/v1" }?.effectiveOpenAiKey().orEmpty() },
             cloudConsentProvider = { prefs.settings.value.cloudAudioConsentGranted }
@@ -384,12 +369,8 @@ class OnlineBackgroundVoiceService : Service() {
             }
         }
 
-        PreloadedAckPlayer.warmUpSarvamAckCache(
-            this,
-            effectiveSarvamKey(),
-            prefs.settings.value.sarvamSpeaker,
-            prefs.settings.value.sarvamModel
-        )
+        val ackSettings = prefs.settings.value
+        PreloadedAckPlayer.warmLocalAckCache(this, ackSettings.englishVoicePack, ackSettings.offlineEnglishSpeaker)
 
         scope.launch {
             input.state.collect { st ->

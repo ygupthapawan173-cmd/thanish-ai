@@ -36,6 +36,7 @@ internal fun OfflineHdVoiceSettings(uiState: PanduUiState, viewModel: PanduViewM
                 scope.launch {
                     try {
                         val result = OfflineHdVoicePacks.install(context, pack)
+                        if (result.isSuccess) viewModel.refreshLocalAck()
                         note = result.fold({ "Files verified; preview to test" }, { it.message ?: "Download failed" })
                     } finally { busy = false; revision++ }
                 }

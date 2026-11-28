@@ -69,8 +69,8 @@ import com.example.ui.theme.omegaTextFieldColors
 private data class SettingsSectionMeta(val index: Int, val title: String, val subtitle: String, val aliases: String)
 
 private val SETTINGS_SECTIONS = listOf(
-    SettingsSectionMeta(0, "API Keys & Multi-Slot Manager", "Gemini Direct, OpenAI GPT & Sarvam Voice key slots", "api key slot gemini openai sarvam"),
-    SettingsSectionMeta(1, "Voice Engine Preferences", "Telugu/English recognition & Sarvam Voice standby", "voice sarvam wake lock telugu"),
+    SettingsSectionMeta(0, "API Keys & Multi-Slot Manager", "Gemini Direct & OpenAI GPT key slots", "api key slot gemini openai"),
+    SettingsSectionMeta(1, "Voice Engine Preferences", "Telugu/English recognition & offline HD voices", "voice offline wake lock telugu"),
     SettingsSectionMeta(2, "Model Discovery & Health", "Free priority, paid authorization & catalog discovery", "models discover health free paid"),
     SettingsSectionMeta(3, "Background Service & Battery", "Foreground microphone service & battery optimization", "battery background service ram"),
     SettingsSectionMeta(4, "Permissions Manager", "Microphone, Notifications, Camera, Contacts, Accessibility", "permissions mic notification camera accessibility"),
@@ -217,7 +217,6 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
     val s = uiState.settings
     var gemKey by remember(s.geminiApiKey) { mutableStateOf(s.geminiApiKey) }
     var oaiKey by remember(s.openAiApiKey) { mutableStateOf(s.openAiApiKey) }
-    var sarvamKey by remember(s.sarvamApiKey) { mutableStateOf(s.sarvamApiKey) }
     var showKeys by remember { mutableStateOf(false) }
 
     var newProvider by remember { mutableStateOf(SlotProvider.GEMINI) }
@@ -251,16 +250,6 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
                 value = oaiKey,
                 onValueChange = { oaiKey = it; viewModel.updateSettings { cur -> cur.copy(openAiApiKey = it) } },
                 label = { Text("Optional OpenAI / gateway API key") },
-                visualTransformation = visual,
-                colors = omegaTextFieldColors(),
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
-            )
-            Spacer(Modifier.height(6.dp))
-            OutlinedTextField(
-                value = sarvamKey,
-                onValueChange = { sarvamKey = it; viewModel.updateSettings { cur -> cur.copy(sarvamApiKey = it) } },
-                label = { Text("Optional Sarvam voice API key") },
                 visualTransformation = visual,
                 colors = omegaTextFieldColors(),
                 modifier = Modifier.fillMaxWidth(),
@@ -322,7 +311,7 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
         Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp)) {
             Text("Add Extra Backup API Slot", color = OmegaColors.IceWhite, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
-                SlotProvider.entries.forEach { p ->
+                SlotProvider.entries.filterNot { it == SlotProvider.SARVAM }.forEach { p ->
                     FilterChip(
                         selected = newProvider == p,
                         onClick = { newProvider = p; newSlotPaid = p.defaultPaid },
@@ -368,7 +357,6 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
 private fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduViewModel) {
     Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp)) {
         val s = uiState.settings
-        BrainToggleRow("Online Wake Priority (Sarvam Saaras V4)", s.onlineWakePriority) { checked -> viewModel.updateSettings { it.copy(onlineWakePriority = checked) } }
         BrainToggleRow("Cloud Audio Streaming Consent", s.cloudAudioConsentGranted) { checked -> viewModel.updateSettings { it.copy(cloudAudioConsentGranted = checked) } }
         BrainToggleRow("Screen-Lock Local Wake ONLY", s.screenLockWakeEnabled) { checked -> viewModel.updateSettings { it.copy(screenLockWakeEnabled = checked) } }
         BrainToggleRow("Auto-Speak Replies", s.autoSpeak) { checked -> viewModel.updateSettings { it.copy(autoSpeak = checked) } }
@@ -528,7 +516,7 @@ private fun AboutSection() {
         Text("Package: ${BuildConfig.APPLICATION_ID}", color = OmegaColors.MutedSlate, fontSize = 11.sp)
         Spacer(Modifier.height(8.dp))
         Text(
-            "Creator Attribution: Developed by ${CreatorIdentity.CREATOR}. Underlying AI & voice models are provided by Google (Gemini), OpenAI (GPT), and Sarvam AI.",
+            "Creator Attribution: Developed by ${CreatorIdentity.CREATOR}. Underlying AI & voice models are provided by Google (Gemini), OpenAI (GPT), and offline neural voice packs.",
             color = OmegaColors.IceWhite.copy(alpha = 0.9f),
             fontSize = 12.sp
         )

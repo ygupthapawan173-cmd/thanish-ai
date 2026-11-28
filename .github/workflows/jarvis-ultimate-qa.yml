@@ -39,7 +39,7 @@ jobs:
           JARVIS_ALLOW_NO_KEYS: ${{ github.event_name == 'push' }}
           JARVIS_CI_GEMINI_KEY: ${{ secrets.JARVIS_CI_GEMINI_KEY }}
           JARVIS_CI_OPENAI_KEY: ${{ secrets.JARVIS_CI_OPENAI_KEY }}
-          JARVIS_CI_SARVAM_KEY: ${{ secrets.JARVIS_CI_SARVAM_KEY }}
+
         run: python3 ci/ultimate-provider-check.py
       - uses: actions/upload-artifact@v4
         if: always()

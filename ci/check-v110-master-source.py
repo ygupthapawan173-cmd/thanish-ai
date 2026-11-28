@@ -75,8 +75,11 @@ for i in range(1, 21):
 assert 'class AiFaceVisualizer' in (root / 'java/com/example/ui/components/AiFaceVisualizer.kt').read_text() or \
        'fun AiFaceVisualizer' in (root / 'java/com/example/ui/components/AiFaceVisualizer.kt').read_text()
 assert 'fun ParticleRibbonWaveform' in (root / 'java/com/example/ui/components/ParticleRibbonWaveform.kt').read_text()
-assert 'saaras:v4' in (root / 'java/com/example/voice/SarvamRealtimeSttClient.kt').read_text()
-assert 'https://api.sarvam.ai/text-to-speech' in (root / 'java/com/example/voice/SarvamVoiceClient.kt').read_text()
+assert 'armLocalWake()' in (root / 'java/com/example/omega/OnlineBackgroundVoiceService.kt').read_text()
+assert 'GeminiSpeechOutput.synthesize' in (root / 'java/com/example/voice/TeluguTtsController.kt').read_text()
+assert 'OfflineHdVoicePacks.synthesize' in (root / 'java/com/example/voice/TeluguTtsController.kt').read_text()
+assert 'SarvamVoiceClient.synthesize' not in (root / 'java/com/example/voice/TeluguTtsController.kt').read_text()
+assert 'Optional Sarvam voice API key' not in (root / 'java/com/example/ui/SettingsScreen.kt').read_text()
 assert 'PreloadedAckPlayer' in (root / 'java/com/example/omega/OnlineBackgroundVoiceService.kt').read_text()
 assert 'google_search' in (root / 'java/com/example/ai/WebResearchClient.kt').read_text()
 assert 'deep-research-preview' in (root / 'java/com/example/ai/WebResearchClient.kt').read_text()

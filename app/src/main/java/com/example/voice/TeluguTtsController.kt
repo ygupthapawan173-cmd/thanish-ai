@@ -28,14 +28,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-/**
- * V110 Pure Sarvam AI Premium Telugu + Mixed English Voice Controller (Sections 8 & 16):
- * - NO Android TTS (System TextToSpeech engine removed)
- * - NO OpenAI Onyx or Gemini 30 Voices
- * - NO custom TTS speed/pitch/emotion overrides
- * - Synthesizes natural Telugu & TE/EN mixed speech via Sarvam `bulbul:v3` / `bulbul:v4-flash`,
- *   manages AudioFocus + MediaPlayer lifecycle cleanly, and supports network backoff recovery.
- */
+/** Offline neural and Gemini speech output; no system TTS. */
 class TeluguTtsController(
     context: Context,
     private val backgroundOwned: Boolean = false,
@@ -71,7 +64,7 @@ class TeluguTtsController(
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
 
-    private val _ttsStatus = MutableStateFlow("Gemini / optional Sarvam voice")
+    private val _ttsStatus = MutableStateFlow("Offline HD / Gemini voice")
     val ttsStatus: StateFlow<String> = _ttsStatus.asStateFlow()
 
     fun setOnSpeechFinished(callback: (() -> Unit)?) {
@@ -81,17 +74,7 @@ class TeluguTtsController(
     fun configure(localeTag: String, localOnly: Boolean = false) {
         this.localOnly = localOnly
         this.configuredLocale = AutoLanguageSession.resolveEffectiveLocale(localeTag)
-        val s = cloudSettings?.invoke()
-        val key = effectiveSarvamKey(s)
-        if (s != null && key.isNotBlank()) {
-            PreloadedAckPlayer.warmUpSarvamAckCache(appContext, key, s.sarvamSpeaker, s.sarvamModel)
-        }
-    }
-
-    private fun effectiveSarvamKey(s: OmegaSettings?): String {
-        val direct = s?.sarvamApiKey?.trim().orEmpty()
-        if (direct.isNotBlank()) return direct
-        return slotManager?.getActiveSarvamKeyAndUrl()?.first.orEmpty()
+        cloudSettings?.invoke()?.let { PreloadedAckPlayer.warmLocalAckCache(appContext, it.englishVoicePack, it.offlineEnglishSpeaker) }
     }
 
     private fun effectiveGeminiKey(s: OmegaSettings): String = s.effectiveGeminiKey().ifBlank {
@@ -121,10 +104,9 @@ class TeluguTtsController(
             return
         }
         val geminiKey = effectiveGeminiKey(s)
-        val sarvamKey = effectiveSarvamKey(s)
         val langCode = SarvamVoiceClient.detectLanguageCode(clean, s.languageTag)
         val pack = OfflineHdVoicePacks.choose(appContext, langCode, s.englishVoicePack)
-        val useLocal = pack != null && (s.offlineVoicePreferred || localOnly || offlinePreview || (geminiKey.isBlank() && sarvamKey.isBlank()))
+        val useLocal = pack != null && (s.offlineVoicePreferred || localOnly || offlinePreview || geminiKey.isBlank())
         if (privacyBlocked(s, cloud = !useLocal)) {
             lastSpeechSucceeded = false
             _ttsStatus.value = "Speech paused for privacy / lock-screen policy"
@@ -148,7 +130,6 @@ class TeluguTtsController(
         var speaker = if (useLocal) pack!!.label else s.geminiTtsVoice
         var voiceProvider = if (useLocal) "Offline" else "Gemini"
         var cloudInUse = !useLocal
-        val model = s.sarvamModel.ifBlank { "bulbul:v3" }
         _ttsStatus.value = "$voiceProvider ($speaker) synthesizing $langCode..."
 
         val monitor = object : Runnable {
@@ -181,13 +162,6 @@ class TeluguTtsController(
                         speaker = s.geminiTtsVoice
                         result = withTimeoutOrNull(timeoutMs) { GeminiSpeechOutput.synthesize(geminiKey, clean, speaker) }
                             ?: Result.failure(java.io.IOException("Gemini voice timed out"))
-                    }
-                    if (result.isFailure && sarvamKey.isNotBlank() && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s)) {
-                        voiceProvider = "Sarvam"
-                        speaker = s.sarvamSpeaker.ifBlank { "shubh" }
-                        _ttsStatus.value = "Gemini unavailable — trying configured Sarvam voice"
-                        result = withTimeoutOrNull(timeoutMs) { SarvamVoiceClient.synthesize(sarvamKey, clean, langCode, speaker, model) }
-                            ?: Result.failure(java.io.IOException("Sarvam voice timed out"))
                     }
                     if (result.isFailure && !useLocal && pack != null && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s, cloud = false)) {
                         cloudInUse = false
@@ -281,7 +255,7 @@ class TeluguTtsController(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w("SarvamTtsController", "Speech failure: ${e.message}")
+                Log.w("JarvisTtsController", "Speech failure: ${e.message}")
                 complete(token, success = false, status = e.message ?: "Voice error")
             }
         }

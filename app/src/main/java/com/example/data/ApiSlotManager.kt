@@ -148,13 +148,13 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
 
         ensurePrimarySlot("primary_gemini", "Primary Gemini", SlotProvider.GEMINI, s.effectiveGeminiKey(), s.geminiChatModel, SlotProvider.GEMINI.defaultBaseUrl)
         ensurePrimarySlot("primary_openai", "Primary OpenAI GPT", SlotProvider.OPENAI, s.effectiveOpenAiKey(), s.openAiModel, s.openAiBaseUrl)
-        ensurePrimarySlot("primary_sarvam", "Primary Sarvam Voice", SlotProvider.SARVAM, s.effectiveSarvamKey(), s.sarvamModel, SlotProvider.SARVAM.defaultBaseUrl)
 
         if (changed) saveSlots(cur)
     }
 
     @Synchronized
     fun upsertSlot(slot: ApiSlot) {
+        if (slot.provider == SlotProvider.SARVAM) return
         val list = _slots.value.toMutableList()
         val idx = list.indexOfFirst { it.id == slot.id }
         val normalized = slot.copy(
@@ -233,16 +233,11 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
         )
     }
 
-    fun getActiveSarvamKeyAndUrl(): Pair<String, String> {
-        val s = preferences.settings.value
-        if (s.effectiveSarvamKey().isNotBlank()) return s.effectiveSarvamKey() to SlotProvider.SARVAM.defaultBaseUrl
-        val slot = ApiSlotSelectionPolicy.selectSarvamSlot(_slots.value, allowPaidModels = true)
-        return (slot?.apiKey.orEmpty()) to (slot?.baseUrl ?: SlotProvider.SARVAM.defaultBaseUrl)
-    }
+    fun getActiveSarvamKeyAndUrl(): Pair<String, String> = "" to ""
 
     private fun saveSlots(list: List<ApiSlot>) {
         val arr = JSONArray()
-        list.forEach { slot ->
+        list.filterNot { it.provider == SlotProvider.SARVAM }.forEach { slot ->
             val encKey = if (slot.apiKey.isBlank()) "" else KeystoreCryptoManager.encrypt(slot.apiKey.trim())
             arr.put(
                 JSONObject().apply {
@@ -264,7 +259,7 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
             )
         }
         prefs.edit().putString(KEY_SLOTS_JSON, arr.toString()).commit()
-        _slots.value = list
+        _slots.value = list.filterNot { it.provider == SlotProvider.SARVAM }
     }
 
     private fun loadSlots(): List<ApiSlot> {
@@ -274,6 +269,7 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
             val arr = JSONArray(raw)
             (0 until arr.length()).mapNotNull { i ->
                 val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                if (o.optString("provider").equals("SARVAM", true)) return@mapNotNull null
                 ApiSlot(
                     id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
                     label = o.optString("label"),

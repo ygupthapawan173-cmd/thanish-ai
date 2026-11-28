@@ -29,7 +29,6 @@ def check(name,key,fn,scope):
         result(name,"FAIL",type(e).__name__)
 gem=os.environ.get("JARVIS_CI_GEMINI_KEY","").strip()
 oa=os.environ.get("JARVIS_CI_OPENAI_KEY","").strip()
-sar=os.environ.get("JARVIS_CI_SARVAM_KEY","").strip()
 gbase="https://generativelanguage.googleapis.com/v1beta"
 def gh(k): return {"x-goog-api-key":k}
 def parts(obj): return [p for c in obj.get("candidates",[]) for p in c.get("content",{}).get("parts",[])]
@@ -67,16 +66,11 @@ def live(k):
 def openai(k):
     data=j("https://api.openai.com/v1/chat/completions",{"Authorization":"Bearer "+k},{"model":"gpt-6.2-sol","messages":[{"role":"user","content":"Reply only with 4: what is two plus two?"}],"max_completion_tokens":64})
     assert any(c.get("message",{}).get("content","").strip()=="4" for c in data.get("choices",[]))
-def sarvam(k):
-    raw,ctype=request("https://api.sarvam.ai/text-to-speech",{"Api-Subscription-Key":k},{"text":"నమస్కారం బాస్","language_code":"te-IN","model":"bulbul:v4-flash","speaker":"shubh_enhi_ads","pace":1.0,"speech_sample_rate":22050,"enable_preprocessing":True,"output_audio_codec":"mp3"})
-    data=raw if ctype.startswith("audio/") or ctype.startswith("application/octet-stream") else base64.b64decode(json.loads(raw)["audios"][0])
-    assert len(data)>2048
 check("Gemini model discovery",gem,discovery,"Live endpoint model catalog")
 check("Gemini chat",gem,gemchat,"Configured model, one simple exact-answer test")
 check("Gemini Telugu TTS",gem,gemvoice,"Configured model returns audio bytes")
 check("Gemini Live two turns",gem,live,"Actual provider websocket, text input/audio output; no app microphone")
 check("OpenAI chat",oa,openai,"Configured direct endpoint and model; one simple exact-answer test")
-check("Sarvam Telugu TTS",sar,sarvam,"Configured TTS endpoint returns audio bytes")
 (p/"provider-results.json").write_text(json.dumps(rows,indent=2))
 md=["# Ultimate provider checks","","| Test | Status | Scope |","|---|---|---|"]
 md.extend("| "+r["feature"]+" | "+r["status"]+" | "+r["scope"]+" |" for r in rows)
