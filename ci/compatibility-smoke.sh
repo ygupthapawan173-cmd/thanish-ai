@@ -12,7 +12,7 @@ trap collect EXIT
 adb wait-for-device
 adb logcat -c
 adb shell input keyevent 82
-adb install -r -g candidate/JARVIS-INFINITY-V111-ULTRA-VOICE-LIQUID-SAPPHIRE.apk
+adb install -r -g "${1:-candidate/JARVIS-INFINITY-V111-ULTRA-VOICE-LIQUID-SAPPHIRE.apk}"
 adb shell am force-stop "$PKG"
 adb shell am start -W -n "$ACT" | tee compatibility-report/cold-launch.txt
 grep -q 'Status: ok' compatibility-report/cold-launch.txt

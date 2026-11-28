@@ -163,7 +163,7 @@ jobs:
           disable-animations: true
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim
-          script: bash ci/android-runtime-check.sh
+          script: bash ci/android-runtime-check.sh out/JARVIS-INFINITY-V112-INFINITY-ABSOLUTE-MASTER-INTELLIGENCE-CORE.apk
 
       - name: Authenticated Gemini chat and speech smoke test (explicit CI key)
         if: false
@@ -426,7 +426,7 @@ jobs:
           disable-animations: true
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim
-          script: bash ci/compatibility-smoke.sh
+          script: bash ci/compatibility-smoke.sh candidate/JARVIS-INFINITY-V112-INFINITY-ABSOLUTE-MASTER-INTELLIGENCE-CORE.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:

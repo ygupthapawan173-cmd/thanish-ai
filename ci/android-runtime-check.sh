@@ -3,7 +3,7 @@ set -euo pipefail
 mkdir -p runtime-report
 PKG=com.aistudio.pandubabu.omega.v19ultra
 ACT="$PKG/com.example.MainActivity"
-APK=out/JARVIS-INFINITY-V111-ULTRA-VOICE-LIQUID-SAPPHIRE.apk
+APK="${1:-out/JARVIS-INFINITY-V111-ULTRA-VOICE-LIQUID-SAPPHIRE.apk}"
 DEBUG=app/build/outputs/apk/debug/app-debug.apk
 TEST=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 collect() {
