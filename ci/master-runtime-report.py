@@ -10,6 +10,8 @@ features=[]
 def add(name,key=None,scope="",status=None):
     features.append(dict(feature=name,status=status or results.get(key,"NOT_TESTED"),scope=scope,evidence=key))
 add("Install, launch, settings, resume","install-launch-settings-resume","Exact candidate APK smoke")
+add("First-launch permission onboarding","onboarding-pregranted","Real setup button with already-granted runtime permissions, dismissal, navigation and persistence on relaunch; native grant/deny dialogs not exercised")
+add("Native permission grant and denial",scope="Requires fresh install without pregranted permissions; not covered by the onboarding smoke")
 for t in ("home","dashboard","ai-brain","voice","control","settings"): add(t+" tab","tab-"+t,"Selected UI hierarchy and screenshot; not all functions")
 for n,k in (("SYSPIN Telugu","telugu"),("Kitten English","kitten"),("Kokoro English","kokoro")): add(n,k,"Actual download, native inference, non-silent WAV and playback completion")
 add("Hey JARVIS","synthetic-wake","Synthetic positive and silence negative; not human speech")

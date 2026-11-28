@@ -30,14 +30,14 @@ adb shell uiautomator dump /sdcard/runtime-ui.xml >/dev/null
 adb pull /sdcard/runtime-ui.xml runtime-report/home.xml >/dev/null
 # Navigate via actual accessibility-visible coordinates, not hardcoded screen size.
 tap_label() {
-  local label="$1" file="$2"
+  local label="$1" file="$2" mode="${3:-label}"
   adb shell uiautomator dump /sdcard/runtime-ui.xml >/dev/null
   adb pull /sdcard/runtime-ui.xml "$file" >/dev/null
   local xy
-  xy=$(python3 - "$file" "$label" <<'PY'
+  xy=$(python3 - "$file" "$label" "$mode" <<'PY'
 import re,sys,xml.etree.ElementTree as E
 for n in E.parse(sys.argv[1]).iter("node"):
-    if n.get("text")==sys.argv[2] or n.get("content-desc")==sys.argv[2]:
+    if (n.get("content-desc")==sys.argv[2] if sys.argv[3]=="nav" else (n.get("text")==sys.argv[2] or n.get("content-desc")==sys.argv[2])):
         b=list(map(int,re.findall(r'\d+',n.get("bounds",""))))
         if len(b)==4 and b[2]>b[0] and b[3]>b[1]:
             print((b[0]+b[2])//2,(b[1]+b[3])//2); break
@@ -47,7 +47,38 @@ PY
   adb shell input tap $xy
   sleep 2
 }
-tap_label Settings runtime-report/before-settings.xml
+# V112 fresh installs show a real modal consent flow before the navigation.
+# The candidate was installed with -g, so this covers the already-granted path,
+# not native permission dialogs or denial. Do not bypass onboarding via preferences.
+if [ "${JARVIS_REQUIRE_ONBOARDING:-false}" = "true" ]; then
+  cp runtime-report/home.xml runtime-report/onboarding-initial.xml
+  cp runtime-report/home.png runtime-report/onboarding-initial.png
+  grep -F "INITIALIZE JARVIS" runtime-report/onboarding-initial.xml
+  tap_label "Start setup" runtime-report/before-onboarding.xml
+  adb shell uiautomator dump /sdcard/runtime-ui.xml >/dev/null
+  adb pull /sdcard/runtime-ui.xml runtime-report/onboarding-completed.xml >/dev/null
+  python3 - runtime-report/onboarding-completed.xml <<'PY'
+import sys,xml.etree.ElementTree as E
+nodes=list(E.parse(sys.argv[1]).iter("node"))
+assert not any(n.get("text")=="INITIALIZE JARVIS" for n in nodes), "Onboarding did not finish"
+assert any(n.get("content-desc")=="Settings" for n in nodes), "Navigation not available after onboarding"
+PY
+  adb exec-out screencap -p > runtime-report/onboarding-completed.png
+  adb shell am force-stop "$PKG"
+  adb shell am start -W -n "$ACT" | tee runtime-report/onboarding-relaunch.txt
+  grep -q 'Status: ok' runtime-report/onboarding-relaunch.txt
+  sleep 3
+  adb shell uiautomator dump /sdcard/runtime-ui.xml >/dev/null
+  adb pull /sdcard/runtime-ui.xml runtime-report/onboarding-relaunch.xml >/dev/null
+  python3 - runtime-report/onboarding-relaunch.xml <<'PY'
+import sys,xml.etree.ElementTree as E
+nodes=list(E.parse(sys.argv[1]).iter("node"))
+assert not any(n.get("text")=="INITIALIZE JARVIS" for n in nodes), "Onboarding repeated after completion"
+assert any(n.get("content-desc")=="Settings" for n in nodes), "Navigation missing after relaunch"
+PY
+  echo "PASS onboarding-pregranted" >> runtime-report/test-results.txt
+fi
+tap_label Settings runtime-report/before-settings.xml nav
 tap_label "Voice Engine Preferences" runtime-report/settings.xml
 adb shell uiautomator dump /sdcard/runtime-ui.xml >/dev/null
 adb pull /sdcard/runtime-ui.xml runtime-report/voice.xml >/dev/null
@@ -61,7 +92,7 @@ echo "PASS install-launch-settings-resume" >> runtime-report/test-results.txt
 # Actual tab selections are checked in UI hierarchy and captured for review.
 for tab in Home Dashboard "AI Brain" Voice Control Settings; do
   slug=$(echo "$tab" | tr '[:upper:] ' '[:lower:]-')
-  tap_label "$tab" "runtime-report/before-$slug.xml"
+  tap_label "$tab" "runtime-report/before-$slug.xml" nav
   adb shell uiautomator dump /sdcard/runtime-ui.xml >/dev/null
   adb pull /sdcard/runtime-ui.xml "runtime-report/tab-$slug.xml" >/dev/null
   python3 - "runtime-report/tab-$slug.xml" "$tab" <<'PY'

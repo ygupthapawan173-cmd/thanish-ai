@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.example.ui.components.LocalReducedRendering
 import androidx.compose.animation.core.tween
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -241,13 +243,14 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                             .clip(RoundedCornerShape(14.dp))
                             .background(selectedFill)
                             .selectable(selected = selected, role = Role.Tab, onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); viewModel.navigateTo(tab) })
+                            .semantics { contentDescription = tab.label }
                             .padding(vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
                         Icon(
                             painter = painterResource(icon),
-                            contentDescription = tab.label,
+                            contentDescription = null,
                             tint = if (selected) OmegaColors.NeonCyan else OmegaColors.MutedSlate,
                             modifier = Modifier.size(24.dp)
                         )

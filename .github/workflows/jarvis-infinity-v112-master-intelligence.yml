@@ -40,6 +40,7 @@ jobs:
     timeout-minutes: 130
     env:
       JARVIS_ULTIMATE: true
+      JARVIS_REQUIRE_ONBOARDING: true
       JARVIS_LONG_SOAK: ${{ inputs.long_soak || false }}
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
