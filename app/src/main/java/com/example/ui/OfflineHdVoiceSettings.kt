@@ -1,0 +1,73 @@
+package com.example.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.ui.theme.OmegaColors
+import com.example.voice.OfflineHdVoicePacks
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun OfflineHdVoiceSettings(uiState: PanduUiState, viewModel: PanduViewModel) {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf("") }
+    var revision by remember { mutableIntStateOf(0) }
+    val s = uiState.settings
+    Text("Offline HD Voice Packs", color = OmegaColors.IceWhite, fontSize = 15.sp)
+    Text("Download once; speech synthesis has no API cost. English uses an offline pronunciation lexicon. Telugu is experimental.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+    Row {
+        Text("Prefer installed offline voices", color = OmegaColors.IceWhite, modifier = Modifier.weight(1f))
+        Switch(checked = s.offlineVoicePreferred, onCheckedChange = { checked -> viewModel.updateSettings { it.copy(offlineVoicePreferred = checked) } })
+    }
+    OfflineHdVoicePacks.Pack.entries.forEach { pack ->
+        val ready = remember(revision, pack) { OfflineHdVoicePacks.installed(context, pack) }
+        Text(pack.label, color = OmegaColors.IceWhite, fontSize = 13.sp)
+        Text(if (ready) "Downloaded — preview to test" else if (pack.size > 0) "Download ~" + (pack.size / 1000000 + 7) + " MB" else "Download Telugu model", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Button(enabled = !busy && !ready, onClick = {
+                busy = true
+                note = "Downloading " + pack.label
+                scope.launch {
+                    try {
+                        val result = OfflineHdVoicePacks.install(context, pack)
+                        note = result.fold({ "Files verified; preview to test" }, { it.message ?: "Download failed" })
+                    } finally { busy = false; revision++ }
+                }
+            }) { Text("Download", fontSize = 11.sp) }
+            if (ready) {
+                if (pack != OfflineHdVoicePacks.Pack.TELUGU) {
+                    OutlinedButton(enabled = !busy, onClick = { viewModel.updateSettings { it.copy(englishVoicePack = pack.id) } }) {
+                        Text(if (s.englishVoicePack == pack.id) "Selected" else "Select", fontSize = 11.sp)
+                    }
+                }
+                OutlinedButton(enabled = !busy, onClick = {
+                    busy = true
+                    scope.launch { try { note = if (OfflineHdVoicePacks.remove(context, pack)) "Pack removed" else "Remove failed" } finally { busy = false; revision++ } }
+                }) { Text("Delete", fontSize = 11.sp) }
+            }
+        }
+    }
+    Text("English speaker ID: " + s.offlineEnglishSpeaker, color = OmegaColors.IceWhite, fontSize = 12.sp)
+    Slider(value = s.offlineEnglishSpeaker.toFloat(), onValueChange = { v -> viewModel.updateSettings { it.copy(offlineEnglishSpeaker = v.toInt()) } }, valueRange = 0f..7f, steps = 6)
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        OutlinedButton(enabled = !busy, onClick = { viewModel.previewOfflineVoice(true) }) { Text("Preview Telugu") }
+        OutlinedButton(enabled = !busy, onClick = { viewModel.previewOfflineVoice(false) }) { Text("Preview English") }
+    }
+    Text("Gemini cloud voice (API quota applies)", color = OmegaColors.IceWhite, fontSize = 13.sp)
+    listOf("Fenrir", "Charon", "Kore", "Aoede").chunked(2).forEach { pair ->
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            pair.forEach { voice ->
+                FilterChip(selected = s.geminiTtsVoice == voice, onClick = { viewModel.updateSettings { it.copy(geminiTtsVoice = voice) } }, label = { Text(voice) })
+            }
+        }
+    }
+    if (note.isNotBlank()) Text(note, color = OmegaColors.NeonCyan, fontSize = 12.sp)
+    Text(uiState.ttsStatusNote, color = OmegaColors.MutedSlate, fontSize = 11.sp)
+    Text("Sources: KittenML / hexgrad via Sherpa-ONNX (Apache 2.0); SYSPIN Telugu conversion by codebucketsolutions (MIT model card).", color = OmegaColors.MutedSlate, fontSize = 10.sp)
+}

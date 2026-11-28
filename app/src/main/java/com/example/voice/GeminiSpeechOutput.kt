@@ -19,13 +19,13 @@ import java.util.concurrent.TimeUnit
 internal object GeminiSpeechOutput {
     private val http = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS)
         .callTimeout(22, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build()
-    suspend fun synthesize(key: String, text: String): Result<ByteArray> = withContext(Dispatchers.IO) {
+    suspend fun synthesize(key: String, text: String, voice: String = "Charon"): Result<ByteArray> = withContext(Dispatchers.IO) {
         runCatching {
             val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts",
                 JSONArray().put(JSONObject().put("text", text.take(1500))))))
                 .put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("AUDIO"))
                     .put("speechConfig", JSONObject().put("voiceConfig", JSONObject()
-                        .put("prebuiltVoiceConfig", JSONObject().put("voiceName", "Charon")))))
+                        .put("prebuiltVoiceConfig", JSONObject().put("voiceName", voice.takeIf { it in setOf("Fenrir", "Charon", "Kore", "Aoede") } ?: "Charon")))))
             val req = Request.Builder()
                 .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite-tts:generateContent")
                 .header("x-goog-api-key", key)

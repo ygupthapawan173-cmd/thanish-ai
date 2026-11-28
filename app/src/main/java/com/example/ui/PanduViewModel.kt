@@ -584,6 +584,10 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun previewOfflineVoice(telugu: Boolean) {
+        ttsController.speak(if (telugu) "నమస్కారం బాస్! నేను మీ జార్విస్‌ని." else "Yes boss! All systems are ready.", offlinePreview = true)
+    }
+
     fun testSarvamVoice() {
         viewModelScope.launch {
             val key = effectiveSarvamKey()
@@ -635,7 +639,9 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startBackgroundWakeService() {
+        appContext.getSharedPreferences("wake_recovery_guard", android.content.Context.MODE_PRIVATE).edit().putBoolean("pending", true).commit()
         val ok = OnlineBackgroundVoiceService.startWake(appContext)
+        if (!ok) appContext.getSharedPreferences("wake_recovery_guard", android.content.Context.MODE_PRIVATE).edit().putBoolean("pending", false).apply()
         preferences.update { it.copy(wakeWordEnabled = ok) }
         _uiState.update {
             it.copy(statusBanner = if (ok) "Starting Hey JARVIS — check live service status" else "Allow Microphone & Notifications first")
@@ -643,6 +649,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopBackgroundVoiceService() {
+        appContext.getSharedPreferences("wake_recovery_guard", android.content.Context.MODE_PRIVATE).edit().putBoolean("pending", false).apply()
         OnlineBackgroundVoiceService.stop(appContext)
         _uiState.update { it.copy(statusBanner = "Background voice service stopped") }
     }
@@ -650,9 +657,18 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     fun restoreWakeIfEnabled() {
         // Android can kill a microphone process after a native fault. Require a fresh user tap
         // after a cold process start rather than entering a crash/restart loop.
-        if (preferences.settings.value.wakeWordEnabled && OnlineBackgroundVoiceService.status.value == "Idle") {
-            preferences.update { it.copy(wakeWordEnabled = false) }
-            _uiState.update { it.copy(statusBanner = "Tap Hey JARVIS to restart wake listening") }
+        if (preferences.settings.value.wakeWordEnabled && OnlineBackgroundVoiceService.status.value in setOf("Idle", "Stopped")) {
+            val guard = appContext.getSharedPreferences("wake_recovery_guard", android.content.Context.MODE_PRIVATE)
+            if (guard.getBoolean("pending", false)) {
+                _uiState.update { it.copy(statusBanner = "Previous wake start interrupted; tap Hey JARVIS to retry safely") }
+                preferences.update { it.copy(wakeWordEnabled = false) }
+            } else {
+                guard.edit().putBoolean("pending", true).commit()
+                if (!OnlineBackgroundVoiceService.startWake(appContext)) {
+                    guard.edit().putBoolean("pending", false).apply()
+                    _uiState.update { it.copy(statusBanner = "Wake restart requires microphone and notification permission") }
+                }
+            }
         }
     }
 

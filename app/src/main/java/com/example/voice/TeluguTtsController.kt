@@ -98,17 +98,17 @@ class TeluguTtsController(
         slotManager?.slots?.value?.firstOrNull { it.provider == com.example.data.SlotProvider.GEMINI && it.enabled && it.apiKey.isNotBlank() }?.apiKey.orEmpty()
     }
 
-    private fun privacyBlocked(s: OmegaSettings): Boolean {
+    private fun privacyBlocked(s: OmegaSettings, cloud: Boolean = true): Boolean {
         val locked = runCatching {
             appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked
         }.getOrDefault(true)
-        if (localOnly || s.micPrivacyMuted || locked) return true
+        if ((cloud && localOnly) || s.micPrivacyMuted || locked) return true
         val ownerAllowed = (!backgroundOwned && AgentHudBus.isAppInForeground.value) ||
             (backgroundOwned && backgroundCloudAllowed())
         return !ownerAllowed || AgentHudBus.isMainMicBusy.value
     }
 
-    fun speak(rawText: String) {
+    fun speak(rawText: String, offlinePreview: Boolean = false) {
         stop()
         if (released) return
         val s = cloudSettings?.invoke() ?: OmegaSettings()
@@ -122,22 +122,17 @@ class TeluguTtsController(
         }
         val geminiKey = effectiveGeminiKey(s)
         val sarvamKey = effectiveSarvamKey(s)
-        val useGemini = geminiKey.isNotBlank()
-        val key = if (useGemini) geminiKey else sarvamKey
-        if (key.isBlank()) {
-            lastSpeechSucceeded = false
-            _ttsStatus.value = "Add Gemini API key for speech (Sarvam optional)"
-            onSpeechFinishedCallback?.invoke()
-            return
-        }
-        if (privacyBlocked(s)) {
+        val langCode = SarvamVoiceClient.detectLanguageCode(clean, s.languageTag)
+        val pack = OfflineHdVoicePacks.choose(appContext, langCode, s.englishVoicePack)
+        val useLocal = pack != null && (s.offlineVoicePreferred || localOnly || offlinePreview || (geminiKey.isBlank() && sarvamKey.isBlank()))
+        if (privacyBlocked(s, cloud = !useLocal)) {
             lastSpeechSucceeded = false
             _ttsStatus.value = "Speech paused for privacy / lock-screen policy"
             onSpeechFinishedCallback?.invoke()
             return
         }
         val now = SystemClock.elapsedRealtime()
-        if (now < cooldownUntil) {
+        if (!useLocal && now < cooldownUntil) {
             _ttsStatus.value = "Voice reconnecting in ${(cooldownUntil - now) / 1000L + 1L}s"
             onSpeechFinishedCallback?.invoke()
             return
@@ -150,9 +145,9 @@ class TeluguTtsController(
         if (!backgroundOwned) {
             com.example.omega.OnlineBackgroundVoiceService.yieldToForeground(appContext)
         }
-        val langCode = SarvamVoiceClient.detectLanguageCode(clean, s.languageTag)
-        val speaker = if (useGemini) "Charon" else s.sarvamSpeaker.ifBlank { "shubh" }
-        val voiceProvider = if (useGemini) "Gemini" else "Sarvam"
+        var speaker = if (useLocal) pack!!.label else s.geminiTtsVoice
+        var voiceProvider = if (useLocal) "Offline" else "Gemini"
+        var cloudInUse = !useLocal
         val model = s.sarvamModel.ifBlank { "bulbul:v3" }
         _ttsStatus.value = "$voiceProvider ($speaker) synthesizing $langCode..."
 
@@ -160,7 +155,7 @@ class TeluguTtsController(
             override fun run() {
                 if (token != generation) return
                 val curSettings = cloudSettings?.invoke() ?: s
-                if (privacyBlocked(curSettings)) {
+                if (privacyBlocked(curSettings, cloud = cloudInUse)) {
                     complete(token, success = false, status = "Voice stopped for privacy")
                 } else {
                     main.postDelayed(this, 250L)
@@ -173,19 +168,39 @@ class TeluguTtsController(
         activeJob = scope.launch {
             try {
                 val timeoutMs = 24_000L
-                val result = withTimeoutOrNull(timeoutMs) {
-                    if (useGemini) GeminiSpeechOutput.synthesize(key, clean) else SarvamVoiceClient.synthesize(
-                        apiKey = key,
-                        rawText = clean,
-                        languageTag = langCode,
-                        speakerId = speaker,
-                        modelOverride = model
-                    )
-                } ?: Result.failure(java.io.IOException("Voice synthesis timed out"))
+                var result: Result<ByteArray> = Result.failure(java.io.IOException("No installed voice pack or configured API"))
+                if (useLocal) {
+                    result = withTimeoutOrNull(timeoutMs) {
+                        OfflineHdVoicePacks.synthesize(appContext, pack!!, clean, s.offlineEnglishSpeaker)
+                    } ?: Result.failure(java.io.IOException("Offline synthesis timed out"))
+                }
+                if (result.isFailure && !offlinePreview && !localOnly && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s)) {
+                    cloudInUse = true
+                    if (geminiKey.isNotBlank()) {
+                        voiceProvider = "Gemini"
+                        speaker = s.geminiTtsVoice
+                        result = withTimeoutOrNull(timeoutMs) { GeminiSpeechOutput.synthesize(geminiKey, clean, speaker) }
+                            ?: Result.failure(java.io.IOException("Gemini voice timed out"))
+                    }
+                    if (result.isFailure && sarvamKey.isNotBlank() && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s)) {
+                        voiceProvider = "Sarvam"
+                        speaker = s.sarvamSpeaker.ifBlank { "shubh" }
+                        _ttsStatus.value = "Gemini unavailable — trying configured Sarvam voice"
+                        result = withTimeoutOrNull(timeoutMs) { SarvamVoiceClient.synthesize(sarvamKey, clean, langCode, speaker, model) }
+                            ?: Result.failure(java.io.IOException("Sarvam voice timed out"))
+                    }
+                    if (result.isFailure && !useLocal && pack != null && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s, cloud = false)) {
+                        cloudInUse = false
+                        voiceProvider = "Offline"
+                        speaker = pack.label
+                        result = withTimeoutOrNull(timeoutMs) { OfflineHdVoicePacks.synthesize(appContext, pack, clean, s.offlineEnglishSpeaker) }
+                            ?: Result.failure(java.io.IOException("Offline synthesis timed out"))
+                    }
+                }
 
                 if (token != generation) return@launch
                 val curSettings = cloudSettings?.invoke() ?: s
-                if (privacyBlocked(curSettings)) {
+                if (privacyBlocked(curSettings, cloud = cloudInUse)) {
                     complete(token, success = false, status = "Voice stopped for privacy")
                     return@launch
                 }

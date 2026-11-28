@@ -74,6 +74,15 @@ class PanduAiRepository(
     // Temporary live-session context only (explicitly permitted & cleared on exit per Section 16)
     private val liveSessionHistory = mutableListOf<Pair<String, String>>()
 
+    private val geminiCatalogs = java.util.concurrent.ConcurrentHashMap<String, DiscoveredModelsResult>()
+    private fun geminiKeyId(key: String) = java.security.MessageDigest.getInstance("SHA-256").digest(key.trim().toByteArray()).joinToString("") { "%02x".format(it.toInt() and 255) }
+    private fun modelsFor(key: String) = geminiCatalogs[geminiKeyId(key)]?.chatModels.orEmpty()
+    private fun rememberCatalog(key: String, catalog: DiscoveredModelsResult) {
+        if (geminiCatalogs.size >= 16) geminiCatalogs.clear()
+        geminiCatalogs[geminiKeyId(key)] = catalog
+        cachedGeminiModels = catalog.chatModels
+        cachedGeminiLiveModels = catalog.liveVoiceModels
+    }
     @Volatile var cachedGeminiModels: List<String> = emptyList()
         private set
     @Volatile var cachedGeminiLiveModels: List<String> = emptyList()
@@ -121,8 +130,7 @@ class PanduAiRepository(
             if (geminiKey.isNotBlank()) {
                 discoveryService.discoverGeminiModels(geminiKey)
                     .onSuccess {
-                        cachedGeminiModels = it.chatModels
-                        cachedGeminiLiveModels = it.liveVoiceModels
+                        rememberCatalog(geminiKey, it)
                         gemRes = it
                     }
                     .onFailure { firstError = it }
@@ -152,10 +160,9 @@ class PanduAiRepository(
                 try {
                     val discovered = discoveryService.discoverGeminiModels(slot.apiKey).getOrNull()
                     if (discovered != null) {
-                        cachedGeminiModels = discovered.chatModels
-                        cachedGeminiLiveModels = discovered.liveVoiceModels
+                        rememberCatalog(slot.apiKey, discovered)
                     }
-                    val chain = GeminiModelSelectionPolicy.buildCandidates(slot.preferredModel, cachedGeminiModels)
+                    val chain = GeminiModelSelectionPolicy.buildCandidates(slot.preferredModel, modelsFor(slot.apiKey))
                     val payload = JSONObject().put(
                         "contents",
                         JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", "Reply OK."))))
@@ -243,7 +250,7 @@ class PanduAiRepository(
                 val payload = JSONObject()
                     .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", bgInstruction))))
                     .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
-                val (json, _) = postGeminiWithFallback(first.apiKey, GeminiModelSelectionPolicy.buildCandidates(s.geminiChatModel, cachedGeminiModels), payload)
+                val (json, _) = postGeminiWithFallback(first.apiKey, GeminiModelSelectionPolicy.buildCandidates(s.geminiChatModel, modelsFor(first.apiKey)), payload)
                 extractGeminiText(json).ifBlank { throw IOException("Empty reply") }
             } else {
                 openAiClient.answerOpenAi(
@@ -479,7 +486,7 @@ class PanduAiRepository(
                     webResearch.runGeminiDeepResearch(slot.apiKey, query).getOrNull()?.let { return it }
                 }
                 onActivityChange(AiActivityState.SEARCHING, "Searching Google via Gemini...")
-                val model = GeminiModelSelectionPolicy.buildCandidates(s.geminiChatModel, cachedGeminiModels).first()
+                val model = GeminiModelSelectionPolicy.buildCandidates(s.geminiChatModel, modelsFor(slot.apiKey)).first()
                 webResearch.searchGeminiGrounded(slot.apiKey, model, query, plan.workflowInstruction)
                     .getOrNull()?.let { return it }
             } else if (slot.provider == SlotProvider.OPENAI) {
@@ -503,7 +510,7 @@ class PanduAiRepository(
         val apiKey = slot.apiKey.trim()
         val chain = GeminiModelSelectionPolicy.buildCandidates(
             settings.geminiChatModel.ifBlank { slot.preferredModel },
-            cachedGeminiModels
+            modelsFor(apiKey)
         )
         val executedTools = mutableListOf<String>()
         val collectedSources = mutableListOf<WebSourceReference>()
@@ -614,11 +621,11 @@ class PanduAiRepository(
 
     private suspend fun postGeminiWithFallback(apiKey: String, chain: List<String>, payload: JSONObject): Pair<JSONObject, String> {
         var lastErr: IOException? = null
-        val models = if (cachedGeminiModels.isEmpty() && apiKey.isNotBlank()) {
-            val found = discoveryService.discoverGeminiModels(apiKey).getOrNull()?.chatModels.orEmpty()
-            if (found.isNotEmpty()) {
-                cachedGeminiModels = found
-                GeminiModelSelectionPolicy.buildCandidates(chain.firstOrNull().orEmpty(), found)
+        val models = if (modelsFor(apiKey).isEmpty() && apiKey.isNotBlank()) {
+            val found = discoveryService.discoverGeminiModels(apiKey).getOrNull()
+            if (found != null && found.chatModels.isNotEmpty()) {
+                rememberCatalog(apiKey, found)
+                GeminiModelSelectionPolicy.buildCandidates(chain.firstOrNull().orEmpty(), found.chatModels)
             } else chain
         } else chain
 

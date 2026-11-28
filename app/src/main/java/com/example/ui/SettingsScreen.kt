@@ -371,8 +371,9 @@ private fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduViewM
         BrainToggleRow("Online Wake Priority (Sarvam Saaras V4)", s.onlineWakePriority) { checked -> viewModel.updateSettings { it.copy(onlineWakePriority = checked) } }
         BrainToggleRow("Cloud Audio Streaming Consent", s.cloudAudioConsentGranted) { checked -> viewModel.updateSettings { it.copy(cloudAudioConsentGranted = checked) } }
         BrainToggleRow("Screen-Lock Local Wake ONLY", s.screenLockWakeEnabled) { checked -> viewModel.updateSettings { it.copy(screenLockWakeEnabled = checked) } }
-        BrainToggleRow("Auto-Speak Replies via Sarvam", s.autoSpeak) { checked -> viewModel.updateSettings { it.copy(autoSpeak = checked) } }
+        BrainToggleRow("Auto-Speak Replies", s.autoSpeak) { checked -> viewModel.updateSettings { it.copy(autoSpeak = checked) } }
         BrainToggleRow("Live Audio Session Mode", s.useLiveSessionAudio) { checked -> viewModel.updateSettings { it.copy(useLiveSessionAudio = checked) } }
+        OfflineHdVoiceSettings(uiState, viewModel)
         PorcupineSetupPanel()
         Spacer(Modifier.height(8.dp))
         OutlinedButton(onClick = { viewModel.navigateTo(JarvisTab.VOICE) }, modifier = Modifier.fillMaxWidth()) {
@@ -533,7 +534,7 @@ private fun AboutSection() {
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            "Open-Source Offline Fallbacks: Vosk Speech Recognition (Apache-2.0) and Silero VAD (MIT).",
+            "Open-source offline engines: Sherpa-ONNX keyword spotting and Silero VAD. Downloadable local voice packs have separate licenses.",
             color = OmegaColors.MutedSlate,
             fontSize = 11.sp
         )

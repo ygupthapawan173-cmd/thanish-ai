@@ -548,6 +548,9 @@ class OnlineBackgroundVoiceService : Service() {
     }
 
     private fun publish(message: String) {
+        if (message.startsWith("Listening •")) {
+            getSharedPreferences("wake_recovery_guard", MODE_PRIVATE).edit().putBoolean("pending", false).apply()
+        }
         _status.value = message
         runCatching { getSystemService(NotificationManager::class.java).notify(ID, notification(message)) }
     }

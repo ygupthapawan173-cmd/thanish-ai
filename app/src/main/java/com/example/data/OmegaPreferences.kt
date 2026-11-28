@@ -45,6 +45,10 @@ data class OmegaSettings(
     val webSearchGrounding: Boolean = true,
     val deepResearchEnabled: Boolean = true,
     val autoSpeak: Boolean = true,
+    val geminiTtsVoice: String = "Charon",
+    val offlineVoicePreferred: Boolean = true,
+    val englishVoicePack: String = "kitten",
+    val offlineEnglishSpeaker: Int = 0,
     val languageTag: String = "auto",
     val wakeWordEnabled: Boolean = false,
     val screenLockWakeEnabled: Boolean = true,
@@ -122,6 +126,10 @@ class OmegaPreferences(context: Context) {
             webSearchGrounding = prefs.getBoolean(KEY_WEB_GROUNDING, true),
             deepResearchEnabled = prefs.getBoolean(KEY_DEEP_RESEARCH, true),
             autoSpeak = prefs.getBoolean(KEY_AUTO_SPEAK, true),
+            geminiTtsVoice = prefs.getString("gemini_tts_voice", "Charon").orEmpty().takeIf { it in setOf("Fenrir", "Charon", "Kore", "Aoede") } ?: "Charon",
+            offlineVoicePreferred = prefs.getBoolean("offline_voice_preferred", true),
+            englishVoicePack = prefs.getString("english_voice_pack", "kitten").orEmpty().takeIf { it in setOf("kitten", "kokoro") } ?: "kitten",
+            offlineEnglishSpeaker = prefs.getInt("offline_english_speaker", 0).coerceIn(0, 7),
             languageTag = prefs.getString(KEY_LANGUAGE, "auto") ?: "auto",
             wakeWordEnabled = prefs.getBoolean(KEY_WAKE_ENABLED, false),
             screenLockWakeEnabled = prefs.getBoolean(KEY_LOCK_WAKE_ENABLED, true),
@@ -178,6 +186,10 @@ class OmegaPreferences(context: Context) {
             .putBoolean(KEY_WEB_GROUNDING, u.webSearchGrounding)
             .putBoolean(KEY_DEEP_RESEARCH, u.deepResearchEnabled)
             .putBoolean(KEY_AUTO_SPEAK, u.autoSpeak)
+            .putString("gemini_tts_voice", u.geminiTtsVoice)
+            .putBoolean("offline_voice_preferred", u.offlineVoicePreferred)
+            .putString("english_voice_pack", u.englishVoicePack)
+            .putInt("offline_english_speaker", u.offlineEnglishSpeaker)
             .putString(KEY_LANGUAGE, u.languageTag)
             .putBoolean(KEY_WAKE_ENABLED, u.wakeWordEnabled)
             .putBoolean(KEY_LOCK_WAKE_ENABLED, u.screenLockWakeEnabled)
