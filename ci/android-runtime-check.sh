@@ -81,8 +81,13 @@ fi
 tap_label Settings runtime-report/before-settings.xml nav
 tap_label "Voice Engine Preferences" runtime-report/settings.xml
 adb shell uiautomator dump /sdcard/runtime-ui.xml >/dev/null
+adb pull /sdcard/runtime-ui.xml runtime-report/voice-preferences.xml >/dev/null
+grep -F "Auto-Speak Replies" runtime-report/voice-preferences.xml >/dev/null
+tap_label "Offline Voice Packs" runtime-report/before-voice-packs.xml
+adb shell uiautomator dump /sdcard/runtime-ui.xml >/dev/null
 adb pull /sdcard/runtime-ui.xml runtime-report/voice.xml >/dev/null
-grep -F "Offline HD Voice Packs" runtime-report/voice.xml
+grep -F "Offline HD Voice Packs" runtime-report/voice.xml >/dev/null
+echo "PASS organized-voice-pack-navigation" >> runtime-report/test-results.txt
 adb exec-out screencap -p > runtime-report/voice.png
 adb shell input keyevent KEYCODE_HOME
 sleep 3
