@@ -186,7 +186,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         openAiKeyProvider = { directOpenAiVoiceKey() },
         cloudConsentProvider = { preferences.settings.value.cloudAudioConsentGranted }
     ) { spokenText ->
-        askAssistant(spokenText)
+        askAssistant(spokenText, voiceTurn = true)
     }
 
     private val geminiLiveEngine = GeminiLiveDuplexEngine(
@@ -207,11 +207,36 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<PanduUiState> = _uiState.asStateFlow()
 
     private var activeQueryJob: Job? = null
+    private var followUpTurns = 0
+    private var followUpAfterReply = false
+    private var followUpGeneration = 0L
+
+    private fun clearFollowUp() {
+        followUpTurns = 0
+        followUpAfterReply = false
+        followUpGeneration++
+    }
 
     init {
         slotManager.syncPrimarySettingsToSlots()
         refreshLocalAck()
         com.example.ai.MasterIntelligenceCore.runSelfDiagnostics()
+        ttsController.setOnSpeechFinished {
+            val rearm = followUpAfterReply && ttsController.lastSpeechSucceeded && followUpTurns > 0
+            followUpAfterReply = false
+            if (rearm) {
+                val token = followUpGeneration
+                viewModelScope.launch {
+                    kotlinx.coroutines.delay(250L)
+                    val s = preferences.settings.value
+                    val cur = _uiState.value
+                    if (token == followUpGeneration && s.continuousConversation && !s.micPrivacyMuted && AgentHudBus.isAppInForeground.value && !cur.isThinking && !cur.liveDuplexState.isConnected && !cur.openAiLiveState.isConnected && !AgentHudBus.isMainMicBusy.value && !AgentHudBus.isTtsBusy.value) {
+                        followUpTurns--
+                        voiceInputController.startListening(s.languageTag, timeoutMs = 15_000L)
+                    }
+                }
+            } else clearFollowUp()
+        }
 
         viewModelScope.launch {
             preferences.settings.collect { s ->
@@ -227,6 +252,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             voiceInputController.state.collect { st ->
+                if (st.errorMessage != null) clearFollowUp()
                 _uiState.update { cur ->
                     val activity = when {
                         st.isListening -> AiActivityState.LISTENING
@@ -433,7 +459,10 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun askAssistant(rawPrompt: String, overrideBitmap: Bitmap? = null) {
+    fun askAssistant(rawPrompt: String, overrideBitmap: Bitmap? = null, voiceTurn: Boolean = false) {
+        if (!voiceTurn) clearFollowUp()
+        followUpAfterReply = false
+        followUpGeneration++
         val text = rawPrompt.trim()
         if (text.isBlank()) return
         val s = preferences.settings.value
@@ -495,11 +524,13 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                         null -> Unit
                     }
                     if (s.autoSpeak) {
+                        followUpAfterReply = voiceTurn && followUpTurns > 0 && preferences.settings.value.continuousConversation && reply.releaseAction == null
                         ttsController.configure(TeluguVoiceReplies.effectiveLocale(s.languageTag, utterance = reply.replyText))
                         ttsController.speak(reply.replyText)
                     }
                     refreshSystemMetrics()
                 }.onFailure { err ->
+                    clearFollowUp()
                     _uiState.update {
                         it.copy(
                             isThinking = false,
@@ -530,6 +561,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startVoiceListening() {
+        clearFollowUp()
+        if (preferences.settings.value.continuousConversation) followUpTurns = 5
         if (preferences.settings.value.micPrivacyMuted) {
             _uiState.update { it.copy(statusBanner = "Microphone privacy mute is ON") }
             return
@@ -539,7 +572,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleVoiceListening() {
-        if (_uiState.value.isListening) voiceInputController.stopListening()
+        if (_uiState.value.isListening) { clearFollowUp(); voiceInputController.stopListening() }
         else startVoiceListening()
     }
 
@@ -559,7 +592,11 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             wakeAckInProgress = false
             _uiState.update { it.copy(aiActivityState = AiActivityState.STANDBY) }
             if (preferences.settings.value.micPrivacyMuted || !AgentHudBus.isAppInForeground.value) return@playImmediateAck
-            if (inlineCmd.isNotBlank()) askAssistant(inlineCmd) else startVoiceListening()
+            if (inlineCmd.isNotBlank()) {
+                clearFollowUp()
+                if (preferences.settings.value.continuousConversation) followUpTurns = 5
+                askAssistant(inlineCmd, voiceTurn = true)
+            } else startVoiceListening()
         }
     }
 
@@ -585,6 +622,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     fun previewOfflineVoice(telugu: Boolean) = previewVoice(telugu, true)
 
     fun previewVoice(telugu: Boolean, offline: Boolean) {
+        clearFollowUp()
         val locale = if (telugu) "te-IN" else "en-IN"
         ttsController.configure(locale)
         ttsController.speak(if (telugu) "నమస్కారం బాస్! నేను మీ జార్విస్‌ని. మీకు ఎలా సహాయం చేయగలను?" else "Yes boss! All systems are ready. How can I help you?", offlinePreview = offline, previewLanguage = locale, cloudPreview = !offline)
@@ -596,6 +634,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleLiveSession(useOpenAi: Boolean = false) {
+        clearFollowUp()
         if (useOpenAi) {
             if (_uiState.value.openAiLiveState.isConnected || _uiState.value.openAiLiveState.isConnecting) {
                 openAiRealtime.disconnect()
@@ -664,6 +703,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun releaseForegroundVoice() {
+        clearFollowUp()
         voiceInputController.stopListening()
         geminiLiveEngine.disconnect()
         openAiRealtime.disconnect()

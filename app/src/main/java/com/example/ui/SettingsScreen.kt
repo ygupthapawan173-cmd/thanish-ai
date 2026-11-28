@@ -79,7 +79,8 @@ private val SETTINGS_SECTIONS = listOf(
     SettingsSectionMeta(6, "Self-Upgrade Center", "Verify signed GitHub releases, SHA-256 & install", "update upgrade release sha256 apk"),
     SettingsSectionMeta(7, "About", "Version · Developer · Licenses", "about guptha version developer license"),
     SettingsSectionMeta(8, "Wake & Listening", "Hey JARVIS · screen lock", "wake yes boss listening porcupine background"),
-    SettingsSectionMeta(9, "Offline Voice Packs", "Download · Select · Preview", "offline packs english telugu voice download")
+    SettingsSectionMeta(9, "Offline Voice Packs", "Download · Select · Preview", "offline packs english telugu voice download"),
+    SettingsSectionMeta(10, "Appearance", "Orb detail · Battery saver", "appearance rendering orb colors animation theme")
 )
 
 @Composable
@@ -145,7 +146,7 @@ fun SettingsTabScreen(
                     )
                 }
             }
-            val visible = listOf(0, 2, 1, 8, 9, 3, 4, 5, 6, 7).map { SETTINGS_SECTIONS[it] }.filter { sec ->
+            val visible = listOf(0, 2, 1, 8, 9, 10, 3, 4, 5, 6, 7).map { SETTINGS_SECTIONS[it] }.filter { sec ->
                 SettingsSearchPolicy.matches(searchQuery, sec.title, sec.subtitle, sec.aliases)
             }
             if (visible.isEmpty()) item { Text("No matching settings. Try another search.", color = OmegaColors.IceWhite, modifier = Modifier.fillMaxWidth().omegaGlassCard().padding(16.dp)) }
@@ -203,6 +204,15 @@ fun SettingsTabScreen(
             7 -> item { AboutSection() }
             8 -> item { WakeSettingsSection(uiState, viewModel) }
             9 -> item { Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp)) { OfflineHdVoiceSettings(uiState, viewModel) } }
+            10 -> item {
+                Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Orb rendering", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
+                    com.example.data.RenderQuality.entries.forEach { quality ->
+                        FilterChip(selected = uiState.settings.renderQuality == quality, onClick = { viewModel.updateSettings { it.copy(renderQuality = quality) } }, label = { Text(quality.label) })
+                    }
+                    Text("Thermal and battery safety limits remain active.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+                }
+            }
         }
         item { Spacer(Modifier.height(10.dp)) }
     }
@@ -355,6 +365,8 @@ private fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduViewM
         val s = uiState.settings
         BrainToggleRow("Cloud Audio Streaming Consent", s.cloudAudioConsentGranted) { checked -> viewModel.updateSettings { it.copy(cloudAudioConsentGranted = checked) } }
         BrainToggleRow("Auto-Speak Replies", s.autoSpeak) { checked -> viewModel.updateSettings { it.copy(autoSpeak = checked) } }
+        BrainToggleRow("Continuous Conversation", s.continuousConversation) { checked -> viewModel.updateSettings { it.copy(continuousConversation = checked) } }
+        Text("Up to 5 follow-ups after spoken replies; stops on silence, mute or leaving app.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
         BrainToggleRow("Live Audio Session Mode", s.useLiveSessionAudio) { checked -> viewModel.updateSettings { it.copy(useLiveSessionAudio = checked) } }
         OutlinedButton(onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) { Text("Offline Voice Packs") }
         Spacer(Modifier.height(8.dp))

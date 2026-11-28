@@ -46,7 +46,7 @@ fun InfinityRenderQuality(quality: RenderQuality, content: @Composable () -> Uni
         readBattery(registration.getOrNull())
         onDispose { if (registration.isSuccess) runCatching { context.unregisterReceiver(receiver) } }
     }
-    val particleScale = quality.adaptiveParticleScale()
+    val particleScale = remember(quality, saver, low, thermal) { quality.adaptiveParticleScale() }
     CompositionLocalProvider(
         LocalReducedRendering provides quality.reduced(saver, low, thermal),
         LocalParticleScale provides particleScale,

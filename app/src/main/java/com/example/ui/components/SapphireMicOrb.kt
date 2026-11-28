@@ -79,7 +79,7 @@ fun SapphireMicOrb(
     val foreground by AgentHudBus.isAppInForeground.collectAsState()
     val core by MasterIntelligenceCore.snapshot.collectAsState()
     val frameMs = if (reduced) 100L else core.budget.targetFrameMs.coerceIn(16L, 100L)
-    val particleScale = if (reduced) 0.15f else core.budget.particleScale.coerceIn(0f, 1f)
+    val particleScale = minOf(LocalParticleScale.current, if (reduced) 0.15f else core.budget.particleScale.coerceIn(0f, 1f))
     val shaderQuality = if (reduced) 0.35f else particleScale
     val isActive = listeningState != AiActivityState.STANDBY
 
