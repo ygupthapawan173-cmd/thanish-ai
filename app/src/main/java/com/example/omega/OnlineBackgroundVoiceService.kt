@@ -326,13 +326,13 @@ class OnlineBackgroundVoiceService : Service() {
         if (AgentHudBus.isAppInForeground.value) {
             retryAt = SystemClock.elapsedRealtime() + 3_500L
             publish("Hey JARVIS — handed to active app")
-            AgentHudBus.emitWakeTrigger(inlineCommand)
+            AgentHudBus.emitWakeTrigger(inlineCommand, wakeDetectedAtMs)
             return
         }
 
         phase = "Acknowledging"
-        ackDeadline = SystemClock.elapsedRealtime() + 1_800L
-        publish("Yes Boss!")
+        ackDeadline = SystemClock.elapsedRealtime() + 2_600L
+        publish("Hey JARVIS detected — acknowledging")
         PreloadedAckPlayer.playImmediateAck(this, s.languageTag, wakeDetectedAtMs) {
             main.post {
                 if (closed || !started || phase != "Acknowledging") return@post

@@ -20,6 +20,9 @@ internal fun OfflineHdVoiceSettings(uiState: PanduUiState, viewModel: PanduViewM
     var revision by remember { mutableIntStateOf(0) }
     val s = uiState.settings
     Text("Offline HD Voice Packs", color = OmegaColors.IceWhite, fontSize = 15.sp)
+    val spokenReady by com.example.voice.PreloadedAckPlayer.spokenReady.collectAsState()
+    val englishInstalled = remember(revision, s.englishVoicePack) { OfflineHdVoicePacks.choose(context, "en-IN", s.englishVoicePack) != null }
+    Text(when { spokenReady && englishInstalled -> "Spoken Yes Boss audio ready"; englishInstalled -> "Preparing spoken wake audio…"; else -> "Install an English pack for spoken Yes Boss; otherwise local chime" }, color = if (spokenReady && englishInstalled) OmegaColors.EmeraldLive else OmegaColors.AmberWarn, fontSize = 12.sp)
     Text("Download once; speech synthesis has no API cost. English uses an offline pronunciation lexicon. Telugu is experimental.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
     Row {
         Text("Prefer installed offline voices", color = OmegaColors.IceWhite, modifier = Modifier.weight(1f))
@@ -55,7 +58,8 @@ internal fun OfflineHdVoiceSettings(uiState: PanduUiState, viewModel: PanduViewM
         }
     }
     Text("English speaker ID: " + s.offlineEnglishSpeaker, color = OmegaColors.IceWhite, fontSize = 12.sp)
-    Slider(value = s.offlineEnglishSpeaker.toFloat(), onValueChange = { v -> viewModel.updateSettings { it.copy(offlineEnglishSpeaker = v.toInt()) } }, valueRange = 0f..7f, steps = 6)
+    var speakerDraft by remember(s.offlineEnglishSpeaker) { mutableFloatStateOf(s.offlineEnglishSpeaker.toFloat()) }
+    Slider(value = speakerDraft, onValueChange = { speakerDraft = it }, onValueChangeFinished = { viewModel.updateSettings { it.copy(offlineEnglishSpeaker = speakerDraft.toInt()) } }, valueRange = 0f..7f, steps = 6)
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedButton(enabled = !busy, onClick = { viewModel.previewOfflineVoice(true) }) { Text("Preview Telugu") }
         OutlinedButton(enabled = !busy, onClick = { viewModel.previewOfflineVoice(false) }) { Text("Preview English") }

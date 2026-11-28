@@ -323,8 +323,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
-            AgentHudBus.wakeTriggers.collect { inlineCmd ->
-                handleInlineWakeCommand(inlineCmd)
+            AgentHudBus.timedWakeTriggers.collect { event ->
+                handleInlineWakeCommand(event.inlineCommand, event.detectedAtElapsedMs)
             }
         }
 
@@ -543,8 +543,12 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         else startVoiceListening()
     }
 
-    fun handleInlineWakeCommand(inlineCmd: String) {
-        val ackAt = android.os.SystemClock.elapsedRealtime()
+    private var wakeAckInProgress = false
+
+    fun handleInlineWakeCommand(inlineCmd: String, ackAt: Long = android.os.SystemClock.elapsedRealtime()) {
+        if (wakeAckInProgress || preferences.settings.value.micPrivacyMuted || !AgentHudBus.isAppInForeground.value) return
+        wakeAckInProgress = true
+        _uiState.update { it.copy(aiActivityState = AiActivityState.SPEAKING, statusBanner = "Hey JARVIS detected") }
         PreloadedAckPlayer.playImmediateAck(appContext, preferences.settings.value.languageTag, ackAt) {
             _uiState.update {
                 it.copy(
@@ -552,18 +556,26 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                     ackUsingSarvamCache = PreloadedAckPlayer.usingCachedSarvamAudio
                 )
             }
+            wakeAckInProgress = false
+            _uiState.update { it.copy(aiActivityState = AiActivityState.STANDBY) }
+            if (preferences.settings.value.micPrivacyMuted || !AgentHudBus.isAppInForeground.value) return@playImmediateAck
             if (inlineCmd.isNotBlank()) askAssistant(inlineCmd) else startVoiceListening()
         }
     }
 
     fun testYesBossAck() {
+        if (wakeAckInProgress || AgentHudBus.isMainMicBusy.value || AgentHudBus.isTtsBusy.value) return
         val started = android.os.SystemClock.elapsedRealtime()
         PreloadedAckPlayer.playImmediateAck(appContext, preferences.settings.value.languageTag, started) {
             _uiState.update {
                 it.copy(
                     measuredAckLatencyMs = PreloadedAckPlayer.lastMeasuredAckMs,
                     ackUsingSarvamCache = PreloadedAckPlayer.usingCachedSarvamAudio,
-                    statusBanner = if (PreloadedAckPlayer.usingCachedSarvamAudio) "Spoken ack started in ${PreloadedAckPlayer.lastMeasuredAckMs}ms" else "Chime only — download an English HD voice pack for spoken Yes Boss"
+                    statusBanner = when {
+                        PreloadedAckPlayer.lastMeasuredAckMs <= 0L -> "Acknowledgement playback not verified"
+                        PreloadedAckPlayer.usingCachedSarvamAudio -> "Spoken ack started in ${PreloadedAckPlayer.lastMeasuredAckMs}ms"
+                        else -> "Chime only — download an English HD voice pack for spoken Yes Boss"
+                    }
                 )
             }
             refreshDerivedMetrics()

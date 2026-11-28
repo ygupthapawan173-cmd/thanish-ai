@@ -36,8 +36,13 @@ object PreloadedAckPlayer {
     private val warmLock = Mutex()
     private val ramAckCache = ConcurrentHashMap<String, ByteArray>()
     @Volatile private var profile = "legacy"
+    private val _spokenReady = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val spokenReady: kotlinx.coroutines.flow.StateFlow<Boolean> = _spokenReady
     @Volatile var predictiveReady: Boolean = false
-        private set
+        private set(value) {
+            field = value
+            _spokenReady.value = value
+        }
 
     private val warmChimePcm: ShortArray by lazy {
         val sampleRate = 22050
@@ -51,25 +56,25 @@ object PreloadedAckPlayer {
     }
 
     @Volatile private var selectedPack: OfflineHdVoicePacks.Pack? = null
-    private fun cacheFile(context: Context, langTag: String): File {
+    private fun cacheFile(context: Context, key: String): File {
         val dir = File(context.applicationContext.filesDir, "local_ack_cache").apply { mkdirs() }
-        return File(dir, "yes_boss_" + profile + ".wav")
+        return File(dir, "yes_boss_" + key + ".wav")
     }
 
     fun preparePredictiveReadiness(context: Context) {
         val pack = selectedPack
         val key = profile
-        if (ramAckCache.containsKey(key)) {
-            predictiveReady = true
+        if (pack != null && OfflineHdVoicePacks.installed(context, pack) && ramAckCache.containsKey(key)) {
+            if (profile == key) predictiveReady = true
             return
         }
         if (pack != null && OfflineHdVoicePacks.installed(context, pack)) {
-            val f = cacheFile(context, "en-IN")
+            val f = cacheFile(context, key)
             if (f.isFile && f.length() in 101L..2_000_000L) {
                 runCatching { f.readBytes() }.getOrNull()?.let { bytes ->
                     if (bytes.isNotEmpty()) {
                         ramAckCache[key] = bytes
-                        predictiveReady = true
+                        if (profile == key) predictiveReady = true
                     }
                 }
             }
@@ -82,7 +87,7 @@ object PreloadedAckPlayer {
         val pack = OfflineHdVoicePacks.choose(context, "en-IN", english)
         selectedPack = pack
         val requestedProfile = (pack?.id ?: "none") + "_" + speaker
-        if (profile != requestedProfile) predictiveReady = false
+        if (profile != requestedProfile || pack == null) predictiveReady = false
         profile = requestedProfile
         if (pack == null) {
             preparePredictiveReadiness(context)
@@ -113,20 +118,22 @@ object PreloadedAckPlayer {
         onDone: () -> Unit
     ) {
         lastMeasuredAckMs = 0L
-        val ramBytes = ramAckCache[profile]
+        val key = profile
+        val pack = selectedPack
+        val installed = pack != null && OfflineHdVoicePacks.installed(context, pack)
+        val ramBytes = if (installed) ramAckCache[key] else null
         if (ramBytes != null && ramBytes.isNotEmpty()) {
             usingCachedSarvamAudio = true
             playCachedMp3(ramBytes, wakeDetectedAtElapsedMs, onDone)
             return
         }
-        val pack = selectedPack
-        val cached = if (pack != null && OfflineHdVoicePacks.installed(context, pack)) cacheFile(context, languageTag).takeIf { it.isFile && it.length() > 100L } else null
+        val cached = if (installed) cacheFile(context, key).takeIf { it.isFile && it.length() > 100L } else null
 
         if (cached != null) {
             val bytes = runCatching { cached.takeIf { it.length() <= 2_000_000 }?.readBytes() }.getOrNull()
             if (bytes != null && bytes.isNotEmpty()) {
-                ramAckCache[profile] = bytes
-                predictiveReady = true
+                ramAckCache[key] = bytes
+                if (profile == key) predictiveReady = true
                 usingCachedSarvamAudio = true
                 playCachedMp3(bytes, wakeDetectedAtElapsedMs, onDone)
                 return
@@ -139,6 +146,7 @@ object PreloadedAckPlayer {
     private fun playCachedMp3(bytes: ByteArray, wakeDetectedAtMs: Long, onDone: () -> Unit, allowChimeFallback: Boolean = true) {
         main.post {
             val player = MediaPlayer()
+            com.example.control.AgentHudBus.setTtsBusy(player, true)
             val attrs = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
@@ -149,6 +157,8 @@ object PreloadedAckPlayer {
                 if (finished) return
                 finished = true
                 runCatching { player.release() }
+                com.example.control.AgentHudBus.setTtsBusy(player, false)
+                if (lastMeasuredAckMs <= 0L) usingCachedSarvamAudio = false
                 onDone()
             }
             runCatching {
@@ -179,7 +189,10 @@ object PreloadedAckPlayer {
                 main.postDelayed({ doneOnce() }, 2_000L)
                 player.prepareAsync()
             }.onFailure {
+                if (finished) return@onFailure
+                finished = true
                 runCatching { player.release() }
+                com.example.control.AgentHudBus.setTtsBusy(player, false)
                 if (allowChimeFallback) {
                     usingCachedSarvamAudio = false
                     playInstantChime(wakeDetectedAtMs, onDone)

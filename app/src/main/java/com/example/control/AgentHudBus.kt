@@ -23,6 +23,8 @@ sealed interface HudVisualEvent {
     data class SwipeTrail(val startX: Float, val startY: Float, val endX: Float, val endY: Float) : HudVisualEvent
 }
 
+data class TimedWakeTrigger(val inlineCommand: String, val detectedAtElapsedMs: Long)
+
 object AgentHudBus {
     private val _state = MutableStateFlow<AgentHudState>(AgentHudState.Hidden)
     val state: StateFlow<AgentHudState> = _state.asStateFlow()
@@ -35,6 +37,8 @@ object AgentHudBus {
 
     private val _wakeTriggers = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val wakeTriggers: SharedFlow<String> = _wakeTriggers.asSharedFlow()
+    private val _timedWakeTriggers = MutableSharedFlow<TimedWakeTrigger>(extraBufferCapacity = 4)
+    val timedWakeTriggers: SharedFlow<TimedWakeTrigger> = _timedWakeTriggers.asSharedFlow()
 
     private val _isMainMicBusy = MutableStateFlow(false)
     private val micOwners = mutableSetOf<Any>()
@@ -50,7 +54,10 @@ object AgentHudBus {
     fun updateState(newState: AgentHudState) { _state.value = newState }
     fun emitEvent(event: HudVisualEvent) { _events.tryEmit(event) }
     fun triggerAbort() { _abortSignal.tryEmit(Unit) }
-    fun emitWakeTrigger(inlineCommand: String) { _wakeTriggers.tryEmit(inlineCommand) }
+    fun emitWakeTrigger(inlineCommand: String, detectedAtElapsedMs: Long = android.os.SystemClock.elapsedRealtime()) {
+        _timedWakeTriggers.tryEmit(TimedWakeTrigger(inlineCommand, detectedAtElapsedMs))
+        _wakeTriggers.tryEmit(inlineCommand)
+    }
     @Synchronized fun setMainMicBusy(busy: Boolean, owner: Any = "manual") {
         if (busy) micOwners.add(owner) else micOwners.remove(owner)
         _isMainMicBusy.value = micOwners.isNotEmpty()
