@@ -64,16 +64,39 @@ if ! cmp -s "$APK" "$DEBUG"; then
   adb install -r -g "$DEBUG"
 fi
 adb install -r -g "$TEST"
-adb shell am instrument -w -r -e class com.example.OfflineVoiceRuntimeTest "$PKG.test/androidx.test.runner.AndroidJUnitRunner" | tee runtime-report/instrumentation.txt
-grep -Eq 'OK \(3 tests\)' runtime-report/instrumentation.txt
-if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' runtime-report/instrumentation.txt; then exit 1; fi
+# Each test has a fresh instrumentation process. A native crash cannot suppress
+# results for the other engines; failures are still mandatory release blockers.
+failures=0
+run_test() {
+  local label="$1" class="$2" log="runtime-report/$1-instrumentation.txt"
+  adb shell am force-stop "$PKG" || true
+  if timeout 12m adb shell am instrument -w -r -e class "$class" "$PKG.test/androidx.test.runner.AndroidJUnitRunner" | tee "$log" &&
+     grep -Eq 'OK \(1 test\)' "$log" &&
+     ! grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$log"; then
+    echo "PASS $label" | tee -a runtime-report/test-results.txt
+  else
+    echo "FAIL $label" | tee -a runtime-report/test-results.txt
+    failures=$((failures+1))
+    adb logcat -d -b crash > "runtime-report/$label-crash.txt" || true
+    tail -n 100 "runtime-report/$label-crash.txt" || true
+  fi
+}
+run_test telugu 'com.example.OfflineVoiceRuntimeTest#teluguNeural'
+run_test kitten 'com.example.OfflineVoiceRuntimeTest#kittenEnglish'
+run_test kokoro 'com.example.OfflineVoiceRuntimeTest#kokoroEnglish'
+run_test synthetic-wake 'com.example.OfflineVoiceRuntimeTest#syntheticWake'
+run_test mic 'com.example.WakeDeviceRuntimeTest#nativeMicStartsAndReleases'
+run_test wake-lifecycle 'com.example.WakeDeviceRuntimeTest#foregroundServiceSurvivesBackgroundAndScreenOff'
 for p in kitten kokoro telugu; do
-  adb exec-out run-as "$PKG" cat "files/runtime-$p.wav" > "runtime-report/$p.wav"
-  test -s "runtime-report/$p.wav"
+  if ! adb exec-out run-as "$PKG" cat "files/runtime-$p.wav" > "runtime-report/$p.wav" || ! test -s "runtime-report/$p.wav"; then
+    echo "FAIL $p missing WAV" | tee -a runtime-report/test-results.txt
+    failures=$((failures+1))
+  fi
 done
-adb shell am instrument -w -r -e class com.example.WakeDeviceRuntimeTest "$PKG.test/androidx.test.runner.AndroidJUnitRunner" | tee runtime-report/wake-instrumentation.txt
-grep -Eq 'OK \(2 tests\)' runtime-report/wake-instrumentation.txt
-if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' runtime-report/wake-instrumentation.txt; then exit 1; fi
+if [ "$failures" -ne 0 ]; then
+  echo "FAIL: $failures runtime checks failed; APK upload blocked" | tee runtime-report/summary.txt
+  exit 1
+fi
 adb logcat -d -b crash > runtime-report/crashes-after-tests.txt
 if grep -F "$PKG" runtime-report/crashes-after-tests.txt; then exit 1; fi
-echo "PASS: Android 16 install, launch, Settings navigation, resume and all 3 neural inference/playback tests and 2 native wake/mic lifecycle tests" | tee runtime-report/summary.txt
+echo "PASS: Android 16 install, launch, Settings navigation, resume and all 3 neural inference/playback tests, synthetic wake and 2 native wake/mic lifecycle tests" | tee runtime-report/summary.txt

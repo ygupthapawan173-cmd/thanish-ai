@@ -39,7 +39,6 @@ class OfflineVoiceRuntimeTest {
         assertTrue("Silent audio", peak > 100)
         File(context.filesDir, "runtime-" + pack.id + ".wav").writeBytes(wav)
         verifyPlayback(File(context.filesDir, "runtime-" + pack.id + ".wav"))
-        if (pack == OfflineHdVoicePacks.Pack.KITTEN) verifySyntheticWake()
         Log.i("JarvisRuntime", "PASS pack=${pack.id} downloadMs=$downloadMs synthesisMs=$synthMs audioBytes=${wav.size} sampleRate=$rate peak=$peak")
         assertTrue("Remove must succeed", OfflineHdVoicePacks.remove(context, pack))
         assertFalse(OfflineHdVoicePacks.installed(context, pack))
@@ -59,6 +58,11 @@ class OfflineVoiceRuntimeTest {
             assertTrue("Playback did not complete", done.await(30, java.util.concurrent.TimeUnit.SECONDS))
             assertFalse("MediaPlayer error", failed.get())
         } finally { player.release() }
+    }
+
+    @Test fun syntheticWake() = runBlocking {
+        OfflineHdVoicePacks.install(context, OfflineHdVoicePacks.Pack.KITTEN).getOrThrow()
+        try { verifySyntheticWake() } finally { OfflineHdVoicePacks.remove(context, OfflineHdVoicePacks.Pack.KITTEN) }
     }
 
     private suspend fun verifySyntheticWake() {

@@ -171,10 +171,14 @@ object OfflineHdVoicePacks {
                     active = pack
                 }
                 val tts = checkNotNull(engine)
-                val job = coroutineContext[kotlinx.coroutines.Job]
-                val audio = tts.generateWithCallback(text.take(1500), if (pack == Pack.TELUGU) 0 else sid.coerceIn(0, (tts.numSpeakers() - 1).coerceAtLeast(0)), 1.0f) {
-                    if (job?.isActive == false) 0 else 1
-                }
+                // Sherpa 2.0.3 JNI expects callback.invoke(float[]): Integer.
+                // Kotlin indy lambdas can expose only invoke(Object), causing a native SIGABRT
+                // (confirmed in Android 16 runtime run 46146237461).
+                // Use the callback-free API for every pack; cancellation is checked before
+                // and after native inference, not while the blocking JNI call is running.
+                coroutineContext.ensureActive()
+                val speaker = if (pack == Pack.TELUGU) 0 else sid.coerceIn(0, (tts.numSpeakers() - 1).coerceAtLeast(0))
+                val audio = tts.generate(text.take(1500), speaker, 1.0f)
                 coroutineContext.ensureActive()
                 check(audio.samples.isNotEmpty()) { "Local model generated no audio" }
                 val pcm = java.nio.ByteBuffer.allocate(audio.samples.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
