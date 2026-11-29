@@ -13,6 +13,9 @@ on:
 permissions:
   contents: read
 
+env:
+  JARVIS_FINAL_RUN_NUMBER: ${{ github.run_number }}
+
 concurrency:
   group: jarvis-ultimate-qa-${{ github.ref }}
   cancel-in-progress: true
@@ -117,6 +120,30 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging out/JARVIS-INFINITY-V113-PREMIUM-VOICE-INTELLIGENCE.apk | grep -F "versionName='V113 PREMIUM VOICE INTELLIGENCE'"
           (cd out && sha256sum JARVIS-INFINITY-V113-PREMIUM-VOICE-INTELLIGENCE.apk > SHA256SUMS.txt)
           cat out/SHA256SUMS.txt
+
+      - name: Verify update identity and record candidate metadata
+        run: |
+          set -euo pipefail
+          apk=out/JARVIS-INFINITY-V113-PREMIUM-VOICE-INTELLIGENCE.apk
+          expected=$((121+JARVIS_FINAL_RUN_NUMBER))
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -F "versionCode='$expected'"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/candidate-certs.txt"
+          cert=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/candidate-certs.txt")
+          [[ "$cert" =~ ^[a-fA-F0-9]{64}$ ]]
+          [[ $(grep -c '^Signer #[0-9]* certificate SHA-256 digest:' "$RUNNER_TEMP/candidate-certs.txt") == 1 ]]
+          export CANDIDATE_CERT="$cert" CANDIDATE_VERSION_CODE="$expected"
+          python3 - <<'PY'
+          import json, os, pathlib
+          data = {"package":"com.aistudio.pandubabu.omega.v19ultra",
+                  "version_code":int(os.environ["CANDIDATE_VERSION_CODE"]),
+                  "certificate_sha256":os.environ["CANDIDATE_CERT"].lower(),
+                  "candidate_tag":"v113-build-"+os.environ["CANDIDATE_VERSION_CODE"],
+                  "source_commit":os.environ["GITHUB_SHA"],
+                  "signing":"${{ steps.signing_check.outputs.has_signing_secrets }}" == "true" and "owner" or "debug",
+                  "scope":"Candidate identity only; not a release or installed-device compatibility proof"}
+          pathlib.Path("out/update-identity.json").write_text(json.dumps(data,indent=2)+"\n")
+          PY
+          cat out/update-identity.json
 
       - name: Build runtime test APKs
         run: bash ci/gradle-retry-download.sh :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon --stacktrace
@@ -224,7 +251,7 @@ jobs:
               metadata = {
                   "source_commit": sha,
                   "version": version,
-                  "version_code": 121,
+                  "version_code": 121 + int(os.environ["JARVIS_FINAL_RUN_NUMBER"]),
                   "build_run": os.environ["GITHUB_RUN_ID"],
                   "created_utc": datetime.now(timezone.utc).isoformat(),
                   "excluded_tracked_files": omitted,

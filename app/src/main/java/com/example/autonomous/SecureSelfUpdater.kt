@@ -82,7 +82,7 @@ class SecureSelfUpdater(
             } else {
                 Regex("""(?im)^SHA256:\s*([a-fA-F0-9]{64})\s*$""").findAll(body).map { it.groupValues[1].lowercase(java.util.Locale.ROOT) }.toSet().singleOrNull()
             }
-            val isNewer = ReleaseVersionPolicy.newer(tag, BuildConfig.VERSION_NAME)
+            val isNewer = ReleaseVersionPolicy.newerBuild(tag, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE.toLong())
             ReleaseUpdateInfo(tag, body, apkUrl, expectedSha, isNewer)
         }.onFailure { if (it is CancellationException) throw it }
     }

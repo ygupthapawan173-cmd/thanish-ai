@@ -7,7 +7,7 @@ manifest = (root / 'AndroidManifest.xml').read_text()
 
 # 1. Verify Package, Version & APK Naming
 assert 'applicationId = "com.aistudio.pandubabu.omega.v19ultra"' in gradle
-assert 'versionCode = 121' in gradle
+assert 'versionCode = 121' in gradle or ('versionCode = jarvisVersionCode' in gradle and '121L + (finalRunNumber ?: 0L)' in gradle)
 assert 'versionName = "V113 PREMIUM VOICE INTELLIGENCE"' in gradle
 assert 'JARVIS-INFINITY-V113-PREMIUM-VOICE-INTELLIGENCE.apk' in Path('ci/sign-release.sh').read_text()
 

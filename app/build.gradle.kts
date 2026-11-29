@@ -7,6 +7,13 @@ plugins {
 // API keys are entered on-device; never embed gateway, Gemini, or GitHub secrets in APKs.
 val geminiApiKey = ""
 val openRouterApiKey = ""
+// Final-branch CI uses a monotonically increasing workflow build number.
+// Re-running the same workflow run retains its code. Local/legacy builds keep the base code.
+val finalRunNumber = System.getenv("JARVIS_FINAL_RUN_NUMBER")?.let { raw ->
+    require(raw.matches(Regex("[1-9][0-9]{0,9}"))) { "Invalid final QA run number" }
+    raw.toLong().also { require(it <= 2099999879L) { "Android version code limit exceeded" } }
+}
+val jarvisVersionCode = (121L + (finalRunNumber ?: 0L)).toInt()
 
 android {
     namespace = "com.example"
@@ -17,7 +24,7 @@ android {
         minSdk = 24
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 121
+        versionCode = jarvisVersionCode
         versionName = "V113 PREMIUM VOICE INTELLIGENCE"
 
         ndk {
