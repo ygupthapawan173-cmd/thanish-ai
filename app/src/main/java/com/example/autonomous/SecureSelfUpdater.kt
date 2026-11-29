@@ -58,6 +58,7 @@ class SecureSelfUpdater(
             val body = obj.optString("body", "No changelog provided.")
             val assets = obj.optJSONArray("assets")
 
+            require(!obj.optBoolean("draft") && !obj.optBoolean("prerelease")) { "Only completed stable releases are eligible" }
             require((assets?.length() ?: 0) <= 1000) { "Too many release assets to validate safely" }
             val valid = (0 until (assets?.length() ?: 0)).mapNotNull { i ->
                 val a = assets?.optJSONObject(i) ?: return@mapNotNull null

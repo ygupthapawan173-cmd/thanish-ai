@@ -59,6 +59,7 @@ data class OmegaSettings(
     val micPrivacyMuted: Boolean = false,
     val confirmSensitiveActions: Boolean = true,
     val biometricSafetyLock: Boolean = false,
+    val autoCheckVerifiedUpdates: Boolean = false,
     val releaseRepoSlug: String = "ygupthapawan173-cmd/thanish-ai",
     val releaseAuthToken: String = "",
     val renderQuality: RenderQuality = RenderQuality.ADAPTIVE
@@ -141,6 +142,7 @@ class OmegaPreferences(context: Context) {
             micPrivacyMuted = prefs.getBoolean(KEY_MIC_MUTED, false),
             confirmSensitiveActions = prefs.getBoolean(KEY_CONFIRM_SENSITIVE, true),
             biometricSafetyLock = prefs.getBoolean(KEY_BIOMETRIC_LOCK, false),
+            autoCheckVerifiedUpdates = prefs.getBoolean("v113_auto_check_verified_updates", false),
             releaseRepoSlug = prefs.getString(KEY_RELEASE_REPO, "ygupthapawan173-cmd/thanish-ai") ?: "ygupthapawan173-cmd/thanish-ai",
             releaseAuthToken = KeystoreCryptoManager.decrypt(prefs.getString(KEY_RELEASE_TOKEN, "").orEmpty()),
             renderQuality = RenderQuality.fromStored(prefs.getString(KEY_RENDER_QUALITY, null))
@@ -201,6 +203,7 @@ class OmegaPreferences(context: Context) {
             .putBoolean(KEY_MIC_MUTED, u.micPrivacyMuted)
             .putBoolean(KEY_CONFIRM_SENSITIVE, u.confirmSensitiveActions)
             .putBoolean(KEY_BIOMETRIC_LOCK, u.biometricSafetyLock)
+            .putBoolean("v113_auto_check_verified_updates", u.autoCheckVerifiedUpdates)
             .putString(KEY_RELEASE_REPO, u.releaseRepoSlug.trim().ifEmpty { "ygupthapawan173-cmd/thanish-ai" })
             .putString(KEY_RELEASE_TOKEN, releaseTokEnc)
             .putString(KEY_RENDER_QUALITY, u.renderQuality.name)
@@ -237,6 +240,7 @@ class OmegaPreferences(context: Context) {
             put("sarvamModel", s.sarvamModel)
             put("intelligenceMode", s.intelligenceMode.name)
             put("releaseRepoSlug", s.releaseRepoSlug)
+            put("autoCheckVerifiedUpdates", s.autoCheckVerifiedUpdates)
             put("languageTag", s.languageTag)
         }
         return KeystoreCryptoManager.encrypt(obj.toString())

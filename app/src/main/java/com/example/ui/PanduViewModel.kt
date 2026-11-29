@@ -890,24 +890,45 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // ---- Self-Upgrade Center (Section 15) ----
-    fun checkSignedUpdates(autoInstallIfNewer: Boolean = false) {
+    private var lastAutomaticUpdateCheck: Long? = null
+    private var updateDownloadRunning = false
+
+    fun maybeCheckVerifiedUpdates() {
+        val s = preferences.settings.value
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!com.example.autonomous.AutoUpdateCheckPolicy.shouldCheck(s.autoCheckVerifiedUpdates,
+                _uiState.value.internetValidated, _uiState.value.isCheckingUpdate || updateDownloadRunning,
+                lastAutomaticUpdateCheck, now)) return
+        lastAutomaticUpdateCheck = now
+        checkSignedUpdates(automatic = true)
+    }
+
+    fun checkSignedUpdates(autoInstallIfNewer: Boolean = false, automatic: Boolean = false) {
+        if (_uiState.value.isCheckingUpdate || updateDownloadRunning) return
         viewModelScope.launch {
             val s = preferences.settings.value
-            _uiState.update { it.copy(isCheckingUpdate = true, updateStatusMessage = "Checking verified release...") }
+            _uiState.update { it.copy(isCheckingUpdate = true, availableRelease = null, updateStatusMessage = "Checking verified release...") }
             val res = updater.checkLatestRelease(s.releaseRepoSlug, s.releaseAuthToken)
             res.onSuccess { info ->
+                val current = preferences.settings.value
+                if (current.releaseRepoSlug != s.releaseRepoSlug || current.releaseAuthToken != s.releaseAuthToken || (automatic && !current.autoCheckVerifiedUpdates)) {
+                    _uiState.update { it.copy(isCheckingUpdate = false, availableRelease = null, updateStatusMessage = "Update check cancelled: settings changed") }
+                    return@launch
+                }
+                val ready = info.isNewerThanInstalled && !info.expectedSha256.isNullOrBlank()
                 _uiState.update {
                     it.copy(
                         isCheckingUpdate = false,
-                        availableRelease = info,
+                        availableRelease = info.takeIf { ready },
+                        statusBanner = if (automatic && ready) "Update metadata available: ${info.tagName}. Open System Updates to download and approve." else it.statusBanner,
                         updateStatusMessage = if (info.isNewerThanInstalled) {
-                            "Signed release ${info.tagName} available (${info.expectedSha256?.take(10) ?: "No hash"})"
+                            if (ready) "Update ${info.tagName} available; APK verification required" else "Update blocked: missing checksum"
                         } else {
                             "Already up to date (${BuildConfig.VERSION_NAME})"
                         }
                     )
                 }
-                if (autoInstallIfNewer && info.isNewerThanInstalled) downloadVerifyAndInstall()
+                if (autoInstallIfNewer && !automatic && ready) downloadVerifyAndInstall()
             }.onFailure { err ->
                 _uiState.update { it.copy(isCheckingUpdate = false, updateStatusMessage = err.message ?: "Release check failed") }
             }
@@ -916,8 +937,11 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun downloadVerifyAndInstall() {
+        if (updateDownloadRunning || _uiState.value.isCheckingUpdate) return
         val rel = _uiState.value.availableRelease ?: return
+        updateDownloadRunning = true
         viewModelScope.launch {
+            try {
             updater.downloadVerifyAndPromptInstall(rel) { progress ->
                 _uiState.update { it.copy(updateStatusMessage = progress) }
             }.onSuccess { msg ->
@@ -925,6 +949,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             }.onFailure { err ->
                 _uiState.update { it.copy(updateStatusMessage = err.message ?: "Update verification failed") }
             }
+            } finally { updateDownloadRunning = false }
         }
     }
 

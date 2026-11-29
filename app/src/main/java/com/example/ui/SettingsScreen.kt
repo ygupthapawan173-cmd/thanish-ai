@@ -459,6 +459,11 @@ private fun SelfUpgradeSection(uiState: PanduUiState, viewModel: PanduViewModel)
     Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp)) {
         Text("Secure Automatic Self-Upgrade", color = OmegaColors.IceWhite, fontSize = 14.sp, fontWeight = FontWeight.Bold)
         Text("Verifies SHA-256 & matches APK signing certificate before launching OS installer.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+        BrainToggleRow("Automatically check verified updates", s.autoCheckVerifiedUpdates) { checked ->
+            viewModel.updateSettings { it.copy(autoCheckVerifiedUpdates = checked) }
+            if (checked) viewModel.maybeCheckVerifiedUpdates()
+        }
+        Text("Checks on app resume, at most every six hours per process. No automatic installation.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(value = slug, onValueChange = { slug = it; viewModel.updateSettings { cur -> cur.copy(releaseRepoSlug = it) } }, label = { Text("GitHub Repo (owner/repo)") }, colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth(), singleLine = true)
         Spacer(Modifier.height(6.dp))

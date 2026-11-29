@@ -56,6 +56,7 @@ class MainActivity : ComponentActivity() {
         AgentHudBus.setAppInForeground(true)
         viewModel.restoreWakeIfEnabled()
         viewModel.refreshSystemMetrics()
+        viewModel.maybeCheckVerifiedUpdates()
     }
 
     override fun onPause() {
