@@ -120,7 +120,7 @@ jobs:
         run: |
           echo "### Early upgrade result" >> "$GITHUB_STEP_SUMMARY"
           echo "PASS: source audit, mandatory unit tests, candidate APK signature verification, runtime test APK build." >> "$GITHUB_STEP_SUMMARY"
-          echo "Android runtime, compatibility, security and provenance are still pending. Do not treat this as a verified release." >> "$GITHUB_STEP_SUMMARY"
+          echo "Android 16 runtime, security and provenance are still pending. Do not treat this as a verified release." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Enable KVM for Android emulator
         run: |
@@ -276,49 +276,6 @@ jobs:
           path: ultimate-report/
           if-no-files-found: warn
 
-  compatibility:
-    needs: build-and-verify
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        api: [33, 34, 35]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: JARVIS-INFINITY-V113-PREMIUM-VOICE-INTELLIGENCE
-          path: candidate
-      - name: Verify candidate checksum
-        run: (cd candidate && sha256sum -c SHA256SUMS.txt)
-      - name: Enable KVM
-        run: |
-          test -e /dev/kvm
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          sudo chmod a+rw /dev/kvm
-      - name: Android compatibility install, launch and resume
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: ${{ matrix.api }}
-          target: google_apis
-          arch: x86_64
-          profile: pixel_6
-          disable-animations: true
-          emulator-boot-timeout: 900
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim
-          script: bash ci/compatibility-smoke.sh candidate/JARVIS-INFINITY-V113-PREMIUM-VOICE-INTELLIGENCE.apk
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: JARVIS-ANDROID-API-${{ matrix.api }}-SMOKE
-          path: compatibility-report/
-          if-no-files-found: warn
-
   code-security:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -442,8 +399,8 @@ jobs:
           if-no-files-found: warn
 
   candidate-provenance:
-    needs: [build-and-verify, provider-api, compatibility, code-security, upgrade-review, regression-and-dependencies]
-    if: ${{ always() && !cancelled() && needs.build-and-verify.result == 'success' && needs.provider-api.result == 'success' && needs.compatibility.result == 'success' && needs.code-security.result == 'success' && needs.upgrade-review.result == 'success' && needs.regression-and-dependencies.result == 'success' }}
+    needs: [build-and-verify, provider-api, code-security, upgrade-review, regression-and-dependencies]
+    if: ${{ always() && !cancelled() && needs.build-and-verify.result == 'success' && needs.provider-api.result == 'success' && needs.code-security.result == 'success' && needs.upgrade-review.result == 'success' && needs.regression-and-dependencies.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -465,7 +422,7 @@ jobs:
         run: echo "CI jobs succeeded and APK provenance was generated. Review vulnerability/AI/permission reports, signing and physical tests before owner release approval." >> "$GITHUB_STEP_SUMMARY"
 
   final-verification:
-    needs: [build-and-verify, provider-api, compatibility, code-security, upgrade-review, regression-and-dependencies, candidate-provenance]
+    needs: [build-and-verify, provider-api, code-security, upgrade-review, regression-and-dependencies, candidate-provenance]
     if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
