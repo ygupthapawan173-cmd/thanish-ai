@@ -67,10 +67,14 @@ class SherpaWakeSession(
                     while (running && kws.isReady(input)) {
                         kws.decode(input)
                         val result = kws.getResult(input).keyword
-                        if (result.isNotBlank()) {
+                        if (result.equals("HEY_JARVIS", ignoreCase = true)) {
                             kws.reset(input)
-                            // Model contains only the configured Hey JARVIS phrase.
-                            onWake()
+                            synchronized(lock) {
+                                runCatching { record?.stop() }
+                                runCatching { record?.release() }
+                                record = null
+                            }
+                            if (running) onWake()
                             return@Thread
                         }
                     }

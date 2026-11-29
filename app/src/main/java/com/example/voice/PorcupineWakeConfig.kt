@@ -47,5 +47,5 @@ object PorcupineWakeConfig {
     }
 
     fun configured(context: Context): Boolean =
-        modelFile(context).isFile && runCatching { accessKey(context).isNotBlank() }.getOrDefault(false)
+        modelFile(context).let { it.isFile && it.length() in 1L..(4L * 1024 * 1024) } && runCatching { accessKey(context).isNotBlank() }.getOrDefault(false)
 }

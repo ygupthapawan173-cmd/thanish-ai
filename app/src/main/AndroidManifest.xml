@@ -65,6 +65,10 @@
             </intent-filter>
         </activity>
 
+        <activity android:name=".WakeOrbActivity" android:exported="false"
+            android:showWhenLocked="true" android:turnScreenOn="true" android:excludeFromRecents="true"
+            android:launchMode="singleTop" android:theme="@style/Theme.OmegaSupreme" />
+
         <!-- Accessibility Agent: User-authorized Cross-App Automation -->
         <service
             android:name=".control.PanduAccessibilityService"

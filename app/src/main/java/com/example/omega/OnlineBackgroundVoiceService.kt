@@ -94,6 +94,7 @@ class OnlineBackgroundVoiceService : Service() {
     private var retryAt = 0L
     private var wakeFailures = 0
     private var ackDeadline = 0L
+    private var listenDeadline = 0L
     private var phase = "Idle"
     private var responseJob: Job? = null
 
@@ -152,8 +153,10 @@ class OnlineBackgroundVoiceService : Service() {
     }
 
     private fun returnToWake(message: String) {
+        if (!wakeMode) { finish(message); return }
         phase = "Wake idle"
         ackDeadline = 0L
+        listenDeadline = 0L
         responseJob?.cancel()
         responseJob = null
         input.stopListening()
@@ -170,7 +173,7 @@ class OnlineBackgroundVoiceService : Service() {
     }
 
     private fun armWake() {
-        if (!wakeAllowed() || foregroundBusy()) return
+        if (!wakeAllowed() || foregroundBusy() || AgentHudBus.isTtsBusy.value || AgentHudBus.isMainMicBusy.value) return
         armLocalWake()
     }
 
@@ -201,7 +204,7 @@ class OnlineBackgroundVoiceService : Service() {
                     }
                 } }
                 .build(this) { index -> main.post {
-                    if (index == 0 && current() && wakeAllowed() && !foregroundBusy()) {
+                    if (index == 0 && current() && wakeAllowed() && !foregroundBusy() && !AgentHudBus.isTtsBusy.value && !AgentHudBus.isMainMicBusy.value) {
                         val detected = SystemClock.elapsedRealtime()
                         releaseWake()
                         wakeFailures = 0
@@ -237,7 +240,7 @@ class OnlineBackgroundVoiceService : Service() {
         val session = SherpaWakeSession(this,
             onReady = { main.post { if (current()) publish("Listening • Sherpa INT8 wake") } },
             onWake = { main.post {
-                if (current() && wakeAllowed() && !foregroundBusy()) {
+                if (current() && wakeAllowed() && !foregroundBusy() && !AgentHudBus.isTtsBusy.value && !AgentHudBus.isMainMicBusy.value) {
                     val detected = SystemClock.elapsedRealtime()
                     releaseWake()
                     wakeFailures = 0
@@ -317,9 +320,16 @@ class OnlineBackgroundVoiceService : Service() {
         val s = prefs.settings.value
         if (!screenReady()) {
             // Lock-screen wake: local only! Never stream mic audio or run cloud AI while locked.
-            retryAt = SystemClock.elapsedRealtime() + 2_200L
+            phase = "Locked acknowledgement"
+            ackDeadline = SystemClock.elapsedRealtime() + 4_500L
             publish("Hey JARVIS detected — unlock screen to continue")
-            PreloadedAckPlayer.playImmediateAck(this, "en-IN", wakeDetectedAtMs) {}
+            showLockedWakeOrb()
+            val token = wakeGeneration
+            PreloadedAckPlayer.playImmediateAck(this, "en-IN", wakeDetectedAtMs) {
+                main.post {
+                    if (!closed && started && token == wakeGeneration && phase == "Locked acknowledgement") returnToWake("Listening for Hey JARVIS")
+                }
+            }
             return
         }
 
@@ -433,30 +443,30 @@ class OnlineBackgroundVoiceService : Service() {
                     finish("Stopped by privacy / permission setting")
                     break
                 }
-                if (!screenReady() && (!wakeMode || phase !in listOf("Wake idle", "Wake loading"))) {
+                if (!screenReady() && (!wakeMode || phase !in listOf("Wake idle", "Wake loading", "Locked acknowledgement"))) {
                     if (!wakeMode) {
                         finish("Stopped on screen lock")
                         break
                     }
                     returnToWake("Screen locked — local wake standby")
                 }
+                val now = SystemClock.elapsedRealtime()
+                if (phase in listOf("Acknowledging", "Locked acknowledgement") && ackDeadline != 0L && now >= ackDeadline) {
+                    returnToWake("Acknowledgement timed out — rearming wake")
+                }
+                if (phase == "Listening" && listenDeadline != 0L && now >= listenDeadline) returnToWake("Command timed out — rearming wake")
                 if (wakeMode) {
-                    val now = SystemClock.elapsedRealtime()
-                    if (phase == "Acknowledging" && ackDeadline != 0L && now >= ackDeadline) {
-                        ackDeadline = 0L
-                        listen()
-                    }
                     if (phase == "Wake idle") {
                         if (onlineWakeClient != null && (!screenReady() || !prefs.settings.value.cloudAudioConsentGranted || !prefs.settings.value.onlineWakePriority || !hasValidatedInternet())) {
                             releaseWake()
                             retryAt = now
                         }
                         val hasActiveWake = onlineWakeClient != null || porcupine != null || sherpaWake != null
-                        if (foregroundBusy() && hasActiveWake) {
+                        if ((foregroundBusy() || AgentHudBus.isTtsBusy.value || AgentHudBus.isMainMicBusy.value) && hasActiveWake) {
                             releaseWake()
                             retryAt = now + 800L
                             publish("Standby — foreground active")
-                        } else if (!foregroundBusy() && !hasActiveWake && now >= retryAt) {
+                        } else if (!foregroundBusy() && !AgentHudBus.isTtsBusy.value && !AgentHudBus.isMainMicBusy.value && !hasActiveWake && now >= retryAt) {
                             armWake()
                         }
                     }
@@ -480,6 +490,7 @@ class OnlineBackgroundVoiceService : Service() {
         }
         releaseWake()
         phase = "Listening"
+        listenDeadline = SystemClock.elapsedRealtime() + 28_000L
         publish("Listening for command...")
         input.startListening(prefs.settings.value.languageTag, preferOffline = false, timeoutMs = 25_000L)
     }
@@ -489,6 +500,7 @@ class OnlineBackgroundVoiceService : Service() {
             returnToWake("Screen locked")
             return
         }
+        listenDeadline = 0L
         phase = "Thinking"
         publish("Thinking...")
         responseJob = scope.launch {
@@ -514,6 +526,19 @@ class OnlineBackgroundVoiceService : Service() {
             tts.configure(TeluguVoiceReplies.effectiveLocale(s.languageTag, utterance = reply))
             tts.speak(reply.take(1_500))
         }
+    }
+
+    private fun showLockedWakeOrb() {
+        val launch = Intent(this, com.example.WakeOrbActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val pending = PendingIntent.getActivity(this, WAKE_ALERT_ID, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val nm = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel(WAKE_ALERT_CHANNEL, "JARVIS wake alerts", NotificationManager.IMPORTANCE_HIGH))
+        @Suppress("DEPRECATION")
+        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, WAKE_ALERT_CHANNEL) else Notification.Builder(this).setPriority(Notification.PRIORITY_HIGH)
+        runCatching { nm.notify(WAKE_ALERT_ID, builder.setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle("Hey JARVIS detected").setContentText("Tap to show the voice orb; unlock to continue")
+            .setVisibility(Notification.VISIBILITY_PUBLIC).setAutoCancel(true).setContentIntent(pending).build()) }
+        runCatching { startActivity(launch) }.onFailure { Log.d("OmegaWake", "Wake orb requires notification tap", it) }
     }
 
     private fun notification(message: String): Notification {
@@ -574,12 +599,15 @@ class OnlineBackgroundVoiceService : Service() {
         if (::db.isInitialized) runCatching { db.close() }
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         if (phase != "Idle") _status.value = "Stopped"
+        runCatching { getSystemService(NotificationManager::class.java).cancel(WAKE_ALERT_ID) }
         super.onDestroy()
     }
 
     companion object {
         private const val CHANNEL = "jarvis_online_voice"
         private const val ID = 10701
+        private const val WAKE_ALERT_ID = 10702
+        private const val WAKE_ALERT_CHANNEL = "jarvis_wake_alert"
         private var instance: OnlineBackgroundVoiceService? = null
         private const val START_WAKE = "com.example.action.ONLINE_WAKE_START"
         private const val START = "com.example.action.ONLINE_VOICE_START"

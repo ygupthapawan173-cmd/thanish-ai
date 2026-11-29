@@ -42,6 +42,7 @@ class TeluguTtsController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var focus: AudioFocusRequest? = null
+    private var legacyFocusListener: AudioManager.OnAudioFocusChangeListener? = null
     private var mediaPlayer: MediaPlayer? = null
     private var spectrumTap: Visualizer? = null
     private var activeJob: Job? = null
@@ -85,7 +86,7 @@ class TeluguTtsController(
         val locked = runCatching {
             appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked
         }.getOrDefault(true)
-        if ((cloud && localOnly) || s.micPrivacyMuted || locked) return true
+        if ((cloud && (localOnly || !s.cloudAudioConsentGranted)) || s.micPrivacyMuted || locked) return true
         val ownerAllowed = (!backgroundOwned && AgentHudBus.isAppInForeground.value) ||
             (backgroundOwned && backgroundCloudAllowed())
         return !ownerAllowed || AgentHudBus.isMainMicBusy.value
@@ -103,14 +104,14 @@ class TeluguTtsController(
         }
         val geminiKey = effectiveGeminiKey(s)
         val pack = OfflineHdVoicePacks.choose(appContext, langCode, s.englishVoicePack)
-        if ((offlinePreview && pack == null) || (cloudPreview && geminiKey.isBlank())) {
+        if (((offlinePreview || localOnly) && pack == null) || (cloudPreview && geminiKey.isBlank())) {
             lastSpeechSucceeded = false
-            _ttsStatus.value = if (offlinePreview) "Download the requested offline voice pack first" else "Add a Gemini API key for premium voice preview"
+            _ttsStatus.value = if (offlinePreview || localOnly) "Download the requested offline voice pack first" else "Add a Gemini API key for premium voice preview"
             onSpeechFinishedCallback?.invoke()
             return
         }
         val cooling = SystemClock.elapsedRealtime() < cooldownUntil
-        val useLocal = !cloudPreview && pack != null && (s.offlineVoicePreferred || localOnly || offlinePreview || geminiKey.isBlank() || cooling)
+        val useLocal = !cloudPreview && pack != null && (s.offlineVoicePreferred || localOnly || offlinePreview || !s.cloudAudioConsentGranted || geminiKey.isBlank() || cooling)
         if (privacyBlocked(s, cloud = !useLocal)) {
             lastSpeechSucceeded = false
             _ttsStatus.value = "Speech paused for privacy / lock-screen policy"
@@ -226,6 +227,8 @@ class TeluguTtsController(
                 mp.setOnPreparedListener { player ->
                     if (token != generation) return@setOnPreparedListener
                     runCatching {
+                        playbackWatchdog?.let { main.removeCallbacks(it) }
+                        playbackWatchdog?.let { main.postDelayed(it, maxOf(VoiceSessionPolicy.ttsTimeoutMs(clean.length), player.duration.toLong() + 10_000L)) }
                         player.start()
                         spectrumTap = runCatching {
                             val effect = Visualizer(player.audioSessionId)
@@ -274,6 +277,7 @@ class TeluguTtsController(
 
     private fun complete(token: Long, success: Boolean, status: String) {
         if (token != generation) return
+        ++generation
         cleanupPlayback()
         lastSpeechSucceeded = success
         _isSpeaking.value = false
@@ -317,7 +321,8 @@ class TeluguTtsController(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             focus?.let { runCatching { audio.abandonAudioFocusRequest(it) } }
         } else {
-            runCatching { audio.abandonAudioFocus(null) }
+            legacyFocusListener?.let { runCatching { audio.abandonAudioFocus(it) } }
+            legacyFocusListener = null
         }
         focus = null
     }
@@ -337,13 +342,13 @@ class TeluguTtsController(
             runCatching { audio.requestAudioFocus(request) }
                 .getOrDefault(AudioManager.AUDIOFOCUS_REQUEST_FAILED) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         } else {
+            val listener = AudioManager.OnAudioFocusChangeListener { change ->
+                if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) main.post { onLoss() }
+            }
+            legacyFocusListener = listener
             runCatching {
                 audio.requestAudioFocus(
-                    { change ->
-                        if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-                            main.post { onLoss() }
-                        }
-                    },
+                    listener,
                     AudioManager.STREAM_MUSIC,
                     AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
                 )

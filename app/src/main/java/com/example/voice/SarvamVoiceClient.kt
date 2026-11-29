@@ -100,7 +100,6 @@ object SarvamVoiceClient {
             put("speaker", profile.id)
             put("pace", 1.0)
             put("speech_sample_rate", 22050)
-            put("enable_preprocessing", true)
             put("output_audio_codec", "mp3")
         }
 
@@ -115,7 +114,7 @@ object SarvamVoiceClient {
             } catch (e: Exception) {
                 lastErr = e
                 val msg = e.message.orEmpty()
-                if ("HTTP 401" in msg || "HTTP 403" in msg || "HTTP 400" in msg) break
+                if (listOf("HTTP 400", "HTTP 401", "HTTP 403", "HTTP 422", "HTTP 429").any { it in msg }) break
                 if (attempt == 0) delay(900L)
             }
         }
@@ -152,7 +151,9 @@ object SarvamVoiceClient {
             }
 
             if (contentType.startsWith("audio/") || contentType == "application/octet-stream") {
-                val rawAudio = resp.body?.bytes() ?: throw IOException("Empty Sarvam audio stream")
+                val source = resp.body?.source() ?: throw IOException("Empty Sarvam audio stream")
+                if (source.request(8L * 1024 * 1024 + 1)) throw IOException("Sarvam audio exceeds limit")
+                val rawAudio = source.readByteArray()
                 if (rawAudio.isEmpty()) throw IOException("Empty Sarvam audio response")
                 rawAudio
             } else {
@@ -160,7 +161,7 @@ object SarvamVoiceClient {
                 val audios = json.optJSONArray("audios") ?: throw IOException("Sarvam response missing audio array")
                 val b64 = audios.optString(0).trim()
                 if (b64.isBlank()) throw IOException("Sarvam returned blank base64 audio")
-                Base64.decode(b64, Base64.DEFAULT)
+                Base64.decode(b64, Base64.DEFAULT).also { if (it.isEmpty()) throw IOException("Empty Sarvam audio") }
             }
         }
     }

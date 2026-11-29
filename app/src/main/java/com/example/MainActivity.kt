@@ -28,8 +28,6 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
-        handleLaunchIntent(intent)
-
         setContent {
             val state by viewModel.uiState.collectAsState()
             MaterialTheme(
@@ -57,6 +55,7 @@ class MainActivity : ComponentActivity() {
         viewModel.restoreWakeIfEnabled()
         viewModel.refreshSystemMetrics()
         viewModel.maybeCheckVerifiedUpdates()
+        if (!getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked) handleLaunchIntent(intent)
     }
 
     override fun onPause() {
@@ -71,13 +70,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        handleLaunchIntent(intent)
+        setIntent(intent)
+        if (AgentHudBus.isAppInForeground.value && !getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked) handleLaunchIntent(intent)
     }
 
     private fun handleLaunchIntent(intent: Intent?) {
         if (intent == null) return
 
         if (intent.action == Intent.ACTION_ASSIST || intent.action == Intent.ACTION_VOICE_COMMAND) {
+            intent.action = null
             viewModel.startVoiceListening()
             return
         }
