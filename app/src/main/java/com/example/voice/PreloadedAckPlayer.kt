@@ -58,65 +58,30 @@ object PreloadedAckPlayer {
         }
     }
 
-    @Volatile private var selectedPack: OfflineHdVoicePacks.Pack? = null
-    private fun cacheFile(context: Context, key: String): File {
-        val dir = File(context.applicationContext.filesDir, "local_ack_cache").apply { mkdirs() }
-        return File(dir, "yes_boss_" + key + ".wav")
-    }
+    @Volatile private var lastWarmAttempt = -60_000L
 
     fun preparePredictiveReadiness(context: Context) {
-        val pack = selectedPack
-        val key = profile
-        if (pack != null && OfflineHdVoicePacks.installed(context, pack) && AckCachePolicy.validWav(ramAckCache[key])) {
-            if (profile == key) predictiveReady = true
-            return
-        }
-        if (pack != null && OfflineHdVoicePacks.installed(context, pack)) {
-            val f = cacheFile(context, key)
-            if (f.isFile && f.length() in 101L..2_000_000L) {
-                runCatching { f.readBytes() }.getOrNull()?.let { bytes ->
-                    if (AckCachePolicy.validWav(bytes)) {
-                        ramAckCache[key] = bytes
-                        if (profile == key) predictiveReady = true
-                    }
-                }
-            }
-        }
-        // Touch chime buffer so lazy PCM synthesis is ready in RAM before wake
         warmChimePcm.size
+        predictiveReady = AckCachePolicy.validWav(ramAckCache["android-system"])
     }
 
     fun warmLocalAckCache(context: Context, english: String, speaker: Int) {
-        val pack = OfflineHdVoicePacks.choose(context, "en-IN", english)
-        selectedPack = pack
-        val requestedProfile = (pack?.id ?: "none") + "_" + speaker
-        if (profile != requestedProfile || pack == null) predictiveReady = false
-        profile = requestedProfile
-        if (pack == null) {
-            preparePredictiveReadiness(context)
-            return
-        }
-        val target = File(File(context.applicationContext.filesDir, "local_ack_cache").apply { mkdirs() }, "yes_boss_" + requestedProfile + ".wav")
-        scope.launch { warmLock.withLock {
-            val existing = runCatching { target.takeIf { it.isFile && it.length() in 45L..2_000_000L }?.readBytes() }.getOrNull()
-            if (!AckCachePolicy.validWav(existing)) {
-                runCatching { target.delete() }
-                ramAckCache.remove(requestedProfile)
-                if (profile == requestedProfile) predictiveReady = false
-                OfflineHdVoicePacks.synthesize(context, pack, "Yes Boss.", speaker).onSuccess { bytes ->
-                    if (!AckCachePolicy.validWav(bytes)) return@onSuccess
-                    ramAckCache[requestedProfile] = bytes
-                    if (profile == requestedProfile) predictiveReady = true
-                    runCatching {
-                        val tmp = File(target.parentFile, target.name + ".tmp")
-                        tmp.writeBytes(bytes)
-                        check(tmp.renameTo(target))
+        preparePredictiveReadiness(context)
+        if (predictiveReady) return
+        scope.launch {
+            warmLock.withLock {
+                if (predictiveReady) return@withLock
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastWarmAttempt < 60_000L) return@withLock
+                lastWarmAttempt = now
+                OfflineHdVoicePacks.synthesizeSystem(context, "Yes Boss.", "en-IN").onSuccess { bytes ->
+                    if (AckCachePolicy.validWav(bytes)) {
+                        ramAckCache["android-system"] = bytes
+                        predictiveReady = true
                     }
                 }
-            } else {
-                if (profile == requestedProfile) preparePredictiveReadiness(context)
             }
-        } }
+        }
     }
 
     fun playImmediateAck(
@@ -126,20 +91,14 @@ object PreloadedAckPlayer {
         onDone: () -> Unit
     ) {
         lastMeasuredAckMs = 0L
-        val key = profile
-        val pack = selectedPack
-        val installed = pack != null && OfflineHdVoicePacks.installed(context, pack)
-        val ramBytes = if (installed) ramAckCache[key] else null
-        if (ramBytes != null && AckCachePolicy.validWav(ramBytes)) {
+        val bytes = ramAckCache["android-system"]
+        if (bytes != null && AckCachePolicy.validWav(bytes)) {
             usingCachedSarvamAudio = true
-            playCachedMp3(context, ramBytes, wakeDetectedAtElapsedMs, onDone)
-            return
+            playCachedMp3(context, bytes, wakeDetectedAtElapsedMs, onDone)
+        } else {
+            usingCachedSarvamAudio = false
+            playInstantChime(context, wakeDetectedAtElapsedMs, onDone)
         }
-        // Never read a voice file on the reaction path. Warm the cache for the next wake.
-        if (installed) scope.launch { preparePredictiveReadiness(context) }
-        usingCachedSarvamAudio = false
-        if (profile == key) predictiveReady = false
-        playInstantChime(context, wakeDetectedAtElapsedMs, onDone)
     }
 
     private fun playCachedMp3(context: Context, bytes: ByteArray, wakeDetectedAtMs: Long, onDone: () -> Unit, allowChimeFallback: Boolean = true) {

@@ -79,7 +79,7 @@ private val SETTINGS_SECTIONS = listOf(
     SettingsSectionMeta(6, "Self-Upgrade Center", "Verify signed GitHub releases, SHA-256 & install", "update upgrade release sha256 apk"),
     SettingsSectionMeta(7, "About", "Version · Developer · Licenses", "about guptha version developer license"),
     SettingsSectionMeta(8, "Wake & Listening", "Hey JARVIS · screen lock", "wake yes boss listening porcupine background"),
-    SettingsSectionMeta(9, "HD Voice Studio", "Verified downloads · Sarvam · Gemini · Preview", "offline packs english telugu voice download"),
+    SettingsSectionMeta(9, "HD Voice Studio", "Android offline voice · Sarvam · Gemini · Preview", "offline packs english telugu voice download"),
     SettingsSectionMeta(10, "Appearance", "Orb detail · Battery saver", "appearance rendering orb colors animation theme")
 )
 
@@ -390,7 +390,7 @@ private fun WakeSettingsSection(uiState: PanduUiState, viewModel: PanduViewModel
         BrainToggleRow("Screen-lock local wake", s.screenLockWakeEnabled) { checked -> viewModel.updateSettings { it.copy(screenLockWakeEnabled = checked) } }
         Text(uiState.bgServiceStatus, color = OmegaColors.MutedSlate, fontSize = 11.sp)
         OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.testYesBossAck() }, modifier = Modifier.fillMaxWidth()) { Text("Test Yes Boss") }
-        OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) { Text("Install spoken wake voice") }
+        OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) { Text("Android voice settings") }
         PorcupineSetupPanel()
     }
 }
@@ -506,7 +506,7 @@ private fun AboutSection() {
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            "Open-source offline engines: Sherpa-ONNX keyword spotting and Silero VAD. Downloadable local voice packs have separate licenses.",
+            "Porcupine offline keyword spotting requires a valid AccessKey and Android keyword model. Android offline speech and Kotlin capture VAD replace the retired neural runtime.",
             color = OmegaColors.MutedSlate,
             fontSize = 11.sp
         )

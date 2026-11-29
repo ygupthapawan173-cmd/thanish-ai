@@ -41,11 +41,6 @@ jobs:
       - name: Install Android SDK 36
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-36' 'build-tools;35.0.0' 'platform-tools'
-      - name: Provision native voice libraries and models
-        run: |
-          bash ci/provision-neural-vad.sh
-          bash ci/provision-sherpa-kws.sh
-          test -s app/libs/sherpa-onnx-static-link-onnxruntime-2.0.3.aar
       - name: Run source guards
         run: |
           python3 ci/check-v113-master-source.py
@@ -78,6 +73,7 @@ jobs:
           apks=(out/*.apk)
           test "${#apks[@]}" -eq 1
           "$BT/apksigner" verify --verbose --print-certs "${apks[0]}"
+          python3 -c 'import sys, zipfile; z=zipfile.ZipFile(sys.argv[1]); assert not any("sherpa" in n.lower() or "onnxruntime" in n.lower() for n in z.namelist()), "Unexpected retired native runtime in APK"' "${apks[0]}"
           "$BT/aapt" dump badging "${apks[0]}" | grep -F "name='com.aistudio.pandubabu.omega.v19ultra'"
           "$BT/aapt" dump badging "${apks[0]}" | grep -F "versionCode='$((121+JARVIS_FINAL_RUN_NUMBER))'"
           (cd out && sha256sum *.apk > SHA256SUMS.txt)

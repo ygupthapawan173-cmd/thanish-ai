@@ -13,8 +13,7 @@ assert 'JARVIS-INFINITY-V113-PREMIUM-VOICE-INTELLIGENCE.apk' in Path('ci/sign-re
 
 # 2. Verify Forbidden Patterns & Hardcoded Secrets
 forbidden_main_patterns = [
-    r'android\.speech\.tts\.TextToSpeech',
-    r'UtteranceProgressListener',
+    r'com\.k2fsa\.sherpa\.onnx',
     r'ACTION_VOICE_SEARCH',
     r'RecognizerIntent\.ACTION_WEB_SEARCH',
     r'com\.termux',
@@ -62,5 +61,10 @@ assert 'rankAndVerifySources' in (root / 'java/com/example/ai/WebResearchClient.
 assert 'AutomationTaskGraph' in (root / 'java/com/example/omega/QueueRunPolicy.kt').read_text()
 assert 'SecurityExecutionPolicy' in (root / 'java/com/example/security/DiagnosticRedaction.kt').read_text()
 assert '.omega.OnlineBackgroundVoiceService' in manifest
+assert 'sherpa-onnx' not in gradle
+assert 'android.intent.action.TTS_SERVICE' in manifest
+assert 'externalPacksEnabled = false' in (root / 'java/com/example/voice/OfflineHdVoicePacks.kt').read_text()
+assert 'createOnDeviceSpeechRecognizer' in (root / 'java/com/example/voice/VoiceInputController.kt').read_text()
+assert 'armSherpaWake' not in (root / 'java/com/example/omega/OnlineBackgroundVoiceService.kt').read_text()
 
 print('PASS: JARVIS V113 PREMIUM VOICE INTELLIGENCE source audit passed')

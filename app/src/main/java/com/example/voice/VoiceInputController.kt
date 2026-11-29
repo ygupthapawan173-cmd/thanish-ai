@@ -46,7 +46,7 @@ data class VoiceInputState(
  * V110 Streaming + Fallback Speech Input Controller (Sections 6, 7, 8):
  * - Selects best streaming engine via `VoiceEngineSelector`:
  *   1. `Sarvam Saaras V4` (`wss://api.sarvam.ai/speech-to-text-realtime/ws`) with Telugu+English codemix,
- *      Silero VAD, AEC, Noise Suppression, AGC & mic stall recovery when Sarvam key + consent + network exist.
+ *      Kotlin acoustic VAD, AEC, Noise Suppression, AGC & mic stall recovery when Sarvam key + consent + network exist.
  *   2. Automatic fallback to system inline `SpeechRecognizer` (never opens Google Voice Search popup).
  * - Guarantees exclusive single-mic ownership via `VoiceMic.lease`.
  */
@@ -121,7 +121,7 @@ class VoiceInputController(
     private fun tryNextCloudEngine() {
         if (remainingSessionMs() == 0L) { finishError(6, "Speech session timed out"); return }
         if (!cloudAllowed()) {
-            finishError(8, "Unlock screen and grant cloud audio consent; internet required")
+            acquireSystemRecognizerLease()
             return
         }
         val engine = VoiceEngineSelector.selectBest(true, false, true,
@@ -269,23 +269,15 @@ class VoiceInputController(
             finishError(8, "Microphone lease lost")
             return
         }
-        if (!cloudAllowed()) {
-            finishError(8, "Unlock the screen to use online recognition")
-            return
-        }
-        if (!hasValidatedInternet()) {
-            finishError(2, "Internet connection required for online speech recognition")
-            return
-        }
-        offline = VoiceSessionPolicy.localOnly(offline, privacyRestricted())
+        offline = VoiceSessionPolicy.localOnly(offline, privacyRestricted()) || !hasValidatedInternet() || !cloudConsentProvider()
         val locale = if (language == "auto") AutoLanguageSession.resolveEffectiveLocale("auto", lastLocale) else language
         lastLocale = locale
 
         val localAvailable = Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)
         val systemAvailable = SpeechRecognizer.isRecognitionAvailable(appContext)
-        val useLocal = OnlineSpeechPolicy.useLocal(offline, systemAvailable, localAvailable, attempts, onlineOnly = true)
+        val useLocal = OnlineSpeechPolicy.useLocal(offline, systemAvailable, localAvailable, attempts)
             ?: run {
-                finishError(12, "System speech recognition service unavailable")
+                finishError(12, if (offline) "Android on-device speech unavailable; install Telugu offline recognition in system settings" else "System speech recognition service unavailable")
                 return
             }
 
@@ -361,7 +353,7 @@ class VoiceInputController(
                 _state.value = VoiceInputState(
                     partialTranscript = final,
                     activeLocale = lastLocale,
-                    activeEngine = "Streaming ASR",
+                    activeEngine = if (useLocal) "On-Device ASR" else "Streaming ASR",
                     diagnosticsNote = "Captured (${final.length} chars)"
                 )
                 if (lastSpeechEndedAtMs == 0L) lastSpeechEndedAtMs = SystemClock.elapsedRealtime()
@@ -395,7 +387,7 @@ class VoiceInputController(
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, useLocal)
             if (language == "auto" && Build.VERSION.SDK_INT >= 34 && attempts == 0) {
                 putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
                 putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)

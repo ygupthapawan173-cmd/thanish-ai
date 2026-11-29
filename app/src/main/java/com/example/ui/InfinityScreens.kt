@@ -630,7 +630,7 @@ fun VoiceTabScreen(
                 }
                 Text("Offline wake · no cloud audio needed", color = OmegaColors.MutedSlate, fontSize = 11.sp)
                 OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.openSettingsPage(8) }, modifier = Modifier.fillMaxWidth()) { Text("Wake & Listening Settings") }
-                OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) { Text("Install Offline Voice") }
+                OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) { Text("Android Offline Voice") }
 
                 Spacer(Modifier.height(8.dp))
                 Text(

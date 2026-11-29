@@ -2,7 +2,6 @@ package com.example.omega
 
 import ai.picovoice.porcupine.PorcupineManager
 import com.example.voice.PorcupineWakeConfig
-import com.example.voice.SherpaWakeSession
 import android.Manifest
 import android.app.KeyguardManager
 import android.app.Notification
@@ -36,7 +35,6 @@ import com.example.data.OmegaPreferences
 import com.example.voice.AudioCapturePolicy
 import com.example.voice.HandsFreeWakePolicy
 import com.example.voice.PreloadedAckPlayer
-import com.example.voice.SarvamRealtimeSttClient
 import com.example.voice.StreamingVoiceEngineKind
 import com.example.voice.TeluguTtsController
 import com.example.voice.TeluguVoiceReplies
@@ -58,8 +56,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * V110 Unified Native Microphone Foreground Service (Sections 6, 7, 8, 9, 11):
- * - Online Wake Priority (`Sarvam Saaras V4`) when unlocked, internet-connected & consented
- * - Offline Wake Fallback (`Porcupine or Sherpa INT8 Hey JARVIS` + `Silero VAD`) when offline or lock-screen active
+ * - Offline Wake (`Porcupine Hey JARVIS` + Kotlin capture VAD) when offline or lock-screen active
  * - Preloaded instant "Yes Boss" response measuring actual device latency (`PreloadedAckPlayer`)
  * - Screen-lock wake recognition uses LOCAL detector ONLY (zero cloud audio while locked)
  * - Stops microphone capture immediately when listening is disabled or privacy muted
@@ -80,11 +77,7 @@ class OnlineBackgroundVoiceService : Service() {
     private lateinit var input: VoiceInputController
     private lateinit var tts: TeluguTtsController
 
-    private var onlineWakeClient: SarvamRealtimeSttClient? = null
-    private var onlineWakeJob: Job? = null
     private var porcupine: PorcupineManager? = null
-    private var sherpaWake: SherpaWakeSession? = null
-    private var sherpaRetryAt = 0L
     private var porcupineRetryAt = 0L
 
     private var started = false
@@ -119,7 +112,6 @@ class OnlineBackgroundVoiceService : Service() {
         return cm.getNetworkCapabilities(net)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
     }
 
-    private fun effectiveSarvamKey(): String = ""
 
     private fun wakeAllowed(): Boolean {
         val s = prefs.settings.value
@@ -138,12 +130,6 @@ class OnlineBackgroundVoiceService : Service() {
 
     private fun releaseWake() {
         ++wakeGeneration
-        onlineWakeJob?.cancel()
-        onlineWakeJob = null
-        runCatching { onlineWakeClient?.release() }.onFailure { Log.w("OmegaWake", "Online wake release failed", it) }
-        onlineWakeClient = null
-        runCatching { sherpaWake?.stop() }.onFailure { Log.w("OmegaWake", "Local wake release failed", it) }
-        sherpaWake = null
         val local = porcupine
         porcupine = null
         runCatching { local?.stop() }
@@ -178,8 +164,14 @@ class OnlineBackgroundVoiceService : Service() {
     }
 
     private fun armLocalWake() {
-        if (SystemClock.elapsedRealtime() < porcupineRetryAt || !PorcupineWakeConfig.configured(this)) {
-            armSherpaWake()
+        val now = SystemClock.elapsedRealtime()
+        if (!PorcupineWakeConfig.configured(this)) {
+            retryAt = now + 30_000L
+            publish("Configure Porcupine AccessKey and Hey JARVIS Android model in Wake settings")
+            return
+        }
+        if (now < porcupineRetryAt) {
+            retryAt = porcupineRetryAt
             return
         }
         if (!VoiceMic.lease.acquire(wakeLease)) {
@@ -193,14 +185,14 @@ class OnlineBackgroundVoiceService : Service() {
                 .setAccessKey(PorcupineWakeConfig.accessKey(this))
                 .setKeywordPath(PorcupineWakeConfig.modelFile(this).absolutePath)
                 .setSensitivity(0.55f)
-                .setErrorCallback { _ -> main.post {
+                .setErrorCallback { error -> main.post {
                     if (current()) {
                         releaseWake()
                         wakeFailures++
-                        retryAt = SystemClock.elapsedRealtime() + HandsFreeWakePolicy.retryDelay(wakeFailures)
                         porcupineRetryAt = SystemClock.elapsedRealtime() + 60_000L
-                        publish("Porcupine failed — trying Sherpa")
-                        if (wakeAllowed() && !foregroundBusy()) armSherpaWake()
+                        retryAt = porcupineRetryAt
+                        com.example.security.CrashRecoveryHandler.recordRecoverable(this, "Porcupine wake", error.message ?: "Wake engine error")
+                        publish("Porcupine failed — retry scheduled")
                     }
                 } }
                 .build(this) { index -> main.post {
@@ -214,106 +206,19 @@ class OnlineBackgroundVoiceService : Service() {
             porcupine = manager
             manager.start()
             publish("Listening • Porcupine local wake")
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             releaseWake()
             porcupineRetryAt = SystemClock.elapsedRealtime() + 60_000L
-            armSherpaWake()
-        } catch (_: LinkageError) {
+            retryAt = porcupineRetryAt
+            com.example.security.CrashRecoveryHandler.recordRecoverable(this, "Porcupine wake", e.message ?: "Wake initialization failed")
+            publish("Porcupine unavailable — check configuration")
+        } catch (e: LinkageError) {
             releaseWake()
             porcupineRetryAt = SystemClock.elapsedRealtime() + 60_000L
-            armSherpaWake()
+            retryAt = porcupineRetryAt
+            com.example.security.CrashRecoveryHandler.recordRecoverable(this, "Porcupine wake", e.message ?: "Native runtime unavailable")
+            publish("Porcupine native runtime unavailable")
         }
-    }
-
-    private fun armSherpaWake() {
-        if (SystemClock.elapsedRealtime() < sherpaRetryAt) {
-            retryAt = sherpaRetryAt
-            publish("Local wake retry scheduled")
-            return
-        }
-        if (!VoiceMic.lease.acquire(wakeLease)) {
-            retryAt = SystemClock.elapsedRealtime() + 250L
-            return
-        }
-        val token = ++wakeGeneration
-        fun current() = started && !closed && wakeMode && token == wakeGeneration && phase == "Wake idle"
-        val session = SherpaWakeSession(this,
-            onReady = { main.post { if (current()) publish("Listening • Sherpa INT8 wake") } },
-            onWake = { main.post {
-                if (current() && wakeAllowed() && !foregroundBusy() && !AgentHudBus.isTtsBusy.value && !AgentHudBus.isMainMicBusy.value) {
-                    val detected = SystemClock.elapsedRealtime()
-                    releaseWake()
-                    wakeFailures = 0
-                    handleWakeTriggered(detected, "")
-                } else if (current()) releaseWake()
-            } },
-            onFailure = { main.post {
-                if (current()) {
-                    releaseWake()
-                    sherpaRetryAt = SystemClock.elapsedRealtime() + 60_000L
-                    retryAt = sherpaRetryAt
-                    publish("Sherpa failed — retry scheduled")
-                }
-            } })
-        sherpaWake = session
-        try {
-            PreloadedAckPlayer.preparePredictiveReadiness(this)
-            session.start()
-            com.example.ai.MasterIntelligenceCore.recordSuccess(
-                com.example.ai.EngineId.BACKGROUND,
-                0L,
-                "Sherpa INT8 wake armed"
-            )
-            publish("Preparing Sherpa INT8 wake")
-        } catch (error: Exception) {
-            Log.e("OmegaWake", "Sherpa start failed", error)
-            com.example.ai.MasterIntelligenceCore.recordFailure(
-                com.example.ai.EngineId.BACKGROUND,
-                error.message ?: "Sherpa wake start failed"
-            )
-            releaseWake()
-            sherpaRetryAt = SystemClock.elapsedRealtime() + 60_000L
-            retryAt = sherpaRetryAt
-            publish("Local wake unavailable — retry scheduled")
-        }
-    }
-
-    private fun armOnlineSarvamWake() {
-        releaseWake()
-        val token = ++wakeGeneration
-        val client = SarvamRealtimeSttClient(
-            context = this,
-            apiKeyProvider = { effectiveSarvamKey() },
-            wakeMode = true,
-            captureAllowed = { wakeAllowed() && screenReady() && prefs.settings.value.cloudAudioConsentGranted && prefs.settings.value.onlineWakePriority },
-            onWakeDetected = { inlineCmd ->
-                if (token != wakeGeneration || !wakeAllowed() || !screenReady() || !prefs.settings.value.cloudAudioConsentGranted || foregroundBusy() || !wakeMode || phase != "Wake idle") return@SarvamRealtimeSttClient
-                val wakeTime = SystemClock.elapsedRealtime()
-                releaseWake()
-                wakeFailures = 0
-                handleWakeTriggered(wakeTime, inlineCmd)
-            }
-        )
-        onlineWakeClient = client
-        onlineWakeJob = scope.launch {
-            client.state.collect { st ->
-                if (token != wakeGeneration || !started || !wakeMode) return@collect
-                // Wake connection latency is not mixed with one-shot command STT latency.
-                if (st.measuredConnectLatencyMs > 0L && st.error == null && st.isListening && phase == "Wake idle") {
-                    val message = "Listening • Online Wake (Saaras V4)"
-                    if (_status.value != message) publish(message)
-                }
-                if (st.error != null) {
-                    Log.w("OmegaWake", "Online wake error (${st.error}), falling back to local keyword wake")
-                    releaseWake()
-                    wakeFailures++
-                    if (wakeAllowed() && !foregroundBusy()) armLocalWake()
-                    else retryAt = SystemClock.elapsedRealtime() + HandsFreeWakePolicy.retryDelay(wakeFailures)
-                }
-            }
-        }
-        client.start(prefs.settings.value.languageTag)
-        publish("Connecting • Online Wake (Saaras V4)")
     }
 
     private fun handleWakeTriggered(wakeDetectedAtMs: Long, inlineCommand: String) {
@@ -457,11 +362,7 @@ class OnlineBackgroundVoiceService : Service() {
                 if (phase == "Listening" && listenDeadline != 0L && now >= listenDeadline) returnToWake("Command timed out — rearming wake")
                 if (wakeMode) {
                     if (phase == "Wake idle") {
-                        if (onlineWakeClient != null && (!screenReady() || !prefs.settings.value.cloudAudioConsentGranted || !prefs.settings.value.onlineWakePriority || !hasValidatedInternet())) {
-                            releaseWake()
-                            retryAt = now
-                        }
-                        val hasActiveWake = onlineWakeClient != null || porcupine != null || sherpaWake != null
+                        val hasActiveWake = porcupine != null
                         if ((foregroundBusy() || AgentHudBus.isTtsBusy.value || AgentHudBus.isMainMicBusy.value) && hasActiveWake) {
                             releaseWake()
                             retryAt = now + 800L

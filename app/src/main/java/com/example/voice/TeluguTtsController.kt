@@ -28,7 +28,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Offline neural and Gemini speech output; no system TTS. */
+/** Sarvam/Gemini primary speech, with verified local Android voice fallback. */
 class TeluguTtsController(
     context: Context,
     private val backgroundOwned: Boolean = false,
@@ -133,7 +133,7 @@ class TeluguTtsController(
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
 
-    private val _ttsStatus = MutableStateFlow("Offline HD / Gemini voice")
+    private val _ttsStatus = MutableStateFlow("Sarvam / Gemini / Android offline voice")
     val ttsStatus: StateFlow<String> = _ttsStatus.asStateFlow()
 
     fun setOnSpeechFinished(callback: (() -> Unit)?) {
@@ -178,15 +178,17 @@ class TeluguTtsController(
         }
         val geminiKey = effectiveGeminiKey(s)
         val sarvamKey = s.effectiveSarvamKey()
-        val pack = OfflineHdVoicePacks.choose(appContext, langCode, s.englishVoicePack)
-        if (((offlinePreview || localOnly) && pack == null) || (cloudPreview && geminiKey.isBlank() && sarvamKey.isBlank())) {
-            lastSpeechSucceeded = false
-            _ttsStatus.value = if (offlinePreview || localOnly) "Download the requested offline voice pack first" else "Add a Gemini or Sarvam API key for premium voice preview"
+        if (cloudPreview && geminiKey.isBlank() && sarvamKey.isBlank()) {
+            _ttsStatus.value = "Add a Gemini or Sarvam API key for premium voice preview"
             notifySpeechFinished()
             return
         }
         val cooling = SystemClock.elapsedRealtime() < cooldownUntil
-        val useLocal = !cloudPreview && pack != null && (s.offlineVoicePreferred || localOnly || offlinePreview || !s.cloudAudioConsentGranted || (geminiKey.isBlank() && sarvamKey.isBlank()) || cooling)
+        val online = runCatching {
+            val cm = appContext.getSystemService(android.net.ConnectivityManager::class.java)
+            cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        }.getOrDefault(false)
+        val useLocal = !cloudPreview && (s.offlineVoicePreferred || localOnly || offlinePreview || !online || !s.cloudAudioConsentGranted || (geminiKey.isBlank() && sarvamKey.isBlank()) || cooling)
         if (privacyBlocked(s, cloud = !useLocal)) {
             lastSpeechSucceeded = false
             _ttsStatus.value = "Speech paused for privacy / lock-screen policy"
@@ -208,7 +210,7 @@ class TeluguTtsController(
         if (!backgroundOwned) {
             com.example.omega.OnlineBackgroundVoiceService.yieldToForeground(appContext)
         }
-        var speaker = if (useLocal) pack!!.label else if (sarvamKey.isNotBlank()) s.sarvamSpeaker else s.geminiTtsVoice
+        var speaker = if (useLocal) "Android installed voice" else if (sarvamKey.isNotBlank()) s.sarvamSpeaker else s.geminiTtsVoice
         var voiceProvider = if (useLocal) "Offline" else if (sarvamKey.isNotBlank()) "Sarvam" else "Gemini"
         var cloudInUse = !useLocal
         _ttsStatus.value = "$voiceProvider ($speaker) synthesizing $langCode..."
@@ -233,14 +235,14 @@ class TeluguTtsController(
                 var result: Result<ByteArray> = Result.failure(java.io.IOException("No installed voice pack or configured API"))
                 if (useLocal) {
                     result = withTimeoutOrNull(timeoutMs) {
-                        OfflineHdVoicePacks.synthesize(appContext, pack!!, clean, s.offlineEnglishSpeaker)
+                        OfflineHdVoicePacks.synthesizeSystem(appContext, clean, langCode)
                     } ?: Result.failure(java.io.IOException("Offline synthesis timed out"))
                     if (result.isFailure) {
                         com.example.security.CrashRecoveryHandler.recordRecoverable(appContext, "Offline TTS fallback", result.exceptionOrNull()?.message ?: "Offline voice failed")
                         _ttsStatus.value = "Offline voice unavailable; checking permitted fallback"
                     }
                 }
-                if (result.isFailure && !offlinePreview && !localOnly && SystemClock.elapsedRealtime() >= cooldownUntil && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s)) {
+                if (result.isFailure && !offlinePreview && !localOnly && online && SystemClock.elapsedRealtime() >= cooldownUntil && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s)) {
                     cloudInUse = true
                     if (sarvamKey.isNotBlank()) {
                         voiceProvider = "Sarvam"
@@ -258,13 +260,13 @@ class TeluguTtsController(
                     if (cloudError is GeminiVoiceRateLimitException) {
                         cooldownUntil = SystemClock.elapsedRealtime() + cloudError.retryAfterMs
                     }
-                    if (result.isFailure && !cloudPreview && !useLocal && pack != null && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s, cloud = false)) {
-                        cloudInUse = false
-                        voiceProvider = "Offline"
-                        speaker = pack.label
-                        result = withTimeoutOrNull(timeoutMs) { OfflineHdVoicePacks.synthesize(appContext, pack, clean, s.offlineEnglishSpeaker) }
-                            ?: Result.failure(java.io.IOException("Offline synthesis timed out"))
-                    }
+                }
+                if (result.isFailure && !cloudPreview && !useLocal && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s, cloud = false)) {
+                    cloudInUse = false
+                    voiceProvider = "Offline"
+                    speaker = "Android installed voice"
+                    result = withTimeoutOrNull(timeoutMs) { OfflineHdVoicePacks.synthesizeSystem(appContext, clean, langCode) }
+                        ?: Result.failure(java.io.IOException("Offline synthesis timed out"))
                 }
 
                 if (token != generation) return@launch

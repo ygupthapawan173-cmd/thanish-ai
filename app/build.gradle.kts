@@ -122,7 +122,6 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.apache.commons:commons-compress:1.27.1")
     implementation("ai.picovoice:porcupine-android:4.0.2")
-    implementation(files("libs/sherpa-onnx-static-link-onnxruntime-2.0.3.aar"))
 
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")

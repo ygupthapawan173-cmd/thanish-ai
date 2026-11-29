@@ -16,18 +16,14 @@ class V113AckCacheTest {
         assertFalse(AckCachePolicy.validWav(wav.copyOf().apply { this[0] = 0 }))
     }
 
-    @Test fun nativeModelPreflightRejectsMissingAndTruncatedWeights() {
-        val dir = java.nio.file.Files.createTempDirectory("voice-preflight").toFile()
-        try {
-            val pack = com.example.voice.OfflineHdVoicePacks.Pack.TELUGU
-            fun problem() = com.example.voice.OfflineHdVoicePacks.invalidFile(dir, pack)
-            assertTrue(problem().orEmpty().contains("model.onnx"))
-            java.io.File(dir, "model.onnx").writeBytes(ByteArray(1024))
-            assertTrue(problem().orEmpty().contains("model.onnx"))
-            java.io.File(dir, "model.onnx").writeBytes(ByteArray(1025))
-            assertTrue(problem().orEmpty().contains("tokens.txt"))
-            java.io.File(dir, "tokens.txt").writeText("అ 1")
-            assertNull(problem())
-        } finally { dir.deleteRecursively() }
+    @Test fun externalNativePacksCannotBeEnabled() {
+        assertFalse(com.example.voice.OfflineHdVoicePacks.externalPacksEnabled)
+    }
+
+    @Test fun offlineSpeechNeverFallsBackToNetworkRecognizer() {
+        val policy = com.example.voice.OnlineSpeechPolicy
+        assertEquals(true, policy.useLocal(true, true, true, 0))
+        assertNull(policy.useLocal(true, true, false, 0))
+        assertEquals(false, policy.useLocal(false, true, true, 0))
     }
 }
