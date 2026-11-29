@@ -152,6 +152,8 @@ jobs:
           sudo chmod a+rw /dev/kvm
 
       - name: Mandatory Android 16 runtime qualification
+        env:
+          JARVIS_CI_GEMINI_KEY: ${{ secrets.JARVIS_CI_GEMINI_KEY }}
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 36

@@ -7,6 +7,7 @@ APK=out/JARVIS-INFINITY-V111-ULTRA-VOICE-LIQUID-SAPPHIRE.apk
 DEBUG=app/build/outputs/apk/debug/app-debug.apk
 TEST=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 collect() {
+  adb shell run-as "$PKG" rm -f cache/ci-gemini-key >/dev/null 2>&1 || true
   adb logcat -d -v threadtime > runtime-report/logcat.txt 2>&1 || true
   adb shell dumpsys meminfo "$PKG" > runtime-report/memory.txt 2>&1 || true
   adb shell dumpsys cpuinfo > runtime-report/cpu.txt 2>&1 || true
@@ -114,6 +115,20 @@ run_test brain-routing 'com.example.MasterFeatureRuntimeTest#masterBrainRouting'
 run_test scheduled-lifecycle 'com.example.MasterFeatureRuntimeTest#scheduledAutomationLifecycle'
 run_test scheduled-worker 'com.example.MasterFeatureRuntimeTest#scheduledWorkerExecution'
 run_test smart-notifications 'com.example.MasterFeatureRuntimeTest#smartNotificationCapture'
+run_test accessibility-navigation 'com.example.ExtendedFeatureRuntimeTest#accessibilityNavigation'
+# Only the disposable debug emulator receives the already authorized CI credential.
+# Never pass secrets as command arguments, print them, include them in APKs or retain them in artifacts.
+if [ -n "${JARVIS_CI_GEMINI_KEY:-}" ]; then
+  set +x
+  printf '%s' "$JARVIS_CI_GEMINI_KEY" | adb shell -T "run-as $PKG sh -c 'umask 077; mkdir -p cache; cat > cache/ci-gemini-key'"
+  run_test live-model-discovery 'com.example.ExtendedFeatureRuntimeTest#liveModelDiscovery'
+  run_test grounded-search 'com.example.ExtendedFeatureRuntimeTest#groundedSearch'
+  run_test deep-reasoning 'com.example.ExtendedFeatureRuntimeTest#deepReasoning'
+  run_test image-understanding 'com.example.ExtendedFeatureRuntimeTest#imageUnderstanding'
+  run_test multi-turn-text 'com.example.ExtendedFeatureRuntimeTest#multiTurnTextContext'
+  adb shell run-as "$PKG" rm -f cache/ci-gemini-key
+  unset JARVIS_CI_GEMINI_KEY
+fi
 if [ "${JARVIS_ULTIMATE:-false}" = "true" ]; then
   run_test stress-1000 'com.example.UltimateQaRuntimeTest#seededCommandPolicyStress'
   run_test safety-policy 'com.example.UltimateQaRuntimeTest#privacyAndExecutionBounds'
