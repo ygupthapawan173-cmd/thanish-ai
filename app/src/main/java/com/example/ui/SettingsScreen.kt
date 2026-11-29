@@ -519,6 +519,13 @@ internal fun WakeSettingsSection(uiState: PanduUiState, viewModel: PanduViewMode
 @Composable
 private fun ModelDiscoverySection(uiState: PanduUiState, viewModel: PanduViewModel) {
     val s = uiState.settings
+    val budgetDiagnostics by com.example.data.ApiQuotaTracker.modelBudgetDiagnostics.collectAsState()
+    LaunchedEffect(Unit) {
+        while (true) {
+            com.example.data.ApiQuotaTracker.refreshModelBudgetDiagnostics()
+            kotlinx.coroutines.delay(5_000L)
+        }
+    }
     Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp)) {
         BrainToggleRow("Free Model Priority", s.freeModelPriority) { checked -> viewModel.updateSettings { it.copy(freeModelPriority = checked) } }
         BrainToggleRow("Authorize Paid Models (Explicit)", s.allowPaidModels) { checked -> viewModel.updateSettings { it.copy(allowPaidModels = checked) } }
@@ -534,6 +541,7 @@ private fun ModelDiscoverySection(uiState: PanduUiState, viewModel: PanduViewMod
         Text("Discovered OpenAI (${uiState.discoveredOpenAiModels.size}): ${uiState.discoveredOpenAiModels.take(6).joinToString()}", color = OmegaColors.MutedSlate, fontSize = 11.sp)
         Spacer(Modifier.height(8.dp))
         Text(uiState.telemetry.diagnosticSummary(), color = OmegaColors.NeonCyan, fontSize = 11.sp)
+        Text(budgetDiagnostics, color = OmegaColors.MutedSlate, fontSize = 11.sp)
     }
 }
 
@@ -563,7 +571,7 @@ private fun PrivacySecuritySection(uiState: PanduUiState, viewModel: PanduViewMo
         BrainToggleRow("Confirm Sensitive Phone Actions", s.confirmSensitiveActions) { checked -> viewModel.updateSettings { it.copy(confirmSensitiveActions = checked) } }
         BrainToggleRow("Biometric Safety Lock (Replies/Routines)", s.biometricSafetyLock) { checked -> viewModel.updateSettings { it.copy(biometricSafetyLock = checked) } }
         Spacer(Modifier.height(8.dp))
-        Text("All API keys and tokens are encrypted with Android Keystore AES-256-GCM. Screen-lock wake runs locally offline only.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+        Text("All API keys and tokens are encrypted with Android Keystore AES-256-GCM. Screen-lock online wake requires explicit cloud-audio consent and lock-screen wake permission.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
         Spacer(Modifier.height(8.dp))
         OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.clearSessionContext() }, modifier = Modifier.fillMaxWidth()) {
             Text("Clear Temporary Live Session Context", color = OmegaColors.NeonCyan)
@@ -660,7 +668,7 @@ private fun AboutSection() {
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            "Wake uses Android on-device English speech recognition only. No wake account or key is required; local model availability depends on the device.",
+            "Online wake requires internet, a configured Gemini API key, and explicit cloud-audio consent.",
             color = OmegaColors.MutedSlate,
             fontSize = 11.sp
         )

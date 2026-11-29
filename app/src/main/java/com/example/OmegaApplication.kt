@@ -8,5 +8,6 @@ class OmegaApplication : Application() {
         super.onCreate()
         CrashRecoveryHandler.install(this)
         com.example.data.ApiQuotaTracker.attach(com.example.data.PersistentApiTelemetry(this))
+        com.example.data.ApiQuotaTracker.attachModelBudget(this)
     }
 }

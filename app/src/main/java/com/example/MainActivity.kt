@@ -59,12 +59,14 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
-        super.onPause()
         AgentHudBus.setAppInForeground(false)
+        viewModel.releaseForegroundVoice()
+        com.example.omega.OnlineBackgroundVoiceService.foregroundReleased()
+        super.onPause()
     }
 
     override fun onStop() {
-        viewModel.releaseForegroundVoice()
+        com.example.omega.OnlineBackgroundVoiceService.foregroundReleased()
         super.onStop()
     }
 

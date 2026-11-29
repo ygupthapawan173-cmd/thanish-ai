@@ -53,8 +53,8 @@ internal object HandsFreeWakePolicy {
     /** Keyless ASR accepts a complete explicit wake phrase; bare JARVIS only on final results. */
     fun matchesKeylessWake(transcript: String, finalResult: Boolean): Boolean {
         val clean = normalizedTranscript(transcript).lowercase(Locale.ROOT).trimEnd('.', '!', '?', ',')
-        return clean == "hey jarvis" || clean == "hey jarvish" || clean == "hey jervis" ||
-            (finalResult && clean == "jarvis")
+        return clean in phrases || clean == "హే జార్విస్" ||
+            (finalResult && (clean == "jarvis" || clean == "జార్విస్"))
     }
 
     /** Cloud-only wake accepts the explicit leading phrase or final bare JARVIS. */

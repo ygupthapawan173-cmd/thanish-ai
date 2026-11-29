@@ -133,7 +133,7 @@ class OnlineBackgroundVoiceService : Service() {
 
     private fun resumeAfterForeground() {
         if (!started || !wakeMode || phase != "Wake idle") return
-        retryAt = SystemClock.elapsedRealtime() + 180L
+        if (onlineWake == null && wakeFailures == 0) retryAt = minOf(retryAt, SystemClock.elapsedRealtime() + 180L)
     }
 
     private fun releaseWake() {
@@ -231,7 +231,7 @@ class OnlineBackgroundVoiceService : Service() {
                     wakeFailures = if (renewal) 0 else (wakeFailures + 1).coerceAtMost(10)
                     val wait = if (renewal) 350L else if (st.error.contains("429") || st.error.contains("1008") || st.error.contains("code 8")) 60_000L
                         else (HandsFreeWakePolicy.retryDelay(wakeFailures) * 2L).coerceAtMost(20_000L)
-                    retryOnlineWake(wait, if (renewal) "Renewing online wake session" else "Online wake retry — ${st.error}")
+                    retryOnlineWake(wait, if (renewal) "Renewing online wake session" else "Online wake retry — ${com.example.security.DiagnosticRedaction.clean(st.error).replace(key, "[REDACTED]")}")
                 } else if (st.diagnosticsNote == "Listening" && !_status.value.startsWith("Listening • Online")) {
                     publish("Listening • Online Gemini wake (cloud microphone)")
                 }
@@ -341,7 +341,9 @@ class OnlineBackgroundVoiceService : Service() {
         }
         scope.launch {
             AgentHudBus.abortSignal.collect {
-                if (started) finish("Stopped")
+                if (started) {
+                    if (wakeMode) returnToWake("Command cancelled — wake rearmed") else finish("Stopped")
+                }
             }
         }
 
@@ -354,7 +356,14 @@ class OnlineBackgroundVoiceService : Service() {
             finish("Stopped")
             return START_NOT_STICKY
         }
-        if (started) return if (wakeMode) START_STICKY else START_NOT_STICKY
+        if (started) {
+            if (intent?.action == START_WAKE && !wakeMode) {
+                wakeMode = true
+                recovery.edit().putBoolean("sticky_wake", true).apply()
+                returnToWake("Wake enabled")
+            }
+            return if (wakeMode) START_STICKY else START_NOT_STICKY
+        }
 
         wakeMode = stickyRestart || intent?.action == START_WAKE
         if (wakeMode) recovery.edit().putBoolean("pending", true).commit()
@@ -596,7 +605,7 @@ class OnlineBackgroundVoiceService : Service() {
         }
 
         fun startWake(context: Context): Boolean {
-            if (instance?.started == true) return true
+            if (instance?.let { it.started && it.wakeMode } == true) return true
             if (!AgentHudBus.isAppInForeground.value) return false
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false
             if (context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() != true) return false
@@ -608,7 +617,7 @@ class OnlineBackgroundVoiceService : Service() {
 
         fun yieldToForeground(context: Context) {
             val running = instance
-            if (running?.wakeMode == true) running.yieldForeground() else stop(context)
+            if (running?.wakeMode == true) running.yieldForeground() else if (running != null) stop(context)
         }
 
         fun foregroundReleased() {

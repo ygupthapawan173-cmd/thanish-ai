@@ -41,6 +41,16 @@ interface ApiTelemetryStore {
 }
 
 object ApiQuotaTracker {
+    private val modelBudget = com.example.ai.GeminiModelSelectionPolicy.requestBudget
+    val modelBudgetDiagnostics = modelBudget.diagnostics
+    fun refreshModelBudgetDiagnostics() = modelBudget.refresh()
+    fun attachModelBudget(context: android.content.Context) {
+        val prefs = context.applicationContext.getSharedPreferences("gemini_model_budget", android.content.Context.MODE_PRIVATE)
+        modelBudget.attach(
+            load = { prefs.getString("reservations", "").orEmpty() },
+            store = { data -> prefs.edit().putString("reservations", data).commit() }
+        )
+    }
     private val _snapshot = MutableStateFlow(ApiTelemetrySnapshot())
     val snapshot: StateFlow<ApiTelemetrySnapshot> = _snapshot.asStateFlow()
     private var store: ApiTelemetryStore? = null

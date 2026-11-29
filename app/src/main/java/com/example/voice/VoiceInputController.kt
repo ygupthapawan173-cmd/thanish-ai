@@ -80,7 +80,7 @@ class VoiceInputController(
 
     fun startListening(languageTag: String = "auto", preferOffline: Boolean = false, timeoutMs: Long = 45_000L) {
         main.post {
-            if (released) return@post
+            if (released || (owner == "foreground-main" && !AgentHudBus.isAppInForeground.value)) return@post
             stopInternal()
             _state.value = VoiceInputState()
             diagnosticChain = java.util.UUID.randomUUID().toString()

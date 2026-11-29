@@ -46,39 +46,13 @@ object ModelCatalogPolicy {
         "mistral", "mixtral", "llama", "meta-llama", "gpt-oss"
     )
 
-    val REQUESTED_BRAIN_MODELS: List<RequestedBrainModelSpec> = listOf(
-        RequestedBrainModelSpec(
-            displayName = "Gemini 4 Carbon",
-            officialId = "gemini-4-carbon",
-            provider = "GEMINI",
-            fallbackEquivalents = listOf("gemini-4-neon", "gemini-2.5-pro", "gemini-3.8-flash", "gemini-2.5-flash"),
-            specialty = "Frontier reasoning, complex STEM, deep analysis",
-            freeTierEligible = true
-        ),
-        RequestedBrainModelSpec(
-            displayName = "Gemini 4 Neon",
-            officialId = "gemini-4-neon",
-            provider = "GEMINI",
-            fallbackEquivalents = listOf("gemini-4-argon", "gemini-2.5-pro", "gemini-3.8-flash", "gemini-2.5-flash"),
-            specialty = "Complex multi-step problem solving & fast completion",
-            freeTierEligible = true
-        ),
-        RequestedBrainModelSpec(
-            displayName = "Gemini 4 Argon",
-            officialId = "gemini-4-argon",
-            provider = "GEMINI",
-            fallbackEquivalents = listOf("gemini-4-hydrogen", "gemini-3.8-flash", "gemini-2.5-flash"),
-            specialty = "Efficient reasoning with lower token usage",
-            freeTierEligible = true
-        ),
-        RequestedBrainModelSpec(
-            displayName = "Gemini 4 Hydrogen",
-            officialId = "gemini-4-hydrogen",
-            provider = "GEMINI",
-            fallbackEquivalents = listOf("gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.5-flash-lite"),
-            specialty = "High-speed everyday answers & mobile commands",
-            freeTierEligible = true
-        ),
+    val REQUESTED_BRAIN_MODELS: List<RequestedBrainModelSpec> =
+        GeminiModelSelectionPolicy.requestedFreeOrder.map { id ->
+            RequestedBrainModelSpec(id, id, "GEMINI",
+                GeminiModelSelectionPolicy.requestedFreeOrder.filter { it != id },
+                if (id.startsWith("gemma-")) "High-volume text; no Search or tools" else "Free-tier text and reasoning",
+                true)
+        } + listOf(
         RequestedBrainModelSpec(
             displayName = "GPT-6.2 Astra",
             officialId = "gpt-6.2-astra",
@@ -131,6 +105,22 @@ object ModelCatalogPolicy {
             verifiedRole = "Real-time bidirectional voice conversation"
         ),
         RequestedVoiceModelSpec(
+            displayName = "Gemini 3 Flash Live",
+            officialId = "gemini-3-flash-live",
+            provider = "GEMINI",
+            endpoint = "BidiGenerateContent",
+            fallbackIds = listOf("gemini-2.5-flash-native-audio-dialog", "gemini-2.5-flash-native-audio-preview-12-2025"),
+            verifiedRole = "Real-time bidirectional voice fallback"
+        ),
+        RequestedVoiceModelSpec(
+            displayName = "Gemini 2.5 Native Audio Dialog",
+            officialId = "gemini-2.5-flash-native-audio-dialog",
+            provider = "GEMINI",
+            endpoint = "BidiGenerateContent",
+            fallbackIds = listOf("gemini-2.5-flash-native-audio-preview-12-2025"),
+            verifiedRole = "Native audio conversation fallback"
+        ),
+        RequestedVoiceModelSpec(
             displayName = "Gemini 3.8 Live Extended Thinking",
             officialId = "gemini-3.8-live-extended-thinking",
             provider = "GEMINI",
@@ -163,8 +153,15 @@ object ModelCatalogPolicy {
         val low = id.trim().lowercase(Locale.ROOT).removePrefix("google/").removePrefix("openai/")
         if (low.isBlank()) return false
         if (EXCLUDED_THIRD_PARTY.any { it in low }) return false
-        return low.startsWith("gemini-") ||
-            low.startsWith("gpt-") ||
+        if (GeminiModelSelectionPolicy.isZeroQuota(low)) return false
+        if (low.startsWith("gemini-") || low.startsWith("gemma-")) {
+            val canonical = GeminiModelSelectionPolicy.canonical(low)
+            return GeminiModelSelectionPolicy.isFreeTextModel(canonical) ||
+                canonical in GeminiModelSelectionPolicy.requestedLiveOrder ||
+                canonical in GeminiModelSelectionPolicy.requestedTtsOrder ||
+                canonical == "gemini-3.5-transcribe-live"
+        }
+        return low.startsWith("gpt-") ||
             low.startsWith("o1") ||
             low.startsWith("o3") ||
             low.startsWith("o4") ||
@@ -219,9 +216,11 @@ object ModelCatalogPolicy {
                 note = "Directly supported in authenticated catalog"
             )
         }
-        val substitute = spec.fallbackEquivalents.firstOrNull { it in discovered }
+        val substitute = spec.fallbackEquivalents.firstOrNull { it in discovered && isSupportedProviderModel(it) }
             ?: discovered.firstOrNull { isSupportedProviderModel(it) }
-            ?: safeFallback
+            ?: safeFallback.takeIf { it in discovered }
+            ?: return ResolvedBrainModelStatus(spec, spec.officialId, CatalogVerificationState.UNVERIFIED_KEY_REQUIRED,
+                "No eligible model discovered for this account")
         return ResolvedBrainModelStatus(
             spec = spec,
             effectiveModelId = substitute,

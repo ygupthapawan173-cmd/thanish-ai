@@ -27,7 +27,8 @@ class SmartModelPolicyTest {
 
     @Test fun routesFastSmartDeepModesWithFreePriority() {
         assertEquals("gemini-4-hydrogen", P.rank(catalog, P.Task.CHAT, IntelligenceMode.FAST, "").first().id)
-        assertEquals("gemini-4-carbon", P.rank(catalog, P.Task.REASONING, IntelligenceMode.DEEP, "").first().id)
+        assertEquals("gemini-4-hydrogen", P.rank(catalog, P.Task.REASONING, IntelligenceMode.DEEP, "").first().id)
+        assertFalse(P.eligible(catalog[1], P.Task.REASONING))
         assertEquals("gpt-6.2-astra", P.rank(catalog, P.Task.REASONING, IntelligenceMode.DEEP, "gpt-6.2-astra", freePriority = false).first().id)
     }
 
@@ -56,9 +57,36 @@ class SmartModelPolicyTest {
         repeat(10) { assertTrue(tts.reserve("gemini-3.8-flash-tts", 100, now + it * 60_000L)) }
         assertFalse(tts.reserve("gemini-3.8-flash-tts", 100, now + 600_000L))
         assertTrue(tts.reserve("gemini-3.8-flash-tts", 100, now + 86_400_000L))
-        assertEquals(listOf("gemini-2.5-flash"), policy.searchQueue(listOf("gemini-3.5-flash-lite", "gemma-4-31b-it", "gemini-2.5-flash"), false))
+        assertEquals(listOf("gemini-3.5-flash-lite", "gemini-2.5-flash"), policy.searchQueue(listOf("gemini-3.5-flash-lite", "gemma-4-31b-it", "gemini-2.5-flash"), false))
         assertEquals(listOf("gemini-3.8-live", "gemini-3.8-live-extended-thinking"), policy.liveQueue(listOf("gemini-3.5-transcribe-live", "gemini-3.8-live-extended-thinking", "gemini-3.8-live")))
         assertEquals(listOf("gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts"), policy.ttsQueue(listOf("gemini-2.5-flash-preview-tts", "gemini-3.8-flash-lite-tts")))
+    }
+    @Test fun searchUsesTextBudgetAndExcludesNonGroundingModels() {
+        val policy = com.example.ai.GeminiModelSelectionPolicy
+        val budget = com.example.ai.GeminiModelSelectionPolicy.RequestBudget()
+        val now = java.time.Instant.parse("2026-11-30T08:01:00Z").toEpochMilli()
+        repeat(15) { assertTrue(budget.reserveSearch("gemini-3.5-flash-lite", 100, now)) }
+        assertFalse(budget.reserve("gemini-3.5-flash-lite", 100, now))
+        assertFalse(budget.reserveSearch("gemma-4-31b-it", 100, now))
+        assertFalse(budget.reserveSearch("gemini-2.5-flash-lite", 100, now))
+        assertTrue(policy.isZeroQuota("deep-research-any-preview"))
+        assertTrue(policy.isZeroQuota("computer-use-any-preview"))
+        assertTrue(policy.isZeroQuota("lyria-3-any-preview"))
+        assertTrue(policy.buildCandidates("gemini-4-carbon", listOf("gemini-4-carbon", "gemini-unknown-pro")).isEmpty())
+    }
+    @Test fun persistedModelBudgetSurvivesRestartAndResetsAtPacificMidnight() {
+        val policy = com.example.ai.GeminiModelSelectionPolicy
+        val now = java.time.Instant.parse("2026-11-30T08:01:00Z").toEpochMilli()
+        var stored = ""
+        val budget = com.example.ai.GeminiModelSelectionPolicy.RequestBudget()
+        budget.attach({ stored }, { stored = it; true })
+        repeat(10) { assertTrue(budget.reserve("gemini-3.8-flash-tts", 100, now + it * 60_000L)) }
+        val restored = com.example.ai.GeminiModelSelectionPolicy.RequestBudget()
+        restored.attach({ stored }, { stored = it; true })
+        assertFalse(restored.reserve("gemini-3.8-flash-tts", 100, now + 600_000L))
+        assertTrue(restored.reserve("gemini-3.8-flash-tts", 100, now + 86_400_000L))
+        assertEquals(7, policy.requestedSearchOrder.size)
+        assertEquals(10, policy.requestedFreeOrder.size)
     }
     @Test fun retryOnlyKnownRecoverableStatuses() {
         assertTrue(P.mayTryAnother(429))

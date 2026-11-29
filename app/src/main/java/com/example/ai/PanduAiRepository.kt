@@ -93,23 +93,30 @@ class PanduAiRepository(
     }
     private val _activeBrainModel = MutableStateFlow(ActiveBrainModel())
     val activeBrainModel = _activeBrainModel.asStateFlow()
-    private val modelCooldown = ModelCooldownLedger()
+    private val modelCooldown = GeminiModelSelectionPolicy.textCooldown
     // Project identity is not exposed by the key's model list. Conservatively share
     // a model cooldown across Gemini keys, so another key cannot bypass the same quota.
     private val sharedQuotaScope = "gemini-project-unknown"
     private fun scopeFor(slot: ApiSlot) = slot.id + ":" + geminiKeyId(slot.apiKey)
     private fun cooling(slot: ApiSlot, model: String): Boolean {
         val now = System.currentTimeMillis()
-        return modelCooldown.blocked(scopeFor(slot), model, now) || modelCooldown.blocked(sharedQuotaScope, model, now) ||
+        val canonical = GeminiModelSelectionPolicy.canonical(model)
+        return modelCooldown.blocked(scopeFor(slot), canonical, now) || modelCooldown.blocked(sharedQuotaScope, canonical, now) ||
             modelCooldown.blocked(sharedQuotaScope, "*", now)
     }
     private fun markQuota(slot: ApiSlot, model: String, message: String) {
         val now = System.currentTimeMillis()
         val delay = GeminiModelSelectionPolicy.quotaDelayMs(message, now)
-        modelCooldown.mark(scopeFor(slot), model, now, delay)
-        modelCooldown.mark(sharedQuotaScope, model, now, delay)
+        val canonical = GeminiModelSelectionPolicy.canonical(model)
+        modelCooldown.mark(scopeFor(slot), canonical, now, delay)
+        modelCooldown.mark(sharedQuotaScope, canonical, now, delay)
         if (GeminiModelSelectionPolicy.isProjectWideQuota(message)) {
             modelCooldown.mark(sharedQuotaScope, "*", now, delay)
+        }
+    }
+    private fun markUnavailable(slot: ApiSlot, model: String, message: String) {
+        if (parseHttpCode(message) in setOf(404, 500, 502, 503, 504)) {
+            modelCooldown.mark(scopeFor(slot), GeminiModelSelectionPolicy.canonical(model), System.currentTimeMillis(), 60_000L)
         }
     }
     private fun activateModel(model: String, quotaShift: Boolean = false) {
@@ -124,11 +131,8 @@ class PanduAiRepository(
             discoveryService.discoverGeminiModels(slot.apiKey).getOrNull()?.let { rememberCatalog(slot.apiKey, it) }
         }
         val catalog = modelsFor(slot.apiKey)
-        return if (!slot.isPaidTier) GeminiModelSelectionPolicy.orderedFreeQueue(catalog)
-        else if (freePriority) {
-            val free = GeminiModelSelectionPolicy.orderedFreeQueue(catalog)
-            (free + GeminiModelSelectionPolicy.buildCandidates(preferred, catalog)).distinct()
-        } else GeminiModelSelectionPolicy.buildCandidates(preferred, catalog)
+        // Gemini is restricted to the account's free allowlist, even on a paid-authorized slot.
+        return GeminiModelSelectionPolicy.orderedFreeQueue(catalog)
     }
 
     @Volatile var cachedGeminiModels: List<String> = emptyList()
@@ -693,6 +697,7 @@ class PanduAiRepository(
                     if (exposed) throw e
                     continue
                 }
+                markUnavailable(slot, model, e.message.orEmpty())
                 if (exposed || !GeminiCompatibility.tryAnotherModel(e.message.orEmpty())) throw e
             }
         }
@@ -708,16 +713,18 @@ class PanduAiRepository(
             if (cooling(slot, model)) continue
             val searchId = "search:" + GeminiModelSelectionPolicy.canonical(model)
             if (modelCooldown.blocked(sharedQuotaScope, searchId, System.currentTimeMillis())) continue
-            if (!GeminiModelSelectionPolicy.requestBudget.reserve(model, GeminiModelSelectionPolicy.estimatedTokens(query + instruction) + 512)) continue
             val result = webResearch.searchGeminiGrounded(slot.apiKey, model, query, instruction, requireGrounding = true)
             if (result.isSuccess) return result
             last = result.exceptionOrNull() ?: last
             if (last is CancellationException) throw last
             val message = last.message.orEmpty()
             if ("HTTP 401" in message || "HTTP 403" in message) break
-            if (GeminiModelSelectionPolicy.isQuota(message)) {
+            if (GeminiModelSelectionPolicy.isQuota(message) && !message.contains("local model budget")) {
                 val now = System.currentTimeMillis()
                 modelCooldown.mark(sharedQuotaScope, searchId, now, GeminiModelSelectionPolicy.quotaDelayMs(message, now))
+                if (GeminiModelSelectionPolicy.isProjectWideQuota(message)) markQuota(slot, model, message)
+            } else if (GeminiCompatibility.tryAnotherModel(message) && !GeminiModelSelectionPolicy.isQuota(message)) {
+                modelCooldown.mark(sharedQuotaScope, searchId, System.currentTimeMillis(), 60_000L)
             }
         }
         return Result.failure(last)
@@ -730,32 +737,13 @@ class PanduAiRepository(
         s: OmegaSettings,
         onActivityChange: (AiActivityState, String) -> Unit
     ): WebResearchResult? {
-        if (!plan.prefersDeepResearch || !s.deepResearchEnabled) {
-            onActivityChange(AiActivityState.SEARCHING, "Live web search (3-second budget)")
-            val instruction = plan.workflowInstruction + " Use current cited sources. Answer in two or three short natural spoken sentences."
-            val attempts = orderedSlots.filter { it.provider == SlotProvider.GEMINI || it.provider == SlotProvider.OPENAI }
-                .distinctBy { it.provider }.take(2).map { slot ->
-                    val search: suspend () -> Result<WebResearchResult> = {
-                        if (slot.provider == SlotProvider.GEMINI) {
-                            searchGeminiWithFallback(slot, query, instruction, s.allowPaidModels)
-                        } else {
-                            webResearch.searchOpenAiWeb(slot.apiKey, slot.baseUrl, slot.preferredModel.ifBlank { s.openAiModel }, query, instruction, requireGrounding = true)
-                        }
-                    }
-                    search
-                }
-            return webResearch.firstGrounded(attempts)
-        }
-        for (slot in orderedSlots) {
-            if (slot.provider == SlotProvider.GEMINI) {
-                onActivityChange(AiActivityState.SEARCHING, "Searching Google via Gemini...")
-                searchGeminiWithFallback(slot, query, plan.workflowInstruction, s.allowPaidModels)
-                    .getOrNull()?.let { return it }
-            } else if (slot.provider == SlotProvider.OPENAI) {
-                onActivityChange(AiActivityState.SEARCHING, "Searching web via OpenAI...")
-                webResearch.searchOpenAiWeb(slot.apiKey, slot.baseUrl, slot.preferredModel.ifBlank { s.openAiModel }, query, plan.workflowInstruction)
-                    .getOrNull()?.let { return it }
-            }
+        val instruction = if (!plan.prefersDeepResearch || !s.deepResearchEnabled) {
+            plan.workflowInstruction + " Use current cited sources. Answer in two or three short natural spoken sentences."
+        } else plan.workflowInstruction
+        onActivityChange(AiActivityState.SEARCHING, "Searching Google via free Gemini models...")
+        for (slot in orderedSlots.filter { it.provider == SlotProvider.GEMINI }) {
+            coroutineContext.ensureActive()
+            searchGeminiWithFallback(slot, query, instruction, false).getOrNull()?.let { return it }
         }
         return null
     }
@@ -911,9 +899,13 @@ class PanduAiRepository(
                             quotaShift = true
                             continue
                         }
+                        markUnavailable(slot, model, reason)
                         if (!GeminiCompatibility.tryAnotherModel(reason)) throw retry
                     }
-                } else if (!GeminiCompatibility.tryAnotherModel(msg)) throw e
+                } else {
+                    markUnavailable(slot, model, msg)
+                    if (!GeminiCompatibility.tryAnotherModel(msg)) throw e
+                }
             }
         }
         throw lastErr ?: IOException(if (quotaShift) "HTTP 429: All eligible free models cooling down" else "No compatible Gemini text model available")
@@ -943,7 +935,8 @@ class PanduAiRepository(
     }
 
     private suspend fun postGemini(apiKey: String, model: String, payload: JSONObject): JSONObject {
-        if (GeminiModelSelectionPolicy.isFreeTextModel(model) && !GeminiModelSelectionPolicy.requestBudget.reserve(model, GeminiModelSelectionPolicy.estimatedTokens(payload.toString()))) throw IOException("HTTP 429 local model budget exhausted")
+        if (!GeminiModelSelectionPolicy.isFreeTextModel(model)) throw IOException("Gemini model excluded by free account policy")
+        if (!GeminiModelSelectionPolicy.requestBudget.reserve(model, GeminiModelSelectionPolicy.estimatedTokens(payload.toString()))) throw IOException("HTTP 429 local model budget exhausted")
         val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
         val req = Request.Builder()
             .url(url)

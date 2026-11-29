@@ -62,7 +62,7 @@ class ModelDiscoveryService {
                     val methods = m.optJSONArray("supportedGenerationMethods") ?: continue
                     val supportsGen = (0 until methods.length()).any { methods.optString(it) == "generateContent" }
                     val supportsBidi = (0 until methods.length()).any { methods.optString(it) == "bidiGenerateContent" }
-                    if (supportsGen && !GeminiModelSelectionPolicy.isZeroQuota(id) && (GeminiCompatibility.isChat(id) || (id.startsWith("gemma-") && GeminiModelSelectionPolicy.isFreeTextModel(id)))) chatList.add(id)
+                    if (supportsGen && !GeminiModelSelectionPolicy.isZeroQuota(id) && GeminiModelSelectionPolicy.isFreeTextModel(id)) chatList.add(id)
                     if (supportsBidi && GeminiModelSelectionPolicy.liveQueue(listOf(id)).isNotEmpty()) liveList.add(id)
                     if (supportsGen && GeminiModelSelectionPolicy.ttsQueue(listOf(id)).isNotEmpty()) ttsList.add(id)
                 }

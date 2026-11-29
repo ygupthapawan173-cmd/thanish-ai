@@ -17,7 +17,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.TimeUnit
 
-internal class GeminiVoiceRateLimitException(val retryAfterMs: Long) : IOException("Gemini speech HTTP 429 — rate limited; offline voice recommended")
+internal class GeminiVoiceRateLimitException(val retryAfterMs: Long, val projectWide: Boolean = false) : IOException("Gemini speech HTTP 429 — rate limited; offline voice recommended")
 
 /** Gemini direct speech generation. Never sends a gateway credential to Google. */
 internal object GeminiSpeechOutput {
@@ -38,17 +38,26 @@ internal object GeminiSpeechOutput {
         var last: Throwable = IOException("No available free Gemini TTS model")
         val scope = "gemini-tts-project"
         for (model in policy.ttsQueue(models)) {
-            if (cooldowns.blocked(scope, model, System.currentTimeMillis())) continue
+            val nowMs = System.currentTimeMillis()
+            val canonical = policy.canonical(model)
+            if (cooldowns.blocked(scope, canonical, nowMs) || cooldowns.blocked(scope, "*", nowMs)) continue
             if (!policy.requestBudget.reserve(model, policy.estimatedTokens(VoiceSpeechPolicy.geminiPrompt(text, language)) + 128)) continue
             val result = synthesizeModel(key, text, voice, language, model)
             if (result.isSuccess) return@withContext result
             last = result.exceptionOrNull() ?: last
             if (last is CancellationException) throw last
             if (last is GeminiVoiceRateLimitException) {
-                cooldowns.mark(scope, model, System.currentTimeMillis(), last.retryAfterMs)
+                cooldowns.mark(scope, canonical, System.currentTimeMillis(), last.retryAfterMs)
+                if (last.projectWide) {
+                    cooldowns.mark(scope, "*", System.currentTimeMillis(), last.retryAfterMs)
+                    break
+                }
                 continue
             }
             if (last.message.orEmpty().let { "HTTP 401" in it || "HTTP 403" in it }) break
+            if (com.example.ai.GeminiCompatibility.tryAnotherModel(last.message.orEmpty())) {
+                cooldowns.mark(scope, canonical, System.currentTimeMillis(), 60_000L)
+            }
         }
         Result.failure(IOException("Free Gemini speech unavailable; use installed voice", last))
     }
@@ -68,7 +77,7 @@ internal object GeminiSpeechOutput {
                 if (response.code == 429) {
                     val error = response.boundedJsonText(256L * 1024L)
                     val seconds = response.header("Retry-After")?.toLongOrNull()?.coerceIn(15L, 604800L) ?: 60L
-                    throw GeminiVoiceRateLimitException(maxOf(seconds * 1000L, policy.quotaDelayMs(error)))
+                    throw GeminiVoiceRateLimitException(maxOf(seconds * 1000L, policy.quotaDelayMs(error)), policy.isProjectWideQuota(error))
                 }
                 if (!response.isSuccessful) throw IOException("Gemini speech HTTP ${response.code}")
                 val json = JSONObject(response.boundedJsonText(20L * 1024 * 1024))

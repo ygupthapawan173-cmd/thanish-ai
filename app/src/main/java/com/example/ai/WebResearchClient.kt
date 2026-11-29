@@ -158,6 +158,7 @@ internal class WebResearchClient {
         runCatching {
             require(apiKey.isNotBlank()) { "Gemini API key missing" }
             val cleanModel = model.removePrefix("models/").trim().ifBlank { "gemini-3.5-flash-lite" }
+            require(GeminiModelSelectionPolicy.isSearchModel(cleanModel)) { "Model excluded from Gemini Search policy" }
             val payload = JSONObject().apply {
                 put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction))))
                 put(
@@ -172,6 +173,9 @@ internal class WebResearchClient {
                 put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
                 if (requireGrounding) put("generationConfig", JSONObject().put("maxOutputTokens", 384))
             }
+            if (!GeminiModelSelectionPolicy.requestBudget.reserveSearch(cleanModel, GeminiModelSelectionPolicy.estimatedTokens(payload.toString()))) {
+                throw IOException("HTTP 429 local model budget exhausted")
+            }
             val url = "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent"
             val req = Request.Builder()
                 .url(url)
@@ -183,8 +187,17 @@ internal class WebResearchClient {
             providerClient.newCall(req).awaitParsed { resp ->
                 val raw = resp.boundedJsonText(2L * 1024L * 1024L)
                 if (!resp.isSuccessful) {
-                    val msg = runCatching { JSONObject(raw).optJSONObject("error")?.optString("message") }.getOrNull()
-                    throw IOException("HTTP ${resp.code}: ${msg ?: "Google Search grounding failed"}")
+                    val error = runCatching { JSONObject(raw).optJSONObject("error") }.getOrNull()
+                    val evidence = error?.toString().orEmpty()
+                    if (resp.code == 429) {
+                        val daily = listOf("perday", "per_day", "per day", "daily", "rpd").any { evidence.contains(it, true) }
+                        val broad = GeminiModelSelectionPolicy.isProjectWideQuota(evidence)
+                        val retry = maxOf(resp.header("Retry-After")?.toLongOrNull()?.coerceIn(0L, 604800L) ?: 0L,
+                            GeminiModelSelectionPolicy.quotaDelayMs(evidence) / 1000L)
+                        throw IOException("HTTP 429 quota" + (if (daily) " daily quota" else "") +
+                            (if (broad) " project-wide" else "") + " retryAfter $retry")
+                    }
+                    throw IOException("HTTP ${resp.code}: Google Search grounding failed")
                 }
                 val json = JSONObject(raw)
                 val cand = json.optJSONArray("candidates")?.optJSONObject(0)
@@ -208,64 +221,10 @@ internal class WebResearchClient {
         }.onFailure { if (it is CancellationException) throw it }
     }
 
-    suspend fun runGeminiDeepResearch(
-        apiKey: String,
-        query: String
-    ): Result<WebResearchResult> = withContext(Dispatchers.IO) {
-        runCatching {
-            require(apiKey.isNotBlank()) { "Gemini API key missing" }
-            val startPayload = JSONObject()
-                .put("agent", "deep-research-preview-04-2026")
-                .put("input", query)
-                .put("background", true)
-            val startReq = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/v1beta/interactions")
-                .addHeader("x-goog-api-key", apiKey.trim())
-                .addHeader("Content-Type", "application/json")
-                .post(startPayload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-                .build()
-
-            val interactionId = client.newCall(startReq).awaitParsed { resp ->
-                val raw = resp.boundedJsonText(1024L * 1024L)
-                if (!resp.isSuccessful) {
-                    val msg = runCatching { JSONObject(raw).optJSONObject("error")?.optString("message") }.getOrNull()
-                    throw IOException("Deep Research HTTP ${resp.code}: ${msg ?: "Unavailable"}")
-                }
-                JSONObject(raw).optString("id").ifBlank { throw IOException("Deep Research returned no interaction id") }
-            }
-
-            // Bounded polling for mobile interactivity
-            repeat(12) {
-                delay(2_500L)
-                val pollReq = Request.Builder()
-                    .url("https://generativelanguage.googleapis.com/v1beta/interactions/$interactionId")
-                    .addHeader("x-goog-api-key", apiKey.trim())
-                    .get()
-                    .build()
-                val res = client.newCall(pollReq).awaitParsed { resp ->
-                    val raw = resp.boundedJsonText(2L * 1024L * 1024L)
-                    if (!resp.isSuccessful) throw IOException("Deep Research poll HTTP ${resp.code}")
-                    JSONObject(raw)
-                }
-                val status = res.optString("status", "").lowercase()
-                if (status == "completed") {
-                    val output = extractDeepResearchText(res)
-                    val sources = rankAndVerifySources(extractUrlsAsRefs(output, "Gemini Deep Research"))
-                    if (output.isNotBlank()) {
-                        return@runCatching WebResearchResult(
-                            answerText = output,
-                            sources = sources,
-                            engineUsed = "Gemini Deep Research",
-                            usedDeepResearch = true
-                        )
-                    }
-                } else if (status == "failed" || status == "cancelled") {
-                    throw IOException("Deep Research ended with status: $status")
-                }
-            }
-            throw IOException("Deep Research still running on server; falling back to live grounded search")
-        }.onFailure { if (it is CancellationException) throw it }
-    }
+    // The paid Deep Research interaction endpoint is excluded by this account profile.
+    @Suppress("UNUSED_PARAMETER")
+    suspend fun runGeminiDeepResearch(apiKey: String, query: String): Result<WebResearchResult> =
+        Result.failure(IOException("Paid Deep Research is disabled; use Gemini grounded search"))
 
     suspend fun searchOpenAiWeb(
         apiKey: String,
