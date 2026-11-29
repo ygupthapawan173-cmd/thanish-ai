@@ -2,6 +2,9 @@ name: JARVIS V113 UNIFIED - OWNER MANUAL TEST BUILD
 on:
   push:
     branches: [v113-unified-owner-test]
+    paths-ignore:
+      - '.github/workflows/jarvis-v113-quick-qa.yml'
+      - '.github/workflows/jarvis-v113-unified-owner-test.yml'
   workflow_dispatch:
 permissions:
   contents: read

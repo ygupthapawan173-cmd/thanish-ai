@@ -1,0 +1,64 @@
+name: JARVIS V113 QUICK QA - 10 MINUTE JOB BUDGET
+on:
+  push:
+    branches: [v113-unified-owner-test]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: jarvis-quick-qa-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  source-security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Source, credential and SQL guards
+        run: |
+          python3 ci/upgrade-quality-guard.py
+          python3 ci/check-v113-master-source.py
+          python3 ci/check-level6-sql.py
+          bash -n ci/android-runtime-check.sh ci/sign-release.sh
+          python3 -m unittest discover -s ci -p 'test_qa_recovery_policy.py'
+          python3 -m unittest discover -s ci -p 'test_upgrade_review_response.py'
+      - name: Record quick QA scope
+        if: always()
+        run: echo "Source and CI policy checks only. Full Android runtime, 10-minute stability, provider and physical-device tests not run in this quick workflow." >> "$GITHUB_STEP_SUMMARY"
+  android-unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Install required SDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-36' 'build-tools;35.0.0'
+      - name: Provision voice dependencies
+        run: |
+          bash ci/provision-neural-vad.sh
+          bash ci/provision-sherpa-kws.sh
+      - name: Run Android JVM unit tests
+        run: bash ci/gradle-retry-download.sh :app:testDebugUnitTest --no-daemon --stacktrace
+      - name: Upload unit test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: JARVIS-V113-QUICK-UNIT-TEST-EVIDENCE
+          path: app/build/test-results/testDebugUnitTest/
+          if-no-files-found: warn
+          retention-days: 30
