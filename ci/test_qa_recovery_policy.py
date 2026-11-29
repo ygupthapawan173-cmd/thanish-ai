@@ -1,0 +1,21 @@
+import importlib.util
+import pathlib
+import unittest
+spec=importlib.util.spec_from_file_location("qa_recovery",pathlib.Path(__file__).with_name("qa-recovery-policy.py"))
+m=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+class RecoveryPolicyTest(unittest.TestCase):
+    def test_quota_is_not_code_error(self):
+        self.assertEqual(m.classify("provider-api","Gemini Telugu TTS FAIL HTTP 429"),"provider_credentials_billing_or_quota")
+    def test_failed_acceptance_is_never_retried_alone(self):
+        self.assertEqual(m.decision([{"category":"acceptance_evidence_required"}]),"report")
+    def test_retry_only_transient(self):
+        self.assertEqual(m.classify("build-and-verify","temporary failure in name resolution"),"transient_infrastructure")
+        self.assertEqual(m.decision([{"category":"transient_infrastructure"}]),"retry")
+        self.assertEqual(m.decision([{"category":"transient_infrastructure"},{"category":"regression_needs_diagnosis"}]),"report")
+    def test_assertion_not_transient(self):
+        self.assertEqual(m.classify("build-and-verify","AssertionError: device offline"),"technical_failure_needs_diagnosis")
+    def test_explicit_compiler_failure(self):
+        self.assertEqual(m.classify("build-and-verify","e: file:///x/app/src/main/java/com/example/voice/PreloadedAckPlayer.kt:12: unresolved"),"bounded_source_repair")
+    def test_signature_failure(self):
+        self.assertEqual(m.classify("build-and-verify","Signing certificate mismatch"),"signing_or_security_blocker")

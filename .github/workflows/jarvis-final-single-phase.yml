@@ -18,7 +18,7 @@ env:
 
 concurrency:
   group: jarvis-ultimate-qa-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build-and-verify:
@@ -75,6 +75,7 @@ jobs:
         run: |
           python3 ci/check-v113-master-source.py
           python3 ci/check-level6-sql.py
+          python3 -m unittest discover -s ci -p test_qa_recovery_policy.py
 
       - name: Run Mandatory V113 Unit Tests
         run: bash ci/gradle-retry-download.sh :app:testDebugUnitTest --no-daemon --stacktrace
@@ -484,8 +485,8 @@ jobs:
           python3 -c 'import json; r=json.load(open("verification/report/100-feature-report.json")); assert r["counts"]["PASS"]==100, "Final qualification blocked: unresolved targets remain. See report."'
 
   immediate-repair:
-    needs: [build-and-verify, code-security, final-verification]
-    if: ${{ always() && !cancelled() && github.ref == 'refs/heads/v113-final-master-single-phase' && (needs.build-and-verify.result == 'failure' || needs.code-security.result == 'failure') }}
+    needs: [build-and-verify, code-security, provider-api, upgrade-review, regression-and-dependencies, candidate-provenance, final-verification]
+    if: ${{ always() && !cancelled() && github.ref == 'refs/heads/v113-final-master-single-phase' && contains(needs.*.result, 'failure') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -511,8 +512,26 @@ jobs:
             exit 0
           fi
           echo "eligible=true" >> "$GITHUB_OUTPUT"
-      - name: Collect only failed technical job logs
+      - name: Classify all failed QA jobs and choose safe recovery
         if: steps.guard.outputs.eligible == 'true'
+        id: classify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 ci/qa-recovery-policy.py
+      - name: Retry transient infrastructure failure with unchanged source
+        if: steps.classify.outputs.action == 'retry'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          remote="$(git ls-remote origin "refs/heads/$REPAIR_BRANCH" | cut -f1)"
+          [ "$remote" = "$GITHUB_SHA" ] || { echo "Candidate superseded; no retry." >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+          next=$((REPAIR_ATTEMPT+1))
+          gh workflow run jarvis-final-single-phase.yml --ref "$REPAIR_BRANCH" -f repair_attempt="$next"
+          echo "Transient failure: full unchanged-source QA dispatched, attempt $next/3." >> "$GITHUB_STEP_SUMMARY"
+      - name: Collect only failed technical job logs
+        if: steps.classify.outputs.action == 'repair'
         id: logs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -533,6 +552,13 @@ jobs:
           JARVIS_CI_GEMINI_KEY: ${{ secrets.JARVIS_CI_GEMINI_KEY }}
           JARVIS_REPAIR_NARROW_SCOPE: 'true'
         run: python3 ci/immediate-qa-repair.py "$RUNNER_TEMP/repair.log"
+      - name: Upload classified recovery decision
+        if: always() && steps.guard.outputs.eligible == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: JARVIS-ALL-QA-RECOVERY-REPORT
+          path: recovery-report.json
+          if-no-files-found: warn
       - name: Commit verified-scope correction and dispatch mandatory QA
         if: steps.correction.outputs.changed == 'true'
         env:

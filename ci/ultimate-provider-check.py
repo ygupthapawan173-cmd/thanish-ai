@@ -10,10 +10,22 @@ def result(name,status,scope,ms=None):
     print(name,status,scope,flush=True)
 def request(url,headers,payload=None):
     req=urllib.request.Request(url,data=None if payload is None else json.dumps(payload).encode(),headers={**headers,"Content-Type":"application/json"})
-    with urllib.request.urlopen(req,timeout=45) as r:
-        raw=r.read(8_000_001)
-        if len(raw)>8_000_000: raise ValueError("response too large")
-        return raw,r.headers.get("Content-Type","")
+    # One bounded retry for clearly transient provider errors; do not retry invalid keys or billing.
+    for attempt in range(2):
+        try:
+            with urllib.request.urlopen(req,timeout=45) as r:
+                raw=r.read(8_000_001)
+                if len(raw)>8_000_000: raise ValueError("response too large")
+                return raw,r.headers.get("Content-Type","")
+        except urllib.error.HTTPError as exc:
+            if attempt or exc.code not in (429,502,503,504): raise
+            delay=exc.headers.get("Retry-After","15")
+            try: delay=int(delay)
+            except (TypeError,ValueError): raise exc
+            if not 0<=delay<=60: raise
+            exc.close()
+            print("Provider transient HTTP",exc.code,"one bounded retry",flush=True)
+            time.sleep(max(5,delay))
 def j(url,headers,payload=None): return json.loads(request(url,headers,payload)[0])
 def check(name,key,fn,scope):
     if not key:
