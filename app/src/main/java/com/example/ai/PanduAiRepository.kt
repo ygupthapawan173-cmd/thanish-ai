@@ -315,7 +315,7 @@ class PanduAiRepository(
                 openAiClient.answerOpenAi(
                     baseUrl = first.baseUrl,
                     apiKey = first.apiKey,
-                    preferredModel = s.openAiModel,
+                    preferredModel = first.preferredModel.ifBlank { s.openAiModel },
                     intelligenceMode = plan.intelligenceMode,
                     freePriority = s.freeModelPriority,
                     question = prompt,
@@ -515,7 +515,7 @@ class PanduAiRepository(
                             val reply = openAiClient.answerOpenAi(
                                 baseUrl = slot.baseUrl,
                                 apiKey = slot.apiKey,
-                                preferredModel = s.openAiModel.ifBlank { slot.preferredModel },
+                                preferredModel = slot.preferredModel.ifBlank { s.openAiModel },
                                 intelligenceMode = plan.intelligenceMode,
                                 freePriority = s.freeModelPriority,
                                 question = effectivePrompt,
@@ -588,7 +588,7 @@ class PanduAiRepository(
                     SlotProvider.GEMINI -> streamGeminiVoice(slot, query, instruction, history, s, partial)
                     SlotProvider.OPENAI -> openAiClient.answerOpenAi(
                         baseUrl = slot.baseUrl, apiKey = slot.apiKey,
-                        preferredModel = s.openAiModel.ifBlank { slot.preferredModel },
+                        preferredModel = slot.preferredModel.ifBlank { s.openAiModel },
                         intelligenceMode = IntelligenceMode.FAST, freePriority = s.freeModelPriority,
                         question = query, system = instruction, previous = history, onPartial = partial, fastStart = true
                     )
@@ -713,7 +713,7 @@ class PanduAiRepository(
                             val model = GeminiModelSelectionPolicy.buildCandidates(s.geminiChatModel.ifBlank { slot.preferredModel }, modelsFor(slot.apiKey)).first()
                             webResearch.searchGeminiGrounded(slot.apiKey, model, query, instruction, requireGrounding = true)
                         } else {
-                            webResearch.searchOpenAiWeb(slot.apiKey, slot.baseUrl, s.openAiModel.ifBlank { slot.preferredModel }, query, instruction, requireGrounding = true)
+                            webResearch.searchOpenAiWeb(slot.apiKey, slot.baseUrl, slot.preferredModel.ifBlank { s.openAiModel }, query, instruction, requireGrounding = true)
                         }
                     }
                     search
@@ -732,7 +732,7 @@ class PanduAiRepository(
                     .getOrNull()?.let { return it }
             } else if (slot.provider == SlotProvider.OPENAI) {
                 onActivityChange(AiActivityState.SEARCHING, "Searching web via OpenAI...")
-                webResearch.searchOpenAiWeb(slot.apiKey, slot.baseUrl, s.openAiModel.ifBlank { slot.preferredModel }, query, plan.workflowInstruction)
+                webResearch.searchOpenAiWeb(slot.apiKey, slot.baseUrl, slot.preferredModel.ifBlank { s.openAiModel }, query, plan.workflowInstruction)
                     .getOrNull()?.let { return it }
             }
         }
