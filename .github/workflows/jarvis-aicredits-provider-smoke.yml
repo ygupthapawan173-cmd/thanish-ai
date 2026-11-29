@@ -1,0 +1,56 @@
+name: JARVIS AICredits one-time provider smoke
+on:
+  push:
+    branches: [v113-aicredits-provider-smoke]
+    paths: ['.github/workflows/jarvis-aicredits-provider-smoke.yml']
+permissions:
+  contents: read
+jobs:
+  provider-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Test two bounded requests; no key or response body in logs
+        env:
+          AICREDITS_KEY: ${{ secrets.JARVIS_CI_AICREDITS_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.error
+          key = os.environ.get("AICREDITS_KEY", "").strip()
+          if not key:
+              raise SystemExit("NOT_TESTED: CI secret absent")
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+          opener = urllib.request.build_opener(NoRedirect)
+          def post(path, payload, cap):
+              req = urllib.request.Request("https://api.aicredits.in/v1/"+path,
+                  data=json.dumps(payload).encode(),
+                  headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"},method="POST")
+              with opener.open(req,timeout=45) as res:
+                  raw=res.read(cap+1)
+                  if len(raw)>cap: raise ValueError("response limit exceeded")
+                  return raw,res.headers.get("Content-Type","").lower()
+          results=[]
+          for name in ("Gemini chat", "Gemini Telugu TTS"):
+              try:
+                  if name=="Gemini chat":
+                      raw,_=post("chat/completions",{"model":"google/gemini-3.8-flash","messages":[{"role":"user","content":"Reply only with 4: what is two plus two?"}],"max_tokens":32},200000)
+                      answer=json.loads(raw)
+                      assert any(c.get("message",{}).get("content","").strip()=="4" for c in answer.get("choices",[]))
+                  else:
+                      raw,ctype=post("audio/speech",{"model":"google/gemini-3.8-flash-lite-tts","input":"నమస్కారం బాస్!","voice":"alloy"},2000000)
+                      assert len(raw)>2048 and ctype.startswith("audio/")
+                      assert raw.startswith((b"ID3",b"RIFF",b"OggS",b"fLaC")) or (raw[0]==255 and raw[1]&224==224)
+                  status="PASS"
+              except urllib.error.HTTPError as e:
+                  status="FAIL HTTP "+str(e.code)
+              except Exception as e:
+                  status="FAIL "+type(e).__name__
+              results.append(status)
+              print(name+": "+status,flush=True)
+              with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as out:
+                  out.write(name+": "+status+"\n\n")
+          print("Scope: API responses only; no direct Gemini Live or device voice proof.")
+          raise SystemExit(0 if all(x=="PASS" for x in results) else 1)
+          PY
