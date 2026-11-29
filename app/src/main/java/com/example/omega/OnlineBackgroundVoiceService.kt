@@ -1,7 +1,10 @@
 package com.example.omega
 
-import ai.picovoice.porcupine.PorcupineManager
-import com.example.voice.PorcupineWakeConfig
+import android.media.AudioManager
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.Manifest
 import android.app.KeyguardManager
 import android.app.Notification
@@ -56,7 +59,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * V110 Unified Native Microphone Foreground Service (Sections 6, 7, 8, 9, 11):
- * - Offline Wake (`Porcupine Hey JARVIS` + Kotlin capture VAD) when offline or lock-screen active
+ * - Offline Wake (Android on-device recognition only) when offline or lock-screen active
  * - Preloaded instant "Yes Boss" response measuring actual device latency (`PreloadedAckPlayer`)
  * - Screen-lock wake recognition uses LOCAL detector ONLY (zero cloud audio while locked)
  * - Stops microphone capture immediately when listening is disabled or privacy muted
@@ -78,8 +81,8 @@ class OnlineBackgroundVoiceService : Service() {
     private lateinit var input: VoiceInputController
     private lateinit var tts: TeluguTtsController
 
-    private var porcupine: PorcupineManager? = null
-    private var porcupineRetryAt = 0L
+    private var localWake: SpeechRecognizer? = null
+    private var wakeSessionDeadline = 0L
 
     private var started = false
     private var wakeMode = false
@@ -131,10 +134,11 @@ class OnlineBackgroundVoiceService : Service() {
 
     private fun releaseWake() {
         ++wakeGeneration
-        val local = porcupine
-        porcupine = null
-        runCatching { local?.stop() }
-        runCatching { local?.delete() }
+        val local = localWake
+        localWake = null
+        wakeSessionDeadline = 0L
+        runCatching { local?.cancel() }
+        runCatching { local?.destroy() }
 
         VoiceMic.lease.release(wakeLease)
     }
@@ -159,66 +163,109 @@ class OnlineBackgroundVoiceService : Service() {
         retryAt = SystemClock.elapsedRealtime() + 1_000L
     }
 
+    // Passive capture does not request playback focus or change the global audio mode.
+    // Yield during calls and our own TTS/foreground mic; the existing ack player owns playback focus.
+    private fun wakeAudioBusy(): Boolean {
+        val mode = runCatching { getSystemService(AudioManager::class.java)?.mode }.getOrNull()
+        return foregroundBusy() || AgentHudBus.isTtsBusy.value || AgentHudBus.isMainMicBusy.value ||
+            mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION ||
+            mode == AudioManager.MODE_RINGTONE
+    }
+
     private fun armWake() {
-        if (!wakeAllowed() || foregroundBusy() || AgentHudBus.isTtsBusy.value || AgentHudBus.isMainMicBusy.value) return
+        if (!wakeAllowed() || wakeAudioBusy()) return
         armLocalWake()
+    }
+
+    private fun retryLocalWake(delayMs: Long, message: String? = null) {
+        releaseWake()
+        retryAt = SystemClock.elapsedRealtime() + delayMs
+        if (message != null) publish(message)
     }
 
     private fun armLocalWake() {
         val now = SystemClock.elapsedRealtime()
-        if (!PorcupineWakeConfig.configured(this)) {
-            retryAt = now + 30_000L
-            publish("Configure Porcupine AccessKey and Hey JARVIS Android model in Wake settings")
-            return
-        }
-        if (now < porcupineRetryAt) {
-            retryAt = porcupineRetryAt
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            !runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(this) }.getOrDefault(false)) {
+            retryAt = now + 60_000L
+            publish("Offline wake unavailable — Android on-device English speech service required")
             return
         }
         if (!VoiceMic.lease.acquire(wakeLease)) {
-            retryAt = SystemClock.elapsedRealtime() + 250L
+            retryAt = now + 350L
             return
         }
         val token = ++wakeGeneration
         fun current() = started && !closed && wakeMode && token == wakeGeneration && phase == "Wake idle"
+        fun detect(bundle: Bundle?, finalResult: Boolean): Boolean {
+            if (!current() || !wakeAllowed() || wakeAudioBusy()) return false
+            val heard = bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+            if (!HandsFreeWakePolicy.matchesKeylessWake(heard, finalResult)) return false
+            val detected = SystemClock.elapsedRealtime()
+            releaseWake()
+            wakeFailures = 0
+            handleWakeTriggered(detected, "")
+            return true
+        }
         try {
-            val manager = PorcupineManager.Builder()
-                .setAccessKey(PorcupineWakeConfig.accessKey(this))
-                .setKeywordPath(PorcupineWakeConfig.modelFile(this).absolutePath)
-                .setSensitivity(0.55f)
-                .setErrorCallback { error -> main.post {
+            // Do not substitute createSpeechRecognizer or rely on the prefer-offline hint alone.
+            val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+            localWake = recognizer
+            recognizer.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
                     if (current()) {
-                        releaseWake()
-                        wakeFailures++
-                        porcupineRetryAt = SystemClock.elapsedRealtime() + 60_000L
-                        retryAt = porcupineRetryAt
-                        com.example.security.CrashRecoveryHandler.recordRecoverable(this, "Porcupine wake", error.message ?: "Wake engine error")
-                        publish("Porcupine failed — retry scheduled")
+                        wakeSessionDeadline = SystemClock.elapsedRealtime() + 25_000L
+                        publish("Listening • Offline local wake")
                     }
-                } }
-                .build(this) { index -> main.post {
-                    if (index == 0 && current() && wakeAllowed() && !foregroundBusy() && !AgentHudBus.isTtsBusy.value && !AgentHudBus.isMainMicBusy.value) {
-                        val detected = SystemClock.elapsedRealtime()
-                        releaseWake()
+                }
+                override fun onBeginningOfSpeech() = Unit
+                override fun onRmsChanged(rmsdB: Float) = Unit
+                override fun onBufferReceived(buffer: ByteArray?) = Unit
+                override fun onEndOfSpeech() = Unit
+                override fun onEvent(eventType: Int, params: Bundle?) = Unit
+                override fun onPartialResults(partialResults: Bundle?) {
+                    detect(partialResults, false)
+                }
+                override fun onResults(results: Bundle?) {
+                    if (!current()) return
+                    if (!detect(results, true)) {
                         wakeFailures = 0
-                        handleWakeTriggered(detected, "")
+                        retryLocalWake(350L)
                     }
-                } }
-            porcupine = manager
-            manager.start()
-            publish("Listening • Porcupine local wake")
-        } catch (e: Exception) {
-            releaseWake()
-            porcupineRetryAt = SystemClock.elapsedRealtime() + 60_000L
-            retryAt = porcupineRetryAt
-            com.example.security.CrashRecoveryHandler.recordRecoverable(this, "Porcupine wake", e.message ?: "Wake initialization failed")
-            publish("Porcupine unavailable — check configuration")
-        } catch (e: LinkageError) {
-            releaseWake()
-            porcupineRetryAt = SystemClock.elapsedRealtime() + 60_000L
-            retryAt = porcupineRetryAt
-            com.example.security.CrashRecoveryHandler.recordRecoverable(this, "Porcupine wake", e.message ?: "Native runtime unavailable")
-            publish("Porcupine native runtime unavailable")
+                }
+                override fun onError(error: Int) {
+                    if (!current()) return
+                    when (error) {
+                        SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                            wakeFailures = 0
+                            retryLocalWake(350L)
+                        }
+                        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
+                            retryLocalWake(60_000L, "Offline wake needs an installed English speech model")
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+                            retryLocalWake(30_000L, "Offline wake microphone permission unavailable")
+                        else -> {
+                            wakeFailures = (wakeFailures + 1).coerceAtMost(10)
+                            retryLocalWake(HandsFreeWakePolicy.retryDelay(wakeFailures), "Offline wake retry scheduled (code $error)")
+                        }
+                    }
+                }
+            })
+            val request = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            }
+            wakeSessionDeadline = now + 25_000L
+            recognizer.startListening(request)
+        } catch (error: Exception) {
+            retryLocalWake(30_000L, "Offline wake initialization failed — retry scheduled")
+            com.example.security.CrashRecoveryHandler.recordRecoverable(this, "Offline wake", error.message ?: "Recognition initialization failed")
+        } catch (error: LinkageError) {
+            retryLocalWake(60_000L, "Offline speech service unavailable")
+            com.example.security.CrashRecoveryHandler.recordRecoverable(this, "Offline wake", error.message ?: "Recognition runtime unavailable")
         }
     }
 
@@ -363,12 +410,16 @@ class OnlineBackgroundVoiceService : Service() {
                 if (phase == "Listening" && listenDeadline != 0L && now >= listenDeadline) returnToWake("Command timed out — rearming wake")
                 if (wakeMode) {
                     if (phase == "Wake idle") {
-                        val hasActiveWake = porcupine != null
-                        if ((foregroundBusy() || AgentHudBus.isTtsBusy.value || AgentHudBus.isMainMicBusy.value) && hasActiveWake) {
+                        val hasActiveWake = localWake != null
+                        val busy = wakeAudioBusy()
+                        if (busy && hasActiveWake) {
                             releaseWake()
                             retryAt = now + 800L
-                            publish("Standby — foreground active")
-                        } else if (!foregroundBusy() && !AgentHudBus.isTtsBusy.value && !AgentHudBus.isMainMicBusy.value && !hasActiveWake && now >= retryAt) {
+                            publish("Standby — foreground or call active")
+                        } else if (hasActiveWake && wakeSessionDeadline != 0L && now >= wakeSessionDeadline) {
+                            wakeFailures = (wakeFailures + 1).coerceAtMost(10)
+                            retryLocalWake(HandsFreeWakePolicy.retryDelay(wakeFailures), "Offline wake session restarting")
+                        } else if (!busy && !hasActiveWake && now >= retryAt) {
                             armWake()
                         }
                     }

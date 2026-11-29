@@ -141,6 +141,17 @@ class V109WakeSpeedRegressionTest {
     }
 
     @Test
+    fun keylessWakeAcceptsExplicitPhraseAndFinalBareNameOnly() {
+        assertTrue(HandsFreeWakePolicy.matchesKeylessWake("Hey JARVIS", false))
+        assertTrue(HandsFreeWakePolicy.matchesKeylessWake("  HEY   JARVIS! ", true))
+        assertTrue(HandsFreeWakePolicy.matchesKeylessWake("jarvis", true))
+        assertFalse(HandsFreeWakePolicy.matchesKeylessWake("jarvis", false))
+        for (text in listOf("", "service", "hey", "hey service", "not hey jarvis", "hey jarvisian", "where is jarvis")) {
+            assertFalse(HandsFreeWakePolicy.matchesKeylessWake(text, true))
+        }
+    }
+
+    @Test
     fun teluguAccentedHeyJarvisMatchesWithoutFalseTriggers() {
         assertNotNull(BackgroundVoicePolicy.matchWake("hey jarvis", HandsFreeWakePolicy.phrases))
         assertNotNull(BackgroundVoicePolicy.matchWake("hey jarvish", HandsFreeWakePolicy.phrases))

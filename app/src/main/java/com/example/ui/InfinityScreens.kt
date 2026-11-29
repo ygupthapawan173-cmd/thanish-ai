@@ -681,7 +681,7 @@ fun VoiceTabScreen(
                 BrainToggleRow("Hey JARVIS Wake Service", s.wakeWordEnabled) { checked ->
                     viewModel.toggleBackgroundWake(checked)
                 }
-                Text("Offline wake · no cloud audio needed", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+                Text("Keyless offline wake · Android on-device English model required", color = OmegaColors.MutedSlate, fontSize = 11.sp)
                 OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.openSettingsPage(8) }, modifier = Modifier.fillMaxWidth()) { Text("Wake & Listening Settings") }
                 OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) { Text("Android Offline Voice") }
 

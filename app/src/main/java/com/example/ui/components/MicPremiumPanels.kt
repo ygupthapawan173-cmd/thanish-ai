@@ -73,7 +73,7 @@ internal fun engineReadiness(id: EngineId, data: EngineTelemetry?, state: PanduU
             else -> false
         }
     val verified = when (id) {
-        EngineId.BACKGROUND -> state.bgServiceStatus.contains("Listening • Porcupine")
+        EngineId.BACKGROUND -> state.bgServiceStatus.contains("Listening • Offline local wake")
         EngineId.BATTERY, EngineId.PERFORMANCE -> (data?.successCount ?: 0L) > 0L
         else -> (data?.verifiedAtMs ?: 0L) > 0L
     }
@@ -87,7 +87,7 @@ fun MicEngineCommandCenter(viewModel: PanduViewModel, detailed: Boolean = false)
     val context = LocalContext.current
     val wakeConfigured by androidx.compose.runtime.produceState(false, context, state.bgServiceStatus) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching { com.example.voice.PorcupineWakeConfig.configured(context) }.getOrDefault(false)
+            runCatching { android.os.Build.VERSION.SDK_INT >= 31 && android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrDefault(false)
         }
     }
     val readiness = EngineId.entries.associateWith { engineReadiness(it, core.engines[it], state, wakeConfigured) }

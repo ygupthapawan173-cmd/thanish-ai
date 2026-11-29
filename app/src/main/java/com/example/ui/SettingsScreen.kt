@@ -55,7 +55,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import com.example.voice.PorcupineWakeConfig
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -104,7 +103,7 @@ fun SettingsTabScreen(
     val context = LocalContext.current
     var wakeConfigured by remember { mutableStateOf(false) }
     LaunchedEffect(context, uiState.bgServiceStatus) {
-        wakeConfigured = withContext(Dispatchers.IO) { runCatching { PorcupineWakeConfig.configured(context) }.getOrDefault(false) }
+        wakeConfigured = withContext(Dispatchers.IO) { runCatching { Build.VERSION.SDK_INT >= 31 && android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrDefault(false) }
     }
     val readyCount = com.example.ai.EngineId.entries.count { id ->
         com.example.ui.components.engineReadiness(id, core.engines[id], uiState, wakeConfigured) == com.example.ai.EngineReadiness.READY
@@ -288,20 +287,10 @@ private fun LiveDiagnosticXRay(uiState: PanduUiState, viewModel: PanduViewModel)
             kotlinx.coroutines.delay(1000)
         }
     }
-    val wakeConfig by androidx.compose.runtime.produceState("Checking…", context, uiState.bgServiceStatus) {
-        value = withContext(Dispatchers.IO) {
-            runCatching {
-                when {
-                    PorcupineWakeConfig.accessKey(context).isBlank() -> "AccessKey missing"
-                    !PorcupineWakeConfig.configured(context) -> "Keyword model missing or invalid"
-                    else -> "Configured"
-                }
-            }.getOrDefault("Porcupine configuration unreadable")
-        }
-    }
     val localStt = runCatching {
         Build.VERSION.SDK_INT >= 31 && android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
     }.getOrDefault(false)
+    val wakeConfig = if (localStt) "Keyless on-device service available" else "On-device speech unavailable"
     fun yes(value: Boolean) = if (value) "Yes" else "No"
     Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Live System & Voice Diagnostics", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold, fontSize = 17.sp)
@@ -526,7 +515,7 @@ internal fun WakeSettingsSection(uiState: PanduUiState, viewModel: PanduViewMode
         Text(uiState.bgServiceStatus, color = OmegaColors.MutedSlate, fontSize = 11.sp)
         OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.testYesBossAck() }, modifier = Modifier.fillMaxWidth()) { Text("Test Yes Boss") }
         OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) { Text("Android voice settings") }
-        PorcupineSetupPanel()
+        Text("Keyless offline wake • no account or AccessKey. Android 12+ with an installed English on-device speech model is required.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
     }
 }
 
@@ -674,45 +663,9 @@ private fun AboutSection() {
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            "Porcupine offline keyword spotting requires a valid AccessKey and Android keyword model. Android offline speech and Kotlin capture VAD replace the retired neural runtime.",
+            "Wake uses Android on-device English speech recognition only. No wake account or key is required; local model availability depends on the device.",
             color = OmegaColors.MutedSlate,
             fontSize = 11.sp
         )
     }
-}
-
-@Composable
-private fun PorcupineSetupPanel() {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var key by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("Checking local configuration…") }
-    LaunchedEffect(context) {
-        val initial = withContext(Dispatchers.IO) {
-            runCatching { PorcupineWakeConfig.accessKey(context) to PorcupineWakeConfig.configured(context) }.getOrDefault("" to false)
-        }
-        key = initial.first
-        note = if (initial.second) "Configured — device test required" else "Access key and Android Hey JARVIS model required"
-    }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
-            note = withContext(Dispatchers.IO) {
-                runCatching { PorcupineWakeConfig.importModel(context, uri) }
-                    .fold({ "Model imported — restart wake service to test" }, { "Model import failed" })
-            }
-        }
-    }
-    Spacer(Modifier.height(12.dp))
-    Text("Porcupine 4.0.2 • Local Wake", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
-    OutlinedTextField(value = key, onValueChange = { key = it }, label = { Text("Picovoice Access Key") },
-        singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(), colors = omegaTextFieldColors())
-    OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = {
-        val draft = key
-        scope.launch {
-            note = withContext(Dispatchers.IO) { runCatching { PorcupineWakeConfig.saveKey(context, draft) }
-                .fold({ "Key saved — restart wake service to test" }, { "Could not save key" }) }
-        }
-    }) { Text("Save access key") }
-    OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { picker.launch(arrayOf("*/*")) }) { Text("Import Android Hey JARVIS .ppn") }
-    Text(note, color = OmegaColors.MutedSlate, fontSize = 12.sp)
 }

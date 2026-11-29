@@ -50,6 +50,13 @@ internal object HandsFreeWakePolicy {
         return clean.substring(match.range.last + 1).trimStart(' ', ',', ':', '.', '!', '?', ';')
     }
 
+    /** Keyless ASR accepts a complete explicit wake phrase; bare JARVIS only on final results. */
+    fun matchesKeylessWake(transcript: String, finalResult: Boolean): Boolean {
+        val clean = normalizedTranscript(transcript).lowercase(Locale.ROOT).trimEnd('.', '!', '?', ',')
+        return clean == "hey jarvis" || clean == "hey jarvish" || clean == "hey jervis" ||
+            (finalResult && clean == "jarvis")
+    }
+
     fun foregroundBusy(inForeground: Boolean, micBusy: Boolean, ttsBusy: Boolean, thinking: Boolean): Boolean =
         micBusy || ttsBusy || (inForeground && thinking)
 

@@ -33,19 +33,19 @@ class WakeDeviceRuntimeTest {
         assertTrue(failed)
     }
     @Test fun foregroundServiceSurvivesBackgroundAndScreenOff() {
-        org.junit.Assume.assumeTrue("Configure Porcupine before device wake testing", com.example.voice.PorcupineWakeConfig.configured(context))
+        org.junit.Assume.assumeTrue("Device needs an installed on-device speech recognizer", android.os.Build.VERSION.SDK_INT >= 31 && android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
         val activity=ins.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         try {
             assertTrue("Foreground service rejected", OnlineBackgroundVoiceService.startWake(context))
-            await("Porcupine did not arm") { OnlineBackgroundVoiceService.status.value.contains("Listening • Porcupine") }
+            await("Offline wake did not arm") { OnlineBackgroundVoiceService.status.value.contains("Listening • Offline local wake") }
             shell("input keyevent KEYCODE_HOME")
             SystemClock.sleep(3000)
-            await("Background wake lost") { OnlineBackgroundVoiceService.status.value.contains("Listening • Porcupine") }
+            await("Background wake lost") { OnlineBackgroundVoiceService.status.value.contains("Listening • Offline local wake") }
             shell("input keyevent 223")
             val pm=context.getSystemService(PowerManager::class.java)
             await("Screen did not turn off") { !pm.isInteractive }
             SystemClock.sleep(3000)
-            assertTrue("Local wake service lost on screen-off",OnlineBackgroundVoiceService.status.value.contains("Listening • Porcupine"))
+            assertTrue("Local wake service lost on screen-off",OnlineBackgroundVoiceService.status.value.contains("Listening • Offline local wake"))
         } finally {
             shell("input keyevent 224"); shell("input keyevent 82")
             OnlineBackgroundVoiceService.stop(context)
