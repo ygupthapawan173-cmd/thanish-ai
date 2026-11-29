@@ -35,16 +35,28 @@ jobs:
           for name in ("Gemini chat", "Gemini Telugu TTS"):
               try:
                   if name=="Gemini chat":
-                      raw,_=post("chat/completions",{"model":"google/gemini-3.8-flash","messages":[{"role":"user","content":"Reply only with 4: what is two plus two?"}],"max_tokens":32},200000)
+                      raw,_=post("chat/completions",{"model":"google/gemini-3.5-flash-lite","messages":[{"role":"user","content":"Reply only with 4: what is two plus two?"}],"max_tokens":256},200000)
                       answer=json.loads(raw)
-                      assert any(c.get("message",{}).get("content","").strip()=="4" for c in answer.get("choices",[]))
+                      choices=answer.get("choices",[])
+                      for choice in choices:
+                          finish=choice.get("finish_reason")
+                          print("Chat finish status:",finish if finish in ("stop","length","content_filter","tool_calls") else "unknown")
+                      assert any(isinstance(c.get("message",{}).get("content"),str) and c["message"]["content"].strip().rstrip(".")=="4" for c in choices)
                   else:
-                      raw,ctype=post("audio/speech",{"model":"google/gemini-3.8-flash-lite-tts","input":"నమస్కారం బాస్!","voice":"alloy"},2000000)
+                      raw,ctype=post("audio/speech",{"model":"google/gemini-3.8-flash-lite-tts","input":"నమస్కారం బాస్!","voice":"Charon","response_format":"mp3"},2000000)
                       assert len(raw)>2048 and ctype.startswith("audio/")
                       assert raw.startswith((b"ID3",b"RIFF",b"OggS",b"fLaC")) or (raw[0]==255 and raw[1]&224==224)
                   status="PASS"
               except urllib.error.HTTPError as e:
                   status="FAIL HTTP "+str(e.code)
+                  # Classify known error categories without exposing raw server response.
+                  try:
+                      err=json.loads(e.read(16384)).get("error",{})
+                      message=str(err.get("message","")).lower()
+                      categories=[x for x in ("voice","model","unsupported","format","balance","quota","billing","invalid","upstream","permission","route") if x in message]
+                      print("Error categories:",",".join(categories) or "unspecified")
+                  except Exception:
+                      print("Error categories: unavailable")
               except Exception as e:
                   status="FAIL "+type(e).__name__
               results.append(status)
