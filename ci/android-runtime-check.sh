@@ -13,6 +13,32 @@ collect() {
   adb shell getprop > runtime-report/device.txt 2>&1 || true
 }
 trap collect EXIT
+# UiAutomator can return a null root during Compose transitions, sometimes with
+# exit code zero. Never pull the previous hierarchy after such a failure.
+dump_ui() {
+  local dest="$1" attempt
+  rm -f "$dest" "$dest.tmp"
+  for attempt in 1 2 3 4 5 6; do
+    adb shell rm -f /sdcard/runtime-ui.xml || return 1
+    if adb shell uiautomator dump /sdcard/runtime-ui.xml >runtime-report/ui-dump-last.txt 2>&1 &&
+       adb pull /sdcard/runtime-ui.xml "$dest.tmp" >/dev/null 2>&1 &&
+       python3 - "$dest.tmp" <<'PY'
+import sys,xml.etree.ElementTree as E
+root=E.parse(sys.argv[1]).getroot()
+assert root.tag=="hierarchy" and any(n.tag=="node" for n in root.iter())
+PY
+    then
+      mv "$dest.tmp" "$dest"
+      return 0
+    fi
+    rm -f "$dest.tmp"
+    sleep 1
+  done
+  cat runtime-report/ui-dump-last.txt >&2
+  echo "Unable to obtain a fresh UI hierarchy: $dest" >&2
+  return 1
+}
+
  : > runtime-report/test-results.txt
 adb wait-for-device
 adb logcat -c
@@ -26,13 +52,11 @@ adb shell pidof "$PKG"
 adb shell dumpsys activity activities > runtime-report/activities.txt
 grep -E "mResumedActivity|topResumedActivity" runtime-report/activities.txt | grep -F "$PKG"
 adb exec-out screencap -p > runtime-report/home.png
-adb shell uiautomator dump /sdcard/runtime-ui.xml >/dev/null
-adb pull /sdcard/runtime-ui.xml runtime-report/home.xml >/dev/null
+dump_ui runtime-report/home.xml
 # Navigate via actual accessibility-visible coordinates, not hardcoded screen size.
 tap_label() {
   local label="$1" file="$2" mode="${3:-label}"
-  adb shell uiautomator dump /sdcard/runtime-ui.xml >/dev/null
-  adb pull /sdcard/runtime-ui.xml "$file" >/dev/null
+  dump_ui "$file"
   local xy
   xy=$(python3 - "$file" "$label" "$mode" <<'PY'
 import re,sys,xml.etree.ElementTree as E
@@ -55,21 +79,35 @@ if [ "${JARVIS_REQUIRE_ONBOARDING:-false}" = "true" ]; then
   cp runtime-report/home.png runtime-report/onboarding-initial.png
   grep -F "INITIALIZE JARVIS" runtime-report/onboarding-initial.xml
   tap_label "Start setup" runtime-report/before-onboarding.xml
-  adb shell uiautomator dump /sdcard/runtime-ui.xml >/dev/null
-  adb pull /sdcard/runtime-ui.xml runtime-report/onboarding-completed.xml >/dev/null
-  python3 - runtime-report/onboarding-completed.xml <<'PY'
+  # Wait for the actual consent dialog dismissal and visible navigation.
+  # No automatic permission grants, preference edits or "skip" fallback.
+  onboarding_ready=false
+  for attempt in 1 2 3 4 5; do
+    if dump_ui runtime-report/onboarding-completed.xml &&
+       python3 - runtime-report/onboarding-completed.xml <<'PY'
 import sys,xml.etree.ElementTree as E
 nodes=list(E.parse(sys.argv[1]).iter("node"))
 assert not any(n.get("text")=="INITIALIZE JARVIS" for n in nodes), "Onboarding did not finish"
 assert any(n.get("content-desc")=="Settings" for n in nodes), "Navigation not available after onboarding"
 PY
+    then
+      onboarding_ready=true
+      break
+    fi
+    sleep 2
+  done
+  if [ "$onboarding_ready" != true ]; then
+    echo "FAIL onboarding-pregranted" >> runtime-report/test-results.txt
+    adb exec-out screencap -p > runtime-report/onboarding-failed.png || true
+    echo "Onboarding did not finish after fresh hierarchy retries" >&2
+    exit 1
+  fi
   adb exec-out screencap -p > runtime-report/onboarding-completed.png
   adb shell am force-stop "$PKG"
   adb shell am start -W -n "$ACT" | tee runtime-report/onboarding-relaunch.txt
   grep -q 'Status: ok' runtime-report/onboarding-relaunch.txt
   sleep 3
-  adb shell uiautomator dump /sdcard/runtime-ui.xml >/dev/null
-  adb pull /sdcard/runtime-ui.xml runtime-report/onboarding-relaunch.xml >/dev/null
+  dump_ui runtime-report/onboarding-relaunch.xml
   python3 - runtime-report/onboarding-relaunch.xml <<'PY'
 import sys,xml.etree.ElementTree as E
 nodes=list(E.parse(sys.argv[1]).iter("node"))
@@ -80,12 +118,10 @@ PY
 fi
 tap_label Settings runtime-report/before-settings.xml nav
 tap_label "Voice Engine Preferences" runtime-report/settings.xml
-adb shell uiautomator dump /sdcard/runtime-ui.xml >/dev/null
-adb pull /sdcard/runtime-ui.xml runtime-report/voice-preferences.xml >/dev/null
+dump_ui runtime-report/voice-preferences.xml
 grep -F "Auto-Speak Replies" runtime-report/voice-preferences.xml >/dev/null
 tap_label "Offline Voice Packs" runtime-report/before-voice-packs.xml
-adb shell uiautomator dump /sdcard/runtime-ui.xml >/dev/null
-adb pull /sdcard/runtime-ui.xml runtime-report/voice.xml >/dev/null
+dump_ui runtime-report/voice.xml
 grep -F "Offline HD Voice Packs" runtime-report/voice.xml >/dev/null
 echo "PASS organized-voice-pack-navigation" >> runtime-report/test-results.txt
 adb exec-out screencap -p > runtime-report/voice.png
@@ -97,8 +133,7 @@ echo "PASS install-launch-settings-resume" >> runtime-report/test-results.txt
 # Exercise the actual Android back handler from the nested voice pack page.
 adb shell input keyevent KEYCODE_BACK
 sleep 2
-adb shell uiautomator dump /sdcard/runtime-ui.xml >/dev/null
-adb pull /sdcard/runtime-ui.xml runtime-report/back-settings.xml >/dev/null
+dump_ui runtime-report/back-settings.xml
 python3 - runtime-report/back-settings.xml <<'PY'
 import sys,xml.etree.ElementTree as E
 nodes=list(E.parse(sys.argv[1]).iter("node"))
@@ -108,8 +143,7 @@ assert not any(n.get("text")=="Offline HD Voice Packs" for n in nodes), "Nested 
 PY
 adb shell input keyevent KEYCODE_BACK
 sleep 2
-adb shell uiautomator dump /sdcard/runtime-ui.xml >/dev/null
-adb pull /sdcard/runtime-ui.xml runtime-report/back-home.xml >/dev/null
+dump_ui runtime-report/back-home.xml
 python3 - runtime-report/back-home.xml <<'PY'
 import sys,xml.etree.ElementTree as E
 nodes=list(E.parse(sys.argv[1]).iter("node"))
@@ -120,8 +154,7 @@ echo "PASS nested-back-navigation" >> runtime-report/test-results.txt
 for tab in Home Dashboard "AI Brain" Voice Control Settings; do
   slug=$(echo "$tab" | tr '[:upper:] ' '[:lower:]-')
   tap_label "$tab" "runtime-report/before-$slug.xml" nav
-  adb shell uiautomator dump /sdcard/runtime-ui.xml >/dev/null
-  adb pull /sdcard/runtime-ui.xml "runtime-report/tab-$slug.xml" >/dev/null
+  dump_ui "runtime-report/tab-$slug.xml"
   python3 - "runtime-report/tab-$slug.xml" "$tab" <<'PY'
 import sys,xml.etree.ElementTree as E
 root=E.parse(sys.argv[1])
