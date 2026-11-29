@@ -15,6 +15,24 @@ internal object GeminiModelSelectionPolicy {
             (freeGemma.matches(clean) && listOf("embedding", "image", "audio", "tts", "live").none { it in clean }))
     }
 
+    val requestedFreeOrder = listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
+        "gemma-4-31b", "gemma-4-26b", "gemini-4-hydrogen", "gemini-3.8-flash",
+        "gemini-3.6-flash", "gemini-3-flash", "gemini-2.5-flash")
+
+    fun orderedFreeQueue(discovered: List<String>): List<String> {
+        val available = discovered.map { it.trim().removePrefix("models/") }.toSet()
+        // Requested account catalog is authoritative for availability; unknown IDs are never injected.
+        return (requestedFreeOrder.filter { it in available } + freeQueue(discovered)).distinct()
+    }
+
+    val requestedLiveOrder = listOf("gemini-3.8-live", "gemini-3-flash-live", "gemini-2.5-flash-native-audio-dialog",
+        "gemini-2.5-flash-native-audio-preview-12-2025")
+
+    fun liveQueue(discovered: List<String>): List<String> {
+        val available = discovered.map { it.trim().removePrefix("models/") }.toSet()
+        return requestedLiveOrder.filter { it in available }
+    }
+
     fun freeQueue(discovered: List<String>): List<String> = discovered
         .map { it.trim().removePrefix("models/") }.filter(::isFreeTextModel).distinct()
         .sortedWith(compareBy<String> { when {

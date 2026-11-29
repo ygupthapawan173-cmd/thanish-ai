@@ -82,6 +82,7 @@ class OnlineBackgroundVoiceService : Service() {
     private lateinit var tts: TeluguTtsController
 
     private var localWake: SpeechRecognizer? = null
+    private var listeningWakeLock: PowerManager.WakeLock? = null
     private var wakeSessionDeadline = 0L
 
     private var started = false
@@ -94,6 +95,7 @@ class OnlineBackgroundVoiceService : Service() {
     private var listenDeadline = 0L
     private var phase = "Idle"
     private var responseJob: Job? = null
+    private var responseGeneration = 0L
 
     private val wakeLease = Any()
 
@@ -140,6 +142,9 @@ class OnlineBackgroundVoiceService : Service() {
         runCatching { local?.cancel() }
         runCatching { local?.destroy() }
 
+        val lock = listeningWakeLock
+        listeningWakeLock = null
+        runCatching { if (lock?.isHeld == true) lock.release() }
         VoiceMic.lease.release(wakeLease)
     }
 
@@ -148,6 +153,7 @@ class OnlineBackgroundVoiceService : Service() {
         phase = "Wake idle"
         ackDeadline = 0L
         listenDeadline = 0L
+        ++responseGeneration
         responseJob?.cancel()
         responseJob = null
         input.stopListening()
@@ -211,6 +217,12 @@ class OnlineBackgroundVoiceService : Service() {
             // Do not substitute createSpeechRecognizer or rely on the prefer-offline hint alone.
             val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
             localWake = recognizer
+            listeningWakeLock = runCatching {
+                getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:local-wake").apply {
+                    setReferenceCounted(false)
+                    acquire(55_000L)
+                }
+            }.getOrNull()
             recognizer.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
                     if (current()) {
@@ -363,19 +375,22 @@ class OnlineBackgroundVoiceService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action != START && intent?.action != START_WAKE) {
+        val recovery = getSharedPreferences("wake_recovery_guard", MODE_PRIVATE)
+        val stickyRestart = intent == null && recovery.getBoolean("sticky_wake", false) && !recovery.getBoolean("pending", false)
+        if (!stickyRestart && intent?.action != START && intent?.action != START_WAKE) {
             finish("Stopped")
             return START_NOT_STICKY
         }
-        if (started) return START_NOT_STICKY
+        if (started) return if (wakeMode) START_STICKY else START_NOT_STICKY
 
-        wakeMode = intent.action == START_WAKE
+        wakeMode = stickyRestart || intent?.action == START_WAKE
+        if (wakeMode) recovery.edit().putBoolean("pending", true).commit()
         started = true
         try {
             val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
             ServiceCompat.startForeground(this, ID, notification("Starting JARVIS Voice Engine"), fgsType)
             initializeVoice()
-            if (!wakeAllowed()) {
+            if (!wakeAllowed() || (stickyRestart && !prefs.settings.value.wakeWordEnabled)) {
                 finish("Grant Microphone & Notification permissions first")
                 return START_NOT_STICKY
             }
@@ -428,12 +443,19 @@ class OnlineBackgroundVoiceService : Service() {
         }
 
         if (wakeMode) {
+            recovery.edit().putBoolean("sticky_wake", true).apply()
             phase = "Wake idle"
             retryAt = 0L
         } else {
             listen()
         }
-        return START_NOT_STICKY
+        return if (wakeMode) START_STICKY else START_NOT_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Keep the already running, user-enabled foreground service. Do not start a
+        // new microphone FGS from an alarm while the app is backgrounded.
+        super.onTaskRemoved(rootIntent)
     }
 
     private fun listen() {
@@ -456,10 +478,28 @@ class OnlineBackgroundVoiceService : Service() {
         listenDeadline = 0L
         phase = "Thinking"
         publish("Thinking...")
+        val responseToken = ++responseGeneration
         responseJob = scope.launch {
+            var streamStarted = false
+            var streamFinalized = false
             val reply = withTimeoutOrNull(45_000L) {
-                repository.answerBackgroundQuestion(text.take(1_000)).getOrNull()
+                repository.answerBackgroundQuestion(text.take(1_000)) { partial ->
+                    main.post {
+                        if (responseToken == responseGeneration && !streamFinalized && allowedOnlineAction() &&
+                            prefs.settings.value.autoSpeak && phase in listOf("Thinking", "Speaking")) {
+                            if (!streamStarted) {
+                                phase = "Speaking"
+                                publish("Speaking Telugu/English reply")
+                                tts.configure(TeluguVoiceReplies.effectiveLocale(prefs.settings.value.languageTag, utterance = partial))
+                                tts.beginSentenceStream()
+                                streamStarted = true
+                            }
+                            if (tts.isSentenceStreamActive) tts.offerSentenceStream(partial)
+                        }
+                    }
+                }.getOrNull()
             }
+            streamFinalized = true
             coroutineContext.ensureActive()
             if (!allowedOnlineAction()) {
                 returnToWake("Session paused")
@@ -477,7 +517,10 @@ class OnlineBackgroundVoiceService : Service() {
             phase = "Speaking"
             publish("Speaking Telugu/English reply")
             tts.configure(TeluguVoiceReplies.effectiveLocale(s.languageTag, utterance = reply))
-            tts.speak(reply.take(1_500))
+            if (streamStarted) {
+                if (tts.isSentenceStreamActive) tts.offerSentenceStream(reply, final = true)
+                else returnToWake("Voice stream unavailable — rearming wake")
+            } else tts.speak(reply.take(1_500))
         }
     }
 
@@ -529,10 +572,13 @@ class OnlineBackgroundVoiceService : Service() {
     }
 
     private fun finish(message: String) {
+        getSharedPreferences("wake_recovery_guard", MODE_PRIVATE).edit().putBoolean("sticky_wake", false).putBoolean("pending", false).apply()
+        if (::prefs.isInitialized && wakeMode) runCatching { prefs.update { it.copy(wakeWordEnabled = false) } }
         started = false
         phase = "Idle"
         _status.value = message
         releaseWake()
+        ++responseGeneration
         responseJob?.cancel()
         if (::input.isInitialized) runCatching { input.stopListening() }
         if (::tts.isInitialized) runCatching { tts.stop() }
@@ -597,6 +643,7 @@ class OnlineBackgroundVoiceService : Service() {
         }
 
         fun stop(context: Context) {
+            context.getSharedPreferences("wake_recovery_guard", Context.MODE_PRIVATE).edit().putBoolean("sticky_wake", false).putBoolean("pending", false).apply()
             runCatching { context.stopService(Intent(context, OnlineBackgroundVoiceService::class.java)) }
         }
     }

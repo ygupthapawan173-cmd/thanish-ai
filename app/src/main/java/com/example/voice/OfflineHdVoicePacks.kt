@@ -44,10 +44,12 @@ object OfflineHdVoicePacks {
                         check(withTimeoutOrNull(8_000L) { initialized.await() } == TextToSpeech.SUCCESS) { "Android speech engine initialization failed" }
                         val locale = if (languageTag.startsWith("te", true)) Locale("te", "IN") else Locale("en", "IN")
                         val voices = tts.voices.orEmpty().filter { !it.isNetworkConnectionRequired &&
-                            it.locale.language == locale.language && "notInstalled" !in it.features.orEmpty() }
+                            it.locale.language == locale.language && "notInstalled" !in it.features.orEmpty() &&
+                            VoiceSpeechPolicy.isMaleVoiceName(it.name) }
                         val voice = voices.sortedWith(compareByDescending<android.speech.tts.Voice> { it.locale.country == locale.country }.thenByDescending { it.quality }).firstOrNull()
-                            ?: throw IOException("No installed offline ${locale.displayLanguage} voice. Open Android voice settings.")
+                            ?: throw IOException("No identified offline male ${locale.displayLanguage} voice. Install a supported male voice in Android voice settings.")
                         check(tts.setVoice(voice) == TextToSpeech.SUCCESS) { "Android offline voice unavailable" }
+                        check(tts.setPitch(1.0f) == TextToSpeech.SUCCESS) { "Android voice pitch unavailable" }
                         val done = CompletableDeferred<Boolean>()
                         val id = UUID.randomUUID().toString()
                         check(tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {

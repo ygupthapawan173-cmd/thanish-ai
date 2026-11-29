@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -99,7 +100,7 @@
         </service>
 
         <!-- Unified Background & Screen-Lock Microphone Voice Service -->
-        <service android:name=".omega.OnlineBackgroundVoiceService" android:exported="false" android:foregroundServiceType="microphone" />
+        <service android:name=".omega.OnlineBackgroundVoiceService" android:exported="false" android:stopWithTask="false" android:foregroundServiceType="microphone" />
 
         <!-- Notification Reader & Confirmed Direct Reply Service -->
         <service

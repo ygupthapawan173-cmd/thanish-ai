@@ -125,7 +125,7 @@ class PanduAiRepository(
             discoveryService.discoverGeminiModels(slot.apiKey).getOrNull()?.let { rememberCatalog(slot.apiKey, it) }
         }
         val catalog = modelsFor(slot.apiKey)
-        return if (freePriority && !slot.isPaidTier) GeminiModelSelectionPolicy.freeQueue(catalog)
+        return if (freePriority && !slot.isPaidTier) GeminiModelSelectionPolicy.orderedFreeQueue(catalog)
         else GeminiModelSelectionPolicy.buildCandidates(preferred, catalog)
     }
 
@@ -283,7 +283,7 @@ class PanduAiRepository(
         }
     }
 
-    suspend fun answerBackgroundQuestion(prompt: String): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun answerBackgroundQuestion(prompt: String, onSpeechPartial: (String) -> Unit = {}): Result<String> = withContext(Dispatchers.IO) {
         CreatorIdentity.reply(prompt)?.let { return@withContext Result.success(it) }
         val s = settingsProvider()
         val plan = MasterAiBrain.classifyAndPlan(
@@ -304,7 +304,7 @@ class PanduAiRepository(
                 runSearchPipeline(slots, prompt, plan, s) { _, _ -> }?.answerText ?: liveSearchUnavailable(plan)
             } else if (SmartAiTaskRouter.isFastVoiceQuestion(prompt, plan)) {
                 // Background replies remain a single text result; the service itself is unchanged.
-                fastVoiceReply(slots, prompt, plan, s, {}, {}).getOrThrow().replyText
+                fastVoiceReply(slots, prompt, plan, s, {}, onSpeechPartial).getOrThrow().replyText
             } else if (first.provider == SlotProvider.GEMINI) {
                 val payload = JSONObject()
                     .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", bgInstruction))))
@@ -573,7 +573,7 @@ class PanduAiRepository(
         var failure: Throwable = IOException("No available AI slot")
         val started = System.currentTimeMillis()
         val history = synchronized(liveSessionHistory) { liveSessionHistory.toList() }
-        val instruction = plan.workflowInstruction + " Give two or three concise natural spoken sentences. No markdown or tool calls."
+        val instruction = plan.workflowInstruction + " Speak naturally. Default to two or three short sentences; expand when the user explicitly requests detail. Start with the direct answer. No markdown or tool calls."
         val eligible = slots.filter { it.provider == SlotProvider.GEMINI || it.provider == SlotProvider.OPENAI }
         for ((index, slot) in eligible.withIndex()) {
             coroutineContext.ensureActive()

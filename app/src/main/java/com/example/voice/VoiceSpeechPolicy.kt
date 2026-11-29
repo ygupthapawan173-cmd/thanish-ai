@@ -1,6 +1,14 @@
 package com.example.voice
 
 internal object VoiceSpeechPolicy {
+    // Android Voice has no gender field. Never infer male from a substring of "female".
+    fun isMaleVoiceName(name: String): Boolean {
+        val id = name.lowercase(java.util.Locale.ROOT)
+        if ("female" in id || "woman" in id) return false
+        return id in setOf("te-in-x-teb-local", "te-in-x-ted-local", "en-in-x-end-local") ||
+            Regex("(?:^|[^a-z])male(?:$|[^a-z])").containsMatchIn(id)
+    }
+
     fun language(text: String, configured: String, preview: String? = null): String {
         if (preview == "te-IN" || preview == "en-IN") return preview
         if (text.any { it in '\u0C00'..'\u0C7F' }) return "te-IN"

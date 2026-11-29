@@ -96,7 +96,15 @@ class GeminiLiveDuplexEngine(
     private var retryCount = 0
     private var diagnosticChain = ""
 
-    private val fallbackModel = "gemini-3.8-live"
+    private var liveCatalog: List<String> = emptyList()
+    private val liveCooldown = ModelCooldownLedger()
+    private val liveScope = "gemini-live-project"
+    private var discoveryJob: Job? = null
+    private var connectionGeneration = 0L
+    private var catalogKey = ""
+    private fun currentLiveModel(): String? = liveCatalog.firstOrNull {
+        !liveCooldown.blocked(liveScope, it, System.currentTimeMillis())
+    }
     private val _state = MutableStateFlow(LiveDuplexState())
     val state: StateFlow<LiveDuplexState> = _state.asStateFlow()
 
@@ -108,7 +116,27 @@ class GeminiLiveDuplexEngine(
         wanted = true
         diagnosticChain = java.util.UUID.randomUUID().toString()
         retryCount = 0
-        openSession()
+        val key = apiKeyProvider().trim()
+        if (key.isBlank()) {
+            wanted = false
+            _state.value = LiveDuplexState(error = "Configure your Gemini API key for Live Voice.")
+            return
+        }
+        val generation = ++connectionGeneration
+        _state.value = LiveDuplexState(isConnecting = true, statusText = "Discovering available Live models")
+        discoveryJob = scope.launch {
+            val discovered = ModelDiscoveryService().discoverGeminiModels(key).getOrNull()
+            synchronized(this@GeminiLiveDuplexEngine) {
+                if (generation == connectionGeneration && wanted) {
+                    liveCatalog = GeminiModelSelectionPolicy.liveQueue(discovered?.liveVoiceModels.orEmpty())
+                    catalogKey = key
+                    if (liveCatalog.isEmpty()) {
+                        wanted = false
+                        _state.value = LiveDuplexState(error = "No requested Live model discovered for this key")
+                    } else openSession()
+                }
+            }
+        }
     }
 
     @Synchronized
@@ -124,6 +152,12 @@ class GeminiLiveDuplexEngine(
             _state.value = LiveDuplexState(error = "Configure your Gemini API key for Live Voice.")
             return
         }
+        val rawModel = currentLiveModel()
+        if (apiKey != catalogKey || rawModel == null) {
+            wanted = false
+            _state.value = LiveDuplexState(error = "Live models unavailable or cooling down")
+            return
+        }
         AgentHudBus.setMainMicBusy(true, this)
         if (!VoiceMic.lease.acquire(this)) {
             AgentHudBus.setMainMicBusy(false, this)
@@ -132,7 +166,6 @@ class GeminiLiveDuplexEngine(
             return
         }
         val token = ++session
-        val rawModel = if (retryCount == 0) liveModelProvider().trim().takeIf { it in setOf("gemini-3.8-live", "gemini-3.8-live-extended-thinking") } ?: "gemini-3.8-live" else fallbackModel
         val modelPath = if (rawModel.startsWith("models/")) rawModel else "models/$rawModel"
         _state.value = LiveDuplexState(isConnecting = true, activeModel = rawModel, statusText = "Connecting $rawModel...")
 
@@ -147,6 +180,7 @@ class GeminiLiveDuplexEngine(
                             CrashRecoveryHandler.recordHttpStatus("Gemini Live", response.code)
                         if (!isAllowed()) { fail(token, "Live session paused"); return }
                             val generation = JSONObject().put("responseModalities", JSONArray().put("AUDIO"))
+                                .put("speechConfig", JSONObject().put("voiceConfig", JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", "Charon"))))
                             val setup = JSONObject().put(
                                 "setup",
                                 JSONObject()
@@ -194,7 +228,9 @@ class GeminiLiveDuplexEngine(
             val e = json.optJSONObject("error")
             val code = e?.optInt("code", 0) ?: 0
             val msg = e?.optString("message").orEmpty()
-            fail(token, "Live API error HTTP $code: ${msg.ifBlank { "check model & key" }}")
+            val evidence = e?.optJSONArray("details")?.toString().orEmpty()
+            val quotaHint = if (listOf("perday", "per_day", "per day", "daily").any { evidence.contains(it, true) }) " daily quota" else ""
+            fail(token, "Live API error HTTP $code: ${e?.optString("status").orEmpty()} ${msg.ifBlank { "check model & key" }}$quotaHint", httpCode = code)
             return
         }
         if (json.has("setupComplete") && !_state.value.isConnected) {
@@ -225,14 +261,27 @@ class GeminiLiveDuplexEngine(
     private fun fail(token: Long, message: String, cause: Throwable? = null, httpCode: Int? = null) {
         if (token != session) return
         CrashRecoveryHandler.recordProviderFailure(diagnosticChain, "Gemini Live", message, cause, httpCode)
+        val failedModel = _state.value.activeModel
+        val quota = GeminiModelSelectionPolicy.isQuota(message) || httpCode == 429
+        val unavailable = httpCode == 404 || message.contains("HTTP 404")
+        if (failedModel.isNotBlank() && (quota || unavailable)) {
+            val now = System.currentTimeMillis()
+            liveCooldown.mark(liveScope, failedModel, now, if (quota) GeminiModelSelectionPolicy.quotaDelayMs(message, now) else 60_000L)
+            if (quota && listOf("project-wide", "billing", "spend").any { message.contains(it, true) }) {
+                liveCatalog.forEach { liveCooldown.mark(liveScope, it, now, GeminiModelSelectionPolicy.quotaDelayMs(message, now)) }
+            }
+        }
+        ++session
         closeSession()
-        val retryable = LiveRetryPolicy.mayRetry(message, retryCount, liveModelProvider().trim(), fallbackModel)
-        if (wanted && isAllowed() && retryable && retryCount < 2) {
+        val next = currentLiveModel()
+        val retryable = if (quota || unavailable) next != null && next != failedModel
+            else LiveRetryPolicy.mayRetry(message, retryCount, failedModel, next.orEmpty())
+        if (wanted && isAllowed() && retryable && retryCount < maxOf(2, liveCatalog.size - 1)) {
             retryCount++
             val attempt = retryCount
-            _state.value = LiveDuplexState(isConnecting = true, statusText = "Reconnecting Live ($attempt/2)...")
+            _state.value = LiveDuplexState(isConnecting = true, activeModel = next.orEmpty(), statusText = if (quota) "Shifting Live model — quota limit" else "Reconnecting Live ($attempt)...")
             reconnectJob = scope.launch(Dispatchers.Main.immediate) {
-                delay(LiveRetryPolicy.delayMs(message, attempt))
+                delay(if (quota || unavailable) 750L else LiveRetryPolicy.delayMs(message, attempt))
                 synchronized(this@GeminiLiveDuplexEngine) {
                     if (wanted && isAllowed()) openSession() else disconnect()
                 }
@@ -428,6 +477,10 @@ class GeminiLiveDuplexEngine(
     @Synchronized
     fun disconnect() {
         wanted = false
+        ++connectionGeneration
+        discoveryJob?.cancel(); discoveryJob = null
+        catalogKey = ""
+        liveCatalog = emptyList()
         reconnectJob?.cancel(); reconnectJob = null
         ++session
         closeSession()
