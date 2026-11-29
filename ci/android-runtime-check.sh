@@ -140,7 +140,10 @@ pid=$(adb shell pidof "$PKG" | tr -d '\r')
 if [ -z "$pid" ]; then
   echo "FAIL stability-${soak}s" >> runtime-report/test-results.txt; failures=$((failures+1))
 else
-  end=$((SECONDS+soak))
+  start=$SECONDS
+  end=$((start+soak))
+  checkpoint60=false
+  checkpoint600=false
   stable=true
   while [ "$SECONDS" -lt "$end" ]; do
     adb shell input keyevent KEYCODE_HOME
@@ -149,9 +152,20 @@ else
     if [ "$(adb shell pidof "$PKG" | tr -d '\r')" != "$pid" ]; then stable=false; break; fi
     adb shell dumpsys meminfo "$PKG" >> runtime-report/soak-memory.txt
     sleep 5
+    if [ "$(adb shell pidof "$PKG" | tr -d '\r')" != "$pid" ]; then stable=false; break; fi
+    elapsed=$((SECONDS-start))
+    if [ "$elapsed" -ge 60 ] && [ "$checkpoint60" = false ]; then
+      echo "PASS stability-60s" >> runtime-report/test-results.txt
+      checkpoint60=true
+    fi
+    if [ "$elapsed" -ge 600 ] && [ "$checkpoint600" = false ]; then
+      echo "PASS stability-600s" >> runtime-report/test-results.txt
+      checkpoint600=true
+    fi
   done
-  if [ "$stable" = true ]; then echo "PASS stability-${soak}s" >> runtime-report/test-results.txt
-  else echo "FAIL stability" >> runtime-report/test-results.txt; failures=$((failures+1)); fi
+  if [ "$stable" = true ]; then
+    if [ "$soak" -gt 600 ]; then echo "PASS stability-${soak}s" >> runtime-report/test-results.txt; fi
+  else echo "FAIL stability-${soak}s" >> runtime-report/test-results.txt; failures=$((failures+1)); fi
 fi
 for p in kitten kokoro telugu; do
   if ! adb exec-out run-as "$PKG" cat "files/runtime-$p.wav" > "runtime-report/$p.wav" || ! test -s "runtime-report/$p.wav"; then
