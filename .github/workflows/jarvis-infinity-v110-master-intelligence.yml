@@ -341,7 +341,7 @@ jobs:
             echo "Failed job log unavailable; no source edit." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" > "$RUNNER_TEMP/jarvis-failure.log"
+          gh api --allow-escape-sequences "repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" > "$RUNNER_TEMP/jarvis-failure.log"
           echo "eligible=true" >> "$GITHUB_OUTPUT"
       - name: Prepare bounded AI repair from failed checks
         if: steps.gate.outputs.eligible == 'true'

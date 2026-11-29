@@ -27,6 +27,9 @@ def allowed(p):
             and p.relative_to(ROOT).parts[0] in {"voice", "ui", "omega"}
             and not re.search(r"auth|secret|key|token|provider|api|permission|security|preference|network|update|accessibility|payment", p.name, re.I))
 log = pathlib.Path(sys.argv[1]).read_text(errors="replace")
+# CI logs are untrusted. Remove terminal controls before matching or sending evidence.
+log = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", log)
+log = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", log)
 # Only compiler diagnostics and a specifically recognized runtime assertion are sent.
 candidates = set()
 evidence = []

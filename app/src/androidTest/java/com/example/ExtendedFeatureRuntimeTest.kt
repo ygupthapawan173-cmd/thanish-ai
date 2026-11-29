@@ -26,7 +26,9 @@ class ExtendedFeatureRuntimeTest {
         .also { assertTrue("CI Gemini credential unavailable", it.isNotBlank()) }
     // Never print provider response/error bodies or credentials in instrumentation output.
     private fun <T> verified(result: Result<T>, label: String): T {
-        assertTrue("$label failed (" + (result.exceptionOrNull()?.javaClass?.simpleName ?: "unknown") + ")", result.isSuccess)
+        val failure = result.exceptionOrNull()
+        val code = Regex("HTTP [0-9]{3}").find(failure?.message.orEmpty())?.value
+        assertTrue("$label failed (" + (code ?: failure?.javaClass?.simpleName ?: "unknown") + ")", result.isSuccess)
         return result.getOrThrow()
     }
 
@@ -100,8 +102,10 @@ class ExtendedFeatureRuntimeTest {
     }
 
     @Test fun accessibilityNavigation() = runBlocking {
+        // Default UiAutomation suppresses ordinary accessibility services.
+        val automation = instrumentation.getUiAutomation(android.app.UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         fun shell(command: String): String =
-            android.os.ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command))
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command))
                 .bufferedReader().use { it.readText().trim() }
         val component = context.packageName + "/com.example.control.PanduAccessibilityService"
         val priorServices = shell("settings get secure enabled_accessibility_services")
@@ -110,7 +114,8 @@ class ExtendedFeatureRuntimeTest {
             val serviceList = (priorServices.takeUnless { it == "null" || it.isBlank() }?.split(":").orEmpty() + component).distinct().joinToString(":")
             shell("settings put secure enabled_accessibility_services $serviceList")
             shell("settings put secure accessibility_enabled 1")
-            val deadline = SystemClock.elapsedRealtime() + 20000
+            shell("am start -W -n " + context.packageName + "/com.example.MainActivity")
+            val deadline = SystemClock.elapsedRealtime() + 30000
             while (!PanduAccessibilityService.isConnected.value && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(250)
             assertTrue("Accessibility service not connected",PanduAccessibilityService.isConnected.value)
             val reply = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
