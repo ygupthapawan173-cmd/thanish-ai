@@ -48,9 +48,11 @@ class OpenAiRealtimeClient(
         .pingInterval(20, TimeUnit.SECONDS)
         .build()
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO +
+        com.example.security.CrashRecoveryHandler.engineExceptionHandler("OpenAI Live") { error -> synchronized(this) { closeResources(); _state.value = LiveDuplexState(error = "Live engine failed — see Diagnostics") } })
     @Volatile private var webSocket: WebSocket? = null
     private var captureJob: Job? = null
+    private var setupJob: Job? = null
     private var audioRecord: AudioRecord? = null
     private var audioTrack: AudioTrack? = null
     private var aec: AcousticEchoCanceler? = null
@@ -65,7 +67,8 @@ class OpenAiRealtimeClient(
     fun connect() {
         disconnect()
         fallbackTried = false
-        openSocket(modelProvider().ifBlank { "gpt-live-1.1" })
+        try { openSocket(modelProvider().ifBlank { "gpt-live-1.1" }) }
+        catch (e: Exception) { com.example.security.CrashRecoveryHandler.reportEngineFailure("OpenAI Live connection", e); closeResources(); _state.value = LiveDuplexState(error = "Unable to open Live connection") }
     }
 
     @Synchronized
@@ -110,24 +113,40 @@ class OpenAiRealtimeClient(
 
             override fun onMessage(webSocket: WebSocket, text: String) {
                 if (this@OpenAiRealtimeClient.webSocket !== webSocket) return
-                val j = runCatching { JSONObject(text) }.getOrNull() ?: return
+                val j = try { JSONObject(text) } catch (e: Exception) {
+                    com.example.security.CrashRecoveryHandler.reportEngineFailure("OpenAI Live JSON", e)
+                    return
+                }
                 val type = j.optString("type")
                 if (type == "session.updated" && !_state.value.isConnected) {
                 runCatching {
                     check(allowedProvider()) { "Cloud audio consent changed" }
                     initPlayback()
                     startCapture(webSocket)
+                    setupJob?.cancel(); setupJob = null
                     _state.value = LiveDuplexState(isConnected = true, activeModel = modelId, statusText = "OpenAI Live Active")
                 }.onFailure { err ->
+                    com.example.security.CrashRecoveryHandler.reportEngineFailure("OpenAI Live setup", err)
                     closeResources()
                     _state.value = LiveDuplexState(error = err.message ?: "Audio capture error")
                 }
                 } else if (type == "response.output_audio.delta" || type == "response.audio.delta") {
                     val delta = j.optString("delta")
                     if (delta.isNotBlank()) {
-                        val pcm = Base64.decode(delta, Base64.DEFAULT)
-                        _state.value = _state.value.copy(isAiSpeaking = true, statusText = "Speaking...")
-                        runCatching { val written = audioTrack?.write(pcm, 0, pcm.size) ?: 0; if (written > 0) AudioSpectrumBus.feed(pcm, written, 24000, true) }
+                        try {
+                            val pcm = Base64.decode(delta, Base64.DEFAULT)
+                            check(pcm.isNotEmpty() && pcm.size % 2 == 0 && pcm.size <= 512 * 1024)
+                            _state.value = _state.value.copy(isAiSpeaking = true, statusText = "Speaking...")
+                            val written = audioTrack?.write(pcm, 0, pcm.size) ?: -1
+                            check(written > 0) { "AudioTrack write failed ($written)" }
+                            AudioSpectrumBus.feed(pcm, written, 24000, true)
+                        } catch (e: Exception) {
+                            com.example.security.CrashRecoveryHandler.reportEngineFailure("OpenAI Live playback", e)
+                            if (this@OpenAiRealtimeClient.webSocket === webSocket) {
+                                closeResources()
+                                _state.value = LiveDuplexState(error = "Live playback failed")
+                            }
+                        }
                     }
                 } else if (type == "response.output_audio.done" || type == "response.audio.done" || type == "response.done") {
                     _state.value = _state.value.copy(isAiSpeaking = false, statusText = "Listening...")
@@ -147,6 +166,7 @@ class OpenAiRealtimeClient(
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (this@OpenAiRealtimeClient.webSocket !== webSocket) return
                 val code = response?.code ?: 0
+                com.example.security.CrashRecoveryHandler.recordProviderFailure("openai-live", "OpenAI Live", t.message ?: "Connection failed", t, code.takeIf { it > 0 })
                 closeResources()
                 if (!fallbackTried && code == 404 && modelId != "gpt-realtime-2.1") {
                     fallbackTried = true
@@ -162,11 +182,24 @@ class OpenAiRealtimeClient(
                 _state.value = LiveDuplexState(statusText = "OpenAI Live Idle")
             }
         })
+        val expectedSocket = webSocket
+        setupJob = scope.launch {
+            delay(12_000L)
+            synchronized(this@OpenAiRealtimeClient) {
+                if (webSocket === expectedSocket && _state.value.isConnecting) {
+                    com.example.security.CrashRecoveryHandler.recordProviderFailure("openai-live", "OpenAI Live", "Session setup timeout")
+                    closeResources()
+                    _state.value = LiveDuplexState(error = "Live connection timed out")
+                }
+            }
+        }
     }
 
     private fun initPlayback() {
         val rate = 24000
-        val minBuf = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT).coerceAtLeast(4096)
+        val minimum = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        check(minimum > 0) { "Invalid playback buffer ($minimum)" }
+        val minBuf = minimum.coerceAtLeast(4096)
         audioTrack = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
             .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
@@ -179,7 +212,9 @@ class OpenAiRealtimeClient(
     @SuppressLint("MissingPermission")
     private fun startCapture(ws: WebSocket) {
         val rate = 24000
-        val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT).coerceAtLeast(3200)
+        val minimum = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        check(minimum > 0) { "Invalid microphone buffer ($minimum)" }
+        val min = minimum.coerceAtLeast(3200)
         val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, min)
         audioRecord = rec
         check(rec.state == AudioRecord.STATE_INITIALIZED)
@@ -191,10 +226,16 @@ class OpenAiRealtimeClient(
 
         captureJob = scope.launch {
             val buf = ByteArray(1024)
+            var emptyReads = 0
             while (isActive && webSocket === ws) {
                 if (!allowedProvider()) { closeResources(); _state.value = LiveDuplexState(error = "Live session stopped for privacy"); break }
-                val n = rec.read(buf, 0, buf.size)
-                if (n > 0 && n % 2 == 0) {
+                val n = try { rec.read(buf, 0, buf.size) } catch (e: Exception) {
+                    if (webSocket === ws) { com.example.security.CrashRecoveryHandler.reportEngineFailure("OpenAI Live mic", e); closeResources(); _state.value = LiveDuplexState(error = "Microphone read failed") }
+                    break
+                }
+                if (webSocket !== ws) break
+                if (n in 1..buf.size && n % 2 == 0) {
+                    emptyReads = 0
                     var sum = 0.0
                     var i = 0
                     while (i < n - 1) {
@@ -209,7 +250,8 @@ class OpenAiRealtimeClient(
                         .put("type", "input_audio_buffer.append")
                         .put("audio", Base64.encodeToString(buf.copyOf(n), Base64.NO_WRAP))
                     if (!allowedProvider() || ws.queueSize() > 256 * 1024L || !ws.send(payload.toString())) { closeResources(); _state.value = LiveDuplexState(error = "Live audio stopped"); break }
-                } else if (n < 0) {
+                } else if (n != 0 || ++emptyReads > 60) {
+                    com.example.security.CrashRecoveryHandler.recordProviderFailure("openai-live", "OpenAI Live", "Invalid or stalled microphone read ($n)")
                     closeResources(); _state.value = LiveDuplexState(error = "Microphone read failed"); break
                 } else { delay(15L) }
             }
@@ -218,12 +260,13 @@ class OpenAiRealtimeClient(
 
     @Synchronized
     private fun closeResources() {
+        setupJob?.cancel(); setupJob = null
         captureJob?.cancel(); captureJob = null
         runCatching { aec?.release() }; aec = null
         runCatching { ns?.release() }; ns = null
         runCatching { agc?.release() }; agc = null
-        runCatching { audioRecord?.stop(); audioRecord?.release() }; audioRecord = null
-        runCatching { audioTrack?.pause(); audioTrack?.flush(); audioTrack?.release() }; audioTrack = null
+        runCatching { audioRecord?.stop() }; runCatching { audioRecord?.release() }; audioRecord = null
+        runCatching { audioTrack?.pause() }; runCatching { audioTrack?.flush() }; runCatching { audioTrack?.release() }; audioTrack = null
         val oldSocket = webSocket; webSocket = null
         runCatching { oldSocket?.close(1000, "Done") }
         VoiceMic.lease.release(this)

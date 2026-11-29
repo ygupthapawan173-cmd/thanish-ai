@@ -210,6 +210,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow(PanduUiState())
     val uiState: StateFlow<PanduUiState> = _uiState.asStateFlow()
 
+    private val engineHandler = com.example.security.CrashRecoveryHandler.engineExceptionHandler("App engine")
+    private var metricsJob: Job? = null
     private var activeQueryJob: Job? = null
     private var querySpeechGeneration = 0L
     private var followUpTurns = 0
@@ -225,7 +227,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     init {
         slotManager.syncPrimarySettingsToSlots()
         refreshLocalAck()
-        viewModelScope.launch {
+        viewModelScope.launch(engineHandler) {
             AgentHudBus.isAppInForeground.collectLatest { active ->
                 if (active) while (AgentHudBus.isAppInForeground.value) {
                     val cm = appContext.getSystemService(ConnectivityManager::class.java)
@@ -242,7 +244,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             followUpAfterReply = false
             if (rearm) {
                 val token = followUpGeneration
-                viewModelScope.launch {
+                viewModelScope.launch(engineHandler) {
                     kotlinx.coroutines.delay(250L)
                     val s = preferences.settings.value
                     val cur = _uiState.value
@@ -262,19 +264,19 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             } else clearFollowUp()
         }
 
-        viewModelScope.launch {
+        viewModelScope.launch(engineHandler) {
             preferences.settings.collect { s ->
                 _uiState.update { it.copy(settings = s) }
                 refreshDerivedMetrics()
             }
         }
-        viewModelScope.launch {
+        viewModelScope.launch(engineHandler) {
             slotManager.slots.collect { list ->
                 _uiState.update { it.copy(slots = list) }
                 refreshDerivedMetrics()
             }
         }
-        viewModelScope.launch {
+        viewModelScope.launch(engineHandler) {
             voiceInputController.state.collect { st ->
                 if (st.errorMessage != null) clearFollowUp()
                 _uiState.update { cur ->
@@ -296,7 +298,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                 refreshDerivedMetrics()
             }
         }
-        viewModelScope.launch {
+        viewModelScope.launch(engineHandler) {
             ttsController.isSpeaking.collect { speaking ->
                 _uiState.update { cur ->
                     val nextState = when {
@@ -310,13 +312,13 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                 refreshDerivedMetrics()
             }
         }
-        viewModelScope.launch {
+        viewModelScope.launch(engineHandler) {
             ttsController.ttsStatus.collect { note ->
                 _uiState.update { it.copy(ttsStatusNote = note) }
                 refreshDerivedMetrics()
             }
         }
-        viewModelScope.launch {
+        viewModelScope.launch(engineHandler) {
             OnlineBackgroundVoiceService.status.collect { st ->
                 _uiState.update { it.copy(bgServiceStatus = st) }
                 if (st.startsWith("Wake start failed") || st.startsWith("Wake library unavailable") || st.startsWith("Wake service failed") || st.startsWith("Stopped by privacy") || st.startsWith("Android foreground") || st.startsWith("Grant Microphone")) {
@@ -325,7 +327,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                 refreshDerivedMetrics()
             }
         }
-        viewModelScope.launch {
+        viewModelScope.launch(engineHandler) {
             geminiLiveEngine.state.collect { live ->
                 _uiState.update { cur ->
                     val nextState = when {
@@ -338,41 +340,41 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                 refreshDerivedMetrics()
             }
         }
-        viewModelScope.launch {
+        viewModelScope.launch(engineHandler) {
             openAiRealtime.state.collect { oai ->
                 _uiState.update { cur -> cur.copy(openAiLiveState = oai, audioAmplitude = if (oai.isConnected) oai.amplitude else cur.audioAmplitude,
                     aiActivityState = when { oai.isAiSpeaking -> AiActivityState.SPEAKING; oai.isConnected -> AiActivityState.LISTENING; else -> cur.aiActivityState }) }
                 refreshDerivedMetrics()
             }
         }
-        viewModelScope.launch {
+        viewModelScope.launch(engineHandler) {
             PanduAccessibilityService.isConnected.collect { connected ->
                 _uiState.update { it.copy(accessibilityConnected = connected) }
                 refreshDerivedMetrics()
             }
         }
-        viewModelScope.launch {
+        viewModelScope.launch(engineHandler) {
             NotificationInbox.items.collect { items ->
                 _uiState.update { it.copy(unreadNotifCount = items.size) }
                 refreshDerivedMetrics()
             }
         }
-        viewModelScope.launch {
+        viewModelScope.launch(engineHandler) {
             NotificationInbox.pendingReply.collect { pending ->
                 _uiState.update { it.copy(pendingNotifReply = pending) }
             }
         }
-        viewModelScope.launch {
+        viewModelScope.launch(engineHandler) {
             ApiQuotaTracker.snapshot.collect { snap ->
                 _uiState.update { it.copy(telemetry = snap) }
             }
         }
-        viewModelScope.launch {
+        viewModelScope.launch(engineHandler) {
             SmartTriggerBus.events.collect { ev ->
                 _uiState.update { it.copy(statusBanner = "${ev.title}: ${ev.message}") }
             }
         }
-        viewModelScope.launch {
+        viewModelScope.launch(engineHandler) {
             AgentHudBus.timedWakeTriggers.collect { event ->
                 handleInlineWakeCommand(event.inlineCommand, event.detectedAtElapsedMs)
             }
@@ -407,7 +409,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openSettingsPage(pageIndex: Int) {
-        _uiState.update { it.copy(currentTab = JarvisTab.SETTINGS, settingsCategoryPage = pageIndex) }
+        _uiState.update { it.copy(currentTab = if (pageIndex in setOf(1, 8, 9)) JarvisTab.VOICE else JarvisTab.SETTINGS, settingsCategoryPage = pageIndex) }
     }
 
     fun clearBanner() {
@@ -444,7 +446,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
 
     fun testSlotConnection(slot: ApiSlot) {
         if (slot.provider == SlotProvider.SARVAM) return
-        viewModelScope.launch {
+        viewModelScope.launch(engineHandler) {
             _uiState.update { it.copy(isTestingConnection = true, diagnosticResult = null) }
             val result = repository.testSlotConnection(slot)
             _uiState.update {
@@ -462,7 +464,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun discoverAllModels() {
-        viewModelScope.launch {
+        viewModelScope.launch(engineHandler) {
             _uiState.update { it.copy(isDiscoveringModels = true) }
             val res = repository.discoverAllConfiguredModels()
             _uiState.update {
@@ -508,7 +510,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             PreloadedAckPlayer.playImmediateAck(appContext, s.languageTag, ended) { ackReady.complete(Unit) }
         } else ackReady.complete(Unit)
 
-        activeQueryJob = viewModelScope.launch {
+        activeQueryJob = viewModelScope.launch(engineHandler) {
             var streamStarted = false
             var streamFinalized = false
             _uiState.update {
@@ -533,7 +535,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                         _uiState.update { it.copy(streamingReply = partial) }
                     },
                     onSpeechPartial = { partial ->
-                        viewModelScope.launch {
+                        viewModelScope.launch(engineHandler) {
                             if (withTimeoutOrNull(5_500L) { ackReady.await(); true } != true) return@launch
                             if (streamFinalized || !canSpeak()) return@launch
                             if (!streamStarted) {
@@ -607,6 +609,14 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                 streamFinalized = true
                 if (streamStarted && speechToken == querySpeechGeneration) ttsController.stop()
                 throw e
+            } catch (e: Exception) {
+                com.example.security.CrashRecoveryHandler.reportEngineFailure("AI streaming", e)
+                streamFinalized = true
+                if (speechToken == querySpeechGeneration) {
+                    ttsController.stop()
+                    clearFollowUp()
+                    _uiState.update { it.copy(isThinking = false, streamingReply = "", aiActivityState = AiActivityState.STANDBY, statusBanner = "AI request failed — see Diagnostics") }
+                }
             }
         }
     }
@@ -874,7 +884,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(statusBanner = "Enable Accessibility Service first for screen capture") }
             return
         }
-        viewModelScope.launch {
+        viewModelScope.launch(engineHandler) {
             val b64 = svc.captureScreenBase64Jpeg()
             if (b64.isNullOrBlank()) {
                 _uiState.update { it.copy(statusBanner = "Screen capture failed or blocked") }
@@ -916,7 +926,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     fun cancelPendingNotifReply() = NotificationInbox.clearPendingReply()
 
     fun saveFlashlightSchedule(name: String, hour24: Int, minute: Int, turnOn: Boolean) {
-        viewModelScope.launch {
+        viewModelScope.launch(engineHandler) {
             val clean = name.trim().ifBlank { "Scheduled Flashlight" }
             val steps = """[{"tool":"toggle_flashlight","args":{"enabled":$turnOn}}]"""
             database.saveRoutine(
@@ -947,7 +957,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun runRoutineByName(name: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(engineHandler) {
             val msg = actionExecutor.executeRoutineByName(name)
             refreshSystemMetrics()
             _uiState.update { it.copy(statusBanner = msg) }
@@ -970,7 +980,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
 
     fun checkSignedUpdates(autoInstallIfNewer: Boolean = false, automatic: Boolean = false) {
         if (_uiState.value.isCheckingUpdate || updateDownloadRunning) return
-        viewModelScope.launch {
+        viewModelScope.launch(engineHandler) {
             val s = preferences.settings.value
             _uiState.update { it.copy(isCheckingUpdate = true, availableRelease = null, updateStatusMessage = "Checking verified release...") }
             val res = updater.checkLatestRelease(s.releaseRepoSlug, s.releaseAuthToken)
@@ -1005,7 +1015,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         if (updateDownloadRunning || _uiState.value.isCheckingUpdate) return
         val rel = _uiState.value.availableRelease ?: return
         updateDownloadRunning = true
-        viewModelScope.launch {
+        viewModelScope.launch(engineHandler) {
             try {
             updater.downloadVerifyAndPromptInstall(rel) { progress ->
                 _uiState.update { it.copy(updateStatusMessage = progress) }
@@ -1019,6 +1029,13 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshSystemMetrics() {
+        if (metricsJob?.isActive == true) return
+        metricsJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO + engineHandler) {
+            collectSystemMetrics()
+        }
+    }
+
+    private suspend fun collectSystemMetrics() {
         val pm = appContext.getSystemService(PowerManager::class.java)
         val bm = appContext.getSystemService(BatteryManager::class.java)
         val am = appContext.getSystemService(ActivityManager::class.java)
@@ -1071,19 +1088,24 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             cloudConsentGranted = _uiState.value.settings.cloudAudioConsentGranted
         )
 
+        val installed = actionExecutor.phoneControl.getInstalledLauncherApps()
+        val volume = actionExecutor.phoneControl.getMediaVolumePercent()
+        val routines = database.getAllRoutines()
+        val logs = database.getRecentAuditLogs(15)
+        kotlin.coroutines.coroutineContext.ensureActive()
         _uiState.update {
             it.copy(
                 batteryPercent = batteryPct,
                 isCharging = charging,
-                mediaVolumePercent = actionExecutor.phoneControl.getMediaVolumePercent(),
-                installedApps = actionExecutor.phoneControl.getInstalledLauncherApps(),
+                mediaVolumePercent = volume,
+                installedApps = installed,
                 ramFreeMb = freeRam,
                 ramTotalMb = totalRam,
                 internetValidated = validated,
                 networkLabel = netType,
                 notificationAccessGranted = notifListenerEnabled,
-                routines = database.getAllRoutines(),
-                auditLogs = database.getRecentAuditLogs(15),
+                routines = routines,
+                auditLogs = logs,
                 batteryOptIgnored = pm?.isIgnoringBatteryOptimizations(appContext.packageName) == true,
                 micPermGranted = micPerm,
                 notifPermGranted = notifPerm,
@@ -1160,12 +1182,13 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
-        voiceInputController.release()
-        ttsController.release()
-        geminiLiveEngine.release()
-        openAiRealtime.release()
-        preferences.close()
-        database.close()
+        activeQueryJob?.cancel()
+        metricsJob?.cancel()
+        listOf<() -> Unit>({ voiceInputController.release() }, { ttsController.release() },
+            { geminiLiveEngine.release() }, { openAiRealtime.release() }, { preferences.close() }, { database.close() })
+            .forEach { cleanup ->
+                runCatching { cleanup() }.onFailure { com.example.security.CrashRecoveryHandler.reportEngineFailure("Lifecycle cleanup", it) }
+            }
         super.onCleared()
     }
 }

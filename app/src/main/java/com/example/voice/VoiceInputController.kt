@@ -63,7 +63,8 @@ class VoiceInputController(
     private val appContext = context.applicationContext
     private var diagnosticChain = ""
     private val main = Handler(Looper.getMainLooper())
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate +
+        com.example.security.CrashRecoveryHandler.engineExceptionHandler("Voice recognition") { error -> main.post { if (!released) finishError(8, "Voice engine failed — see Diagnostics") } })
 
     private var recognizer: SpeechRecognizer? = null
     private var sarvamClient: SarvamRealtimeSttClient? = null

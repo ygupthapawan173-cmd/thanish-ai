@@ -28,7 +28,8 @@ internal class CloudTranscribeClient(
 ) {
     private val gemini = engine == StreamingVoiceEngineKind.GEMINI_TRANSCRIBE_LIVE
     private val rate = if (gemini) 16000 else 24000
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO +
+        com.example.security.CrashRecoveryHandler.engineExceptionHandler("Cloud STT") { error -> fail("Capture coroutine failed") })
     private val http = OkHttpClient.Builder().readTimeout(0, TimeUnit.MILLISECONDS).pingInterval(20, TimeUnit.SECONDS).build()
     private val _state = MutableStateFlow(StreamSttState(engineName = engine.label))
     val state = _state.asStateFlow()
@@ -74,7 +75,7 @@ internal class CloudTranscribeClient(
             }
             override fun onMessage(ws: WebSocket, text: String) = receive(ws, text)
             override fun onMessage(ws: WebSocket, bytes: ByteString) = receive(ws, bytes.utf8())
-            override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) { fail("Transcription connection failed" + (response?.let { " HTTP " + it.code } ?: "")) }
+            override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) { if (!finished && socket === ws) { com.example.security.CrashRecoveryHandler.reportEngineFailure(engine.label, t); fail("Transcription connection failed" + (response?.let { " HTTP " + it.code } ?: "")) } }
             override fun onClosed(ws: WebSocket, code: Int, reason: String) { if (!finished) fail("Transcription closed ($code)") }
         })
         watchdog = scope.launch {
@@ -91,7 +92,11 @@ internal class CloudTranscribeClient(
     private fun receive(ws: WebSocket, text: String) {
         if (finished || socket !== ws) return
         if (!allowed()) { fail("Cloud audio stopped for privacy"); return }
-        val j = runCatching { JSONObject(text) }.getOrNull() ?: return
+        val j = try { JSONObject(text) } catch (e: Exception) {
+            com.example.security.CrashRecoveryHandler.reportEngineFailure(engine.label, e)
+            fail("Invalid transcription response")
+            return
+        }
         val type = j.optString("type")
         if (j.has("error") || type == "error" || type.endsWith("transcription.failed")) { fail("Transcription provider rejected session"); return }
         if ((gemini && j.has("setupComplete")) || (!gemini && type == "session.updated")) {
@@ -149,7 +154,7 @@ internal class CloudTranscribeClient(
                     delay(15); continue
                 }
                 empty = 0
-                if (n % 2 != 0) error("Invalid PCM frame")
+                if (n > pcm.size || n % 2 != 0) error("Invalid PCM frame")
                 var sum = 0.0
                 for (i in 0 until n step 2) {
                     val v = ((pcm[i + 1].toInt() shl 8) or (pcm[i].toInt() and 255)).toShort().toDouble()
@@ -178,8 +183,8 @@ internal class CloudTranscribeClient(
             }
             if (!finished) fail("Cloud audio stopped")
         } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { if (!finished) fail(e.message ?: "Capture failed") }
-        catch (_: LinkageError) { if (!finished) fail("Native capture unavailable") }
+        catch (e: Exception) { if (!finished) { com.example.security.CrashRecoveryHandler.reportEngineFailure(engine.label, e); fail(e.message ?: "Capture failed") } }
+        catch (e: LinkageError) { if (!finished) { com.example.security.CrashRecoveryHandler.reportEngineFailure(engine.label, e); fail("Native capture unavailable") } }
     }
 
     @Synchronized private fun complete(text: String) {

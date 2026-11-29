@@ -78,6 +78,8 @@ import com.example.ui.components.ParticleRibbonWaveform
 import com.example.ui.theme.OmegaColors
 import com.example.ui.theme.omegaGlassCard
 import com.example.ui.theme.omegaSwitchColors
+import com.example.ui.theme.CosmicSwitch
+import com.example.ui.theme.cosmicClickable
 import com.example.ui.theme.omegaTextFieldColors
 
 // ---------------------------------------------------------------------------
@@ -553,6 +555,25 @@ fun VoiceTabScreen(
     viewModel: PanduViewModel
 ) {
     val s = uiState.settings
+    val page = uiState.settingsCategoryPage
+    if (page in setOf(1, 8, 9)) {
+        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item {
+                Text("← All Voice Controls", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable { viewModel.navigateTo(JarvisTab.VOICE) }.padding(12.dp))
+            }
+            item {
+                when (page) {
+                    1 -> VoicePreferencesSection(uiState, viewModel)
+                    8 -> WakeSettingsSection(uiState, viewModel)
+                    9 -> Column(Modifier.fillMaxWidth().omegaGlassCard(20.dp).padding(14.dp)) { OfflineHdVoiceSettings(uiState, viewModel) }
+                    else -> Unit
+                }
+            }
+            item { Spacer(Modifier.height(12.dp)) }
+        }
+        return
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -563,23 +584,24 @@ fun VoiceTabScreen(
         item {
             Column(Modifier.fillMaxWidth().omegaGlassCard(22.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Live voice & audio", color = OmegaColors.IceWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    SapphireMicOrb(rawAmplitude = uiState.audioAmplitude, listeningState = uiState.aiActivityState,
+                        orbSize = 112.dp, pureOrb = true, onOrbClick = { viewModel.toggleVoiceListening() })
+                }
                 ParticleRibbonWaveform(
                     isActive = uiState.isListening || uiState.isSpeaking || uiState.liveDuplexState.isConnected || uiState.openAiLiveState.isConnected,
                     audioAmplitude = uiState.audioAmplitude, height = 56.dp
                 )
                 Text(uiState.voiceDiagNote, color = OmegaColors.MutedSlate, fontSize = 12.sp)
-                Button(onClick = { viewModel.toggleVoiceListening() }, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (uiState.isListening) "Stop listening" else "Listen")
-                }
-                OutlinedButton(onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) {
-                    Text("HD Voice Studio")
+                BrainToggleRow("Listen now", uiState.isListening) { checked ->
+                    if (checked != uiState.isListening) viewModel.toggleVoiceListening()
                 }
             }
         }
         // Sarvam Telugu Premium Voice Card
         item {
             Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(18.dp, highlighted = uiState.isSpeaking).padding(14.dp)) {
-                Text("Offline HD + Gemini Premium Voice", color = OmegaColors.IceWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("Voice Engine Preferences", color = OmegaColors.IceWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Text(uiState.ttsStatusNote, color = OmegaColors.NeonCyan, fontSize = 12.sp)
                 Spacer(Modifier.height(10.dp))
 
@@ -595,9 +617,40 @@ fun VoiceTabScreen(
                     }
                 }
 
-                BrainToggleRow("Speak Replies Automatically", s.autoSpeak) { checked ->
-                    viewModel.updateSettings { it.copy(autoSpeak = checked) }
-                }
+                BrainToggleRow("Cloud audio consent", s.cloudAudioConsentGranted) { checked -> viewModel.updateSettings { it.copy(cloudAudioConsentGranted = checked) } }
+                BrainToggleRow("Microphone privacy mute", s.micPrivacyMuted) { checked -> viewModel.updateSettings { it.copy(micPrivacyMuted = checked) } }
+                BrainToggleRow("Live session audio", s.useLiveSessionAudio) { checked -> viewModel.updateSettings { it.copy(useLiveSessionAudio = checked) } }
+                OutlinedButton(onClick = { viewModel.openSettingsPage(1) }, modifier = Modifier.fillMaxWidth()) { Text("Voice preferences") }
+            }
+        }
+        item {
+            Column(Modifier.fillMaxWidth().omegaGlassCard(20.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Continuous Listening", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
+                BrainToggleRow("Continue conversation", s.continuousConversation) { checked -> viewModel.updateSettings { it.copy(continuousConversation = checked) } }
+                Text("Up to five follow-ups; stops on silence, privacy mute or leaving the app.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+            }
+        }
+        item {
+            Column(Modifier.fillMaxWidth().omegaGlassCard(20.dp).padding(14.dp)) {
+                Text("Audio Output & Speed", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
+                BrainToggleRow("Speak Replies Automatically", s.autoSpeak) { checked -> viewModel.updateSettings { it.copy(autoSpeak = checked) } }
+                var speed by remember(s.voicePlaybackSpeed) { mutableFloatStateOf(s.voicePlaybackSpeed) }
+                Text("Reply playback speed: " + String.format(java.util.Locale.US, "%.1f×", speed), color = OmegaColors.MutedSlate, fontSize = 12.sp)
+                Slider(value = speed, onValueChange = { speed = it }, valueRange = 0.8f..1.2f, steps = 3,
+                    onValueChangeFinished = { viewModel.updateSettings { it.copy(voicePlaybackSpeed = speed) } },
+                    colors = SliderDefaults.colors(thumbColor = OmegaColors.NeonCyan, activeTrackColor = OmegaColors.NeonCyan))
+                var volume by remember(uiState.mediaVolumePercent) { mutableFloatStateOf(uiState.mediaVolumePercent.toFloat()) }
+                Text("Media volume: " + volume.toInt() + "%", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+                Slider(value = volume, onValueChange = { volume = it }, valueRange = 0f..100f,
+                    onValueChangeFinished = { viewModel.setMediaVolume(volume.toInt()) },
+                    colors = SliderDefaults.colors(thumbColor = OmegaColors.NeonCyan, activeTrackColor = OmegaColors.NeonCyan))
+            }
+        }
+        item {
+            Column(Modifier.fillMaxWidth().omegaGlassCard(20.dp).padding(14.dp)) {
+                Text("HD Voice Studio", color = OmegaColors.IceWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                BrainToggleRow("Prefer Android offline voice", s.offlineVoicePreferred) { checked -> viewModel.updateSettings { it.copy(offlineVoicePreferred = checked) } }
+                OutlinedButton(onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) { Text("Voice studio") }
 
                 Spacer(Modifier.height(8.dp))
                 Button(
@@ -621,7 +674,7 @@ fun VoiceTabScreen(
         // Ultra Online Wake + Offline Fallback + Yes Boss Latency Card
         item {
             Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp)) {
-                Text("Wake Word & Streaming STT Engine", color = OmegaColors.IceWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("Wake & Listening", color = OmegaColors.IceWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Text("Active: ${uiState.voiceBenchmark.selectedEngine.label} • ${uiState.voiceBenchmark.reason}", color = OmegaColors.NeonCyan, fontSize = 12.sp)
                 Spacer(Modifier.height(6.dp))
 
@@ -935,6 +988,6 @@ fun BrainToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(label, color = OmegaColors.IceWhite, fontSize = 13.sp, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onCheckedChange, colors = omegaSwitchColors())
+        CosmicSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }

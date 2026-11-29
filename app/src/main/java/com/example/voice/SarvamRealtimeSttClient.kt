@@ -66,7 +66,8 @@ class SarvamRealtimeSttClient(
         .pingInterval(20, TimeUnit.SECONDS)
         .build()
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO +
+        com.example.security.CrashRecoveryHandler.engineExceptionHandler("Sarvam STT") { error -> fail(sessionToken, "Capture coroutine failed", error) })
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var webSocket: WebSocket? = null
     @Volatile private var sessionToken = 0L
@@ -135,7 +136,10 @@ class SarvamRealtimeSttClient(
 
             override fun onMessage(webSocket: WebSocket, text: String): Unit = synchronized(this@SarvamRealtimeSttClient) {
                 if (token != sessionToken || this@SarvamRealtimeSttClient.webSocket !== webSocket) return@synchronized
-                val json = runCatching { JSONObject(text) }.getOrNull() ?: return@synchronized
+                val json = try { JSONObject(text) } catch (e: Exception) {
+                    fail(token, "Invalid Sarvam response", e)
+                    return@synchronized
+                }
                 val err = json.optString("error").ifBlank { json.optJSONObject("data")?.optString("error").orEmpty() }.ifBlank { if (json.optString("event") == "error") "Provider error" else "" }
                 if (err.isNotBlank()) {
                     fail(token, "Saaras V4 provider error")
@@ -249,7 +253,10 @@ class SarvamRealtimeSttClient(
             val buf = ByteArray(1024)
             var empty = 0
             while (isActive && token == sessionToken && webSocket === ws) {
-                val read = rec.read(buf, 0, buf.size)
+                val read = try { rec.read(buf, 0, buf.size) } catch (e: Exception) {
+                    fail(token, "Sarvam microphone read failed", e)
+                    break
+                }
                 if (token != sessionToken) break
                 if (AudioCapturePolicy.validPcmRead(read, buf.size)) {
                     empty = 0

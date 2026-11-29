@@ -70,6 +70,10 @@ import com.example.data.SlotStatus
 import com.example.ui.theme.OmegaColors
 import com.example.ui.theme.omegaGlassCard
 import com.example.ui.theme.omegaTextFieldColors
+import com.example.ui.theme.cosmicClickable
+import com.example.ui.theme.CosmicSwitch
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.Box
 
 private data class SettingsSectionMeta(val index: Int, val title: String, val subtitle: String, val aliases: String)
 
@@ -77,15 +81,16 @@ private val SETTINGS_SECTIONS = listOf(
     SettingsSectionMeta(0, "API Keys & Multi-Slot Manager", "Gemini Direct & OpenAI GPT key slots", "api key slot gemini openai"),
     SettingsSectionMeta(1, "Voice Engine Preferences", "Telugu/English recognition & offline HD voices", "voice offline wake lock telugu"),
     SettingsSectionMeta(2, "Model Discovery & Health", "Free priority, paid authorization & catalog discovery", "models discover health free paid"),
-    SettingsSectionMeta(3, "Background Service & Battery", "Foreground microphone service & battery optimization", "battery background service ram"),
+    SettingsSectionMeta(3, "Background Wake Service", "Foreground microphone service & battery optimization", "battery background service ram"),
     SettingsSectionMeta(4, "Permissions Manager", "Microphone, Notifications, Camera, Contacts, Accessibility", "permissions mic notification camera accessibility"),
-    SettingsSectionMeta(5, "Privacy & Security", "Confirm actions, biometric gate, keystore & lock-screen guard", "privacy security biometric keystore"),
+    SettingsSectionMeta(5, "App Security", "Confirm actions, biometric gate, keystore & lock-screen guard", "privacy security biometric keystore"),
     SettingsSectionMeta(6, "Self-Upgrade Center", "Verify signed GitHub releases, SHA-256 & install", "update upgrade release sha256 apk"),
     SettingsSectionMeta(7, "About", "Version · Developer · Licenses", "about guptha version developer license"),
     SettingsSectionMeta(8, "Wake & Listening", "Hey JARVIS · screen lock", "wake yes boss listening porcupine background"),
     SettingsSectionMeta(9, "HD Voice Studio", "Android offline voice · Sarvam · Gemini · Preview", "offline packs english telugu voice download"),
-    SettingsSectionMeta(10, "Appearance", "Orb detail · Battery saver", "appearance rendering orb colors animation theme"),
-    SettingsSectionMeta(11, "Master Intelligence Core", "Live System & Voice Diagnostics", "diagnostic xray error crash logs engine readiness http")
+    SettingsSectionMeta(10, "Orb Theme & Neon Accents", "Rendering quality · Cosmic palette", "appearance rendering orb colors animation theme"),
+    SettingsSectionMeta(11, "Master Intelligence Core", "Live System & Voice Diagnostics", "diagnostic xray error crash logs engine readiness http"),
+    SettingsSectionMeta(12, "Quick Backup & Export Config", "Export non-secret preferences", "backup export share config")
 )
 
 @Composable
@@ -94,6 +99,16 @@ fun SettingsTabScreen(
     viewModel: PanduViewModel
 ) {
     val page = uiState.settingsCategoryPage
+    val core by com.example.ai.MasterIntelligenceCore.snapshot.collectAsState()
+    val context = LocalContext.current
+    var wakeConfigured by remember { mutableStateOf(false) }
+    LaunchedEffect(context, uiState.bgServiceStatus) {
+        wakeConfigured = withContext(Dispatchers.IO) { runCatching { PorcupineWakeConfig.configured(context) }.getOrDefault(false) }
+    }
+    val readyCount = com.example.ai.EngineId.entries.count { id ->
+        com.example.ui.components.engineReadiness(id, core.engines[id], uiState, wakeConfigured) == com.example.ai.EngineReadiness.READY
+    }
+    val apiReady = uiState.internetValidated && uiState.slots.any { it.enabled && it.status == SlotStatus.VERIFIED && !it.isCoolingDown(System.currentTimeMillis()) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
 
     LazyColumn(
@@ -131,12 +146,12 @@ fun SettingsTabScreen(
             item {
                 Column {
                     Text("Settings", color = OmegaColors.IceWhite, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                    Text("Voice, intelligence, connectivity & device security", color = OmegaColors.MutedSlate, fontSize = 13.sp)
+                    Text("System, intelligence, connectivity & device security", color = OmegaColors.MutedSlate, fontSize = 13.sp)
                     Spacer(Modifier.height(8.dp))
-                    Row(Modifier.fillMaxWidth().omegaGlassCard(16.dp, highlighted = true).clickable { viewModel.openSettingsPage(11) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().omegaGlassCard(16.dp, highlighted = true).cosmicClickable { viewModel.openSettingsPage(11) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Memory, contentDescription = null, tint = OmegaColors.NeonCyan, modifier = Modifier.size(36.dp))
                         Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) { Text("Master Intelligence Core", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold); Text("15 engines · Live diagnostics", color = OmegaColors.MutedSlate, fontSize = 11.sp) }
+                        Column(Modifier.weight(1f)) { Text("Master Intelligence Core", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold); Text("$readyCount/15 OK · Live diagnostics", color = OmegaColors.MutedSlate, fontSize = 11.sp) }
                         Text("›", color = OmegaColors.NeonCyan, fontSize = 22.sp)
                     }
                     Spacer(Modifier.height(6.dp))
@@ -144,14 +159,14 @@ fun SettingsTabScreen(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
                         label = { Text("Search settings") },
-                        placeholder = { Text("Voice, API, permissions…", color = OmegaColors.MutedSlate) },
+                        placeholder = { Text("API, system, permissions…", color = OmegaColors.MutedSlate) },
                         colors = omegaTextFieldColors(),
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
                 }
             }
-            val visible = listOf(0, 2, 1, 8, 9, 10, 3, 4, 5, 6, 7, 11).map { SETTINGS_SECTIONS[it] }.filter { sec ->
+            val visible = listOf(0, 2, 10, 5, 11, 12, 3, 4, 6, 7).map { SETTINGS_SECTIONS[it] }.filter { sec ->
                 SettingsSearchPolicy.matches(searchQuery, sec.title, sec.subtitle, sec.aliases)
             }
             if (visible.isEmpty()) item { Text("No matching settings. Try another search.", color = OmegaColors.IceWhite, modifier = Modifier.fillMaxWidth().omegaGlassCard().padding(16.dp)) }
@@ -165,7 +180,7 @@ fun SettingsTabScreen(
                         .fillMaxWidth()
                         .omegaGlassCard(16.dp)
                         .heightIn(min = 56.dp)
-                        .clickable { viewModel.openSettingsPage(sec.index) }
+                        .cosmicClickable { viewModel.openSettingsPage(sec.index) }
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
@@ -196,7 +211,24 @@ fun SettingsTabScreen(
                         Text(sec.title, color = OmegaColors.IceWhite, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         Text(sec.subtitle, color = OmegaColors.MutedSlate, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
-                    Text("›", color = OmegaColors.NeonCyan, fontSize = 23.sp, modifier = Modifier.padding(start = 10.dp))
+                    val badge = when (sec.index) {
+                        0 -> if (apiReady) "READY" else "UNVERIFIED"
+                        2 -> "$readyCount/15 OK"
+                        5 -> if (uiState.settings.confirmSensitiveActions && uiState.settings.biometricSafetyLock) "GUARDS ON" else "REVIEW"
+                        else -> null
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        if (badge != null) Text(badge, color = if (badge == "READY" || badge == "15/15 OK" || badge == "GUARDS ON") OmegaColors.EmeraldLive else OmegaColors.MutedSlate, fontSize = 10.sp)
+                        when (sec.index) {
+                            2 -> CosmicSwitch(uiState.settings.freeModelPriority) { checked -> viewModel.updateSettings { it.copy(freeModelPriority = checked) } }
+                            3 -> CosmicSwitch(uiState.settings.wakeWordEnabled) { viewModel.toggleBackgroundWake(it) }
+                            6 -> CosmicSwitch(uiState.settings.autoCheckVerifiedUpdates) { checked ->
+                                viewModel.updateSettings { it.copy(autoCheckVerifiedUpdates = checked) }
+                                if (checked) viewModel.maybeCheckVerifiedUpdates()
+                            }
+                            else -> Text("›", color = OmegaColors.NeonCyan, fontSize = 23.sp, modifier = Modifier.padding(start = 6.dp))
+                        }
+                    }
                 }
             }
             item { Spacer(Modifier.height(10.dp)) }
@@ -206,22 +238,29 @@ fun SettingsTabScreen(
         // Stable page IDs preserve existing navigation deep links.
         when (page) {
             0 -> item { ApiSlotManagerSection(uiState, viewModel) }
-            1 -> item { VoicePreferencesSection(uiState, viewModel) }
+            1 -> item { OutlinedButton(onClick = { viewModel.openSettingsPage(1) }) { Text("Open Voice Preferences") } }
             2 -> item { ModelDiscoverySection(uiState, viewModel) }
             3 -> item { BackgroundBatterySection(uiState, viewModel) }
             4 -> item { MicPermissionCenter(uiState, viewModel) }
             5 -> item { PrivacySecuritySection(uiState, viewModel) }
             6 -> item { SelfUpgradeSection(uiState, viewModel) }
             7 -> item { AboutSection() }
-            8 -> item { WakeSettingsSection(uiState, viewModel) }
-            9 -> item { Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp)) { OfflineHdVoiceSettings(uiState, viewModel) } }
+            8 -> item { OutlinedButton(onClick = { viewModel.openSettingsPage(8) }) { Text("Open Wake & Listening") } }
+            9 -> item { OutlinedButton(onClick = { viewModel.openSettingsPage(9) }) { Text("Open HD Voice Studio") } }
             11 -> item { LiveDiagnosticXRay(uiState, viewModel) }
+            12 -> item { ExportConfigSection(uiState) }
             10 -> item {
                 Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Orb rendering", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
                     com.example.data.RenderQuality.entries.forEach { quality ->
                         FilterChip(selected = uiState.settings.renderQuality == quality, onClick = { viewModel.updateSettings { it.copy(renderQuality = quality) } }, label = { Text(quality.label) })
                     }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(Color(0xFF0B1120), Color(0xFF131B3A), Color(0xFF1B1535), OmegaColors.NeonCyan, OmegaColors.VioletAccent).forEach { color ->
+                            Box(Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(color))
+                        }
+                    }
+                    Text("Cosmic palette · Pure Orb colors preserved", color = OmegaColors.MutedSlate, fontSize = 11.sp)
                     Text("Thermal and battery safety limits remain active.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
                 }
             }
@@ -248,13 +287,17 @@ private fun LiveDiagnosticXRay(uiState: PanduUiState, viewModel: PanduViewModel)
             kotlinx.coroutines.delay(1000)
         }
     }
-    val wakeConfig = runCatching {
-        when {
-            PorcupineWakeConfig.accessKey(context).isBlank() -> "AccessKey missing"
-            !PorcupineWakeConfig.configured(context) -> "Keyword model missing or invalid"
-            else -> "Configured"
+    val wakeConfig by androidx.compose.runtime.produceState("Checking…", context, uiState.bgServiceStatus) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                when {
+                    PorcupineWakeConfig.accessKey(context).isBlank() -> "AccessKey missing"
+                    !PorcupineWakeConfig.configured(context) -> "Keyword model missing or invalid"
+                    else -> "Configured"
+                }
+            }.getOrDefault("Porcupine configuration unreadable")
         }
-    }.getOrDefault("Porcupine configuration unreadable")
+    }
     val localStt = runCatching {
         Build.VERSION.SDK_INT >= 31 && android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
     }.getOrDefault(false)
@@ -361,6 +404,7 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
             )
         }
 
+        Column(Modifier.fillMaxWidth().omegaGlassCard(20.dp).padding(14.dp)) { SarvamKeySettings(uiState, viewModel) }
         Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp)) {
             Text("Configured API Slots (${uiState.slots.size})", color = OmegaColors.IceWhite, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(6.dp))
@@ -377,16 +421,10 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
                             Text("${slot.label} (${slot.provider.label})", color = OmegaColors.IceWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             Text("Key: ${slot.maskedKey()} • ${slot.status.label} • ${slot.lastLatencyMs}ms", color = OmegaColors.MutedSlate, fontSize = 11.sp)
                             if (slot.lastError.isNotBlank()) {
-                                Text(slot.lastError, color = OmegaColors.AmberWarn, fontSize = 11.sp)
+                                Text(DiagnosticRedaction.clean(slot.lastError), color = OmegaColors.AmberWarn, fontSize = 11.sp)
                             }
                         }
-                        Text(
-                            text = if (slot.enabled) "ON" else "OFF",
-                            color = if (slot.enabled) OmegaColors.EmeraldLive else OmegaColors.MutedSlate,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
-                            modifier = Modifier.clickable { viewModel.toggleSlot(slot.id, !slot.enabled) }.padding(horizontal = 8.dp)
-                        )
+                        CosmicSwitch(slot.enabled) { viewModel.toggleSlot(slot.id, it) }
                     }
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -458,9 +496,10 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
 }
 
 @Composable
-private fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduViewModel) {
+internal fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduViewModel) {
     Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp)) {
         val s = uiState.settings
+        BrainToggleRow("Microphone Privacy Mute (Instant Kill)", s.micPrivacyMuted) { checked -> viewModel.updateSettings { it.copy(micPrivacyMuted = checked) } }
         BrainToggleRow("Cloud Audio Streaming Consent", s.cloudAudioConsentGranted) { checked -> viewModel.updateSettings { it.copy(cloudAudioConsentGranted = checked) } }
         BrainToggleRow("Auto-Speak Replies", s.autoSpeak) { checked -> viewModel.updateSettings { it.copy(autoSpeak = checked) } }
         BrainToggleRow("Continuous Conversation", s.continuousConversation) { checked -> viewModel.updateSettings { it.copy(continuousConversation = checked) } }
@@ -475,7 +514,7 @@ private fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduViewM
 }
 
 @Composable
-private fun WakeSettingsSection(uiState: PanduUiState, viewModel: PanduViewModel) {
+internal fun WakeSettingsSection(uiState: PanduUiState, viewModel: PanduViewModel) {
     val s = uiState.settings
     Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         BrainToggleRow("Hey JARVIS", s.wakeWordEnabled) { viewModel.toggleBackgroundWake(it) }
@@ -511,6 +550,7 @@ private fun ModelDiscoverySection(uiState: PanduUiState, viewModel: PanduViewMod
 @Composable
 private fun BackgroundBatterySection(uiState: PanduUiState, viewModel: PanduViewModel) {
     Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp)) {
+        BrainToggleRow("Background wake service", uiState.settings.wakeWordEnabled) { viewModel.toggleBackgroundWake(it) }
         Text("Service Status: ${uiState.bgServiceStatus}", color = OmegaColors.NeonCyan, fontSize = 13.sp, fontWeight = FontWeight.Bold)
         Text("Battery Optimization Ignored: ${if (uiState.batteryOptIgnored) "Yes" else "No (Recommended ON)"}", color = OmegaColors.IceWhite, fontSize = 12.sp)
         Text("Free Memory: ${uiState.ramFreeMb} MB / ${uiState.ramTotalMb} MB", color = OmegaColors.MutedSlate, fontSize = 12.sp)
@@ -532,7 +572,6 @@ private fun PrivacySecuritySection(uiState: PanduUiState, viewModel: PanduViewMo
     Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp)) {
         BrainToggleRow("Confirm Sensitive Phone Actions", s.confirmSensitiveActions) { checked -> viewModel.updateSettings { it.copy(confirmSensitiveActions = checked) } }
         BrainToggleRow("Biometric Safety Lock (Replies/Routines)", s.biometricSafetyLock) { checked -> viewModel.updateSettings { it.copy(biometricSafetyLock = checked) } }
-        BrainToggleRow("Microphone Privacy Mute (Instant Kill)", s.micPrivacyMuted) { checked -> viewModel.updateSettings { it.copy(micPrivacyMuted = checked) } }
         Spacer(Modifier.height(8.dp))
         Text("All API keys and tokens are encrypted with Android Keystore AES-256-GCM. Screen-lock wake runs locally offline only.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
         Spacer(Modifier.height(8.dp))
@@ -584,6 +623,39 @@ private fun SelfUpgradeSection(uiState: PanduUiState, viewModel: PanduViewModel)
 }
 
 @Composable
+private fun ExportConfigSection(uiState: PanduUiState) {
+    val context = LocalContext.current
+    val s = uiState.settings
+    val scope = rememberCoroutineScope()
+    var note by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxWidth().omegaGlassCard(20.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Quick Backup & Export Config", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
+        Text("Export a non-secret preferences snapshot. API keys, access tokens, logs and conversation content are excluded.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        OutlinedButton(onClick = {
+            scope.launch {
+                val config = withContext(Dispatchers.IO) {
+                    org.json.JSONObject().put("schema", 1).put("language", s.languageTag)
+                        .put("renderQuality", s.renderQuality.name).put("intelligenceMode", s.intelligenceMode.name)
+                        .put("freeModelPriority", s.freeModelPriority).put("autoSpeak", s.autoSpeak)
+                        .put("voicePlaybackSpeed", s.voicePlaybackSpeed).put("offlineVoicePreferred", s.offlineVoicePreferred)
+                        .put("continuousConversation", s.continuousConversation)
+                        .put("webSearchGrounding", s.webSearchGrounding).toString(2)
+                }
+                note = runCatching {
+                    val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        type = "application/json"
+                        putExtra(android.content.Intent.EXTRA_TEXT, DiagnosticRedaction.clean(config))
+                    }
+                    context.startActivity(android.content.Intent.createChooser(intent, "Export JARVIS preferences"))
+                    "Preferences snapshot prepared"
+                }.getOrElse { "Export unavailable" }
+            }
+        }, modifier = Modifier.fillMaxWidth()) { Text("Export configuration") }
+        if (note.isNotBlank()) Text(note, color = OmegaColors.MutedSlate, fontSize = 12.sp)
+    }
+}
+
+@Composable
 private fun AboutSection() {
     Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp)) {
         Text(CreatorIdentity.APP_NAME, color = OmegaColors.IceWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -609,8 +681,15 @@ private fun AboutSection() {
 private fun PorcupineSetupPanel() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var key by remember { mutableStateOf(runCatching { PorcupineWakeConfig.accessKey(context) }.getOrDefault("")) }
-    var note by remember { mutableStateOf(if (PorcupineWakeConfig.configured(context)) "Configured — device test required" else "Access key and Android Hey JARVIS model required") }
+    var key by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("Checking local configuration…") }
+    LaunchedEffect(context) {
+        val initial = withContext(Dispatchers.IO) {
+            runCatching { PorcupineWakeConfig.accessKey(context) to PorcupineWakeConfig.configured(context) }.getOrDefault("" to false)
+        }
+        key = initial.first
+        note = if (initial.second) "Configured — device test required" else "Access key and Android Hey JARVIS model required"
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             note = withContext(Dispatchers.IO) {
@@ -624,8 +703,11 @@ private fun PorcupineSetupPanel() {
     OutlinedTextField(value = key, onValueChange = { key = it }, label = { Text("Picovoice Access Key") },
         singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(), colors = omegaTextFieldColors())
     OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = {
-        note = runCatching { PorcupineWakeConfig.saveKey(context, key) }
-            .fold({ "Key saved — restart wake service to test" }, { "Could not save key" })
+        val draft = key
+        scope.launch {
+            note = withContext(Dispatchers.IO) { runCatching { PorcupineWakeConfig.saveKey(context, draft) }
+                .fold({ "Key saved — restart wake service to test" }, { "Could not save key" }) }
+        }
     }) { Text("Save access key") }
     OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { picker.launch(arrayOf("*/*")) }) { Text("Import Android Hey JARVIS .ppn") }
     Text(note, color = OmegaColors.MutedSlate, fontSize = 12.sp)

@@ -40,7 +40,8 @@ class TeluguTtsController(
     private val appContext = context.applicationContext
     private val audio = appContext.getSystemService(AudioManager::class.java)
     private val main = Handler(Looper.getMainLooper())
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate +
+        com.example.security.CrashRecoveryHandler.engineExceptionHandler("Speech output") { error -> main.post { if (!released) { stop(); _ttsStatus.value = "Speech engine failed — see Diagnostics" } } })
 
     private var focus: AudioFocusRequest? = null
     private var legacyFocusListener: AudioManager.OnAudioFocusChangeListener? = null
@@ -325,7 +326,10 @@ class TeluguTtsController(
                     if (token != generation) return@setOnPreparedListener
                     runCatching {
                         playbackWatchdog?.let { main.removeCallbacks(it) }
-                        playbackWatchdog?.let { main.postDelayed(it, maxOf(VoiceSessionPolicy.ttsTimeoutMs(clean.length), player.duration.toLong() + 10_000L)) }
+                        val speed = s.voicePlaybackSpeed.takeIf { it.isFinite() }?.coerceIn(0.8f, 1.2f) ?: 1f
+                        playbackWatchdog?.let { main.postDelayed(it, maxOf(VoiceSessionPolicy.ttsTimeoutMs(clean.length), (player.duration / speed).toLong() + 10_000L)) }
+                        if (speed != 1f) runCatching { player.playbackParams = player.playbackParams.setSpeed(speed) }
+                            .onFailure { com.example.security.CrashRecoveryHandler.reportEngineFailure("Voice playback speed", it) }
                         player.start()
                         spectrumTap = runCatching {
                             val effect = Visualizer(player.audioSessionId)
@@ -344,6 +348,7 @@ class TeluguTtsController(
                         }.getOrNull()
                         _ttsStatus.value = "$voiceProvider ($speaker • $langCode) playing"
                     }.onFailure {
+                        com.example.security.CrashRecoveryHandler.reportEngineFailure("Voice playback", it)
                         complete(token, success = false, status = "Voice playback start failed")
                     }
                 }

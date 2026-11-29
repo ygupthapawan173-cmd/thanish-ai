@@ -64,6 +64,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 class OnlineBackgroundVoiceService : Service() {
 
     private val exceptionHandler = CoroutineExceptionHandler { _, error ->
+        com.example.security.CrashRecoveryHandler.reportEngineFailure("Background wake", error)
         Log.e("OmegaWake", "Background service coroutine failed", error)
         main.post { if (!closed) finish("Wake service failed — see Android log") }
     }

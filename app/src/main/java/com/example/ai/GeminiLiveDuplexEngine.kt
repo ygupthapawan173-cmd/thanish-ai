@@ -72,7 +72,8 @@ class GeminiLiveDuplexEngine(
         .pingInterval(20, TimeUnit.SECONDS)
         .build()
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO +
+        com.example.security.CrashRecoveryHandler.engineExceptionHandler("Gemini Live") { error -> fail(session, "Live coroutine failed", error) })
     @Volatile private var webSocket: WebSocket? = null
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var session = 0L
@@ -294,8 +295,14 @@ class GeminiLiveDuplexEngine(
             for ((epoch, pcm) in queue) {
                 var offset = 0
                 while (isActive && epoch == playbackEpoch && offset < pcm.size) {
-                    val n = runCatching { track.write(pcm, offset, pcm.size - offset, AudioTrack.WRITE_NON_BLOCKING) }.getOrDefault(-1)
-                    if (n < 0) break
+                    val n = try { track.write(pcm, offset, pcm.size - offset, AudioTrack.WRITE_NON_BLOCKING) } catch (e: Exception) {
+                        if (epoch == playbackEpoch) com.example.security.CrashRecoveryHandler.reportEngineFailure("Gemini playback", e)
+                        -1
+                    }
+                    if (n < 0) {
+                        if (epoch == playbackEpoch) fail(session, "Gemini audio write failed ($n)")
+                        break
+                    }
                     if (n == 0) delay(10) else { if (offset == 0) AudioSpectrumBus.feed(pcm, pcm.size, 24000, true); offset += n }
                 }
             }
@@ -353,7 +360,11 @@ class GeminiLiveDuplexEngine(
             val buf = ByteArray(1024)
             var emptyReads = 0
             while (isActive && webSocket === ws && token == session) {
-                val read = rec.read(buf, 0, buf.size)
+                val read = try { rec.read(buf, 0, buf.size) } catch (e: Exception) {
+                    fail(token, "Gemini microphone read failed", e)
+                    break
+                }
+                if (token != session) break
                 if (AudioCapturePolicy.validPcmRead(read, buf.size)) {
                     emptyReads = 0
                     val sampleNow = SystemClock.elapsedRealtime()
@@ -385,11 +396,12 @@ class GeminiLiveDuplexEngine(
                     if (!isAllowed() || ws.queueSize() > 256 * 1024L || !ws.send(frame.toString())) { fail(token, "Live audio stopped"); break }
                 } else if (read == 0) {
                     if (AudioCapturePolicy.emptyReadLimit(++emptyReads)) {
-                        Log.w("GeminiLive", "Empty reads exceeded")
+                        fail(token, "Microphone empty reads exceeded")
                         break
                     }
                     delay(AudioCapturePolicy.EMPTY_READ_DELAY_MS)
                 } else {
+                    fail(token, "Invalid microphone read ($read)")
                     break
                 }
             }
@@ -406,8 +418,8 @@ class GeminiLiveDuplexEngine(
         runCatching { aec?.release() }; aec = null
         runCatching { ns?.release() }; ns = null
         runCatching { agc?.release() }; agc = null
-        runCatching { audioRecord?.stop(); audioRecord?.release() }; audioRecord = null
-        runCatching { audioTrack?.pause(); audioTrack?.flush(); audioTrack?.release() }; audioTrack = null
+        runCatching { audioRecord?.stop() }; runCatching { audioRecord?.release() }; audioRecord = null
+        runCatching { audioTrack?.pause() }; runCatching { audioTrack?.flush() }; runCatching { audioTrack?.release() }; audioTrack = null
         runCatching { webSocket?.close(1000, "Done") }; webSocket = null
         VoiceMic.lease.release(this)
         AgentHudBus.setMainMicBusy(false, this)

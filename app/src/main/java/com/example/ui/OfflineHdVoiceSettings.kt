@@ -36,21 +36,6 @@ internal fun OfflineHdVoiceSettings(uiState: PanduUiState, viewModel: PanduViewM
         OutlinedButton(onClick = { viewModel.previewOfflineVoice(true) }, modifier = Modifier.fillMaxWidth()) { Text("Test offline Telugu") }
         OutlinedButton(onClick = { viewModel.previewOfflineVoice(false) }, modifier = Modifier.fillMaxWidth()) { Text("Test offline English") }
     }
-    Text("Optional Sarvam premium Telugu / English (API charges may apply)", color = OmegaColors.IceWhite, fontSize = 13.sp)
-    var sarvamDraft by remember(s.sarvamApiKey) { mutableStateOf(s.sarvamApiKey) }
-    OutlinedTextField(value = sarvamDraft, onValueChange = { sarvamDraft = it },
-        label = { Text("Sarvam API key") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = {
-            note = runCatching { viewModel.updateSettings { it.copy(sarvamApiKey = sarvamDraft.trim()) } }
-                .fold({ "Sarvam key saved securely" }, { "Key could not be saved" })
-        }) { Text("Save key") }
-        OutlinedButton(onClick = {
-            note = runCatching { viewModel.updateSettings { it.copy(sarvamApiKey = "") } }
-                .fold({ sarvamDraft = ""; "Sarvam disabled" }, { "Key could not be removed" })
-        }) { Text("Remove") }
-    }
     Text("Cloud audio consent is required. Turn off offline preference for premium cloud speech.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
     com.example.voice.SarvamVoiceClient.MALE_SPEAKERS.forEach { profile ->
         FilterChip(selected = s.sarvamSpeaker == profile.id, onClick = {
@@ -68,4 +53,26 @@ internal fun OfflineHdVoiceSettings(uiState: PanduUiState, viewModel: PanduViewM
     if (note.isNotBlank()) Text(note, color = OmegaColors.NeonCyan, fontSize = 12.sp)
     Text(uiState.ttsStatusNote, color = OmegaColors.MutedSlate, fontSize = 11.sp)
     Text("Voice quality and language availability depend on your installed Android speech engine.", color = OmegaColors.MutedSlate, fontSize = 10.sp)
+}
+
+@Composable
+internal fun SarvamKeySettings(uiState: PanduUiState, viewModel: PanduViewModel) {
+    val s = uiState.settings
+    var note by remember { mutableStateOf("") }
+    Text("Optional Sarvam premium Telugu / English (API charges may apply)", color = OmegaColors.IceWhite, fontSize = 13.sp)
+    var sarvamDraft by remember(s.sarvamApiKey) { mutableStateOf(s.sarvamApiKey) }
+    OutlinedTextField(value = sarvamDraft, onValueChange = { sarvamDraft = it },
+        label = { Text("Sarvam API key") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = {
+            note = runCatching { viewModel.updateSettings { it.copy(sarvamApiKey = sarvamDraft.trim()) } }
+                .fold({ "Sarvam key saved securely" }, { "Key could not be saved" })
+        }) { Text("Save key") }
+        OutlinedButton(onClick = {
+            note = runCatching { viewModel.updateSettings { it.copy(sarvamApiKey = "") } }
+                .fold({ sarvamDraft = ""; "Sarvam disabled" }, { "Key could not be removed" })
+        }) { Text("Remove") }
+    }
+    if (note.isNotBlank()) Text(note, color = OmegaColors.NeonCyan, fontSize = 12.sp)
 }

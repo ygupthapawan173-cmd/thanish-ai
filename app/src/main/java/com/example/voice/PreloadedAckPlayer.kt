@@ -28,7 +28,8 @@ import kotlin.math.sin
 object PreloadedAckPlayer {
 
     private val main = Handler(Looper.getMainLooper())
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO +
+        com.example.security.CrashRecoveryHandler.engineExceptionHandler("Wake acknowledgement"))
 
     @Volatile var lastMeasuredAckMs: Long = 0L
         private set

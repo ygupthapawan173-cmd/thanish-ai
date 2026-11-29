@@ -17,6 +17,8 @@ import com.example.omega.ScheduledTaskNode
 import com.example.security.SecurityExecutionPolicy
 import com.example.voice.PcmVadWindow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -159,5 +161,31 @@ class V112MasterIntelligenceCoreTest {
         val errors = tracker.attempts.value.filter { it.chainId == chain }
         assertEquals(listOf("Sarvam TTS", "Gemini TTS"), errors.map { it.provider })
         assertEquals(listOf(429, 503), errors.map { it.httpStatus })
+    }
+
+    @Test
+    fun engineFailureIsolatedFromSiblingAndReported() = runBlocking {
+        val provider = "Supervisor regression " + java.util.UUID.randomUUID()
+        val handled = kotlinx.coroutines.CompletableDeferred<Throwable>()
+        val tracker = com.example.security.CrashRecoveryHandler
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() +
+            kotlinx.coroutines.Dispatchers.Default + tracker.engineExceptionHandler(provider) { handled.complete(it) })
+        try {
+            scope.launch { throw IllegalStateException("Synthetic engine failure") }
+            val failure = kotlinx.coroutines.withTimeout(5_000L) { handled.await() }
+            assertEquals("Synthetic engine failure", failure.message)
+            val sibling = kotlinx.coroutines.CompletableDeferred<Boolean>()
+            scope.launch { sibling.complete(true) }
+            assertTrue(kotlinx.coroutines.withTimeout(5_000L) { sibling.await() })
+            assertTrue(tracker.attempts.value.any { it.provider == provider && it.message == "Synthetic engine failure" })
+        } finally { scope.cancel() }
+    }
+
+    @Test
+    fun normalCancellationIsNotAnEngineFailure() {
+        val provider = "Cancellation regression " + java.util.UUID.randomUUID()
+        val tracker = com.example.security.CrashRecoveryHandler
+        tracker.reportEngineFailure(provider, kotlinx.coroutines.CancellationException("Normal cancellation"))
+        assertFalse(tracker.attempts.value.any { it.provider == provider })
     }
 }

@@ -20,6 +20,14 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.example.ui.components.LocalReducedRendering
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import com.example.ui.theme.CosmicSecondaryStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -81,6 +89,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
     val haptic = LocalHapticFeedback.current
     BackHandler(enabled = uiState.currentTab != JarvisTab.HOME) {
         if (uiState.currentTab == JarvisTab.SETTINGS && uiState.settingsCategoryPage >= 0) viewModel.openSettingsPage(-1)
+        else if (uiState.currentTab == JarvisTab.VOICE && uiState.settingsCategoryPage in setOf(1, 8, 9)) viewModel.navigateTo(JarvisTab.VOICE)
         else viewModel.navigateTo(JarvisTab.HOME)
     }
     MicFirstLaunchPermissions(viewModel)
@@ -114,7 +123,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
         }
     }
 
-    OmegaNavyBackdrop {
+    OmegaNavyBackdrop(cosmic = uiState.currentTab != JarvisTab.HOME) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -215,29 +224,37 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
             ) {
                 Crossfade(targetState = uiState.currentTab, animationSpec = tween(if (reduced) 0 else 220), label = "Sapphire navigation") { tab ->
                     tabState.SaveableStateProvider(tab.name) {
-                    when (tab) {
-                    JarvisTab.HOME -> HomeTabScreen(uiState = uiState, viewModel = viewModel, onOpenCamera = openCameraSafely)
-                    JarvisTab.DASHBOARD -> DashboardTabScreen(uiState = uiState, viewModel = viewModel)
-                    JarvisTab.AI_BRAIN -> AiBrainTabScreen(uiState = uiState, viewModel = viewModel, onOpenCamera = openCameraSafely)
-                    JarvisTab.VOICE -> VoiceTabScreen(uiState = uiState, viewModel = viewModel)
-                    JarvisTab.CONTROL -> ControlTabScreen(uiState = uiState, viewModel = viewModel, onOpenCamera = openCameraSafely)
-                    JarvisTab.SETTINGS -> SettingsTabScreen(uiState = uiState, viewModel = viewModel)
+                    if (tab == JarvisTab.HOME) HomeTabScreen(uiState = uiState, viewModel = viewModel, onOpenCamera = openCameraSafely)
+                    else CosmicSecondaryStyle {
+                        when (tab) {
+                            JarvisTab.DASHBOARD -> DashboardTabScreen(uiState = uiState, viewModel = viewModel)
+                            JarvisTab.AI_BRAIN -> AiBrainTabScreen(uiState = uiState, viewModel = viewModel, onOpenCamera = openCameraSafely)
+                            JarvisTab.VOICE -> VoiceTabScreen(uiState = uiState, viewModel = viewModel)
+                            JarvisTab.CONTROL -> ControlTabScreen(uiState = uiState, viewModel = viewModel, onOpenCamera = openCameraSafely)
+                            JarvisTab.SETTINGS -> SettingsTabScreen(uiState = uiState, viewModel = viewModel)
+                            JarvisTab.HOME -> Unit
+                        }
                     }
                     }
                 }
             }
 
-            // 6-Item Bottom Navigation Bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
-                    .omegaGlassCard(cornerRadius = 30.dp, highlighted = false)
-                    .selectableGroup()
-                    .padding(horizontal = 4.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
+            // Floating six-tab glass dock; no live blur allocations.
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+                    .clip(RoundedCornerShape(30.dp))
+                    .background(Color(0xC51B2944))
+                    .border(1.dp, Brush.horizontalGradient(listOf(Color(0x5565E9FF), Color(0x228C8AFF), Color(0x555D78FF))), RoundedCornerShape(30.dp))
+                    .padding(horizontal = 4.dp, vertical = 6.dp)
             ) {
+                val cellWidth = maxWidth / JarvisTab.entries.size
+                val pillOffset by animateDpAsState(cellWidth * uiState.currentTab.ordinal,
+                    animationSpec = tween(if (reduced) 0 else 260, easing = FastOutSlowInEasing), label = "Dock active pill")
+                Box(Modifier.offset(x = pillOffset).width(cellWidth).height(52.dp)
+                    .clip(RoundedCornerShape(22.dp)).background(OmegaColors.NeonCyan.copy(alpha = 0.15f))
+                    .border(1.dp, OmegaColors.NeonCyan.copy(alpha = 0.24f), RoundedCornerShape(22.dp)))
+                Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically) {
                 JarvisTab.entries.forEach { tab ->
                     val selected = uiState.currentTab == tab
                     val icon = when (tab) {
@@ -248,15 +265,11 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                         JarvisTab.CONTROL -> R.drawable.mic_ic_nav_control
                         JarvisTab.SETTINGS -> R.drawable.mic_ic_nav_settings
                     }
-                    val selectedFill by animateColorAsState(
-                        if (selected) OmegaColors.NeonCyan.copy(alpha = 0.14f) else androidx.compose.ui.graphics.Color.Transparent,
-                        animationSpec = tween(if (reduced) 0 else 150), label = "navFill")
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 52.dp)
                             .clip(RoundedCornerShape(22.dp))
-                            .background(selectedFill)
                             .selectable(selected = selected, role = Role.Tab, onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); viewModel.navigateTo(tab) })
                             .semantics { contentDescription = tab.label }
                             .padding(vertical = 6.dp),
@@ -283,6 +296,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                             maxLines = 1
                         )
                     }
+                }
                 }
             }
         }

@@ -62,7 +62,8 @@ data class OmegaSettings(
     val autoCheckVerifiedUpdates: Boolean = false,
     val releaseRepoSlug: String = "ygupthapawan173-cmd/thanish-ai",
     val releaseAuthToken: String = "",
-    val renderQuality: RenderQuality = RenderQuality.ADAPTIVE
+    val renderQuality: RenderQuality = RenderQuality.ADAPTIVE,
+    val voicePlaybackSpeed: Float = 1f
 ) {
     fun effectiveGeminiKey(): String = geminiApiKey.trim().ifEmpty { BuildConfig.GEMINI_API_KEY.trim() }
     fun effectiveOpenAiKey(): String = openAiApiKey.trim().ifEmpty {
@@ -128,6 +129,7 @@ class OmegaPreferences(context: Context) {
             webSearchGrounding = prefs.getBoolean(KEY_WEB_GROUNDING, true),
             deepResearchEnabled = prefs.getBoolean(KEY_DEEP_RESEARCH, true),
             autoSpeak = prefs.getBoolean(KEY_AUTO_SPEAK, true),
+            voicePlaybackSpeed = prefs.getFloat("voice_playback_speed", 1f).takeIf { it.isFinite() }?.coerceIn(0.8f, 1.2f) ?: 1f,
             continuousConversation = prefs.getBoolean("v113_continuous_conversation", false),
             geminiTtsVoice = prefs.getString("gemini_tts_voice", "Charon").orEmpty().takeIf { it in setOf("Fenrir", "Charon", "Kore", "Aoede") } ?: "Charon",
             offlineVoicePreferred = prefs.getBoolean("offline_voice_preferred", false),
@@ -190,6 +192,7 @@ class OmegaPreferences(context: Context) {
             .putBoolean(KEY_WEB_GROUNDING, u.webSearchGrounding)
             .putBoolean(KEY_DEEP_RESEARCH, u.deepResearchEnabled)
             .putBoolean(KEY_AUTO_SPEAK, u.autoSpeak)
+            .putFloat("voice_playback_speed", u.voicePlaybackSpeed.takeIf { it.isFinite() }?.coerceIn(0.8f, 1.2f) ?: 1f)
             .putBoolean("v113_continuous_conversation", u.continuousConversation)
             .putString("gemini_tts_voice", u.geminiTtsVoice)
             .putBoolean("offline_voice_preferred", u.offlineVoicePreferred)

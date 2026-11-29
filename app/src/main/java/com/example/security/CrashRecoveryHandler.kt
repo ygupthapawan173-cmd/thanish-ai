@@ -15,6 +15,23 @@ data class CrashLogEntry(val timestamp: String, val threadName: String, val summ
 data class ProviderAttemptError(val chainId: String, val provider: String, val timestampMs: Long, val httpStatus: Int?, val message: String, val stackTrace: String)
 
 object CrashRecoveryHandler {
+    /** Root coroutine failures are isolated, redacted and reported without swallowing cancellation. */
+    fun engineExceptionHandler(provider: String, recover: (Throwable) -> Unit = {}): kotlinx.coroutines.CoroutineExceptionHandler =
+        kotlinx.coroutines.CoroutineExceptionHandler { _, error ->
+            if (error !is kotlinx.coroutines.CancellationException) {
+                reportEngineFailure(provider, error)
+                try { recover(error) } catch (cleanup: Exception) { reportEngineFailure(provider + " cleanup", cleanup) }
+            }
+        }
+
+    fun reportEngineFailure(provider: String, error: Throwable) {
+        if (error is kotlinx.coroutines.CancellationException) return
+        runCatching {
+            recordProviderFailure(java.util.UUID.randomUUID().toString(), provider,
+                error.message ?: error.javaClass.simpleName, error)
+        }
+    }
+
     private const val LOG_FILE = "omega_crash_logs.txt"
     private const val LAST_FILE = "omega_last_exception.txt"
     private const val LIMIT = 262144
