@@ -268,7 +268,7 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
     }
 
     private fun loadSlots(): List<ApiSlot> {
-        val raw = prefs.getString(KEY_SLOTS_JSON, "").orEmpty()
+        val raw = try { prefs.getString(KEY_SLOTS_JSON, "").orEmpty() } catch (_: ClassCastException) { "" }
         if (raw.isBlank()) return emptyList()
         return runCatching {
             val arr = JSONArray(raw)

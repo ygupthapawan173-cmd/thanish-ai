@@ -218,7 +218,12 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
-        slotManager.syncPrimarySettingsToSlots()
+        // A failed optional credential sync must not prevent opening Settings.
+        try {
+            slotManager.syncPrimarySettingsToSlots()
+        } catch (_: IllegalStateException) {
+            _uiState.update { it.copy(statusBanner = "Credential storage unavailable; existing keys preserved") }
+        }
         refreshLocalAck()
         com.example.ai.MasterIntelligenceCore.runSelfDiagnostics()
         ttsController.setOnSpeechFinished {
@@ -989,6 +994,9 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         val thermalSevere = Build.VERSION.SDK_INT >= 29 &&
             (pm?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE) >= PowerManager.THERMAL_STATUS_SEVERE
 
+        val routinesResult = runCatching { database.getAllRoutines() }
+        val auditResult = runCatching { database.getRecentAuditLogs(15) }
+
         com.example.ai.MasterIntelligenceCore.updateResources(
             com.example.ai.SystemResourceSnapshot(
                 batteryPercent = batteryPct,
@@ -1017,8 +1025,11 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                 internetValidated = validated,
                 networkLabel = netType,
                 notificationAccessGranted = notifListenerEnabled,
-                routines = database.getAllRoutines(),
-                auditLogs = database.getRecentAuditLogs(15),
+                routines = routinesResult.getOrElse { _uiState.value.routines },
+                auditLogs = auditResult.getOrElse { _uiState.value.auditLogs },
+                statusBanner = if (routinesResult.isFailure || auditResult.isFailure)
+                    "Local automation database unavailable; existing data was not deleted"
+                else _uiState.value.statusBanner,
                 batteryOptIgnored = pm?.isIgnoringBatteryOptimizations(appContext.packageName) == true,
                 micPermGranted = micPerm,
                 notifPermGranted = notifPerm,

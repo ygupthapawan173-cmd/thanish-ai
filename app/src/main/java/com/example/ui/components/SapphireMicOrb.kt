@@ -84,8 +84,13 @@ fun SapphireMicOrb(
     val isActive = listeningState != AiActivityState.STANDBY
 
     // Load AGSL RuntimeShader once on API 33+
-    val orbShader = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    // Some vendor GPU drivers can terminate the process during AGSL execution.
+    // Keep the animated Canvas orb on Vivo/iQOO until its shader path is device-verified.
+    val vendor = Build.MANUFACTURER.orEmpty().lowercase(java.util.Locale.ROOT)
+    val shaderAllowed = !vendor.contains("vivo") && !vendor.contains("iqoo")
+    val shaderFailed = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    val orbShader = remember(shaderAllowed) {
+        if (shaderAllowed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             runCatching {
                 val src = context.resources.openRawResource(R.raw.mic_sapphire_orb)
                     .bufferedReader().use { it.readText() }
@@ -153,14 +158,22 @@ fun SapphireMicOrb(
             drawHolographicRings(center, minDim, timeSeconds, amplitude, isActive)
 
             // 3. 3D Volumetric Sapphire Core (AGSL on API 33+ or Canvas Fallback)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && orbShader != null) {
-                orbShader.setFloatUniform("iResolution", size.width, size.height)
-                orbShader.setFloatUniform("iTime", timeSeconds)
-                orbShader.setFloatUniform("iAmplitude", amplitude)
-                orbShader.setFloatUniform("iQuality", shaderQuality)
-                orbShader.setFloatUniform("iActive", if (isActive) 1.0f else 0.25f)
-                drawRect(brush = ShaderBrush(orbShader))
-            } else {
+            val shaderDrawn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                orbShader != null && !shaderFailed.get() && minDim > 0f) {
+                try {
+                    orbShader.setFloatUniform("iResolution", size.width, size.height)
+                    orbShader.setFloatUniform("iTime", timeSeconds)
+                    orbShader.setFloatUniform("iAmplitude", amplitude)
+                    orbShader.setFloatUniform("iQuality", shaderQuality)
+                    orbShader.setFloatUniform("iActive", if (isActive) 1.0f else 0.25f)
+                    drawRect(brush = ShaderBrush(orbShader))
+                    true
+                } catch (_: RuntimeException) {
+                    shaderFailed.set(true)
+                    false
+                }
+            } else false
+            if (!shaderDrawn && minDim > 0f) {
                 drawCanvasFallbackSapphireOrb(center, minDim * 0.33f, timeSeconds, amplitude)
             }
 

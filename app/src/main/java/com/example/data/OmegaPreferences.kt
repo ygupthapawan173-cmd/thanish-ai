@@ -94,58 +94,67 @@ class OmegaPreferences(context: Context) {
         prefs.unregisterOnSharedPreferenceChangeListener(changeListener)
     }
 
+    // Older app versions may have persisted a preference with a different type.
+    // Read the expected type without clearing the original value or encrypted credentials.
+    private fun readString(key: String, fallback: String?): String? =
+        try { prefs.getString(key, fallback) } catch (_: ClassCastException) { fallback }
+    private fun readBoolean(key: String, fallback: Boolean): Boolean =
+        try { prefs.getBoolean(key, fallback) } catch (_: ClassCastException) { fallback }
+    private fun readInt(key: String, fallback: Int): Int =
+        try { prefs.getInt(key, fallback) } catch (_: ClassCastException) { fallback }
+
     private fun load(): OmegaSettings {
-        val rawProvider = prefs.getString(KEY_PROVIDER, AiProvider.GEMINI.name).orEmpty()
+        val rawProvider = readString(KEY_PROVIDER, AiProvider.GEMINI.name).orEmpty()
         val provider = when {
             rawProvider.equals("OPENAI", true) || rawProvider.equals("OPENROUTER", true) -> AiProvider.OPENAI
             else -> AiProvider.GEMINI
         }
-        val legacyGatewayUrl = prefs.getString("gateway_base_url", "")?.trim()?.trimEnd('/').orEmpty()
-        val storedOpenAiUrl = prefs.getString(KEY_OPENAI_BASE_URL, "").orEmpty().ifBlank {
+        val legacyGatewayUrl = readString("gateway_base_url", "")?.trim()?.trimEnd('/').orEmpty()
+        val storedOpenAiUrl = readString(KEY_OPENAI_BASE_URL, "").orEmpty().ifBlank {
             if (legacyGatewayUrl.contains("openai.com")) legacyGatewayUrl else "https://api.openai.com/v1"
         }
-        val storedOpenAiKey = prefs.getString(KEY_OPENAI_KEY, "").orEmpty().ifBlank {
-            if (legacyGatewayUrl.contains("openai.com")) prefs.getString(KEY_LEGACY_OPENROUTER_KEY, "").orEmpty() else ""
+        val storedOpenAiKey = readString(KEY_OPENAI_KEY, "").orEmpty().ifBlank {
+            if (legacyGatewayUrl.contains("openai.com")) readString(KEY_LEGACY_OPENROUTER_KEY, "").orEmpty() else ""
         }
 
         return OmegaSettings(
-            userName = prefs.getString(KEY_USER_NAME, "Boss") ?: "Boss",
+            userName = readString(KEY_USER_NAME, "Boss") ?: "Boss",
             assistantName = "JARVIS INFINITY",
             activeProvider = provider,
-            geminiApiKey = KeystoreCryptoManager.decrypt(prefs.getString(KEY_GEMINI_KEY, "").orEmpty()),
+            geminiApiKey = KeystoreCryptoManager.decrypt(readString(KEY_GEMINI_KEY, "").orEmpty()),
             openAiApiKey = KeystoreCryptoManager.decrypt(storedOpenAiKey),
             sarvamApiKey = "",
-            sarvamSpeaker = prefs.getString(KEY_SARVAM_SPEAKER, "shubh_enhi_ads")?.ifBlank { "shubh_enhi_ads" } ?: "shubh_enhi_ads",
-            sarvamModel = prefs.getString(KEY_SARVAM_MODEL, "bulbul:v4-flash")?.ifBlank { "bulbul:v4-flash" } ?: "bulbul:v4-flash",
-            geminiChatModel = prefs.getString(KEY_GEMINI_CHAT_MODEL, "gemini-3.5-flash-lite")?.ifBlank { "gemini-3.5-flash-lite" } ?: "gemini-3.5-flash-lite",
-            geminiLiveVoiceModel = prefs.getString(KEY_GEMINI_LIVE_MODEL, "gemini-3.8-live")?.ifBlank { "gemini-3.8-live" } ?: "gemini-3.8-live",
-            openAiLiveVoiceModel = prefs.getString("openai_live_model", "gpt-live-1.1").orEmpty().takeIf { it in setOf("gpt-live-1.1", "gpt-realtime-2.1", "gpt-realtime-2.1-mini") } ?: "gpt-live-1.1",
-            openAiModel = prefs.getString(KEY_OPENAI_MODEL, "gpt-6.2-sol")?.ifBlank { "gpt-6.2-sol" } ?: "gpt-6.2-sol",
+            sarvamSpeaker = readString(KEY_SARVAM_SPEAKER, "shubh_enhi_ads")?.ifBlank { "shubh_enhi_ads" } ?: "shubh_enhi_ads",
+            sarvamModel = readString(KEY_SARVAM_MODEL, "bulbul:v4-flash")?.ifBlank { "bulbul:v4-flash" } ?: "bulbul:v4-flash",
+            geminiChatModel = readString(KEY_GEMINI_CHAT_MODEL, "gemini-3.5-flash-lite")?.ifBlank { "gemini-3.5-flash-lite" } ?: "gemini-3.5-flash-lite",
+            geminiLiveVoiceModel = readString(KEY_GEMINI_LIVE_MODEL, "gemini-3.8-live")?.ifBlank { "gemini-3.8-live" } ?: "gemini-3.8-live",
+            openAiLiveVoiceModel = readString("openai_live_model", "gpt-live-1.1").orEmpty().takeIf { it in setOf("gpt-live-1.1", "gpt-realtime-2.1", "gpt-realtime-2.1-mini") } ?: "gpt-live-1.1",
+            openAiModel = readString(KEY_OPENAI_MODEL, "gpt-6.2-sol")?.ifBlank { "gpt-6.2-sol" } ?: "gpt-6.2-sol",
             openAiBaseUrl = storedOpenAiUrl,
-            intelligenceMode = IntelligenceMode.fromStored(prefs.getString(KEY_INTEL_MODE, null)),
-            freeModelPriority = prefs.getBoolean(KEY_FREE_PRIORITY, true),
-            allowPaidModels = prefs.getBoolean(KEY_ALLOW_PAID, false),
-            webSearchGrounding = prefs.getBoolean(KEY_WEB_GROUNDING, true),
-            deepResearchEnabled = prefs.getBoolean(KEY_DEEP_RESEARCH, true),
-            autoSpeak = prefs.getBoolean(KEY_AUTO_SPEAK, true),
-            continuousConversation = prefs.getBoolean("v113_continuous_conversation", false),
-            geminiTtsVoice = prefs.getString("gemini_tts_voice", "Charon").orEmpty().takeIf { it in setOf("Fenrir", "Charon", "Kore", "Aoede") } ?: "Charon",
-            offlineVoicePreferred = prefs.getBoolean("offline_voice_preferred", true),
-            englishVoicePack = prefs.getString("english_voice_pack", "kitten").orEmpty().takeIf { it in setOf("kitten", "kokoro") } ?: "kitten",
-            offlineEnglishSpeaker = prefs.getInt("offline_english_speaker", 0).coerceIn(0, 7),
-            languageTag = prefs.getString(KEY_LANGUAGE, "auto") ?: "auto",
-            wakeWordEnabled = prefs.getBoolean(KEY_WAKE_ENABLED, false),
-            screenLockWakeEnabled = prefs.getBoolean(KEY_LOCK_WAKE_ENABLED, true),
+            intelligenceMode = IntelligenceMode.fromStored(readString(KEY_INTEL_MODE, null)),
+            freeModelPriority = readBoolean(KEY_FREE_PRIORITY, true),
+            allowPaidModels = readBoolean(KEY_ALLOW_PAID, false),
+            webSearchGrounding = readBoolean(KEY_WEB_GROUNDING, true),
+            deepResearchEnabled = readBoolean(KEY_DEEP_RESEARCH, true),
+            autoSpeak = readBoolean(KEY_AUTO_SPEAK, true),
+            continuousConversation = readBoolean("v113_continuous_conversation", false),
+            geminiTtsVoice = readString("gemini_tts_voice", "Charon").orEmpty().takeIf { it in setOf("Fenrir", "Charon", "Kore", "Aoede") } ?: "Charon",
+            offlineVoicePreferred = readBoolean("offline_voice_preferred", true),
+            englishVoicePack = readString("english_voice_pack", "kitten").orEmpty().takeIf { it in setOf("kitten", "kokoro") } ?: "kitten",
+            offlineEnglishSpeaker = readInt("offline_english_speaker", 0).coerceIn(0, 7),
+            languageTag = readString(KEY_LANGUAGE, "auto") ?: "auto",
+            wakeWordEnabled = readBoolean(KEY_WAKE_ENABLED, false),
+            screenLockWakeEnabled = readBoolean(KEY_LOCK_WAKE_ENABLED, true),
             onlineWakePriority = false,
-            cloudAudioConsentGranted = prefs.getBoolean(KEY_CLOUD_CONSENT, false),
-            useLiveSessionAudio = prefs.getBoolean(KEY_LIVE_AUDIO, false),
-            micPrivacyMuted = prefs.getBoolean(KEY_MIC_MUTED, false),
-            confirmSensitiveActions = prefs.getBoolean(KEY_CONFIRM_SENSITIVE, true),
-            biometricSafetyLock = prefs.getBoolean(KEY_BIOMETRIC_LOCK, false),
-            autoCheckVerifiedUpdates = prefs.getBoolean("v113_auto_check_verified_updates", false),
-            releaseRepoSlug = prefs.getString(KEY_RELEASE_REPO, "ygupthapawan173-cmd/thanish-ai") ?: "ygupthapawan173-cmd/thanish-ai",
-            releaseAuthToken = KeystoreCryptoManager.decrypt(prefs.getString(KEY_RELEASE_TOKEN, "").orEmpty()),
-            renderQuality = RenderQuality.fromStored(prefs.getString(KEY_RENDER_QUALITY, null))
+            cloudAudioConsentGranted = readBoolean(KEY_CLOUD_CONSENT, false),
+            useLiveSessionAudio = readBoolean(KEY_LIVE_AUDIO, false),
+            micPrivacyMuted = readBoolean(KEY_MIC_MUTED, false),
+            confirmSensitiveActions = readBoolean(KEY_CONFIRM_SENSITIVE, true),
+            biometricSafetyLock = readBoolean(KEY_BIOMETRIC_LOCK, false),
+            autoCheckVerifiedUpdates = readBoolean("v113_auto_check_verified_updates", false),
+            releaseRepoSlug = readString(KEY_RELEASE_REPO, "ygupthapawan173-cmd/thanish-ai") ?: "ygupthapawan173-cmd/thanish-ai",
+            releaseAuthToken = KeystoreCryptoManager.decrypt(readString(KEY_RELEASE_TOKEN, "").orEmpty()),
+            renderQuality = RenderQuality.fromStored(readString(KEY_RENDER_QUALITY, null))
         )
     }
 
@@ -157,7 +166,7 @@ class OmegaPreferences(context: Context) {
     }
 
     private fun keepOrProtect(newVal: String, prevVal: String, prefKey: String): String {
-        val stored = prefs.getString(prefKey, "").orEmpty()
+        val stored = readString(prefKey, "").orEmpty()
         if (newVal == prevVal && (stored.startsWith("ENC1:") || newVal.isBlank())) return stored
         return protectedSecret(newVal)
     }
