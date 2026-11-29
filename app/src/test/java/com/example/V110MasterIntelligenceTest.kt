@@ -116,6 +116,39 @@ class V110MasterIntelligenceTest {
     }
 
     @Test
+    fun presentMarketRatesUseLiveSearchEvenInFastMode() {
+        for (query in listOf(
+            "Present gold rate ఎంత చెప్పు?",
+            "gold rate entha",
+            "Silver rate in India",
+            "price of gold",
+            "Petrol rate in Nellore",
+            "Present temperature",
+            "బంగారం రేటు ఎంత?"
+        )) {
+            for (mode in IntelligenceMode.entries) {
+                val plan = MasterAiBrain.classifyAndPlan(query, mode)
+                assertTrue("Must search for $query in $mode", plan.requiresWebSearch)
+                assertEquals(KnowledgeDomain.CURRENT_AFFAIRS, plan.domain)
+                assertEquals(RouteTarget.LIVE_WEB_SEARCH, SmartAiTaskRouter.route(
+                    plan = plan,
+                    activeProvider = AiProvider.GEMINI,
+                    hasGeminiKey = true,
+                    hasOpenAiKey = false,
+                    freePriority = true,
+                    allowPaidModels = false,
+                    preferredGeminiModel = "gemini-3.5-flash-lite",
+                    preferredOpenAiModel = ""
+                ).target)
+                assertFalse(MasterAiBrain.classifyAndPlan(query, mode, webSearchEnabled = false).requiresWebSearch)
+            }
+        }
+        assertFalse(MasterAiBrain.classifyAndPlan("What is gold?", IntelligenceMode.FAST).requiresWebSearch)
+        assertFalse(MasterAiBrain.classifyAndPlan("Explain heart rate", IntelligenceMode.FAST).requiresWebSearch)
+        assertFalse(MasterAiBrain.classifyAndPlan("Explain the present tense", IntelligenceMode.FAST).requiresWebSearch)
+    }
+
+    @Test
     fun smartRouterRespectsFreePriorityAndPaidAuthorization() {
         val searchPlan = MasterAiBrain.classifyAndPlan("Latest cricket score today", IntelligenceMode.SMART)
         val routeSearch = SmartAiTaskRouter.route(

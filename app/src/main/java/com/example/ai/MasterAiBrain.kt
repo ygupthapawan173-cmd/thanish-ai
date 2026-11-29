@@ -64,6 +64,20 @@ object MasterAiBrain {
         RegexOption.IGNORE_CASE
     )
     private val TELUGU_LIVE_WORDS = listOf("ఈరోజు", "ఈ రోజు", "తాజా", "వార్తలు", "వాతావరణం", "ధర", "లైవ్", "సెర్చ్", "వెతకండి", "స్కోర్", "క్రికెట్", "మ్యాచ్", "ఎవరు గెలిచారు", "నిజమా", "రేటు", "ఇప్పుడు", "నేటి")
+    private val MARKET_RATE_QUERY = Regex(
+        "\\b(?:gold|silver|petrol|diesel|crude oil|fuel|forex|exchange|dollar|rupee|bitcoin|btc|usd|eur|inr)\\s+(?:rates?|prices?|values?)\\b|\\b(?:rates?|prices?|values?)\\s+of\\s+(?:gold|silver|petrol|diesel|crude oil|fuel|dollar|rupee|bitcoin)\\b",
+        RegexOption.IGNORE_CASE
+    )
+    private val PRESENT_FACT_QUERY = Regex(
+        "\\b(?:present|live|real[- ]time)\\s+(?:gold|silver|petrol|diesel|fuel|market|exchange|currency|stock|weather|temperature|news|score|price|rate)\\b",
+        RegexOption.IGNORE_CASE
+    )
+    private fun needsCurrentFacts(query: String): Boolean =
+        LIVE_NEWS_OR_WEB.containsMatchIn(query) ||
+            TELUGU_LIVE_WORDS.any { it in query } ||
+            MARKET_RATE_QUERY.containsMatchIn(query) ||
+            PRESENT_FACT_QUERY.containsMatchIn(query)
+
     private val DEEP_RESEARCH_WORDS = Regex(
         "\\b(?:deep research|comprehensive|compare multiple|thorough report|multi[-\\s]?source|evidence review|research)\\b",
         RegexOption.IGNORE_CASE
@@ -130,7 +144,7 @@ object MasterAiBrain {
             LIVE_NEWS_OR_WEB.containsMatchIn(q) && q.contains("news", true) -> KnowledgeDomain.LIVE_NEWS_ANALYSIS
             q.contains("fact check", true) || q.contains("verify", true) -> KnowledgeDomain.FACT_VERIFICATION
             q.contains("compare", true) && q.contains("source", true) -> KnowledgeDomain.MULTI_SOURCE_ANALYSIS
-            LIVE_NEWS_OR_WEB.containsMatchIn(q) || TELUGU_LIVE_WORDS.any { it in q } -> KnowledgeDomain.CURRENT_AFFAIRS
+            needsCurrentFacts(q) -> KnowledgeDomain.CURRENT_AFFAIRS
             INDIAN_MYTHOLOGY.containsMatchIn(q) -> KnowledgeDomain.INDIAN_HISTORY_MYTHOLOGY
             MEDICAL.containsMatchIn(q) -> KnowledgeDomain.MEDICAL
             FINANCIAL.containsMatchIn(q) -> KnowledgeDomain.FINANCIAL
@@ -174,8 +188,7 @@ object MasterAiBrain {
                     KnowledgeDomain.MULTI_SOURCE_ANALYSIS,
                     KnowledgeDomain.LATEST_TECHNOLOGY
                 ) ||
-                LIVE_NEWS_OR_WEB.containsMatchIn(q) ||
-                TELUGU_LIVE_WORDS.any { it in q }
+                needsCurrentFacts(q)
             )
 
         val wantsDeep = deepResearchEnabled &&
