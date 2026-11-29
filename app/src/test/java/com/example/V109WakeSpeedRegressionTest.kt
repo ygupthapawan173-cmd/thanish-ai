@@ -116,8 +116,10 @@ class V109WakeSpeedRegressionTest {
         assertFalse(fromDiscovered.contains("gemini-3.8-flash"))
         assertFalse(fromDiscovered.contains("gemini-2.5-flash-preview-tts"))
         assertEquals("gemini-2.5-flash", fromDiscovered.first())
-        assertTrue(fromDiscovered.contains("gemini-2.5-pro"))
-        assertEquals(listOf("gemini-2.5-flash", "gemini-2.5-pro"), fromDiscovered)
+        // Account quota profile explicitly excludes Pro despite discovery availability.
+        assertFalse(fromDiscovered.contains("gemini-2.5-pro"))
+        assertEquals(listOf("gemini-2.5-flash"), fromDiscovered)
+        assertTrue(GeminiModelSelectionPolicy.buildCandidates("gemini-2.5-pro", listOf("models/gemini-2.5-pro", "models/gemini-4-carbon", "models/gemini-2.5-flash-preview-tts")).isEmpty())
 
         val emptyDiscovery = GeminiModelSelectionPolicy.buildCandidates(
             primary = "gemini-3.8-flash",
@@ -146,7 +148,9 @@ class V109WakeSpeedRegressionTest {
         val queue = GeminiModelSelectionPolicy.freeQueue(models)
         assertEquals(5, queue.size)
         assertTrue(queue.take(2).all { "flash-lite" in it })
-        assertTrue(queue.last().startsWith("gemma-"))
+        // High-volume Gemma follows the two Flash Lite models in the account profile.
+        assertEquals(listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemma-4-26b-it", "gemini-3.8-flash", "gemini-2.5-flash"), queue)
+        assertFalse(queue.contains("gemini-2.5-flash-image"))
         assertFalse(queue.contains("gemini-2.5-pro"))
         val ledger = com.example.ai.ModelCooldownLedger()
         ledger.mark("slot1", queue.first(), 1000L, 60_000L)

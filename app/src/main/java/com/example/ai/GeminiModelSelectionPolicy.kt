@@ -62,7 +62,11 @@ internal object GeminiModelSelectionPolicy {
             val day = java.time.Instant.ofEpochMilli(nowMs).atZone(java.time.ZoneId.of("America/Los_Angeles")).toLocalDate().toEpochDay()
             val current = usage.getOrPut(id) { Usage(day) }
             if (current.day != day) { current.day = day; current.requests = 0 }
-            while (current.events.isNotEmpty() && current.events.peekFirst().time <= nowMs - 60_000L) current.events.removeFirst()
+            while (true) {
+                val oldest = current.events.peekFirst() ?: break
+                if (oldest.time > nowMs - 60_000L) break
+                current.events.removeFirst()
+            }
             if (current.requests >= cap.rpd || current.events.size >= cap.rpm ||
                 current.events.sumOf { it.tokens.toLong() } + tokens > cap.tpm) return false
             current.requests++
@@ -110,6 +114,8 @@ internal object GeminiModelSelectionPolicy {
             ordered.addAll(valid)
             return ordered.take(maxDiscovered.coerceAtLeast(1))
         }
+        // A nonempty discovery result containing only excluded models must fail closed.
+        if (discoveredModels.isNotEmpty()) return emptyList()
         val defaults = LinkedHashSet<String>()
         if (cleanPrimary in VERIFIED_FALLBACK_MODELS) defaults.add(cleanPrimary)
         defaults.addAll(VERIFIED_FALLBACK_MODELS)
