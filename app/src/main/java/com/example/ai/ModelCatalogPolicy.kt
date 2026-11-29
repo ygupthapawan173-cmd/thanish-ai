@@ -3,7 +3,7 @@ package com.example.ai
 import java.util.Locale
 
 enum class CatalogVerificationState(val label: String) {
-    VERIFIED_IN_CATALOG("Verified Live"),
+    VERIFIED_IN_CATALOG("Catalog available"),
     SUBSTITUTED("Substituted (Closest Official)"),
     UNVERIFIED_KEY_REQUIRED("Key / Discovery Required")
 }
@@ -208,12 +208,16 @@ object ModelCatalogPolicy {
                 note = "Run Discover Models to verify account access"
             )
         }
-        if (spec.officialId in discovered) {
+        val exact = spec.officialId.takeIf { it in discovered }
+            ?: if (spec.provider == "GEMINI") discovered.firstOrNull {
+                GeminiModelSelectionPolicy.canonical(it) == spec.officialId
+            } else null
+        if (exact != null) {
             return ResolvedBrainModelStatus(
                 spec = spec,
-                effectiveModelId = spec.officialId,
+                effectiveModelId = exact,
                 state = CatalogVerificationState.VERIFIED_IN_CATALOG,
-                note = "Directly supported in authenticated catalog"
+                note = "Listed by authenticated catalog; generation not yet verified"
             )
         }
         val substitute = spec.fallbackEquivalents.firstOrNull { it in discovered && isSupportedProviderModel(it) }

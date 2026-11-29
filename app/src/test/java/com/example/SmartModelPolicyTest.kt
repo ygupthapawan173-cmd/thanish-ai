@@ -123,6 +123,28 @@ class SmartModelPolicyTest {
         assertFalse(queue.contains("gemini-4-carbon"))
     }
 
+    @Test fun realGemma26bIdAndLegacyQuotaAreCompatible() {
+        val policy = com.example.ai.GeminiModelSelectionPolicy
+        assertEquals("gemma-4-26b-a4b-it", policy.canonical("gemma-4-26b-it"))
+        assertEquals(listOf("gemma-4-26b-a4b-it"), policy.orderedFreeQueue(listOf("models/gemma-4-26b-a4b-it", "gemma-4-26b-it")))
+        assertTrue(policy.isFreeTextModel("gemma-4-26b-a4b-it"))
+        val budget = com.example.ai.GeminiModelSelectionPolicy.RequestBudget()
+        val now = System.currentTimeMillis()
+        var stored = org.json.JSONObject().put("models", org.json.JSONObject().put("gemma-4-26b-it",
+            org.json.JSONObject().put("day", java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.of("America/Los_Angeles")).toLocalDate().toEpochDay()).put("requests", 14400))).toString()
+        budget.attach({ stored }, { stored = it; true })
+        assertFalse(budget.reserve("gemma-4-26b-a4b-it", 100, now))
+        budget.markProviderCooldown("gemini-3.5-flash-lite", now, 60_000L)
+        val restored = com.example.ai.GeminiModelSelectionPolicy.RequestBudget()
+        restored.attach({ stored }, { stored = it; true })
+        assertFalse(restored.reserve("gemini-3.5-flash-lite", 100, now))
+        assertTrue(restored.reserve("gemini-3.1-flash-lite", 100, now))
+        assertTrue(restored.reserve("gemini-3.5-flash-lite", 100, now + 60_001L))
+        assertTrue(com.example.ai.GeminiCompatibility.tryAnotherTextModel("Incomplete Gemini stream"))
+        assertTrue(com.example.ai.GeminiCompatibility.tryAnotherTextModel("Invalid Gemini stream frame"))
+        assertFalse(com.example.ai.GeminiCompatibility.tryAnotherTextModel("Gemini response blocked by provider policy"))
+    }
+
     @Test fun retryOnlyKnownRecoverableStatuses() {
         assertTrue(P.mayTryAnother(429))
         assertTrue(P.mayTryAnother(404))

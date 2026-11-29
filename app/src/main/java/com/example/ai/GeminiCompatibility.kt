@@ -19,12 +19,16 @@ internal object GeminiCompatibility {
             listOf("api key invalid", "api key not valid", "api key expired", "api key blocked", "billing disabled", "project-wide", "project wide").none { it in m }
     }
 
+    fun isIncompleteStream(message: String): Boolean = message.lowercase(java.util.Locale.ROOT).let {
+        "incomplete gemini stream" in it || "empty gemini stream" in it || "invalid gemini stream frame" in it
+    }
+
     fun tryAnotherTextModel(message: String): Boolean {
         val m = message.lowercase(java.util.Locale.ROOT)
         if (isModelAccessDenied(message)) return true
         if ("http 400" in m && "model" in m &&
             listOf("not supported", "does not support", "unsupported", "not available", "not enabled").any { it in m }) return true
-        return tryAnotherModel(message) || "empty gemini model response" in m
+        return tryAnotherModel(message) || "empty gemini model response" in m || isIncompleteStream(message)
     }
 
     fun tryAnotherModel(message: String): Boolean = listOf("HTTP 404", "HTTP 429", "HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504").any { message.contains(it,ignoreCase=true) } || isModalityMismatch(message) || canDowngrade(message, true, false)

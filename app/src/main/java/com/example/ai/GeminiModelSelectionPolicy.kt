@@ -12,7 +12,7 @@ internal object GeminiModelSelectionPolicy {
 
     data class Limits(val rpm: Int, val tpm: Int, val rpd: Int)
     val requestedFreeOrder = listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
-        "gemma-4-31b-it", "gemma-4-26b-it", "gemini-4-hydrogen", "gemini-3.8-flash",
+        "gemma-4-31b-it", "gemma-4-26b-a4b-it", "gemini-4-hydrogen", "gemini-3.8-flash",
         "gemini-3.6-flash", "gemini-3-flash", "gemini-2.5-flash", "gemini-2.5-flash-lite")
     val requestedLiveOrder = listOf("gemini-3.8-live", "gemini-3-flash-live",
         "gemini-2.5-flash-native-audio-dialog", "gemini-3.8-live-extended-thinking")
@@ -22,7 +22,8 @@ internal object GeminiModelSelectionPolicy {
     val requestedSearchOrder = requestedFreeOrder.filter { it.startsWith("gemini-") }
     // Conservative shared local ceiling, not a promise of account entitlement.
     const val SEARCH_DAILY_LIMIT = 500
-    private val aliases = mapOf("gemma-4-31b" to "gemma-4-31b-it", "gemma-4-26b" to "gemma-4-26b-it",
+    private val aliases = mapOf("gemma-4-31b" to "gemma-4-31b-it", "gemma-4-26b" to "gemma-4-26b-a4b-it",
+        "gemma-4-26b-it" to "gemma-4-26b-a4b-it",
         "gemini-2.5-flash-native-audio-preview-12-2025" to "gemini-2.5-flash-native-audio-dialog",
         "gemini-2.5-flash-preview-tts" to "gemini-2.5-flash-tts")
     fun canonical(id: String): String {
@@ -55,7 +56,7 @@ internal object GeminiModelSelectionPolicy {
         canonical(id) in (if (allowPaid) requestedSearchOrder else freeSearchOrder)
     private fun limits(model: String): Limits? = when (canonical(model)) {
         "gemini-3.5-flash-lite", "gemini-3.1-flash-lite" -> Limits(15, 250_000, 500)
-        "gemma-4-31b-it", "gemma-4-26b-it" -> Limits(30, 16_000, 14_400)
+        "gemma-4-31b-it", "gemma-4-26b-a4b-it" -> Limits(30, 16_000, 14_400)
         "gemini-2.5-flash-lite" -> Limits(10, 250_000, 20)
         in requestedFreeOrder -> Limits(5, 250_000, 20)
         in requestedTtsOrder -> Limits(3, 10_000, 10)
@@ -69,6 +70,8 @@ internal object GeminiModelSelectionPolicy {
         private val usage = mutableMapOf<String, Usage>()
         private var searchDay = Long.MIN_VALUE
         private var searchRequests = 0
+        // Shared project scope: do not reset provider cooldowns on process restart.
+        private val providerCooldowns = mutableMapOf<String, Long>()
         private var save: ((String) -> Boolean)? = null
         private var persistenceHealthy = false
         private val _diagnostics = MutableStateFlow("Local Gemini quota estimates — initializing")
@@ -87,8 +90,15 @@ internal object GeminiModelSelectionPolicy {
                     searchDay = json.optLong("searchDay", Long.MIN_VALUE)
                     searchRequests = json.optInt("searchRequests").coerceIn(0, SEARCH_DAILY_LIMIT)
                     val models = json.optJSONObject("models") ?: JSONObject()
+                    val cooldowns = json.optJSONObject("providerCooldowns") ?: JSONObject()
+                    for (id in requestedFreeOrder + listOf("*")) {
+                        val deadline = cooldowns.optLong(id, 0L)
+                        if (deadline > System.currentTimeMillis()) providerCooldowns[id] = deadline
+                    }
                     for (id in requestedFreeOrder + requestedTtsOrder) {
-                        val entry = models.optJSONObject(id) ?: continue
+                        val entry = models.optJSONObject(id)
+                            ?: (if (id == "gemma-4-26b-a4b-it") models.optJSONObject("gemma-4-26b-it") else null)
+                            ?: continue
                         val cap = limits(id) ?: continue
                         val item = Usage(entry.getLong("day"), entry.optInt("requests").coerceIn(0, cap.rpd))
                         val events = entry.optJSONArray("events") ?: JSONArray()
@@ -114,8 +124,10 @@ internal object GeminiModelSelectionPolicy {
                     item.events.forEach { events.put(JSONArray().put(it.time).put(it.tokens)) }
                     models.put(id, JSONObject().put("day", item.day).put("requests", item.requests).put("events", events))
                 }
+                val cooldowns = JSONObject()
+                providerCooldowns.forEach { (id, deadline) -> cooldowns.put(id, deadline) }
                 writer(JSONObject().put("searchDay", searchDay).put("searchRequests", searchRequests)
-                    .put("models", models).toString())
+                    .put("models", models).put("providerCooldowns", cooldowns).toString())
             }.getOrDefault(false)
         }
 
@@ -142,8 +154,22 @@ internal object GeminiModelSelectionPolicy {
             return true
         }
 
+        @Synchronized fun providerBlocked(model: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+            return (providerCooldowns["*"] ?: 0L) > nowMs ||
+                (providerCooldowns[canonical(model)] ?: 0L) > nowMs
+        }
+
+        @Synchronized fun markProviderCooldown(model: String, nowMs: Long, delayMs: Long) {
+            val id = canonical(model)
+            if (id != "*" && !isFreeTextModel(id)) return
+            if (nowMs < 0 || delayMs <= 0L) return
+            val deadline = nowMs + delayMs.coerceAtMost(Long.MAX_VALUE - nowMs)
+            providerCooldowns[id] = maxOf(providerCooldowns[id] ?: 0L, deadline)
+            persist()
+        }
+
         @Synchronized fun reserve(model: String, tokens: Int, nowMs: Long = System.currentTimeMillis()): Boolean {
-            val allowed = reserveModel(model, tokens, nowMs)
+            val allowed = !providerBlocked(model, nowMs) && reserveModel(model, tokens, nowMs)
             if (allowed) persist()
             refresh(nowMs)
             return allowed
@@ -153,7 +179,7 @@ internal object GeminiModelSelectionPolicy {
             if (!isSearchModel(model, allowPaid)) return false
             val today = day(nowMs)
             if (searchDay < today) { searchDay = today; searchRequests = 0 }
-            val allowed = searchRequests < SEARCH_DAILY_LIMIT && reserveModel(model, tokens, nowMs)
+            val allowed = !providerBlocked(model, nowMs) && searchRequests < SEARCH_DAILY_LIMIT && reserveModel(model, tokens, nowMs)
             if (allowed) { searchRequests++; persist() }
             refresh(nowMs)
             return allowed
