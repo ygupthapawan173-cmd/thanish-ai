@@ -85,6 +85,7 @@ class OnlineBackgroundVoiceService : Service() {
     private var porcupine: PorcupineManager? = null
     private var sherpaWake: SherpaWakeSession? = null
     private var sherpaRetryAt = 0L
+    private var sherpaFailures = 0
     private var porcupineRetryAt = 0L
 
     private var started = false
@@ -235,32 +236,31 @@ class OnlineBackgroundVoiceService : Service() {
         val token = ++wakeGeneration
         fun current() = started && !closed && wakeMode && token == wakeGeneration && phase == "Wake idle"
         val session = SherpaWakeSession(this,
-            onReady = { main.post { if (current()) publish("Listening • Sherpa INT8 wake") } },
+            onReady = { main.post {
+                if (current()) {
+                    com.example.ai.MasterIntelligenceCore.recordSuccess(com.example.ai.EngineId.BACKGROUND, 0L, "Sherpa microphone ready")
+                    publish("Listening • Sherpa INT8 wake")
+                }
+            } },
             onWake = { main.post {
                 if (current() && wakeAllowed() && !foregroundBusy()) {
                     val detected = SystemClock.elapsedRealtime()
                     releaseWake()
+                    sherpaFailures = 0
                     wakeFailures = 0
                     handleWakeTriggered(detected, "")
                 } else if (current()) releaseWake()
             } },
             onFailure = { main.post {
                 if (current()) {
-                    releaseWake()
-                    sherpaRetryAt = SystemClock.elapsedRealtime() + 60_000L
-                    retryAt = sherpaRetryAt
-                    publish("Sherpa failed — retry scheduled")
+                    val reason = sherpaWake?.lastFailure ?: "Unknown local wake failure"
+                    onSherpaFailure(reason)
                 }
             } })
         sherpaWake = session
         try {
             PreloadedAckPlayer.preparePredictiveReadiness(this)
             session.start()
-            com.example.ai.MasterIntelligenceCore.recordSuccess(
-                com.example.ai.EngineId.BACKGROUND,
-                0L,
-                "Sherpa INT8 wake armed"
-            )
             publish("Preparing Sherpa INT8 wake")
         } catch (error: Exception) {
             Log.e("OmegaWake", "Sherpa start failed", error)
@@ -268,11 +268,21 @@ class OnlineBackgroundVoiceService : Service() {
                 com.example.ai.EngineId.BACKGROUND,
                 error.message ?: "Sherpa wake start failed"
             )
-            releaseWake()
-            sherpaRetryAt = SystemClock.elapsedRealtime() + 60_000L
-            retryAt = sherpaRetryAt
-            publish("Local wake unavailable — retry scheduled")
+            onSherpaFailure("startup: ${error.javaClass.simpleName}")
         }
+    }
+
+    private fun onSherpaFailure(reason: String) {
+        releaseWake()
+        sherpaFailures++
+        com.example.ai.MasterIntelligenceCore.recordFailure(com.example.ai.EngineId.BACKGROUND, reason)
+        if (sherpaFailures >= 3) {
+            finish("Wake service failed — $reason; tap Hey JARVIS to retry")
+            return
+        }
+        sherpaRetryAt = SystemClock.elapsedRealtime() + if (sherpaFailures == 1) 2_000L else 10_000L
+        retryAt = sherpaRetryAt
+        publish("Sherpa: $reason — retry $sherpaFailures/3")
     }
 
     private fun armOnlineSarvamWake() {

@@ -101,6 +101,8 @@ fun SapphireMicOrb(
         }
     }
 
+    val orbBrush = remember(orbShader) { orbShader?.let { ShaderBrush(it) } }
+
     // Deterministic orbital particles (zero allocation during draw)
     val particles = remember {
         List(36) { idx ->
@@ -159,14 +161,14 @@ fun SapphireMicOrb(
 
             // 3. 3D Volumetric Sapphire Core (AGSL on API 33+ or Canvas Fallback)
             val shaderDrawn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                orbShader != null && !shaderFailed.get() && minDim > 0f) {
+                orbShader != null && orbBrush != null && !shaderFailed.get() && minDim > 0f) {
                 try {
                     orbShader.setFloatUniform("iResolution", size.width, size.height)
                     orbShader.setFloatUniform("iTime", timeSeconds)
                     orbShader.setFloatUniform("iAmplitude", amplitude)
                     orbShader.setFloatUniform("iQuality", shaderQuality)
                     orbShader.setFloatUniform("iActive", if (isActive) 1.0f else 0.25f)
-                    drawRect(brush = ShaderBrush(orbShader))
+                    drawRect(brush = orbBrush)
                     true
                 } catch (_: RuntimeException) {
                     shaderFailed.set(true)

@@ -57,6 +57,7 @@ object OfflineHdVoicePacks {
         return md.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
     }
     private suspend fun download(url: String, out: File, limit: Long, expected: String? = null) {
+        val md = MessageDigest.getInstance("SHA-256")
         http.newCall(Request.Builder().url(url).build()).execute().use { response ->
             check(response.isSuccessful && response.request.url.isHttps) { "Voice model download HTTP " + response.code }
             val body = response.body ?: throw IOException("Empty model download")
@@ -69,12 +70,14 @@ object OfflineHdVoicePacks {
                     if (n < 0) break
                     total += n
                     check(total <= limit) { "Model exceeds download limit" }
+                    md.update(buf, 0, n)
                     output.write(buf, 0, n)
                 }
+                output.flush()
                 check(total > 0) { "Empty model file" }
             } }
         }
-        if (expected != null) check(hash(out) == expected) { "Model SHA-256 mismatch" }
+        if (expected != null) check(md.digest().joinToString("") { "%02x".format(it.toInt() and 255) } == expected) { "Model SHA-256 mismatch" }
     }
 
     suspend fun install(context: Context, pack: Pack): Result<Unit> = withContext(Dispatchers.IO) {
@@ -111,7 +114,15 @@ object OfflineHdVoicePacks {
                             check(blob.matches(Regex("[0-9a-f]{40}")))
                             val md = MessageDigest.getInstance("SHA-1")
                             md.update(("blob " + out.length() + "\u0000").toByteArray())
-                            md.update(out.readBytes())
+                            out.inputStream().use { input ->
+                                val buffer = ByteArray(65536)
+                                while (true) {
+                                    coroutineContext.ensureActive()
+                                    val n = input.read(buffer)
+                                    if (n < 0) break
+                                    md.update(buffer, 0, n)
+                                }
+                            }
                             check(md.digest().joinToString("") { "%02x".format(it.toInt() and 255) } == blob)
                         }
                     }
@@ -130,7 +141,17 @@ object OfflineHdVoicePacks {
                             check(entry.size in 1..200_000_000L)
                             val out = File(tmp, name)
                             check(!out.exists())
-                            out.outputStream().use { output -> tar.copyTo(output) }
+                            out.outputStream().use { output ->
+                                val buffer = ByteArray(65536)
+                                var remaining = entry.size
+                                while (remaining > 0L) {
+                                    coroutineContext.ensureActive()
+                                    val n = tar.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                                    check(n > 0) { "Truncated voice archive" }
+                                    output.write(buffer, 0, n)
+                                    remaining -= n
+                                }
+                            }
                             check(out.length() == entry.size)
                         }
                     }
@@ -139,8 +160,15 @@ object OfflineHdVoicePacks {
                 }
                 check(required(pack).all { File(tmp, it).let { f -> f.isFile && f.length() > 0 } })
                 File(tmp, "READY").writeText("1")
-                dest.deleteRecursively()
-                check(tmp.renameTo(dest)) { "Could not install voice files" }
+                val backup = File(dest.parentFile, pack.id + ".backup")
+                if (backup.exists() && !dest.exists()) check(backup.renameTo(dest))
+                check(!backup.exists() || backup.deleteRecursively())
+                if (dest.exists()) check(dest.renameTo(backup)) { "Could not stage previous voice files" }
+                if (!tmp.renameTo(dest)) {
+                    if (backup.exists()) check(backup.renameTo(dest)) { "Voice recovery requires retry" }
+                    error("Could not install voice files")
+                }
+                runCatching { backup.deleteRecursively() }
                 Result.success(Unit)
             } catch (e: Exception) {
                 runCatching { tmp.deleteRecursively() }
