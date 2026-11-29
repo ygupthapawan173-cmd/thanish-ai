@@ -2,6 +2,9 @@ package com.example.voice
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Build
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.media.MediaDataSource
@@ -129,7 +132,7 @@ object PreloadedAckPlayer {
         val ramBytes = if (installed) ramAckCache[key] else null
         if (ramBytes != null && AckCachePolicy.validWav(ramBytes)) {
             usingCachedSarvamAudio = true
-            playCachedMp3(ramBytes, wakeDetectedAtElapsedMs, onDone)
+            playCachedMp3(context, ramBytes, wakeDetectedAtElapsedMs, onDone)
             return
         }
         val cached = if (installed) cacheFile(context, key).takeIf { it.isFile && it.length() > 100L } else null
@@ -140,20 +143,20 @@ object PreloadedAckPlayer {
                 ramAckCache[key] = bytes
                 if (profile == key) predictiveReady = true
                 usingCachedSarvamAudio = true
-                playCachedMp3(bytes, wakeDetectedAtElapsedMs, onDone)
+                playCachedMp3(context, bytes, wakeDetectedAtElapsedMs, onDone)
                 return
             }
         }
         usingCachedSarvamAudio = false
         if (profile == key) predictiveReady = false
-        playInstantChime(wakeDetectedAtElapsedMs, onDone)
+        playInstantChime(context, wakeDetectedAtElapsedMs, onDone)
     }
 
-    private fun playCachedMp3(bytes: ByteArray, wakeDetectedAtMs: Long, onDone: () -> Unit, allowChimeFallback: Boolean = true) {
+    private fun playCachedMp3(context: Context, bytes: ByteArray, wakeDetectedAtMs: Long, onDone: () -> Unit, allowChimeFallback: Boolean = true) {
         main.post {
             val player = runCatching { MediaPlayer() }.getOrElse {
                 usingCachedSarvamAudio = false
-                if (allowChimeFallback) playInstantChime(wakeDetectedAtMs, onDone) else onDone()
+                if (allowChimeFallback) playInstantChime(context, wakeDetectedAtMs, onDone) else onDone()
                 return@post
             }
             com.example.control.AgentHudBus.setTtsBusy(player, true)
@@ -161,26 +164,48 @@ object PreloadedAckPlayer {
             var started = false
             var prepareTimer: Runnable? = null
             var completionTimer: Runnable? = null
+            val audio = context.applicationContext.getSystemService(AudioManager::class.java)
+            var focusRequest: AudioFocusRequest? = null
+            var legacyListener: AudioManager.OnAudioFocusChangeListener? = null
             fun doneOnce(failed: Boolean = false) {
                 if (finished) return
                 finished = true
                 prepareTimer?.let { main.removeCallbacks(it) }
                 completionTimer?.let { main.removeCallbacks(it) }
                 runCatching { player.release() }
+                if (Build.VERSION.SDK_INT >= 26) focusRequest?.let { runCatching { audio.abandonAudioFocusRequest(it) } }
+                else legacyListener?.let { runCatching { audio.abandonAudioFocus(it) } }
+                focusRequest = null
+                legacyListener = null
                 com.example.control.AgentHudBus.setTtsBusy(player, false)
                 if (failed && !started) {
                     usingCachedSarvamAudio = false
                     if (allowChimeFallback) {
-                        playInstantChime(wakeDetectedAtMs, onDone)
+                        playInstantChime(context, wakeDetectedAtMs, onDone)
                         return
                     }
                 }
                 onDone()
             }
             runCatching {
-                player.setAudioAttributes(AudioAttributes.Builder()
+                val attrs = AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+                val listener = AudioManager.OnAudioFocusChangeListener { change ->
+                    if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) main.post { doneOnce() }
+                }
+                @Suppress("DEPRECATION")
+                val granted = if (Build.VERSION.SDK_INT >= 26) {
+                    val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                        .setAudioAttributes(attrs).setOnAudioFocusChangeListener(listener, main).build()
+                    focusRequest = request
+                    audio.requestAudioFocus(request)
+                } else {
+                    legacyListener = listener
+                    audio.requestAudioFocus(listener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                }
+                if (granted != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) { doneOnce(); return@post }
+                player.setAudioAttributes(attrs)
                 player.setDataSource(object : MediaDataSource() {
                     override fun getSize(): Long = bytes.size.toLong()
                     override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
@@ -195,6 +220,8 @@ object PreloadedAckPlayer {
                     if (!finished) {
                         prepareTimer?.let { main.removeCallbacks(it) }
                         runCatching {
+                            completionTimer?.let { main.removeCallbacks(it) }
+                            completionTimer = Runnable { doneOnce() }.also { main.postDelayed(it, (mp.duration.toLong() + 750L).coerceIn(1000L, 4000L)) }
                             mp.start()
                             started = true
                             val elapsed = (SystemClock.elapsedRealtime() - wakeDetectedAtMs).coerceAtLeast(1L)
@@ -219,7 +246,7 @@ object PreloadedAckPlayer {
         }
     }
 
-    private fun playInstantChime(wakeDetectedAtMs: Long, onDone: () -> Unit) {
+    private fun playInstantChime(context: Context, wakeDetectedAtMs: Long, onDone: () -> Unit) {
         // PCM WAV uses the same MediaPlayer path as the tested neural voice playback.
         // Report latency only when MediaPlayer.start() succeeds.
         val pcm = warmChimePcm
@@ -238,6 +265,6 @@ object PreloadedAckPlayer {
         bytes.put("data".toByteArray(Charsets.US_ASCII))
         bytes.putInt(pcm.size * 2)
         pcm.forEach { bytes.putShort(it) }
-        playCachedMp3(bytes.array(), wakeDetectedAtMs, onDone, allowChimeFallback = false)
+        playCachedMp3(context, bytes.array(), wakeDetectedAtMs, onDone, allowChimeFallback = false)
     }
 }
