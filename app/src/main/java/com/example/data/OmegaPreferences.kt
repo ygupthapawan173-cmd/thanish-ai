@@ -68,7 +68,7 @@ data class OmegaSettings(
     fun effectiveOpenAiKey(): String = openAiApiKey.trim().ifEmpty {
         if (openAiBaseUrl.trim().trimEnd('/') == "https://api.openai.com/v1") "" else BuildConfig.OPENROUTER_API_KEY.trim()
     }
-    fun effectiveSarvamKey(): String = "" // retired provider
+    fun effectiveSarvamKey(): String = sarvamApiKey.trim()
 
     fun activeChatModel(): String = when (activeProvider) {
         AiProvider.GEMINI -> geminiChatModel.trim().ifEmpty { AiProvider.GEMINI.defaultChatModel }
@@ -114,7 +114,7 @@ class OmegaPreferences(context: Context) {
             activeProvider = provider,
             geminiApiKey = KeystoreCryptoManager.decrypt(prefs.getString(KEY_GEMINI_KEY, "").orEmpty()),
             openAiApiKey = KeystoreCryptoManager.decrypt(storedOpenAiKey),
-            sarvamApiKey = "",
+            sarvamApiKey = KeystoreCryptoManager.decrypt(prefs.getString(KEY_SARVAM_KEY, "").orEmpty()),
             sarvamSpeaker = prefs.getString(KEY_SARVAM_SPEAKER, "shubh_enhi_ads")?.ifBlank { "shubh_enhi_ads" } ?: "shubh_enhi_ads",
             sarvamModel = prefs.getString(KEY_SARVAM_MODEL, "bulbul:v4-flash")?.ifBlank { "bulbul:v4-flash" } ?: "bulbul:v4-flash",
             geminiChatModel = prefs.getString(KEY_GEMINI_CHAT_MODEL, "gemini-3.5-flash-lite")?.ifBlank { "gemini-3.5-flash-lite" } ?: "gemini-3.5-flash-lite",
@@ -165,9 +165,10 @@ class OmegaPreferences(context: Context) {
     @Synchronized
     fun update(transform: (OmegaSettings) -> OmegaSettings) {
         val old = _settings.value
-        val u = transform(old).copy(assistantName = "JARVIS INFINITY", sarvamApiKey = "", onlineWakePriority = false)
+        val u = transform(old).copy(assistantName = "JARVIS INFINITY", onlineWakePriority = false)
         val geminiEnc = keepOrProtect(u.geminiApiKey, old.geminiApiKey, KEY_GEMINI_KEY)
         val openAiEnc = keepOrProtect(u.openAiApiKey, old.openAiApiKey, KEY_OPENAI_KEY)
+        val sarvamEnc = keepOrProtect(u.sarvamApiKey, old.sarvamApiKey, KEY_SARVAM_KEY)
         val releaseTokEnc = keepOrProtect(u.releaseAuthToken, old.releaseAuthToken, KEY_RELEASE_TOKEN)
 
         val editor = prefs.edit()
@@ -175,7 +176,7 @@ class OmegaPreferences(context: Context) {
             .putString(KEY_PROVIDER, u.activeProvider.name)
             .putString(KEY_GEMINI_KEY, geminiEnc)
             .putString(KEY_OPENAI_KEY, openAiEnc)
-            .remove(KEY_SARVAM_KEY)
+            .putString(KEY_SARVAM_KEY, sarvamEnc)
             .putString(KEY_SARVAM_SPEAKER, u.sarvamSpeaker.trim().ifEmpty { "shubh_enhi_ads" })
             .putString(KEY_SARVAM_MODEL, u.sarvamModel.trim().ifEmpty { "bulbul:v4-flash" })
             .putString(KEY_GEMINI_CHAT_MODEL, u.geminiChatModel.trim().ifEmpty { "gemini-3.5-flash-lite" })

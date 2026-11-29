@@ -74,6 +74,7 @@ class SarvamRealtimeSttClient(
     private var ns: NoiseSuppressor? = null
     private var agc: AutomaticGainControl? = null
     private var vad: SileroLiveVad? = null
+    private var connectTimeoutJob: Job? = null
     @Volatile private var lastSpeechAt = 0L
     @Volatile private var lastFrameAt = 0L
     @Volatile private var latestPartial = ""
@@ -101,7 +102,7 @@ class SarvamRealtimeSttClient(
         val token = ++sessionToken
         latestPartial = ""
         startedAtMs = SystemClock.elapsedRealtime()
-        val lang = if (languageTag == "en-IN") "en-IN" else "te-IN"
+        val lang = when (languageTag) { "en-IN" -> "en-IN"; "te-IN" -> "te-IN"; else -> "auto" }
         val mode = if (wakeMode) "transcribe" else "codemix"
         val url = "wss://api.sarvam.ai/speech-to-text-realtime/ws?model=saaras:v4&language_code=$lang&mode=$mode&sample_rate=16000&encoding=linear16&endpointing=vad"
         _state.value = StreamSttState(isListening = true, engineName = "Sarvam Saaras V4", diagnosticsNote = "Connecting Saaras V4...")
@@ -113,7 +114,10 @@ class SarvamRealtimeSttClient(
 
         webSocket = httpClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                synchronized(this@SarvamRealtimeSttClient) {
                 if (token != sessionToken || this@SarvamRealtimeSttClient.webSocket !== webSocket) return
+                connectTimeoutJob?.cancel(); connectTimeoutJob = null
+                if (!captureAllowed()) { fail(token, "Cloud audio not permitted"); return }
                 val connectMs = (SystemClock.elapsedRealtime() - startedAtMs).coerceAtLeast(1L)
                 runCatching {
                     vad = SileroLiveVad.open(appContext)
@@ -121,22 +125,25 @@ class SarvamRealtimeSttClient(
                 }.onFailure { err ->
                     fail(token, err.message ?: "Saaras V4 mic start failed")
                 }
+                }
             }
 
-            override fun onMessage(webSocket: WebSocket, text: String) {
-                if (token != sessionToken || this@SarvamRealtimeSttClient.webSocket !== webSocket) return
-                val json = runCatching { JSONObject(text) }.getOrNull() ?: return
-                val err = json.optString("error").ifBlank { json.optJSONObject("data")?.optString("error").orEmpty() }
+            override fun onMessage(webSocket: WebSocket, text: String): Unit = synchronized(this@SarvamRealtimeSttClient) {
+                if (token != sessionToken || this@SarvamRealtimeSttClient.webSocket !== webSocket) return@synchronized
+                val json = runCatching { JSONObject(text) }.getOrNull() ?: return@synchronized
+                val err = json.optString("error").ifBlank { json.optJSONObject("data")?.optString("error").orEmpty() }.ifBlank { if (json.optString("event") == "error") "Provider error" else "" }
                 if (err.isNotBlank()) {
-                    fail(token, "Saaras V4: $err")
-                    return
+                    fail(token, "Saaras V4 provider error")
+                    return@synchronized
                 }
                 val transcript = json.optString("transcript").ifBlank {
                     json.optJSONObject("data")?.optString("transcript").orEmpty()
+                }.ifBlank {
+                    json.optString("text").ifBlank { json.optJSONObject("data")?.optString("text").orEmpty() }
                 }.trim()
                 val isFinal = json.optBoolean("is_final", false) ||
                     json.optString("type").equals("transcript", true) ||
-                    json.optString("event").equals("speech_end", true)
+                    json.optString("event").equals("transcript.final", true)
 
                 if (transcript.isNotBlank()) {
                     lastSpeechAt = SystemClock.elapsedRealtime()
@@ -147,15 +154,14 @@ class SarvamRealtimeSttClient(
                     )
                     if (wakeMode && HandsFreeWakePolicy.matchesPartialWake(transcript)) {
                         val inline = HandsFreeWakePolicy.stripWakePrefix(transcript)
-                        stop()
-                        main.post { onWakeDetected(inline) }
-                        return
+                        deliver(token, inline, true)
+                        return@synchronized
                     }
                     if (!wakeMode && isFinal) {
-                        stop()
-                        main.post { onFinalTranscript(transcript) }
+                        deliver(token, transcript, false)
                     }
                 }
+                Unit
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
@@ -164,15 +170,27 @@ class SarvamRealtimeSttClient(
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (token == sessionToken) {
+                synchronized(this@SarvamRealtimeSttClient) {
+                    if (token != sessionToken) return
                     val tail = latestPartial
-                    stopInternal()
-                    if (!wakeMode && tail.isNotBlank()) {
-                        main.post { onFinalTranscript(tail) }
-                    }
+                    if (!wakeMode && tail.isNotBlank()) deliver(token, tail, false)
+                    else fail(token, "Sarvam connection closed ($code)")
                 }
             }
         })
+        connectTimeoutJob = scope.launch { delay(12_000L); fail(token, "Sarvam connection timed out") }
+    }
+
+    @Synchronized
+    private fun deliver(token: Long, text: String, wake: Boolean) {
+        if (token != sessionToken || !captureAllowed()) return
+        stopInternal()
+        _state.value = _state.value.copy(isListening = false, amplitude = 0f)
+        val completedToken = sessionToken
+        main.post {
+            if (sessionToken != completedToken || !captureAllowed()) return@post
+            if (wake) onWakeDetected(text) else onFinalTranscript(text)
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -210,8 +228,7 @@ class SarvamRealtimeSttClient(
                 }
                 if (!wakeMode && cur - lastSpeechAt > 3_200L && latestPartial.isNotBlank()) {
                     val spoken = latestPartial
-                    stop()
-                    main.post { onFinalTranscript(spoken) }
+                    deliver(token, spoken, false)
                     break
                 }
                 if (!wakeMode && cur - lastSpeechAt > 12_000L && latestPartial.isBlank()) {
@@ -226,6 +243,7 @@ class SarvamRealtimeSttClient(
             var empty = 0
             while (isActive && token == sessionToken && webSocket === ws) {
                 val read = rec.read(buf, 0, buf.size)
+                if (token != sessionToken) break
                 if (AudioCapturePolicy.validPcmRead(read, buf.size)) {
                     empty = 0
                     lastFrameAt = SystemClock.elapsedRealtime()
@@ -237,7 +255,10 @@ class SarvamRealtimeSttClient(
                         i += 2
                     }
                     val rms = sqrt(sum / (read / 2.0)).toFloat()
-                    val speechVad = vad?.update(buf, read) ?: (rms > 180f)
+                    val speechVad = synchronized(this@SarvamRealtimeSttClient) {
+                        if (token != sessionToken) return@launch
+                        vad?.update(buf, read) ?: (rms > 180f)
+                    }
                     if (speechVad) lastSpeechAt = SystemClock.elapsedRealtime()
                     _state.value = _state.value.copy(amplitude = (rms / 2800f).coerceIn(0f, 1f))
 
@@ -276,18 +297,20 @@ class SarvamRealtimeSttClient(
     @Synchronized
     private fun stopInternal() {
         ++sessionToken
+        connectTimeoutJob?.cancel(); connectTimeoutJob = null
         watchdogJob?.cancel(); watchdogJob = null
         captureJob?.cancel(); captureJob = null
         runCatching { vad?.close() }; vad = null
         runCatching { aec?.release() }; aec = null
         runCatching { ns?.release() }; ns = null
         runCatching { agc?.release() }; agc = null
-        runCatching { audioRecord?.stop(); audioRecord?.release() }; audioRecord = null
-        runCatching { webSocket?.close(1000, "Stopped") }; webSocket = null
+        runCatching { audioRecord?.stop() }; runCatching { audioRecord?.release() }; audioRecord = null
+        runCatching { webSocket?.cancel() }; webSocket = null
         VoiceMic.lease.release(this)
         if (!wakeMode) AgentHudBus.setMainMicBusy(false, this)
     }
 
+    @Synchronized
     fun stop() {
         stopInternal()
         _state.value = _state.value.copy(isListening = false, amplitude = 0f)

@@ -181,7 +181,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     private val voiceInputController = VoiceInputController(
         context = appContext,
         owner = "foreground-main",
-        sarvamKeyProvider = { "" },
+        sarvamKeyProvider = { preferences.settings.value.effectiveSarvamKey() },
         geminiKeyProvider = { effectiveGeminiKey() },
         openAiKeyProvider = { directOpenAiVoiceKey() },
         cloudConsentProvider = { preferences.settings.value.cloudAudioConsentGranted }
@@ -384,7 +384,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             it.baseUrl.trim().trimEnd('/') == "https://api.openai.com/v1" && it.apiKey.isNotBlank() }?.apiKey.orEmpty()
     }
 
-    private fun effectiveSarvamKey(): String = ""
+    private fun effectiveSarvamKey(): String = preferences.settings.value.effectiveSarvamKey()
 
     fun navigateTo(tab: JarvisTab, settingsCategory: Int = -1) {
         _uiState.update { it.copy(currentTab = tab, settingsCategoryPage = settingsCategory) }

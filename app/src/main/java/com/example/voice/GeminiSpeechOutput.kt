@@ -1,6 +1,8 @@
 package com.example.voice
 
 import android.util.Base64
+import com.example.ai.awaitParsed
+import com.example.ai.boundedJsonText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -32,13 +34,13 @@ internal object GeminiSpeechOutput {
                 .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite-tts:generateContent")
                 .header("x-goog-api-key", key)
                 .post(body.toString().toRequestBody("application/json".toMediaType())).build()
-            http.newCall(req).execute().use { response ->
+            http.newCall(req).awaitParsed { response ->
                 if (response.code == 429) {
                     val seconds = response.header("Retry-After")?.toLongOrNull()?.coerceIn(15L, 3600L) ?: 60L
                     throw GeminiVoiceRateLimitException(seconds * 1000L)
                 }
                 if (!response.isSuccessful) throw IOException("Gemini speech HTTP ${response.code}")
-                val json = JSONObject(response.body?.string().orEmpty())
+                val json = JSONObject(response.boundedJsonText(20L * 1024 * 1024))
                 val parts = json.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
                     ?: throw IOException("Gemini returned no speech")
                 for (i in 0 until parts.length()) {
@@ -49,12 +51,12 @@ internal object GeminiSpeechOutput {
                     if (encoded.length > 16_000_000) throw IOException("Speech response too large")
                     val bytes = Base64.decode(encoded, Base64.DEFAULT)
                     if (bytes.size < 4) continue
-                    if (String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF") return@use bytes
+                    if (String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF") return@awaitParsed bytes
                     if (mime.contains("l16") || mime.contains("pcm")) {
                         val rate = Regex("rate=(\\d+)").find(mime)?.groupValues?.get(1)?.toIntOrNull() ?: 24000
-                        return@use wav(bytes, rate)
+                        return@awaitParsed wav(bytes, rate)
                     }
-                    if (mime.contains("mpeg") || mime.contains("mp3") || mime.contains("wav")) return@use bytes
+                    if (mime.contains("mpeg") || mime.contains("mp3") || mime.contains("wav")) return@awaitParsed bytes
                 }
                 throw IOException("Gemini returned no supported audio")
             }

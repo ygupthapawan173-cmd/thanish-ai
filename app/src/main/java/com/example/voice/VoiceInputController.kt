@@ -122,7 +122,7 @@ class VoiceInputController(
             return
         }
         val engine = VoiceEngineSelector.selectBest(true, false, true,
-            false, // Retired provider: no Sarvam network capture.
+            sarvamKeyProvider().isNotBlank() && StreamingVoiceEngineKind.SARVAM_SAARAS_V4 !in tried,
             geminiKeyProvider().isNotBlank() && StreamingVoiceEngineKind.GEMINI_TRANSCRIBE_LIVE !in tried,
             openAiKeyProvider().isNotBlank() && StreamingVoiceEngineKind.OPENAI_LIVE_TRANSCRIBE !in tried).selectedEngine
         if (engine == StreamingVoiceEngineKind.LOCAL_KEYWORD_WAKE) {
@@ -130,7 +130,8 @@ class VoiceInputController(
         }
         tried += engine
         startedAtMs = SystemClock.elapsedRealtime()
-        startCloudStreaming(engine)
+        if (engine == StreamingVoiceEngineKind.SARVAM_SAARAS_V4) startSarvamStreaming(language)
+        else startCloudStreaming(engine)
     }
 
     private fun startCloudStreaming(engine: StreamingVoiceEngineKind) {
@@ -178,7 +179,7 @@ class VoiceInputController(
             wakeMode = false,
             captureAllowed = ::cloudAllowed,
             onFinalTranscript = { transcript ->
-                if (token != generation || released) return@SarvamRealtimeSttClient
+                if (token != generation || released || !cloudAllowed()) return@SarvamRealtimeSttClient
                 val elapsed = (SystemClock.elapsedRealtime() - startedAtMs).coerceAtLeast(1L)
                 val resolvedLocale = AutoLanguageSession.recordRecognizedText(transcript)
                 lastLocale = resolvedLocale
@@ -218,7 +219,7 @@ class VoiceInputController(
                 }
             }
         }
-        stt.start(AutoLanguageSession.resolveEffectiveLocale(languageTag, lastLocale))
+        stt.start(languageTag)
     }
 
     private fun acquireSystemRecognizerLease() {

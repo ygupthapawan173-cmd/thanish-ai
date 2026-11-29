@@ -372,7 +372,7 @@ class OnlineBackgroundVoiceService : Service() {
         input = VoiceInputController(
             context = this,
             owner = "background-capture",
-            sarvamKeyProvider = { "" },
+            sarvamKeyProvider = { prefs.settings.value.effectiveSarvamKey() },
             geminiKeyProvider = { prefs.settings.value.effectiveGeminiKey() },
             openAiKeyProvider = { prefs.settings.value.takeIf { it.openAiBaseUrl.trim().trimEnd('/') == "https://api.openai.com/v1" }?.effectiveOpenAiKey().orEmpty() },
             cloudConsentProvider = { prefs.settings.value.cloudAudioConsentGranted }
