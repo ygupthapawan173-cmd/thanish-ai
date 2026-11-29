@@ -42,6 +42,17 @@ object CrashRecoveryHandler {
         }
     }
 
+    /** Record a recoverable failure without treating it as an uncaught process crash. */
+    @Synchronized
+    fun recordRecoverable(context: Context, component: String, reason: String) {
+        runCatching {
+            val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+            val file = File(context.applicationContext.filesDir, LOG_FILE)
+            val existing = if (file.exists()) file.readText().takeLast(12000) else ""
+            file.writeText(DiagnosticRedaction.clean(existing + "=== RECOVERED [$ts] $component ===\n" + reason.take(1000) + "\n\n").takeLast(16000))
+        }
+    }
+
     fun readLogs(context: Context): String {
         val file = File(context.applicationContext.filesDir, LOG_FILE)
         return if (file.exists()) DiagnosticRedaction.clean(file.readText()).ifBlank { "No crashes recorded in this log." }

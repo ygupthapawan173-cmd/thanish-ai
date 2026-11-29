@@ -637,8 +637,15 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleVoiceListening() {
-        if (_uiState.value.isListening) { clearFollowUp(); voiceInputController.stopListening() }
-        else startVoiceListening()
+        val current = _uiState.value
+        if (current.isListening) { clearFollowUp(); voiceInputController.stopListening() }
+        else {
+            if (wakeAckInProgress) return
+            if (current.isThinking || current.isSpeaking || current.liveDuplexState.isConnected ||
+                current.liveDuplexState.isConnecting || current.openAiLiveState.isConnected ||
+                current.openAiLiveState.isConnecting) stopAllActivity()
+            startVoiceListening()
+        }
     }
 
     private var wakeAckInProgress = false
@@ -853,8 +860,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun attachVisionBitmap(bitmap: Bitmap) {
-        _uiState.update { it.copy(visionBitmap = bitmap, statusBanner = "Photo ready — type or speak a Vision question on Home") }
-        navigateTo(JarvisTab.HOME)
+        _uiState.update { it.copy(visionBitmap = bitmap, statusBanner = "Photo ready — type or speak a Vision question in Brain") }
+        navigateTo(JarvisTab.AI_BRAIN)
     }
 
     fun clearVisionBitmap() {
@@ -872,7 +879,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             if (b64.isNullOrBlank()) {
                 _uiState.update { it.copy(statusBanner = "Screen capture failed or blocked") }
             } else {
-                navigateTo(JarvisTab.HOME)
+                navigateTo(JarvisTab.AI_BRAIN)
                 _uiState.update { it.copy(aiActivityState = AiActivityState.THINKING, isThinking = true, lastQuery = question) }
                 repository.sendMessage(question, attachedImageBase64 = b64)
                     .onSuccess { reply ->

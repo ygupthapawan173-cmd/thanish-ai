@@ -4,7 +4,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 
 object JarvisColors {
-    val DeepVoid = Color(0xFF020612)
+    val DeepVoid = Color(0xFF040811)
+    val Obsidian = Color(0xFF070C16)
+    val GlassMist = Color(0x554F718A)
+    val GlassShadow = Color(0xAA101C2C)
+    val GlassRim = Color(0x557DBDDC)
     val AbyssBlue = Color(0xFF050E22)
     val GlassSurface = Color(0xCC07152D)
     val GlassSurfaceElevated = Color(0xE00A1D3D)

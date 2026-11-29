@@ -23,7 +23,7 @@ internal fun OfflineHdVoiceSettings(uiState: PanduUiState, viewModel: PanduViewM
     val spokenReady by com.example.voice.PreloadedAckPlayer.spokenReady.collectAsState()
     val englishInstalled = remember(revision, s.englishVoicePack) { OfflineHdVoicePacks.choose(context, "en-IN", s.englishVoicePack) != null }
     Text(when { spokenReady && englishInstalled -> "Spoken Yes Boss audio ready"; englishInstalled -> "Preparing spoken wake audio…"; else -> "Install an English pack for spoken Yes Boss; otherwise local chime" }, color = if (spokenReady && englishInstalled) OmegaColors.EmeraldLive else OmegaColors.AmberWarn, fontSize = 12.sp)
-    Text("Download once; speech synthesis has no API cost. English uses an offline pronunciation lexicon. Telugu is experimental.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+    Text("Download once; speech synthesis has no API cost. Older packs require a fresh integrity-checked download. Telugu is experimental.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
     Row {
         Text("Prefer installed offline voices", color = OmegaColors.IceWhite, modifier = Modifier.weight(1f))
         Switch(checked = s.offlineVoicePreferred, onCheckedChange = { checked -> viewModel.updateSettings { it.copy(offlineVoicePreferred = checked) } }, colors = com.example.ui.theme.omegaSwitchColors())
@@ -41,7 +41,9 @@ internal fun OfflineHdVoiceSettings(uiState: PanduUiState, viewModel: PanduViewM
                         val result = OfflineHdVoicePacks.install(context, pack)
                         if (result.isSuccess) viewModel.refreshLocalAck()
                         note = result.fold({ "Files verified; preview to test" }, { it.message ?: "Download failed" })
-                    } finally { busy = false; revision++ }
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (e: Exception) { note = e.message ?: "Download failed" }
+                    finally { busy = false; revision++ }
                 }
             }) { Text("Download", fontSize = 11.sp) }
             if (ready) {

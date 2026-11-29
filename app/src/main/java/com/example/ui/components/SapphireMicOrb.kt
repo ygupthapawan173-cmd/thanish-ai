@@ -71,9 +71,27 @@ fun SapphireMicOrb(
     listeningState: AiActivityState,
     onOrbClick: () -> Unit,
     modifier: Modifier = Modifier,
-    orbSize: Dp = 188.dp
+    orbSize: Dp = 188.dp,
+    pureOrb: Boolean = false
 ) {
-    val amplitude = rawAmplitude.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
+    val frame by com.example.voice.AudioSpectrumBus.frame.collectAsState()
+    var spectrumFresh by remember { androidx.compose.runtime.mutableStateOf(false) }
+    LaunchedEffect(frame.time, listeningState) {
+        spectrumFresh = listeningState != AiActivityState.STANDBY && frame.time > 0L &&
+            android.os.SystemClock.elapsedRealtime() - frame.time in 0L..250L
+        if (spectrumFresh) { kotlinx.coroutines.delay(250L); spectrumFresh = false }
+    }
+    val realSpectrum = if (spectrumFresh) frame.bands.maxOrNull()?.takeIf { it.isFinite() } ?: 0f else 0f
+    val raw = rawAmplitude.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
+    val amplitude by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = when (listeningState) {
+            AiActivityState.STANDBY -> 0f
+            AiActivityState.SPEAKING -> if (frame.playback) realSpectrum.coerceIn(0f, 1f) else 0f
+            AiActivityState.LISTENING -> maxOf(raw, realSpectrum).coerceIn(0f, 1f)
+            else -> 0f
+        },
+        animationSpec = androidx.compose.animation.core.tween(100), label = "voice energy"
+    )
     val context = LocalContext.current
     val reduced = LocalReducedRendering.current
     val foreground by AgentHudBus.isAppInForeground.collectAsState()
@@ -143,14 +161,14 @@ fun SapphireMicOrb(
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val center = Offset(size.width * 0.5f, size.height * 0.46f)
+            val center = Offset(size.width * 0.5f, size.height * (if (pureOrb) 0.5f else 0.46f))
             val minDim = size.minDimension
 
             // 1. Holographic Pedestal Base beneath the Orb
-            drawHolographicPedestal(center, minDim, amplitude, timeSeconds)
+            if (!pureOrb) drawHolographicPedestal(center, minDim, amplitude, timeSeconds)
 
             // 2. Rotating Holographic HUD Rings & Segmented Radar Ticks
-            drawHolographicRings(center, minDim, timeSeconds, amplitude, isActive)
+            if (!pureOrb) drawHolographicRings(center, minDim, timeSeconds, amplitude, isActive)
 
             // 3. 3D Volumetric Sapphire Core (AGSL on API 33+ or Canvas Fallback)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && orbShader != null) {
@@ -159,9 +177,10 @@ fun SapphireMicOrb(
                 orbShader.setFloatUniform("iAmplitude", amplitude)
                 orbShader.setFloatUniform("iQuality", shaderQuality)
                 orbShader.setFloatUniform("iActive", if (isActive) 1.0f else 0.25f)
+                orbShader.setFloatUniform("iPure", if (pureOrb) 1f else 0f)
                 drawRect(brush = ShaderBrush(orbShader))
             } else {
-                drawCanvasFallbackSapphireOrb(center, minDim * 0.33f, timeSeconds, amplitude)
+                drawCanvasFallbackSapphireOrb(center, minDim * (if (pureOrb) 0.40f else 0.33f), timeSeconds, amplitude)
             }
 
             // State-specific aura, independent of shader fallback. Real activity and amplitude only.
@@ -172,14 +191,17 @@ fun SapphireMicOrb(
                 else -> Color(0xFF3D8BFF)
             }
             val pulse = if (reduced) 0f else sin(timeSeconds * (if (isActive) 4f else 1.5f)) * 0.012f
+            if (!pureOrb) {
             drawCircle(color = aura.copy(alpha = if (isActive) 0.42f else 0.16f), radius = minDim * (0.36f + pulse + amplitude * 0.025f), center = center, style = Stroke(width = 1.8.dp.toPx()))
             drawCircle(color = aura.copy(alpha = if (isActive) 0.18f else 0.06f), radius = minDim * (0.39f + pulse), center = center, style = Stroke(width = 5.dp.toPx()))
             if (!reduced) {
                 drawCircle(brush = Brush.sweepGradient(listOf(aura.copy(alpha = 0.04f), aura.copy(alpha = 0.6f), JarvisColors.SoftViolet.copy(alpha = 0.42f), aura.copy(alpha = 0.04f)), center = center), radius = minDim * (0.415f + pulse), center = center, style = Stroke(width = 1.2.dp.toPx()))
             }
 
+            }
+
             // 4. Adaptive Orbital Energy Particles
-            val activeParticles = (particles.size * particleScale).toInt().coerceIn(0, particles.size)
+            val activeParticles = (particles.size * particleScale * (if (pureOrb) 0.28f else 1f)).toInt().coerceIn(0, particles.size)
             for (i in 0 until activeParticles) {
                 val p = particles[i]
                 val angleRad = Math.toRadians((p.baseAngleDeg + timeSeconds * p.speedDegPerSec).toDouble())
@@ -203,8 +225,8 @@ fun SapphireMicOrb(
             }
         }
 
-        // Centered MIC Typography overlaid cleanly over sapphire sphere center
-        Column(
+        // Preserve existing labelled orb elsewhere, but keep the flagship Home sphere pure.
+        if (!pureOrb) Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.offset(y = (-6).dp)
         ) {

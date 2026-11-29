@@ -79,7 +79,7 @@ private val SETTINGS_SECTIONS = listOf(
     SettingsSectionMeta(6, "Self-Upgrade Center", "Verify signed GitHub releases, SHA-256 & install", "update upgrade release sha256 apk"),
     SettingsSectionMeta(7, "About", "Version · Developer · Licenses", "about guptha version developer license"),
     SettingsSectionMeta(8, "Wake & Listening", "Hey JARVIS · screen lock", "wake yes boss listening porcupine background"),
-    SettingsSectionMeta(9, "Offline Voice Packs", "Download · Select · Preview", "offline packs english telugu voice download"),
+    SettingsSectionMeta(9, "HD Voice Studio", "Verified downloads · Sarvam · Gemini · Preview", "offline packs english telugu voice download"),
     SettingsSectionMeta(10, "Appearance", "Orb detail · Battery saver", "appearance rendering orb colors animation theme")
 )
 
@@ -126,7 +126,7 @@ fun SettingsTabScreen(
             item {
                 Column {
                     Text("Settings", color = OmegaColors.IceWhite, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                    Text("Sapphire system configuration", color = OmegaColors.MutedSlate, fontSize = 13.sp)
+                    Text("Voice, intelligence, connectivity & device security", color = OmegaColors.MutedSlate, fontSize = 13.sp)
                     Spacer(Modifier.height(8.dp))
                     Row(Modifier.fillMaxWidth().omegaGlassCard(16.dp, highlighted = true).clickable { viewModel.navigateTo(JarvisTab.DASHBOARD) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Memory, contentDescription = null, tint = OmegaColors.NeonCyan, modifier = Modifier.size(36.dp))

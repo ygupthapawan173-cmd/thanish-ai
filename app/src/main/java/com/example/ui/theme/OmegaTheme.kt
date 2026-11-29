@@ -69,7 +69,7 @@ fun OmegaNavyBackdrop(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(OmegaColors.DeepNavy, Color(0xFF0B1E39), Color(0xFF18112D), OmegaColors.DeepNavy)
+                    colors = listOf(JarvisColors.DeepVoid, JarvisColors.Obsidian, Color(0xFF0A1728), JarvisColors.DeepVoid)
                 )
             )
     ) {
@@ -83,11 +83,11 @@ fun Modifier.omegaGlassCard(
 ): Modifier = this
     .clip(RoundedCornerShape(cornerRadius))
     .background(Brush.linearGradient(
-        if (highlighted) listOf(Color(0xFF173958), Color(0xFF202348), Color(0xFF101B32))
-        else listOf(Color(0xFF11243D), Color(0xFF141D35), Color(0xFF0B1326))
+        if (highlighted) listOf(Color(0x884B7691), JarvisColors.GlassShadow, Color(0xB51A344B))
+        else listOf(JarvisColors.GlassMist, Color(0x88203043), JarvisColors.GlassShadow)
     ))
     .border(
         width = 1.dp,
-        brush = Brush.linearGradient(if (highlighted) listOf(OmegaColors.NeonCyan.copy(alpha = 0.55f), OmegaColors.NeonBlue.copy(alpha = 0.28f), OmegaColors.VioletAccent.copy(alpha = 0.55f)) else listOf(OmegaColors.BorderBlue.copy(alpha = 0.55f), OmegaColors.VioletAccent.copy(alpha = 0.18f))),
+        brush = Brush.linearGradient(if (highlighted) listOf(OmegaColors.NeonCyan.copy(alpha = 0.45f), Color.White.copy(alpha = 0.10f), JarvisColors.GlassRim) else listOf(Color.White.copy(alpha = 0.22f), JarvisColors.GlassRim, Color.White.copy(alpha = 0.06f))),
         shape = RoundedCornerShape(cornerRadius)
     )

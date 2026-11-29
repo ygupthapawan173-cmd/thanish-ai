@@ -83,119 +83,74 @@ import com.example.ui.theme.omegaTextFieldColors
 // ---------------------------------------------------------------------------
 // 1. HOME SCREEN (Particle Globe + real FFT + answers and sources)
 // ---------------------------------------------------------------------------
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeTabScreen(
     uiState: PanduUiState,
     viewModel: PanduViewModel,
     onOpenCamera: () -> Unit
 ) {
-    val context = LocalContext.current
-    var promptDraft by rememberSaveable { mutableStateOf("") }
-
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+    val reduced = com.example.ui.components.LocalReducedRendering.current
+    val active = uiState.isListening || uiState.isThinking || uiState.isSpeaking ||
+        uiState.aiActivityState != com.example.ai.AiActivityState.STANDBY ||
+        uiState.liveDuplexState.isConnected || uiState.openAiLiveState.isConnected
+    val title = when {
+        uiState.isListening -> uiState.liveTranscript.ifBlank { "నమస్కారం, చెప్పండి..." }
+        uiState.isSpeaking -> uiState.streamingReply.ifBlank { uiState.lastAiReply }.ifBlank { "మాట్లాడుతున్నాను..." }
+        uiState.aiActivityState == com.example.ai.AiActivityState.SEARCHING -> "తాజా సమాచారం వెతుకుతున్నాను..."
+        uiState.isThinking -> uiState.streamingReply.ifBlank { "ఆలోచిస్తున్నాను..." }
+        else -> "నమస్కారం, చెప్పండి..."
+    }
+    val detail = when {
+        uiState.isListening -> "Listening to your voice..."
+        uiState.isSpeaking -> "Speaking"
+        uiState.aiActivityState == com.example.ai.AiActivityState.SEARCHING -> "Live web search"
+        uiState.isThinking -> "Thinking"
+        else -> "Voice assistant active"
+    }
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    androidx.compose.foundation.layout.BoxWithConstraints(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center
     ) {
-        item {
+        val orbSize = minOf(maxWidth * 0.98f, maxHeight * 0.69f, 400.dp)
+        SapphireMicOrb(
+            rawAmplitude = uiState.audioAmplitude,
+            listeningState = uiState.aiActivityState,
+            orbSize = orbSize,
+            pureOrb = true,
+            onOrbClick = {
+                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                viewModel.toggleVoiceListening()
+            }
+        )
+        androidx.compose.animation.AnimatedVisibility(
+            visible = active,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(if (reduced) 0 else 180)),
+            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(if (reduced) 0 else 240))
+        ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .omegaGlassCard(cornerRadius = 24.dp, highlighted = uiState.isListening || uiState.isThinking || uiState.isSpeaking)
-                    .padding(14.dp),
+                Modifier.fillMaxWidth(0.88f).omegaGlassCard(22.dp, highlighted = true).padding(horizontal = 18.dp, vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("VOICE ASSISTANT", color = OmegaColors.NeonCyan, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
-                    Text(if (uiState.settings.micPrivacyMuted) "MIC MUTED" else if (uiState.micPermGranted) "MIC ALLOWED" else "MIC REQUIRED", color = if (uiState.settings.micPrivacyMuted || !uiState.micPermGranted) OmegaColors.AmberWarn else OmegaColors.EmeraldLive, fontSize = 10.sp,
-                        modifier = Modifier.omegaGlassCard(10.dp).padding(horizontal = 8.dp, vertical = 5.dp))
-                }
-                SapphireMicOrb(
-                    rawAmplitude = uiState.audioAmplitude,
-                    listeningState = uiState.aiActivityState,
-                    orbSize = 236.dp,
-                    onOrbClick = { viewModel.toggleVoiceListening() }
-                )
-
-                Text(uiState.aiActivityState.label.uppercase(), color = when { uiState.isThinking -> OmegaColors.VioletAccent; uiState.isListening || uiState.isSpeaking -> OmegaColors.NeonCyan; else -> OmegaColors.MutedSlate }, fontSize = 12.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.omegaGlassCard(12.dp).padding(horizontal = 14.dp, vertical = 5.dp))
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = when {
-                        uiState.isListening -> uiState.liveTranscript.ifBlank { uiState.voiceDiagNote }
-                        uiState.isThinking -> uiState.lastBrainRouteSummary
-                        uiState.isSpeaking -> uiState.ttsStatusNote
-                        uiState.liveDuplexState.isConnected -> "Gemini Live Connected (${uiState.liveDuplexState.activeModel})"
-                        uiState.openAiLiveState.isConnected -> "GPT-Live Connected (${uiState.openAiLiveState.activeModel})"
-                        else -> "Tap the orb or say \"Hey JARVIS\""
-                    },
-                    color = OmegaColors.IceWhite,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                Spacer(Modifier.height(8.dp))
-                ParticleRibbonWaveform(
-                    isActive = uiState.isListening || uiState.isSpeaking || uiState.liveDuplexState.isConnected || uiState.openAiLiveState.isConnected,
-                    audioAmplitude = uiState.audioAmplitude,
-                    height = 48.dp
-                )
-
-                Text("LIVE AUDIO SPECTRUM", color = OmegaColors.MutedSlate, fontSize = 10.sp, letterSpacing = 0.8.sp)
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = { viewModel.toggleVoiceListening() },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (uiState.isListening) OmegaColors.CrimsonErr else OmegaColors.NeonBlue
-                        ),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (uiState.isListening) "Stop Mic" else "Listen", maxLines = 1)
-                    }
-
-                    OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), 
-                        onClick = { viewModel.toggleLiveSession(useOpenAi = uiState.openAiLiveState.isConnected || uiState.openAiLiveState.isConnecting || (!(uiState.liveDuplexState.isConnected || uiState.liveDuplexState.isConnecting) && uiState.settings.activeProvider == AiProvider.OPENAI)) },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(
-                            if (uiState.liveDuplexState.isConnected || uiState.openAiLiveState.isConnected || uiState.liveDuplexState.isConnecting || uiState.openAiLiveState.isConnecting) "End Live" else "Live Voice",
-                            color = OmegaColors.NeonCyan,
-                            maxLines = 1
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Hey JARVIS", color = OmegaColors.IceWhite, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Text(uiState.bgServiceStatus, color = OmegaColors.MutedSlate, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                    Switch(
-                        checked = uiState.settings.wakeWordEnabled,
-                        onCheckedChange = { viewModel.toggleBackgroundWake(it) },
-                        colors = omegaSwitchColors()
-                    )
-                }
+                Text(title, color = OmegaColors.IceWhite, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(4.dp))
+                Text(detail, color = OmegaColors.MutedSlate, fontSize = 12.sp, textAlign = TextAlign.Center)
             }
         }
+    }
+}
 
-        // Detailed telemetry belongs to Core, not the conversation screen.
-
+@OptIn(ExperimentalLayoutApi::class)
+private fun androidx.compose.foundation.lazy.LazyListScope.conversationItems(
+    uiState: PanduUiState,
+    viewModel: PanduViewModel,
+    onOpenCamera: () -> Unit,
+    context: android.content.Context,
+    promptDraft: String,
+    onPromptChange: (String) -> Unit
+) {
         // Attached Camera/Vision Preview
         uiState.visionBitmap?.let { bmp ->
             item {
@@ -236,7 +191,7 @@ fun HomeTabScreen(
             ) {
                 OutlinedTextField(
                     value = promptDraft,
-                    onValueChange = { promptDraft = it },
+                    onValueChange = onPromptChange,
                     label = { Text("Ask JARVIS") },
                     placeholder = { Text("Telugu or English", color = OmegaColors.MutedSlate) },
                     colors = omegaTextFieldColors(),
@@ -256,7 +211,7 @@ fun HomeTabScreen(
                     onClick = {
                         if (promptDraft.isNotBlank()) {
                             val send = promptDraft
-                            promptDraft = ""
+                            onPromptChange("")
                             viewModel.askAssistant(send)
                         }
                     },
@@ -339,8 +294,7 @@ fun HomeTabScreen(
                 }
             }
         }
-        item { Spacer(Modifier.height(10.dp)) }
-    }
+
 }
 
 // ---------------------------------------------------------------------------
@@ -427,9 +381,12 @@ fun DashboardTabScreen(
 @Composable
 fun AiBrainTabScreen(
     uiState: PanduUiState,
-    viewModel: PanduViewModel
+    viewModel: PanduViewModel,
+    onOpenCamera: () -> Unit
 ) {
     val s = uiState.settings
+    val context = LocalContext.current
+    var promptDraft by rememberSaveable { mutableStateOf("") }
     var quickSearch by remember { mutableStateOf("") }
 
     LazyColumn(
@@ -438,6 +395,7 @@ fun AiBrainTabScreen(
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        conversationItems(uiState, viewModel, onOpenCamera, context, promptDraft) { promptDraft = it }
         item {
             Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp)) {
                 Text("AI Brain Architecture", color = OmegaColors.IceWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -516,7 +474,6 @@ fun AiBrainTabScreen(
                             if (quickSearch.isNotBlank()) {
                                 val q = quickSearch
                                 quickSearch = ""
-                                viewModel.navigateTo(JarvisTab.HOME)
                                 viewModel.askAssistant(q)
                             }
                         },
@@ -603,6 +560,22 @@ fun VoiceTabScreen(
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item {
+            Column(Modifier.fillMaxWidth().omegaGlassCard(22.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Live voice & audio", color = OmegaColors.IceWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                ParticleRibbonWaveform(
+                    isActive = uiState.isListening || uiState.isSpeaking || uiState.liveDuplexState.isConnected || uiState.openAiLiveState.isConnected,
+                    audioAmplitude = uiState.audioAmplitude, height = 56.dp
+                )
+                Text(uiState.voiceDiagNote, color = OmegaColors.MutedSlate, fontSize = 12.sp)
+                Button(onClick = { viewModel.toggleVoiceListening() }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (uiState.isListening) "Stop listening" else "Listen")
+                }
+                OutlinedButton(onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) {
+                    Text("HD Voice Studio")
+                }
+            }
+        }
         // Sarvam Telugu Premium Voice Card
         item {
             Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(18.dp, highlighted = uiState.isSpeaking).padding(14.dp)) {

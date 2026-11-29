@@ -3,6 +3,7 @@ uniform float iTime;
 uniform float iAmplitude;
 uniform float iQuality; // 0.35 = Eco, 0.7 = Balanced, 1.0 = Ultra
 uniform float iActive;  // 0.0 = Standby, 1.0 = Listening
+uniform float iPure;    // Flagship Home: sphere only
 
 float hash21(float2 p) {
     p = fract(p * float2(123.34, 456.21));
@@ -38,17 +39,17 @@ float fbm(float2 p, float quality) {
 }
 
 half4 main(float2 fragCoord) {
-    float2 uv = (fragCoord - float2(0.5, 0.46) * iResolution) / min(iResolution.x, iResolution.y);
+    float2 uv = (fragCoord - float2(0.5, mix(0.46, 0.5, iPure)) * iResolution) / min(iResolution.x, iResolution.y);
     float r = length(uv);
 
     float pulse = 1.0 + iAmplitude * 0.065 + sin(iTime * 2.4) * 0.012;
-    float sphereRadius = 0.34 * pulse;
+    float sphereRadius = mix(0.34, 0.40, iPure) * pulse;
 
     float3 col = float3(0.0);
     float alpha = 0.0;
 
     // Outer sapphire aura & atmospheric glow
-    float outerGlow = exp(-max(r - sphereRadius, 0.0) * 6.5);
+    float outerGlow = exp(-max(r - sphereRadius, 0.0) * mix(6.5, 18.0, iPure));
     float3 auraColor = mix(float3(0.06, 0.52, 1.0), float3(0.56, 0.24, 1.0), 0.35 + 0.25 * sin(iTime + uv.x * 3.0));
     col += auraColor * outerGlow * (0.48 + iAmplitude * 0.42 + iActive * 0.14);
     alpha = max(alpha, outerGlow * 0.65);
@@ -82,14 +83,17 @@ half4 main(float2 fragCoord) {
         float3 neonViolet = float3(0.62, 0.26, 1.0);
 
         float3 sphereCol = mix(deepSapphire, royalBlue, coreNebula);
-        sphereCol += electricCyan * ridge * (0.95 + iAmplitude * 0.85);
-        sphereCol += mix(electricCyan, neonViolet, 0.45 + 0.35 * sin(theta)) * fresnel * 1.35;
+        float liquid = pow(0.5 + 0.5 * sin(phi * 5.5 + sin(theta * 2.6 + iTime * 0.35) * 2.2 + n1 * 2.6), 9.0);
+        sphereCol = mix(sphereCol, mix(float3(0.018, 0.05, 0.17), float3(0.06, 0.24, 0.49), coreNebula), iPure);
+        sphereCol += float3(0.10, 0.62, 0.95) * liquid * iPure * (0.32 + iAmplitude * 0.45);
+        sphereCol += electricCyan * ridge * (0.95 + iAmplitude * 0.85) * mix(1.0, 0.25, iPure);
+        sphereCol += mix(electricCyan, neonViolet, (0.45 + 0.35 * sin(theta)) * (1.0 - iPure * 0.85)) * fresnel * 1.35;
         sphereCol += float3(0.55, 0.96, 1.0) * specular * 0.65;
         sphereCol += float3(0.12, 0.84, 1.0) * bottomCaustic * 0.45;
 
         // Subtle inner core radial darkening so "MIC" typography stays crystal legible
         float centerContrast = smoothstep(0.0, 0.55, length(local));
-        sphereCol *= mix(0.62, 1.08, centerContrast);
+        sphereCol *= mix(mix(0.62, 1.08, centerContrast), 1.0, iPure);
 
         // Smooth edge antialiasing
         float edgeMask = (1.0 - smoothstep(sphereRadius - 0.008, sphereRadius, r));

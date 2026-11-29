@@ -235,6 +235,10 @@ class TeluguTtsController(
                     result = withTimeoutOrNull(timeoutMs) {
                         OfflineHdVoicePacks.synthesize(appContext, pack!!, clean, s.offlineEnglishSpeaker)
                     } ?: Result.failure(java.io.IOException("Offline synthesis timed out"))
+                    if (result.isFailure) {
+                        com.example.security.CrashRecoveryHandler.recordRecoverable(appContext, "Offline TTS fallback", result.exceptionOrNull()?.message ?: "Offline voice failed")
+                        _ttsStatus.value = "Offline voice unavailable; checking permitted fallback"
+                    }
                 }
                 if (result.isFailure && !offlinePreview && !localOnly && SystemClock.elapsedRealtime() >= cooldownUntil && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s)) {
                     cloudInUse = true
