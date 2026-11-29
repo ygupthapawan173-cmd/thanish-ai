@@ -29,7 +29,7 @@ object PreloadedAckPlayer {
     // Fixed, locally generated English "Yes boss." (eSpeak, 0.684s mono MP3).
     // Keep the small asset in this existing source file; no TTS or network call on wake.
     private const val YES_BOSS_MP3 = "//MoxAANCAKxlUAAAAKBapQwIIAgCCnTgIA+fB8HwcBCUBAHwfB8HwcBA5IA/wICDhBA4Pg+8oc/l/8oCBzf/ggqrAv/AAEH//MoxAYOEhrdiYkQAEFR71UCIiVG3vJTaEXVWfd////////pEL0OVOijrXcjMp1QgzpcgRw45Uupzs//B++G6hqZNGAOiDQB//MoxAgPQXbuX884AP9kd/KKcPVWY58il2iDDHGq2OzzWNGf////0V44aN3Hwdkrk85pz9+r1JwE4O/6jhJ//sWNNSM2EIAh//MoxAYNkRb5ulYOxsMDMX8Y6jKYHpFikF0yGVLBhwZZDTP6bMUFamf/1Q24QDGPvic7Hv+xZ5Tv/22equo0AKbQgAgAmGKl//MoxAoPUQbxvAHYEh8llSNVvTQP4vTmSlITD69yUfXijmbzN//Fm8squSIwIB9jDOZSjzxL/5UaKf/3r/4be6pv2hd1UOeU//MoxAcNsO7MAEgFBL3HLIUVpAGE0Uibdv//0DFZQESHQl/9UQw0z/8RHv6HJQc+FpQMASQECJQPrB8fqmAIBABIB/T/9L////MoxAsPqxrZp0I4AOb//////////////////p+6TD0Sd6oHC8XA8Gg0HxWAwAUmJxKHXEsbiosIh5w8dOVR1E1gWCAUCgUC//MoxAcOopsCXYIQAoFAtGFAA/wjl6/Vf6KYT/saRf/o2X/98tn//1yi3Mq11//v3ndnOF////RJDtHFMTMe2SWG/a1juF6n//MoxAcNcPrIAY9QAIqZpVt+fiojFVwkAgGgtAgBt4XhrxND4RZb+0/6GfLHEd8/sMVAMwi+np0s/V+tZ2dt1KIQGqTtCiZG//MoxAwNeMrUAYZIAAIjPGzBsIiJAqaNePFQrUmBzE/+KZb+IT3/9/5DuEbaQKx8P1+414sRMLJHa7wDcAA9B8EJod9BO4YM//MoxBENALcWP8MYAgBG4aCHWiRYuQjJAyDOAhFHNs2z//+qgu78IphE2yBwwG1IqBQgAEMKPJtI9jcPjsl5CpEVcYNYg3te//MoxBgMwLLh+jmSTJDyi7YXHUBh4O2f//9RhoHu7C8aAS9jB54AmOkYAjAH536sMS5VNP6WmEmA0RASpABYhkVlMQYMQWUP//MoxCANKY7lXUYQAHLv//////+h1CvFMn84xTnJVCaQPS/7/SgQP23wAL6aeLESMhNiqzbZvUhEFsC5iZDmDUDtLhmOFbmw//MoxCYWqlLdlYloAewyMjIwLzjtE+HxT5UcfHMdV////X/f9azqDdSZ82T1nTsyLzUkWMjF3QV/vUbGzfskYmtKQw8M/MP8//MoxAYOIK7dlYIYAL9QAEXwjeONNwKCh39jIpM/bNQs2/qfZ5XZ4VzJ5mhaWx4of9M/spOSH/idEU0nA0LCegBIBBJJBI2g//MoxAgPEarYfYAQAAD/y9n/9Nn+6DLWi/T22Si//kM6s/uKISU3aMoJ2puOPAjVIStYCS4qCQsRbMKpXbuBUKIqFtKP//////MoxAYNEvqMG8AQAflKWUpWQwEBFmM/6/yl0MY39eUpWmMX6GN///6lKX/+UpaG/qylKWYCAgIuQUNqTEFNRTMuMTAwqqqq//MoxAwAAANIAAAAAKqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq//MoxEcAAANIAAAAAKqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
-    private val spokenAckBytes: ByteArray by lazy {
+    private val ramAckCache: ByteArray by lazy {
         android.util.Base64.decode(YES_BOSS_MP3, android.util.Base64.NO_WRAP)
     }
     private val _spokenReady = kotlinx.coroutines.flow.MutableStateFlow(false)
@@ -53,7 +53,7 @@ object PreloadedAckPlayer {
 
     fun preparePredictiveReadiness(context: Context) {
         warmChimePcm.size
-        predictiveReady = runCatching { spokenAckBytes.size == 1368 }.getOrDefault(false)
+        predictiveReady = runCatching { ramAckCache.size == 1368 }.getOrDefault(false)
     }
 
     fun warmLocalAckCache(context: Context, english: String, speaker: Int) {
@@ -70,7 +70,7 @@ object PreloadedAckPlayer {
         preparePredictiveReadiness(context)
         usingCachedSarvamAudio = predictiveReady
         if (predictiveReady) {
-            playCachedMp3(context, spokenAckBytes, wakeDetectedAtElapsedMs, onDone)
+            playCachedMp3(context, ramAckCache, wakeDetectedAtElapsedMs, onDone)
         } else {
             playInstantChime(context, wakeDetectedAtElapsedMs, onDone)
         }
