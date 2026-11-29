@@ -307,7 +307,8 @@ class PanduAiRepository(
         val bgInstruction = "${plan.workflowInstruction} No mobile control tools or private actions run during background Q&A."
         return@withContext runCatching {
             if (plan.requiresWebSearch) {
-                runSearchPipeline(slots, prompt, plan, s) { _, _ -> }?.answerText ?: liveSearchUnavailable(plan)
+                runSearchPipeline(slots, prompt, plan, s) { _, _ -> }
+                    .fold(onSuccess = { it.answerText }, onFailure = { liveSearchUnavailable(plan) })
             } else if (SmartAiTaskRouter.isFastVoiceQuestion(prompt, plan)) {
                 // Background replies remain a single text result; the service itself is unchanged.
                 fastVoiceReply(slots, prompt, plan, s, {}, onSpeechPartial).getOrThrow().replyText
@@ -463,7 +464,8 @@ class PanduAiRepository(
 
         // 6. Live Internet Search & Deep Research (Section 5)
         if (attachedImageBase64.isNullOrBlank() && plan.requiresWebSearch && plan.extractedUrl == null) {
-            val res = runSearchPipeline(orderedSlots, effectivePrompt, plan, s, onActivityChange)
+            val search = runSearchPipeline(orderedSlots, effectivePrompt, plan, s, onActivityChange)
+            val res = search.getOrNull()
             if (res != null) {
                 if (res.sources.isNotEmpty()) MasterIntelligenceCore.recordVerified(EngineId.INTERNET_SEARCH)
                 rememberSessionTurn(userMessage, res.answerText)
@@ -483,7 +485,8 @@ class PanduAiRepository(
             }
             // A failed live lookup must not silently become an ungrounded current-facts answer.
             return@withContext Result.success(AgentReplyResult(
-                replyText = liveSearchUnavailable(plan), providerUsed = "Live web search unavailable",
+                replyText = liveSearchUnavailable(plan),
+                providerUsed = "Live web search unavailable: " + WebResearchClient.searchFailureDetail(search.exceptionOrNull()),
                 domain = plan.domain, intelligenceMode = plan.intelligenceMode,
                 latencyMs = (System.currentTimeMillis() - started).coerceAtLeast(1L)
             ))
@@ -706,24 +709,30 @@ class PanduAiRepository(
 
     private suspend fun searchGeminiWithFallback(slot: ApiSlot, query: String, instruction: String, allowPaid: Boolean): Result<WebResearchResult> {
         geminiQueue(slot, slot.preferredModel, true)
-        val models = GeminiModelSelectionPolicy.searchQueue(modelsFor(slot.apiKey), allowPaid && slot.isPaidTier)
-        var last: Throwable = IOException("No eligible Google Search model")
+        val authorized = allowPaid && slot.isPaidTier
+        if (slot.isPaidTier && !authorized) return Result.failure(IOException("No eligible authorized Search slot"))
+        val models = GeminiModelSelectionPolicy.searchQueue(modelsFor(slot.apiKey), authorized)
+        var last: Throwable = IOException(if (models.isEmpty()) "No eligible Google Search model" else "Search models in cooldown")
         for (model in models) {
             coroutineContext.ensureActive()
             if (cooling(slot, model)) continue
             val searchId = "search:" + GeminiModelSelectionPolicy.canonical(model)
             if (modelCooldown.blocked(sharedQuotaScope, searchId, System.currentTimeMillis())) continue
-            val result = webResearch.searchGeminiGrounded(slot.apiKey, model, query, instruction, requireGrounding = true)
+            val result = webResearch.searchGeminiGrounded(slot.apiKey, model, query, instruction, requireGrounding = true, allowPaid = authorized)
             if (result.isSuccess) return result
             last = result.exceptionOrNull() ?: last
             if (last is CancellationException) throw last
             val message = last.message.orEmpty()
-            if ("HTTP 401" in message || "HTTP 403" in message) break
+            // A model-specific 403 must not suppress other eligible models.
+            if ("HTTP 401" in message) break
             if (GeminiModelSelectionPolicy.isQuota(message) && !message.contains("local model budget")) {
                 val now = System.currentTimeMillis()
                 modelCooldown.mark(sharedQuotaScope, searchId, now, GeminiModelSelectionPolicy.quotaDelayMs(message, now))
-                if (GeminiModelSelectionPolicy.isProjectWideQuota(message)) markQuota(slot, model, message)
-            } else if (GeminiCompatibility.tryAnotherModel(message) && !GeminiModelSelectionPolicy.isQuota(message)) {
+                if (GeminiModelSelectionPolicy.isProjectWideQuota(message)) {
+                    markQuota(slot, model, message)
+                    break
+                }
+            } else if ((GeminiCompatibility.tryAnotherModel(message) || parseHttpCode(message) in setOf(400, 403)) && !GeminiModelSelectionPolicy.isQuota(message)) {
                 modelCooldown.mark(sharedQuotaScope, searchId, System.currentTimeMillis(), 60_000L)
             }
         }
@@ -736,16 +745,39 @@ class PanduAiRepository(
         plan: BrainTaskPlan,
         s: OmegaSettings,
         onActivityChange: (AiActivityState, String) -> Unit
-    ): WebResearchResult? {
-        val instruction = if (!plan.prefersDeepResearch || !s.deepResearchEnabled) {
-            plan.workflowInstruction + " Use current cited sources. Answer in two or three short natural spoken sentences."
-        } else plan.workflowInstruction
-        onActivityChange(AiActivityState.SEARCHING, "Searching Google via free Gemini models...")
-        for (slot in orderedSlots.filter { it.provider == SlotProvider.GEMINI }) {
+    ): Result<WebResearchResult> {
+        val instruction = plan.workflowInstruction +
+            " Search the web for current facts before answering. Use only supported, cited results." +
+            (if (!plan.prefersDeepResearch || !s.deepResearchEnabled) " Answer in two or three short natural spoken sentences." else "")
+        var failure: Throwable = IOException("No eligible search provider")
+        onActivityChange(AiActivityState.SEARCHING, "Searching authorized Gemini models...")
+        for (slot in orderedSlots.filter { it.provider == SlotProvider.GEMINI && (!it.isPaidTier || s.allowPaidModels) }) {
             coroutineContext.ensureActive()
-            searchGeminiWithFallback(slot, query, instruction, false).getOrNull()?.let { return it }
+            val result = searchGeminiWithFallback(slot, query, instruction, s.allowPaidModels)
+            if (result.isSuccess) return result
+            val error = result.exceptionOrNull()
+            if (error is CancellationException) throw error
+            if (error != null && (!error.message.orEmpty().startsWith("No eligible") || failure.message.orEmpty().startsWith("No eligible"))) failure = error
+            // Unknown project identity: never rotate keys to bypass project quota.
+            if (GeminiModelSelectionPolicy.isProjectWideQuota(error?.message.orEmpty())) break
         }
-        return null
+        // A paid key alone is not authorization. Use only an explicitly paid slot with global opt-in.
+        if (s.allowPaidModels) {
+            val slot = orderedSlots.firstOrNull { it.provider == SlotProvider.OPENAI && it.isPaidTier }
+            if (slot != null) {
+                coroutineContext.ensureActive()
+                onActivityChange(AiActivityState.SEARCHING, "Searching via authorized OpenAI...")
+                val result = webResearch.searchOpenAiWeb(slot.apiKey, slot.baseUrl, slot.preferredModel,
+                    query, instruction, requireGrounding = true)
+                if (result.isSuccess) return result
+                val error = result.exceptionOrNull()
+                if (error is CancellationException) throw error
+                if (error != null) failure = error
+            }
+        }
+        val detail = WebResearchClient.searchFailureDetail(failure)
+        MasterIntelligenceCore.recordFailure(EngineId.INTERNET_SEARCH, detail)
+        return Result.failure(failure)
     }
 
     private suspend fun executeGeminiTurn(
@@ -835,7 +867,7 @@ class PanduAiRepository(
                     webSearchRunner = { q ->
                         val sr = searchGeminiWithFallback(slot, q, plan.workflowInstruction, settings.allowPaidModels)
                         sr.onSuccess { collectedSources.addAll(it.sources) }
-                        sr.getOrElse { "Live search unavailable: ${it.message}" }.let { if (it is WebResearchResult) it.answerText else it.toString() }
+                        sr.fold(onSuccess = { it.answerText }, onFailure = { "Live search unavailable: " + WebResearchClient.searchFailureDetail(it) })
                     }
                 )
                 if (out.capturedImageBase64 != null) pendingScreenB64 = out.capturedImageBase64

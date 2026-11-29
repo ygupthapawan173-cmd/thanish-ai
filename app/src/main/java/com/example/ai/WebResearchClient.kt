@@ -153,12 +153,13 @@ internal class WebResearchClient {
         model: String,
         query: String,
         systemInstruction: String,
-        requireGrounding: Boolean = false
+        requireGrounding: Boolean = false,
+        allowPaid: Boolean = false
     ): Result<WebResearchResult> = withContext(Dispatchers.IO) {
         runCatching {
             require(apiKey.isNotBlank()) { "Gemini API key missing" }
-            val cleanModel = model.removePrefix("models/").trim().ifBlank { "gemini-3.5-flash-lite" }
-            require(GeminiModelSelectionPolicy.isSearchModel(cleanModel)) { "Model excluded from Gemini Search policy" }
+            val cleanModel = model.removePrefix("models/").trim().ifBlank { "gemini-2.5-flash" }
+            require(GeminiModelSelectionPolicy.isSearchModel(cleanModel, allowPaid)) { "Model excluded from Gemini Search policy" }
             val payload = JSONObject().apply {
                 put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction))))
                 put(
@@ -171,9 +172,16 @@ internal class WebResearchClient {
                     )
                 )
                 put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
-                if (requireGrounding) put("generationConfig", JSONObject().put("maxOutputTokens", 384))
+                // Thinking consumes output budget too. Keep enough for a cited answer.
+                if (requireGrounding) {
+                    val generation = JSONObject().put("maxOutputTokens", 4096)
+                    if (GeminiModelSelectionPolicy.canonical(cleanModel) in GeminiModelSelectionPolicy.freeSearchOrder) {
+                        generation.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+                    }
+                    put("generationConfig", generation)
+                }
             }
-            if (!GeminiModelSelectionPolicy.requestBudget.reserveSearch(cleanModel, GeminiModelSelectionPolicy.estimatedTokens(payload.toString()))) {
+            if (!GeminiModelSelectionPolicy.requestBudget.reserveSearch(cleanModel, GeminiModelSelectionPolicy.estimatedTokens(payload.toString()), allowPaid = allowPaid)) {
                 throw IOException("HTTP 429 local model budget exhausted")
             }
             val url = "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent"
@@ -207,7 +215,10 @@ internal class WebResearchClient {
                     .mapNotNull { i -> parts.optJSONObject(i)?.takeUnless { it.optBoolean("thought", false) }?.optString("text")?.takeIf { it.isNotBlank() } }
                     .joinToString("\n")
                     .trim()
-                if (text.isBlank()) throw IOException("Empty grounded search response")
+                if (text.isBlank()) {
+                    if (cand.optString("finishReason") == "MAX_TOKENS") throw IOException("Search output token limit reached")
+                    throw IOException("Empty grounded search response")
+                }
 
                 val refs = rankAndVerifySources(parseGeminiGroundingSources(cand.optJSONObject("groundingMetadata")))
                 if (requireGrounding && refs.isEmpty()) throw IOException("Search returned no grounding sources")
@@ -245,7 +256,7 @@ internal class WebResearchClient {
                 .put("instructions", systemInstruction)
                 .put("input", query)
                 .put("tools", JSONArray().put(JSONObject().put("type", "web_search")))
-            if (requireGrounding) payload.put("max_output_tokens", 384)
+            if (requireGrounding) payload.put("max_output_tokens", 4096)
 
             val req = Request.Builder()
                 .url("$cleanBase/responses")
@@ -257,8 +268,8 @@ internal class WebResearchClient {
             providerClient.newCall(req).awaitParsed { resp ->
                 val raw = resp.boundedJsonText(2L * 1024L * 1024L)
                 if (!resp.isSuccessful) {
-                    val msg = runCatching { JSONObject(raw).optJSONObject("error")?.optString("message") }.getOrNull()
-                    throw IOException("OpenAI Web Search HTTP ${resp.code}: ${msg ?: "failed"}")
+                    // Never expose provider bodies or credential-bearing URLs in search diagnostics.
+                    throw IOException("OpenAI Web Search HTTP ${resp.code}")
                 }
                 val json = JSONObject(raw)
                 val (text, rawRefs) = parseOpenAiResponsesOutput(json, allowTextUrls = !requireGrounding)
@@ -276,6 +287,27 @@ internal class WebResearchClient {
     }
 
     companion object {
+        internal fun searchFailureDetail(error: Throwable?): String {
+            val message = error?.message.orEmpty()
+            val code = Regex("HTTP\\s+(\\d{3})").find(message)?.groupValues?.getOrNull(1)
+            return when {
+                message.contains("local model budget", true) -> "Local request budget exhausted"
+                code == "401" -> "HTTP 401: API authentication rejected"
+                code == "403" -> "HTTP 403: Search permission or billing restriction"
+                code == "429" -> "HTTP 429: Search quota or billing limit"
+                code == "404" -> "HTTP 404: Search model or endpoint unavailable"
+                code == "400" -> "HTTP 400: Search request or model unsupported"
+                code != null -> "HTTP $code: Search provider failed"
+                message.contains("grounding sources", true) || message.contains("citation annotations", true) -> "Provider returned no search citations"
+                message.contains("token limit", true) -> "Search output token limit reached"
+                message.contains("No eligible", true) -> "No eligible search model or authorized provider"
+                message.contains("cooldown", true) -> "Search models cooling down"
+                message.contains("empty", true) -> "Provider returned empty search response"
+                error is java.net.SocketTimeoutException || error is java.io.InterruptedIOException -> "Search connection timed out"
+                else -> "Search request failed; check connection and provider permissions"
+            }
+        }
+
         fun parseGeminiGroundingSources(meta: JSONObject?): List<WebSourceReference> {
             val chunks = meta?.optJSONArray("groundingChunks") ?: return emptyList()
             val out = LinkedHashMap<String, WebSourceReference>()

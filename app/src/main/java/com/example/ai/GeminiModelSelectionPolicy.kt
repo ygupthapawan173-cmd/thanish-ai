@@ -18,8 +18,10 @@ internal object GeminiModelSelectionPolicy {
         "gemini-2.5-flash-native-audio-dialog", "gemini-3.8-live-extended-thinking")
     val requestedTtsOrder = listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts",
         "gemini-3.1-flash-tts", "gemini-2.5-flash-tts")
-    val requestedSearchOrder = requestedFreeOrder.filter { it.startsWith("gemini-") && it != "gemini-2.5-flash-lite" }
-    const val SEARCH_DAILY_LIMIT = 1_100
+    val freeSearchOrder = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite")
+    val requestedSearchOrder = requestedFreeOrder.filter { it.startsWith("gemini-") }
+    // Conservative shared local ceiling, not a promise of account entitlement.
+    const val SEARCH_DAILY_LIMIT = 500
     private val aliases = mapOf("gemma-4-31b" to "gemma-4-31b-it", "gemma-4-26b" to "gemma-4-26b-it",
         "gemini-2.5-flash-native-audio-preview-12-2025" to "gemini-2.5-flash-native-audio-dialog",
         "gemini-2.5-flash-preview-tts" to "gemini-2.5-flash-tts")
@@ -46,10 +48,11 @@ internal object GeminiModelSelectionPolicy {
     fun freeQueue(discovered: List<String>) = orderedFreeQueue(discovered)
     fun liveQueue(discovered: List<String>) = queue(requestedLiveOrder, discovered)
     fun ttsQueue(discovered: List<String>) = queue(requestedTtsOrder, discovered)
-    // Account-specific free grounding order; paid authorization cannot bypass this allowlist.
-    @Suppress("UNUSED_PARAMETER")
-    fun searchQueue(discovered: List<String>, allowPaid: Boolean) = queue(requestedSearchOrder, discovered)
-    fun isSearchModel(id: String) = canonical(id) in requestedSearchOrder
+    // Gemini 3+ grounding is billable; never infer authorization from discovery.
+    fun searchQueue(discovered: List<String>, allowPaid: Boolean) =
+        queue(if (allowPaid) requestedSearchOrder else freeSearchOrder, discovered)
+    fun isSearchModel(id: String, allowPaid: Boolean = false) =
+        canonical(id) in (if (allowPaid) requestedSearchOrder else freeSearchOrder)
     private fun limits(model: String): Limits? = when (canonical(model)) {
         "gemini-3.5-flash-lite", "gemini-3.1-flash-lite" -> Limits(15, 250_000, 500)
         "gemma-4-31b-it", "gemma-4-26b-it" -> Limits(30, 16_000, 14_400)
@@ -146,8 +149,8 @@ internal object GeminiModelSelectionPolicy {
             return allowed
         }
 
-        @Synchronized fun reserveSearch(model: String, tokens: Int, nowMs: Long = System.currentTimeMillis()): Boolean {
-            if (!isSearchModel(model)) return false
+        @Synchronized fun reserveSearch(model: String, tokens: Int, nowMs: Long = System.currentTimeMillis(), allowPaid: Boolean = false): Boolean {
+            if (!isSearchModel(model, allowPaid)) return false
             val today = day(nowMs)
             if (searchDay < today) { searchDay = today; searchRequests = 0 }
             val allowed = searchRequests < SEARCH_DAILY_LIMIT && reserveModel(model, tokens, nowMs)

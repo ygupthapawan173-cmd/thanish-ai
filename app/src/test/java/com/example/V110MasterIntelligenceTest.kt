@@ -178,6 +178,16 @@ class V110MasterIntelligenceTest {
     }
 
     @Test
+    fun searchFailureDiagnosticsAreSpecificAndNeverExposeRawCredentials() {
+        val detail = WebResearchClient.searchFailureDetail(java.io.IOException("HTTP 403 key=private-value"))
+        assertTrue(detail.contains("HTTP 403"))
+        assertFalse(detail.contains("private-value"))
+        assertTrue(WebResearchClient.searchFailureDetail(java.io.IOException("HTTP 429 quota")).contains("HTTP 429"))
+        assertTrue(WebResearchClient.searchFailureDetail(java.io.IOException("HTTP 429 local model budget exhausted")).contains("Local request budget"))
+        assertTrue(WebResearchClient.searchFailureDetail(java.io.IOException("Search returned no grounding sources")).contains("no search citations"))
+    }
+
+    @Test
     fun webResearchClientEnforcesSsrfStripsHtmlAndExtractsCitations() {
         val client = WebResearchClient()
         assertFalse(client.isPublicHttpsUrl("http://example.com"))

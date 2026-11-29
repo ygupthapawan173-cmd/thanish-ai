@@ -57,7 +57,10 @@ class SmartModelPolicyTest {
         repeat(10) { assertTrue(tts.reserve("gemini-3.8-flash-tts", 100, now + it * 60_000L)) }
         assertFalse(tts.reserve("gemini-3.8-flash-tts", 100, now + 600_000L))
         assertTrue(tts.reserve("gemini-3.8-flash-tts", 100, now + 86_400_000L))
-        assertEquals(listOf("gemini-3.5-flash-lite", "gemini-2.5-flash"), policy.searchQueue(listOf("gemini-3.5-flash-lite", "gemma-4-31b-it", "gemini-2.5-flash"), false))
+        val searchCatalog = listOf("gemini-3.5-flash-lite", "gemma-4-31b-it", "gemini-2.5-flash-lite", "gemini-2.5-flash")
+        assertEquals(listOf("gemini-2.5-flash", "gemini-2.5-flash-lite"), policy.searchQueue(searchCatalog, false))
+        assertEquals(listOf("gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-flash-lite"), policy.searchQueue(searchCatalog, true))
+        assertTrue(policy.searchQueue(listOf("gemini-3.5-flash-lite", "gemma-4-31b-it"), false).isEmpty())
         assertEquals(listOf("gemini-3.8-live", "gemini-3.8-live-extended-thinking"), policy.liveQueue(listOf("gemini-3.5-transcribe-live", "gemini-3.8-live-extended-thinking", "gemini-3.8-live")))
         assertEquals(listOf("gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts"), policy.ttsQueue(listOf("gemini-2.5-flash-preview-tts", "gemini-3.8-flash-lite-tts")))
     }
@@ -65,10 +68,13 @@ class SmartModelPolicyTest {
         val policy = com.example.ai.GeminiModelSelectionPolicy
         val budget = com.example.ai.GeminiModelSelectionPolicy.RequestBudget()
         val now = java.time.Instant.parse("2026-11-30T08:01:00Z").toEpochMilli()
-        repeat(15) { assertTrue(budget.reserveSearch("gemini-3.5-flash-lite", 100, now)) }
+        assertFalse(budget.reserveSearch("gemini-3.5-flash-lite", 100, now))
+        repeat(15) { assertTrue(budget.reserveSearch("gemini-3.5-flash-lite", 100, now, allowPaid = true)) }
         assertFalse(budget.reserve("gemini-3.5-flash-lite", 100, now))
-        assertFalse(budget.reserveSearch("gemma-4-31b-it", 100, now))
+        assertFalse(budget.reserveSearch("gemma-4-31b-it", 100, now, allowPaid = true))
+        repeat(10) { assertTrue(budget.reserveSearch("gemini-2.5-flash-lite", 100, now)) }
         assertFalse(budget.reserveSearch("gemini-2.5-flash-lite", 100, now))
+        assertTrue(budget.reserveSearch("gemini-2.5-flash", 100, now))
         assertTrue(policy.isZeroQuota("deep-research-any-preview"))
         assertTrue(policy.isZeroQuota("computer-use-any-preview"))
         assertTrue(policy.isZeroQuota("lyria-3-any-preview"))
@@ -85,7 +91,9 @@ class SmartModelPolicyTest {
         restored.attach({ stored }, { stored = it; true })
         assertFalse(restored.reserve("gemini-3.8-flash-tts", 100, now + 600_000L))
         assertTrue(restored.reserve("gemini-3.8-flash-tts", 100, now + 86_400_000L))
-        assertEquals(7, policy.requestedSearchOrder.size)
+        assertEquals(8, policy.requestedSearchOrder.size)
+        assertEquals(2, policy.freeSearchOrder.size)
+        assertEquals(500, policy.SEARCH_DAILY_LIMIT)
         assertEquals(10, policy.requestedFreeOrder.size)
     }
     @Test fun retryOnlyKnownRecoverableStatuses() {
