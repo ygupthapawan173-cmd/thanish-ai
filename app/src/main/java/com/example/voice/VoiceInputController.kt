@@ -21,6 +21,7 @@ import android.speech.SpeechRecognizer
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.example.control.AgentHudBus
+import com.example.security.CrashRecoveryHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -60,6 +61,7 @@ class VoiceInputController(
     private val onFinalTranscript: (String) -> Unit
 ) {
     private val appContext = context.applicationContext
+    private var diagnosticChain = ""
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -91,6 +93,7 @@ class VoiceInputController(
             if (released) return@post
             stopInternal()
             _state.value = VoiceInputState()
+            diagnosticChain = java.util.UUID.randomUUID().toString()
             lastSpeechEndedAtMs = 0L
             language = languageTag
             offline = VoiceSessionPolicy.localOnly(preferOffline, privacyRestricted())
@@ -154,6 +157,7 @@ class VoiceInputController(
                 stopInternal()
                 _state.value = VoiceInputState(partialTranscript = transcript, activeLocale = locale, activeEngine = engine.label, diagnosticsNote = "Captured")
                 if (lastSpeechEndedAtMs == 0L) lastSpeechEndedAtMs = SystemClock.elapsedRealtime()
+                com.example.ai.MasterIntelligenceCore.recordVerified(com.example.ai.EngineId.SPEECH_RECOGNITION)
                 onFinalTranscript(transcript)
             }
         }
@@ -162,6 +166,7 @@ class VoiceInputController(
             client.state.collect { st ->
                 if (token != generation || released) return@collect
                 if (st.error != null) {
+                    CrashRecoveryHandler.recordProviderFailure(diagnosticChain, engine.label, st.error)
                     cloudClient?.release(); cloudClient = null
                     sarvamCollectorJob?.cancel(); sarvamCollectorJob = null
                     tryNextCloudEngine()
@@ -182,9 +187,11 @@ class VoiceInputController(
             apiKeyProvider = sarvamKeyProvider,
             wakeMode = false,
             captureAllowed = ::cloudAllowed,
+            diagnosticChainId = { diagnosticChain },
             onFinalTranscript = { transcript ->
                 if (token != generation || released || !cloudAllowed()) return@SarvamRealtimeSttClient
                 val elapsed = (SystemClock.elapsedRealtime() - startedAtMs).coerceAtLeast(1L)
+                com.example.ai.MasterIntelligenceCore.recordVerified(com.example.ai.EngineId.SPEECH_RECOGNITION)
                 val resolvedLocale = AutoLanguageSession.recordRecognizedText(transcript)
                 lastLocale = resolvedLocale
                 stopInternal()
@@ -207,6 +214,7 @@ class VoiceInputController(
                     VoiceEngineSelector.recordLatency(StreamingVoiceEngineKind.SARVAM_SAARAS_V4, s.measuredConnectLatencyMs)
                 }
                 if (s.error != null) {
+                    CrashRecoveryHandler.recordProviderFailure(diagnosticChain, "Sarvam STT", s.error)
                     Log.w("OmegaVoice", "Saaras V4 fallback -> system SpeechRecognizer (${s.error})")
                     sarvamClient?.release()
                     sarvamClient = null
@@ -357,6 +365,7 @@ class VoiceInputController(
                     diagnosticsNote = "Captured (${final.length} chars)"
                 )
                 if (lastSpeechEndedAtMs == 0L) lastSpeechEndedAtMs = SystemClock.elapsedRealtime()
+                com.example.ai.MasterIntelligenceCore.recordVerified(com.example.ai.EngineId.SPEECH_RECOGNITION)
                 onFinalTranscript(final)
             }
 
@@ -471,6 +480,8 @@ class VoiceInputController(
     }
 
     private fun finishError(code: Int, message: String) {
+        CrashRecoveryHandler.recordProviderFailure(diagnosticChain, "Android STT", "$message (recognizer code $code)")
+        com.example.ai.MasterIntelligenceCore.recordFailure(com.example.ai.EngineId.SPEECH_RECOGNITION, message)
         stopInternal()
         _state.value = VoiceInputState(
             lastErrorCode = code,

@@ -1120,13 +1120,13 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
 
         val enabledSlots = cur.slots.filter { it.enabled && it.apiKey.isNotBlank() }
         val nowMs = System.currentTimeMillis()
-        val healthySlots = enabledSlots.count { it.status == SlotStatus.VERIFIED || (it.status != SlotStatus.INVALID_AUTH && !it.isCoolingDown(nowMs)) }
+        val healthySlots = enabledSlots.count { it.status == SlotStatus.VERIFIED && !it.isCoolingDown(nowMs) }
         val armedSchedules = cur.routines.count { TimeAutomationScheduler.status(appContext, it.name) != null }
         val permsReadyCount = listOf(cur.micPermGranted, cur.notifPermGranted, cur.cameraPermGranted, cur.contactsPermGranted, cur.accessibilityConnected).count { it }
         val liveConnected = cur.liveDuplexState.isConnected || cur.openAiLiveState.isConnected
 
         val indicators = listOf(
-            DashboardIndicator("1", "Active Provider", s.activeProvider.displayName, if (hasGem || hasOai) "Authenticated key present" else "Add key in Settings", hasGem || hasOai, JarvisTab.AI_BRAIN),
+            DashboardIndicator("1", "Active Provider", s.activeProvider.displayName, if (healthySlots > 0) "Verified slot available" else if (hasGem || hasOai) "Configured — unverified" else "Add key in Settings", healthySlots > 0, JarvisTab.AI_BRAIN),
             DashboardIndicator("2", "Brain Model", s.activeChatModel(), cur.lastModelUsed.ifBlank { "Click Discover to verify" }, true, JarvisTab.AI_BRAIN),
             DashboardIndicator("3", "Discovered Catalog", "${cur.discoveredGeminiModels.size + cur.discoveredOpenAiModels.size} live", "${cur.discoveredGeminiModels.size} Gemini • ${cur.discoveredOpenAiModels.size} OpenAI", cur.discoveredGeminiModels.isNotEmpty() || cur.discoveredOpenAiModels.isNotEmpty(), JarvisTab.AI_BRAIN),
             DashboardIndicator("4", "Free Model Priority", if (s.freeModelPriority) "Free First" else "Balanced", if (s.allowPaidModels) "Paid tier authorized" else "Paid blocked without consent", true, JarvisTab.SETTINGS, 2),
@@ -1134,10 +1134,10 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             DashboardIndicator("6", "Master Intelligence", "${s.intelligenceMode.label} Mode", cur.lastDomainLabel, true, JarvisTab.AI_BRAIN),
             DashboardIndicator("7", "Live Internet Search", if (s.webSearchGrounding) "Grounding ON" else "Grounding OFF", if (s.deepResearchEnabled) "Deep Research Ready" else "Standard Search", s.webSearchGrounding, JarvisTab.AI_BRAIN),
             DashboardIndicator("8", "Streaming Voice STT", voiceBench.selectedEngine.label, if (voiceBench.sarvamLatencyMs > 0L) "Saaras V4 ${voiceBench.sarvamLatencyMs}ms" else voiceBench.reason, voiceBench.selectedEngine != StreamingVoiceEngineKind.LOCAL_KEYWORD_WAKE || !cur.internetValidated, JarvisTab.VOICE),
-            DashboardIndicator("9", "Wake Engine (FGS)", if (s.wakeWordEnabled) "Enabled" else "Off", cur.bgServiceStatus, s.wakeWordEnabled, JarvisTab.VOICE),
+            DashboardIndicator("9", "Wake Engine (FGS)", if (s.wakeWordEnabled) "Enabled" else "Off", cur.bgServiceStatus, cur.bgServiceStatus.contains("Listening • Porcupine"), JarvisTab.VOICE),
             DashboardIndicator("10", "Yes Boss Ack Latency", if (PreloadedAckPlayer.lastMeasuredAckMs > 0L) "${PreloadedAckPlayer.lastMeasuredAckMs}ms" else "Tap Test Ack", if (PreloadedAckPlayer.usingCachedSarvamAudio) "Preloaded offline voice" else "Instant local tone", PreloadedAckPlayer.lastMeasuredAckMs in 1L..500L, JarvisTab.VOICE),
-            DashboardIndicator("11", "Telugu Voice", if (hasSarvam || hasGem) "Cloud configured" else "Android offline fallback", cur.ttsStatusNote, hasSarvam || hasGem, JarvisTab.VOICE),
-            DashboardIndicator("12", "Live Duplex Audio", if (liveConnected) "Connected" else "Standby", if (cur.liveDuplexState.isConnected) cur.liveDuplexState.activeModel else s.geminiLiveVoiceModel, liveConnected || hasGem, JarvisTab.VOICE),
+            DashboardIndicator("11", "Telugu Voice", if (hasSarvam || hasGem) "Cloud configured" else "Android offline fallback", cur.ttsStatusNote, com.example.ai.MasterIntelligenceCore.snapshot.value.engines[com.example.ai.EngineId.VOICE]?.verifiedAtMs?.let { it > 0L } == true, JarvisTab.VOICE),
+            DashboardIndicator("12", "Live Duplex Audio", if (liveConnected) "Connected" else "Standby", if (cur.liveDuplexState.isConnected) cur.liveDuplexState.activeModel else s.geminiLiveVoiceModel, liveConnected, JarvisTab.VOICE),
             DashboardIndicator("13", "Internet Health", cur.networkLabel, if (cur.internetValidated) "Ready for live research" else "Offline fallback mode", cur.internetValidated, JarvisTab.SETTINGS, 2),
             DashboardIndicator("14", "Battery Telemetry", "${cur.batteryPercent}%", if (cur.isCharging) "Charging now" else "Discharging", cur.batteryPercent > 20 || cur.isCharging, JarvisTab.CONTROL),
             DashboardIndicator("15", "Memory Available", "${cur.ramFreeMb} MB free", "Total ${cur.ramTotalMb} MB RAM", cur.ramFreeMb > 350L, JarvisTab.SETTINGS, 3),

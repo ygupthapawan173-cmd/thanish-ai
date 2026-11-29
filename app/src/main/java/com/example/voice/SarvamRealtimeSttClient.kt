@@ -13,6 +13,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Base64
 import com.example.control.AgentHudBus
+import com.example.security.CrashRecoveryHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -55,9 +56,11 @@ class SarvamRealtimeSttClient(
     private val wakeMode: Boolean = false,
     private val captureAllowed: () -> Boolean = { true },
     private val onWakeDetected: (inlineCommand: String) -> Unit = {},
+    private val diagnosticChainId: () -> String = { "" },
     private val onFinalTranscript: (String) -> Unit = {}
 ) {
     private val appContext = context.applicationContext
+    private var diagnosticChain = ""
     private val httpClient = OkHttpClient.Builder()
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .pingInterval(20, TimeUnit.SECONDS)
@@ -86,6 +89,7 @@ class SarvamRealtimeSttClient(
     @Synchronized
     fun start(languageTag: String = "auto") {
         stop()
+        diagnosticChain = diagnosticChainId().ifBlank { java.util.UUID.randomUUID().toString() }
         if (!captureAllowed()) { _state.value = StreamSttState(error = "Cloud audio not permitted"); return }
         val key = apiKeyProvider().trim()
         if (key.isBlank()) {
@@ -116,6 +120,7 @@ class SarvamRealtimeSttClient(
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 synchronized(this@SarvamRealtimeSttClient) {
                 if (token != sessionToken || this@SarvamRealtimeSttClient.webSocket !== webSocket) return
+                CrashRecoveryHandler.recordHttpStatus("Sarvam STT", response.code)
                 connectTimeoutJob?.cancel(); connectTimeoutJob = null
                 if (!captureAllowed()) { fail(token, "Cloud audio not permitted"); return }
                 val connectMs = (SystemClock.elapsedRealtime() - startedAtMs).coerceAtLeast(1L)
@@ -123,7 +128,7 @@ class SarvamRealtimeSttClient(
                     vad = SileroLiveVad.open(appContext)
                     startMicCapture(webSocket, token, connectMs)
                 }.onFailure { err ->
-                    fail(token, err.message ?: "Saaras V4 mic start failed")
+                    fail(token, err.message ?: "Saaras V4 mic start failed", err)
                 }
                 }
             }
@@ -166,7 +171,7 @@ class SarvamRealtimeSttClient(
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 val code = response?.code ?: 0
-                fail(token, "Saaras V4 failure${if (code > 0) " (HTTP $code)" else ""}")
+                fail(token, "Saaras V4 failure${if (code > 0) " (HTTP $code)" else ""}: ${t.javaClass.simpleName}: ${t.message.orEmpty()}", t, code.takeIf { it > 0 })
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
@@ -196,7 +201,9 @@ class SarvamRealtimeSttClient(
     @SuppressLint("MissingPermission")
     private fun startMicCapture(ws: WebSocket, token: Long, connectMs: Long) {
         val rate = 16000
-        val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT).coerceAtLeast(3200)
+        val minimum = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        check(minimum > 0) { "Unsupported Sarvam 16 kHz mono PCM16 input: AudioRecord.getMinBufferSize=$minimum" }
+        val min = minimum.coerceAtLeast(3200)
         val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, min)
         audioRecord = rec
         check(rec.state == AudioRecord.STATE_INITIALIZED) { "AudioRecord failed to initialize" }
@@ -288,8 +295,9 @@ class SarvamRealtimeSttClient(
     }
 
     @Synchronized
-    private fun fail(token: Long, message: String) {
+    private fun fail(token: Long, message: String, cause: Throwable? = null, httpCode: Int? = null) {
         if (token != sessionToken) return
+        CrashRecoveryHandler.recordProviderFailure(diagnosticChain, "Sarvam STT", message, cause, httpCode)
         stopInternal()
         _state.value = StreamSttState(isListening = false, error = message, diagnosticsNote = message)
     }

@@ -126,4 +126,38 @@ class V112MasterIntelligenceCoreTest {
         assertFalse(SecurityExecutionPolicy.validateCloudAudioAccess(micGranted = true, micMuted = false, deviceLocked = true, cloudConsentGranted = true))
         assertTrue(SecurityExecutionPolicy.validateCloudAudioAccess(micGranted = true, micMuted = false, deviceLocked = false, cloudConsentGranted = true))
     }
+
+    @Test
+    fun diagnosticReadinessRequiresRuntimeProof() {
+        val policy = com.example.ai.EngineReadinessPolicy
+        assertEquals(com.example.ai.EngineReadiness.UNCONFIGURED, policy.evaluate(false, false, false))
+        assertEquals(com.example.ai.EngineReadiness.CONFIGURED_UNVERIFIED, policy.evaluate(true, false, false))
+        assertEquals(com.example.ai.EngineReadiness.READY, policy.evaluate(true, true, false))
+        assertEquals(com.example.ai.EngineReadiness.DEGRADED, policy.evaluate(true, true, true))
+    }
+
+    @Test
+    fun diagnosticRedactionMasksHeadersAndQueryCredentials() {
+        val secret = "private-test-token-123"
+        val raw = "Authorization: Bearer " + secret + "\n" +
+            "https://example.invalid/?key=" + secret + "&token=" + secret + "\n" +
+            "Api-Subscription-Key: " + secret + "\n" +
+            "AIza" + "a".repeat(35) + " sk-" + "b".repeat(24)
+        val safe = com.example.security.DiagnosticRedaction.clean(raw)
+        assertFalse(safe.contains(secret))
+        assertFalse(safe.contains("AIza"))
+        assertFalse(safe.contains("sk-"))
+        assertTrue(safe.contains("[REDACTED]"))
+    }
+
+    @Test
+    fun providerFallbackHistoryRetainsOrderedErrors() {
+        val chain = java.util.UUID.randomUUID().toString()
+        val tracker = com.example.security.CrashRecoveryHandler
+        tracker.recordProviderFailure(chain, "Sarvam TTS", "HTTP 429")
+        tracker.recordProviderFailure(chain, "Gemini TTS", "HTTP 503")
+        val errors = tracker.attempts.value.filter { it.chainId == chain }
+        assertEquals(listOf("Sarvam TTS", "Gemini TTS"), errors.map { it.provider })
+        assertEquals(listOf(429, 503), errors.map { it.httpStatus })
+    }
 }

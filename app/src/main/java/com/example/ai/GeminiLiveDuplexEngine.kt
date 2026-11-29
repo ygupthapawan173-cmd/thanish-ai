@@ -16,6 +16,7 @@ import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import com.example.control.AgentHudBus
+import com.example.security.CrashRecoveryHandler
 import com.example.voice.AudioCapturePolicy
 import com.example.voice.VoiceMic
 import com.example.voice.AudioSpectrumBus
@@ -92,6 +93,7 @@ class GeminiLiveDuplexEngine(
     @Volatile private var lastNonzeroAt = 0L
     @Volatile private var wanted = false
     private var retryCount = 0
+    private var diagnosticChain = ""
 
     private val fallbackModel = "gemini-3.8-live"
     private val _state = MutableStateFlow(LiveDuplexState())
@@ -103,6 +105,7 @@ class GeminiLiveDuplexEngine(
     fun connect() {
         disconnect()
         wanted = true
+        diagnosticChain = java.util.UUID.randomUUID().toString()
         retryCount = 0
         openSession()
     }
@@ -140,7 +143,8 @@ class GeminiLiveDuplexEngine(
                     override fun onOpen(webSocket: WebSocket, response: Response) {
                         synchronized(this@GeminiLiveDuplexEngine) {
                             if (token != session || this@GeminiLiveDuplexEngine.webSocket !== webSocket) return
-                            if (!isAllowed()) { fail(token, "Live session paused"); return }
+                            CrashRecoveryHandler.recordHttpStatus("Gemini Live", response.code)
+                        if (!isAllowed()) { fail(token, "Live session paused"); return }
                             val generation = JSONObject().put("responseModalities", JSONArray().put("AUDIO"))
                             val setup = JSONObject().put(
                                 "setup",
@@ -159,7 +163,7 @@ class GeminiLiveDuplexEngine(
                     override fun onMessage(webSocket: WebSocket, text: String) = receive(token, webSocket, text)
                     override fun onMessage(webSocket: WebSocket, bytes: ByteString) = receive(token, webSocket, bytes.utf8())
                     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                        fail(token, "Live connection error${response?.let { " (HTTP ${it.code})" }.orEmpty()}")
+                        fail(token, "Live connection error${response?.let { " (HTTP ${it.code})" }.orEmpty()}: ${t.javaClass.simpleName}: ${t.message.orEmpty()}", t, response?.code)
                     }
                     override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = fail(token, "Live session closed ($code)")
                     override fun onClosing(webSocket: WebSocket, code: Int, reason: String) = fail(token, "Live server closing ($code)")
@@ -171,8 +175,8 @@ class GeminiLiveDuplexEngine(
                     if (token == session && !_state.value.isConnected) fail(token, "Live setup timeout")
                 }
             }
-        } catch (_: Exception) {
-            fail(token, "Unable to open Live WebSocket")
+        } catch (e: Exception) {
+            fail(token, "Unable to open Live WebSocket: ${e.message.orEmpty()}", e)
         }
     }
 
@@ -204,7 +208,7 @@ class GeminiLiveDuplexEngine(
                                 startMicStream(ws, token)
                                 _state.value = _state.value.copy(isConnecting = false, isConnected = true, statusText = "Gemini Live Active")
                             }.onFailure {
-                                fail(token, "Live audio initialization failed")
+                                fail(token, "Live audio initialization failed: ${it.message.orEmpty()}", it)
                             }
                         }
                     }
@@ -217,8 +221,9 @@ class GeminiLiveDuplexEngine(
     }
 
     @Synchronized
-    private fun fail(token: Long, message: String) {
+    private fun fail(token: Long, message: String, cause: Throwable? = null, httpCode: Int? = null) {
         if (token != session) return
+        CrashRecoveryHandler.recordProviderFailure(diagnosticChain, "Gemini Live", message, cause, httpCode)
         closeSession()
         val retryable = LiveRetryPolicy.mayRetry(message, retryCount, liveModelProvider().trim(), fallbackModel)
         if (wanted && isAllowed() && retryable && retryCount < 2) {
@@ -250,7 +255,11 @@ class GeminiLiveDuplexEngine(
                 for (i in 0 until parts.length()) {
                     val inline = parts.getJSONObject(i).optJSONObject("inlineData") ?: continue
                     if (inline.optString("mimeType", "").startsWith("audio/pcm")) {
+                        val mime = inline.optString("mimeType")
+                        val rate = Regex("rate=(\\d+)").find(mime)?.groupValues?.get(1)?.toIntOrNull() ?: 24000
+                        check(rate == 24000) { "Unexpected Gemini PCM output rate: $rate" }
                         val pcm = Base64.decode(inline.optString("data"), Base64.DEFAULT)
+                        check(pcm.isNotEmpty() && pcm.size % 2 == 0) { "Invalid Gemini PCM16 frame" }
                         _state.value = _state.value.copy(isAiSpeaking = true, statusText = "Speaking...")
                         if (playbackQueue?.trySend(playbackEpoch to pcm)?.isSuccess != true) {
                             interruptPlayback()
@@ -261,13 +270,16 @@ class GeminiLiveDuplexEngine(
             if (sc.optBoolean("turnComplete", false)) {
                 _state.value = _state.value.copy(isAiSpeaking = false, statusText = "Listening...")
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            fail(session, "Live audio message rejected: ${e.message.orEmpty()}", e)
         }
     }
 
     private fun initPlayback() {
         val rate = 24000
-        val minBuf = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT).coerceAtLeast(4096)
+        val minimum = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        check(minimum > 0) { "Unsupported Gemini 24 kHz mono PCM16 output: AudioTrack.getMinBufferSize=$minimum" }
+        val minBuf = minimum.coerceAtLeast(4096)
         audioTrack = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
             .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
@@ -301,7 +313,7 @@ class GeminiLiveDuplexEngine(
     private fun startMicStream(ws: WebSocket, token: Long) {
         val rate = 16000
         val minimum = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        check(minimum > 0) { "Unsupported microphone format" }
+        check(minimum > 0) { "Unsupported Gemini 16 kHz mono PCM16 input: AudioRecord.getMinBufferSize=$minimum" }
         val minBuf = minimum.coerceAtLeast(3200)
         val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf)
         audioRecord = rec

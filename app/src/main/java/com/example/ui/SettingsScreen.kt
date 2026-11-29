@@ -40,6 +40,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
+import com.example.security.CrashRecoveryHandler
+import com.example.security.DiagnosticRedaction
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,7 +84,8 @@ private val SETTINGS_SECTIONS = listOf(
     SettingsSectionMeta(7, "About", "Version · Developer · Licenses", "about guptha version developer license"),
     SettingsSectionMeta(8, "Wake & Listening", "Hey JARVIS · screen lock", "wake yes boss listening porcupine background"),
     SettingsSectionMeta(9, "HD Voice Studio", "Android offline voice · Sarvam · Gemini · Preview", "offline packs english telugu voice download"),
-    SettingsSectionMeta(10, "Appearance", "Orb detail · Battery saver", "appearance rendering orb colors animation theme")
+    SettingsSectionMeta(10, "Appearance", "Orb detail · Battery saver", "appearance rendering orb colors animation theme"),
+    SettingsSectionMeta(11, "Master Intelligence Core", "Live System & Voice Diagnostics", "diagnostic xray error crash logs engine readiness http")
 )
 
 @Composable
@@ -128,7 +133,7 @@ fun SettingsTabScreen(
                     Text("Settings", color = OmegaColors.IceWhite, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                     Text("Voice, intelligence, connectivity & device security", color = OmegaColors.MutedSlate, fontSize = 13.sp)
                     Spacer(Modifier.height(8.dp))
-                    Row(Modifier.fillMaxWidth().omegaGlassCard(16.dp, highlighted = true).clickable { viewModel.navigateTo(JarvisTab.DASHBOARD) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().omegaGlassCard(16.dp, highlighted = true).clickable { viewModel.openSettingsPage(11) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Memory, contentDescription = null, tint = OmegaColors.NeonCyan, modifier = Modifier.size(36.dp))
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) { Text("Master Intelligence Core", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold); Text("15 engines · Live diagnostics", color = OmegaColors.MutedSlate, fontSize = 11.sp) }
@@ -146,7 +151,7 @@ fun SettingsTabScreen(
                     )
                 }
             }
-            val visible = listOf(0, 2, 1, 8, 9, 10, 3, 4, 5, 6, 7).map { SETTINGS_SECTIONS[it] }.filter { sec ->
+            val visible = listOf(0, 2, 1, 8, 9, 10, 3, 4, 5, 6, 7, 11).map { SETTINGS_SECTIONS[it] }.filter { sec ->
                 SettingsSearchPolicy.matches(searchQuery, sec.title, sec.subtitle, sec.aliases)
             }
             if (visible.isEmpty()) item { Text("No matching settings. Try another search.", color = OmegaColors.IceWhite, modifier = Modifier.fillMaxWidth().omegaGlassCard().padding(16.dp)) }
@@ -210,6 +215,7 @@ fun SettingsTabScreen(
             7 -> item { AboutSection() }
             8 -> item { WakeSettingsSection(uiState, viewModel) }
             9 -> item { Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp)) { OfflineHdVoiceSettings(uiState, viewModel) } }
+            11 -> item { LiveDiagnosticXRay(uiState, viewModel) }
             10 -> item {
                 Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Orb rendering", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
@@ -221,6 +227,92 @@ fun SettingsTabScreen(
             }
         }
         item { Spacer(Modifier.height(10.dp)) }
+    }
+}
+
+@Composable
+private fun LiveDiagnosticXRay(uiState: PanduUiState, viewModel: PanduViewModel) {
+    val context = LocalContext.current
+    val attempts by CrashRecoveryHandler.attempts.collectAsState()
+    val last by CrashRecoveryHandler.lastException.collectAsState()
+    val httpStatuses by CrashRecoveryHandler.httpStatuses.collectAsState()
+    val audioFocus by CrashRecoveryHandler.audioFocus.collectAsState()
+    val micBusy by com.example.control.AgentHudBus.isMainMicBusy.collectAsState()
+    val ttsBusy by com.example.control.AgentHudBus.isTtsBusy.collectAsState()
+    val s = uiState.settings
+    var micLeaseBusy by remember { mutableStateOf(false) }
+    var copyStatus by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        while (true) {
+            micLeaseBusy = com.example.voice.VoiceMic.lease.isBusy()
+            kotlinx.coroutines.delay(1000)
+        }
+    }
+    val wakeConfig = runCatching {
+        when {
+            PorcupineWakeConfig.accessKey(context).isBlank() -> "AccessKey missing"
+            !PorcupineWakeConfig.configured(context) -> "Keyword model missing or invalid"
+            else -> "Configured"
+        }
+    }.getOrDefault("Porcupine configuration unreadable")
+    val localStt = runCatching {
+        Build.VERSION.SDK_INT >= 31 && android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+    }.getOrDefault(false)
+    fun yes(value: Boolean) = if (value) "Yes" else "No"
+    Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Live System & Voice Diagnostics", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+        Text(DiagnosticRedaction.clean("Wake: " + wakeConfig + " · " + uiState.bgServiceStatus), color = OmegaColors.IceWhite, fontSize = 12.sp)
+        Text("Kotlin VAD: capture-session dependent; Sherpa disabled", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        Text("Mic lease: " + if (!uiState.micPermGranted || s.micPrivacyMuted) "Blocked" else if (micLeaseBusy || micBusy) "Busy" else "Free", color = OmegaColors.IceWhite, fontSize = 12.sp)
+        Text("TTS activity: " + if (ttsBusy) "Busy" else "Idle", color = OmegaColors.IceWhite, fontSize = 12.sp)
+        Text("TTS audio focus (last event): " + audioFocus, color = OmegaColors.IceWhite, fontSize = 12.sp)
+        for (provider in listOf("Sarvam STT", "Sarvam TTS", "Gemini TTS", "Gemini Live")) {
+            Text(provider + ": " + (httpStatuses[provider]?.let { "HTTP " + it } ?: "No HTTP response recorded"), color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        }
+        Text("STT: " + DiagnosticRedaction.clean(uiState.voiceDiagNote), color = OmegaColors.IceWhite, fontSize = 12.sp)
+        Text("TTS: " + DiagnosticRedaction.clean(uiState.ttsStatusNote), color = OmegaColors.IceWhite, fontSize = 12.sp)
+        Text("Android on-device recognizer available: " + yes(localStt) + " · Telugu data not verified until capture", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        Text("Mic: " + yes(uiState.micPermGranted) + " · Notifications: " + yes(uiState.notifPermGranted) +
+            " · Accessibility: " + yes(uiState.accessibilityConnected) + " · Battery unrestricted: " + yes(uiState.batteryOptIgnored) +
+            " · Lock wake: " + yes(s.screenLockWakeEnabled), color = OmegaColors.IceWhite, fontSize = 12.sp)
+        Text("Overlay permission: " + yes(android.provider.Settings.canDrawOverlays(context)) + " (not required for wake notification)", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        val latest = last
+        Text("Last exception", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold)
+        if (latest == null) Text("No captured exception", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        else {
+            Text(DiagnosticRedaction.clean(latest.timestamp + " · " + latest.threadName + "\n" + latest.summary), color = OmegaColors.IceWhite, fontSize = 12.sp)
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                Text(DiagnosticRedaction.clean(latest.stackTrace), color = OmegaColors.MutedSlate, fontSize = 11.sp)
+            }
+        }
+        Text("Provider fallback history (latest 64 events)", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold)
+        if (attempts.isEmpty()) Text("No recorded provider failures this session", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        attempts.takeLast(16).forEach { e ->
+            val time = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(e.timestampMs))
+            Text(DiagnosticRedaction.clean(time + " · " + e.provider + " · " + (e.httpStatus?.let { "HTTP " + it } ?: "No HTTP response") +
+                "\nAttempt " + e.chainId.take(8) + " · " + e.message), color = OmegaColors.IceWhite, fontSize = 11.sp)
+        }
+        val scope = rememberCoroutineScope()
+        OutlinedButton(onClick = {
+            scope.launch {
+                val logs = withContext(Dispatchers.IO) { CrashRecoveryHandler.readLogs(context) }
+                val report = buildString {
+                    append("JARVIS " + BuildConfig.VERSION_NAME + "\n")
+                    latest?.let { append("\nLAST EXCEPTION\n" + it.timestamp + "\n" + it.summary + "\n" + it.stackTrace + "\n") }
+                    attempts.forEach { append("\n" + it.timestampMs + " " + it.chainId + " " + it.provider + " HTTP " + it.httpStatus + "\n" + it.message + "\n") }
+                    append("\nRECENT LOG\n" + logs)
+                }
+                copyStatus = runCatching {
+                    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java) ?: error("Clipboard unavailable")
+                    val clip = android.content.ClipData.newPlainText("JARVIS redacted diagnostics", DiagnosticRedaction.clean(report).let { if (it.length > 262144) it.take(262144) + "\n[Export truncated at clipboard limit]" else it })
+                    if (Build.VERSION.SDK_INT >= 33) clip.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+                    clipboard.setPrimaryClip(clip)
+                    "Redacted error log copied"
+                }.getOrElse { "Unable to copy error log" }
+            }
+        }, modifier = Modifier.fillMaxWidth()) { Text("Copy Error Log") }
+        if (copyStatus.isNotBlank()) Text(copyStatus, color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        com.example.ui.components.MicEngineCommandCenter(viewModel, detailed = true)
     }
 }
 

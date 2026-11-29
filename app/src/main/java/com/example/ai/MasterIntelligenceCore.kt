@@ -35,6 +35,18 @@ enum class EngineHealthState(val label: String) {
     STANDBY("Standby")
 }
 
+enum class EngineReadiness { UNCONFIGURED, CONFIGURED_UNVERIFIED, READY, DEGRADED }
+
+/** Runtime proof is distinct from scheduling telemetry and configuration. */
+object EngineReadinessPolicy {
+    fun evaluate(configured: Boolean, verified: Boolean, degraded: Boolean): EngineReadiness = when {
+        !configured -> EngineReadiness.UNCONFIGURED
+        degraded -> EngineReadiness.DEGRADED
+        verified -> EngineReadiness.READY
+        else -> EngineReadiness.CONFIGURED_UNVERIFIED
+    }
+}
+
 enum class ComputeBudget(
     val label: String,
     val maxParallelTasks: Int,
@@ -72,7 +84,8 @@ data class EngineTelemetry(
     val consecutiveFailures: Int = 0,
     val isolatedUntilMs: Long = 0L,
     val lastDetail: String = "Initialized",
-    val updatedAtMs: Long = 0L
+    val updatedAtMs: Long = 0L,
+    val verifiedAtMs: Long = 0L
 )
 
 data class MasterCoreSnapshot(
@@ -194,6 +207,11 @@ object MasterIntelligenceCore {
         publishSnapshot()
     }
 
+    fun recordVerified(engine: EngineId) {
+        telemetryMap.computeIfPresent(engine) { _, base -> base.copy(verifiedAtMs = System.currentTimeMillis(), health = EngineHealthState.OPTIMAL, consecutiveFailures = 0, isolatedUntilMs = 0L) }
+        publishSnapshot()
+    }
+
     fun recordFailure(engine: EngineId, error: String, latencyMs: Long = 0L) {
         val now = System.currentTimeMillis()
         telemetryMap.compute(engine) { _, prev ->
@@ -204,6 +222,7 @@ object MasterIntelligenceCore {
                 health = if (isolated) EngineHealthState.ISOLATED else EngineHealthState.DEGRADED,
                 lastLatencyMs = if (latencyMs > 0L) latencyMs else base.lastLatencyMs,
                 failureCount = base.failureCount + 1L,
+                verifiedAtMs = 0L,
                 consecutiveFailures = fails,
                 isolatedUntilMs = if (isolated) now + CIRCUIT_COOLDOWN_MS else 0L,
                 lastDetail = error.take(120),
@@ -217,6 +236,7 @@ object MasterIntelligenceCore {
         telemetryMap.computeIfPresent(engine) { _, base ->
             base.copy(
                 health = EngineHealthState.STANDBY,
+                verifiedAtMs = 0L,
                 consecutiveFailures = 0,
                 isolatedUntilMs = 0L,
                 lastDetail = "Circuit reset by Recovery Engine"

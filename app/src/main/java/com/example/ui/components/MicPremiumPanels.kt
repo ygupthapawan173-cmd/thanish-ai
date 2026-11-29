@@ -16,6 +16,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ai.EngineId
 import com.example.ai.EngineHealthState
+import com.example.ai.EngineReadiness
+import com.example.ai.EngineReadinessPolicy
+import com.example.ai.EngineTelemetry
+import androidx.compose.ui.platform.LocalContext
 import com.example.ai.MasterIntelligenceCore
 import com.example.ui.PanduUiState
 import com.example.ui.PanduViewModel
@@ -49,14 +53,45 @@ fun MicTelemetryPanels(state: PanduUiState) {
     }
 }
 
+internal fun engineReadiness(id: EngineId, data: EngineTelemetry?, state: PanduUiState, wakeConfigured: Boolean): EngineReadiness {
+    val settings = state.settings
+    val aiConfigured = settings.effectiveGeminiKey().isNotBlank() || settings.effectiveOpenAiKey().isNotBlank() ||
+        state.slots.any { it.enabled && it.apiKey.isNotBlank() && it.provider != com.example.data.SlotProvider.SARVAM }
+    val configured = when (id) {
+        EngineId.AI_BRAIN, EngineId.API -> aiConfigured
+        EngineId.INTERNET_SEARCH -> aiConfigured && settings.webSearchGrounding
+        EngineId.BACKGROUND -> settings.wakeWordEnabled && wakeConfigured
+        EngineId.MOBILE_CONTROL -> state.accessibilityConnected
+        EngineId.VISION -> state.cameraPermGranted
+        else -> true
+    }
+    val degraded = data?.health == EngineHealthState.DEGRADED || data?.health == EngineHealthState.ISOLATED ||
+        when (id) {
+            EngineId.AI_BRAIN, EngineId.API, EngineId.INTERNET_SEARCH -> configured && !state.internetValidated
+            EngineId.SPEECH_RECOGNITION -> !state.micPermGranted || settings.micPrivacyMuted
+            EngineId.BACKGROUND -> configured && (!state.micPermGranted || !state.notifPermGranted || settings.micPrivacyMuted)
+            else -> false
+        }
+    val verified = when (id) {
+        EngineId.BACKGROUND -> state.bgServiceStatus.contains("Listening • Porcupine")
+        EngineId.BATTERY, EngineId.PERFORMANCE -> (data?.successCount ?: 0L) > 0L
+        else -> (data?.verifiedAtMs ?: 0L) > 0L
+    }
+    return EngineReadinessPolicy.evaluate(configured, verified, degraded)
+}
+
 @Composable
 fun MicEngineCommandCenter(viewModel: PanduViewModel, detailed: Boolean = false) {
     val core by MasterIntelligenceCore.snapshot.collectAsState()
+    val state by viewModel.uiState.collectAsState()
+    val context = LocalContext.current
+    val wakeConfigured = runCatching { com.example.voice.PorcupineWakeConfig.configured(context) }.getOrDefault(false)
+    val readiness = EngineId.entries.associateWith { engineReadiness(it, core.engines[it], state, wakeConfigured) }
     val observed = core.engines.values.count { it.updatedAtMs > 0L && it.successCount + it.failureCount > 0L }
     Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp, highlighted = true).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("15 ENGINE COMMAND CENTER", color = OmegaColors.NeonCyan, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Text("$observed / ${EngineId.entries.size} engines with recorded events · not a QA pass count", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-        Text("${core.healthyEngineCount} last-event OK · ${core.isolatedEngineCount} isolated · telemetry only", color = OmegaColors.NeonCyan, fontSize = 11.sp)
+        Text("${readiness.values.count { it == EngineReadiness.READY }} / 15 verified ready · ${core.isolatedEngineCount} isolated", color = OmegaColors.NeonCyan, fontSize = 11.sp)
         val sections = listOf(
             "VOICE & AI" to listOf(EngineId.VOICE, EngineId.SPEECH_RECOGNITION, EngineId.AI_BRAIN, EngineId.API, EngineId.INTERNET_SEARCH),
             "ACTIONS" to listOf(EngineId.MOBILE_CONTROL, EngineId.VISION, EngineId.AUTOMATION),
@@ -68,15 +103,11 @@ fun MicEngineCommandCenter(viewModel: PanduViewModel, detailed: Boolean = false)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 group.forEach { id ->
                     val data = core.engines[id]
-                    val label = when {
-                        data == null || data.updatedAtMs <= 0L -> "Not observed"
-                        data.health == EngineHealthState.STANDBY -> "Standby"
-                        data.health == EngineHealthState.OPTIMAL -> "Last event OK"
-                        else -> data.health.label
-                    }
-                    val color = when (data?.health) {
-                        EngineHealthState.OPTIMAL -> if ((data?.updatedAtMs ?: 0L) > 0L) OmegaColors.EmeraldLive else OmegaColors.MutedSlate
-                        EngineHealthState.DEGRADED, EngineHealthState.ISOLATED -> OmegaColors.AmberWarn
+                    val health = readiness.getValue(id)
+                    val label = health.name
+                    val color = when (health) {
+                        EngineReadiness.READY -> OmegaColors.EmeraldLive
+                        EngineReadiness.DEGRADED -> OmegaColors.AmberWarn
                         else -> OmegaColors.MutedSlate
                     }
                     Column(Modifier.weight(1f).omegaGlassCard(10.dp).clickable {

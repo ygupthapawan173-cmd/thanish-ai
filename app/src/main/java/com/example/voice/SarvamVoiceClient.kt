@@ -140,6 +140,7 @@ object SarvamVoiceClient {
             .build()
 
         return client.newCall(req).awaitParsed { resp ->
+            com.example.security.CrashRecoveryHandler.recordHttpStatus("Sarvam TTS", resp.code)
             val contentType = resp.header("Content-Type").orEmpty().lowercase()
             if (!resp.isSuccessful) {
                 val errBody = runCatching { resp.boundedJsonText(65_536L) }.getOrDefault("")

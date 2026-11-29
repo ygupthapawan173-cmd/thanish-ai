@@ -9,5 +9,6 @@ internal class MicLease {
     }
     @Synchronized fun release(owner: Any) { if (holder === owner) holder = null }
     @Synchronized fun owns(owner: Any): Boolean = holder === owner
+    @Synchronized fun isBusy(): Boolean = holder != null
 }
 internal object VoiceMic { val lease = MicLease() }

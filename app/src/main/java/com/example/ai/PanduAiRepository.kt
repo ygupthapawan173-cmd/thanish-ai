@@ -417,6 +417,7 @@ class PanduAiRepository(
         if (attachedImageBase64.isNullOrBlank() && plan.requiresWebSearch && plan.extractedUrl == null) {
             val res = runSearchPipeline(orderedSlots, effectivePrompt, plan, s, onActivityChange)
             if (res != null) {
+                if (res.sources.isNotEmpty()) MasterIntelligenceCore.recordVerified(EngineId.INTERNET_SEARCH)
                 rememberSessionTurn(userMessage, res.answerText)
                 val allSources = (extractedSources + res.sources).distinctBy { it.url }
                 return@withContext Result.success(
@@ -449,6 +450,7 @@ class PanduAiRepository(
         }
 
         // 7. Execute AI Brain across ordered slots with automatic HTTP recovery & provider switching
+        val diagnosticChain = java.util.UUID.randomUUID().toString()
         var lastErr: Exception? = null
         for (slot in orderedSlots) {
             coroutineContext.ensureActive()
@@ -496,6 +498,8 @@ class PanduAiRepository(
             }
             if (attempt.isSuccess) {
                 val out = attempt.getOrThrow()
+                MasterIntelligenceCore.recordVerified(EngineId.AI_BRAIN)
+                MasterIntelligenceCore.recordVerified(EngineId.API)
                 slotManager.recordOutcome(slot.id, 200, System.currentTimeMillis() - slotStarted, null)
                 rememberSessionTurn(userMessage, out.replyText)
                 return@withContext Result.success(out)
@@ -504,11 +508,13 @@ class PanduAiRepository(
             if (err is CancellationException) throw err
             lastErr = err
             val code = parseHttpCode(err?.message)
+            com.example.security.CrashRecoveryHandler.recordProviderFailure(diagnosticChain, slot.provider.label, err?.message ?: "AI provider failed", err, code.takeIf { it > 0 })
             slotManager.recordOutcome(slot.id, code, System.currentTimeMillis() - slotStarted, err?.message)
             if (code == 401 || code == 403 || code == 429 || code in listOf(500, 502, 503, 504)) {
                 continue
             }
         }
+        MasterIntelligenceCore.recordFailure(EngineId.AI_BRAIN, "All configured AI providers failed")
         Result.failure(lastErr ?: IOException("All configured AI providers failed"))
     }
 
@@ -520,6 +526,7 @@ class PanduAiRepository(
         slots: List<ApiSlot>, query: String, plan: BrainTaskPlan, s: OmegaSettings,
         onPartial: (String) -> Unit, onSpeech: (String) -> Unit
     ): Result<AgentReplyResult> {
+        val diagnosticChain = java.util.UUID.randomUUID().toString()
         var failure: Throwable = IOException("No available AI slot")
         val started = System.currentTimeMillis()
         val history = synchronized(liveSessionHistory) { liveSessionHistory.toList() }
@@ -549,15 +556,19 @@ class PanduAiRepository(
                     latencyMs = (System.currentTimeMillis() - started).coerceAtLeast(1L))
             }
             if (result.isSuccess) {
+                MasterIntelligenceCore.recordVerified(EngineId.AI_BRAIN)
+                MasterIntelligenceCore.recordVerified(EngineId.API)
                 slotManager.recordOutcome(slot.id, 200, System.currentTimeMillis() - slotStarted, null)
                 return result
             }
             failure = result.exceptionOrNull() ?: IOException("AI slot failed")
             if (failure is CancellationException) throw failure
+            com.example.security.CrashRecoveryHandler.recordProviderFailure(diagnosticChain, slot.provider.label, failure.message ?: "AI slot failed", failure)
             slotManager.recordOutcome(slot.id, parseHttpCode(failure.message), System.currentTimeMillis() - slotStarted, failure.message)
             // Never replay a request after exposing partial output.
             if (emitted.get()) return Result.failure(IOException("Voice response interrupted; please ask again."))
         }
+        MasterIntelligenceCore.recordFailure(EngineId.AI_BRAIN, failure.message ?: "AI slot failed")
         return Result.failure(failure)
     }
 

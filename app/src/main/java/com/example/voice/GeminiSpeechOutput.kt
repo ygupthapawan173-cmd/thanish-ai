@@ -35,6 +35,7 @@ internal object GeminiSpeechOutput {
                 .header("x-goog-api-key", key)
                 .post(body.toString().toRequestBody("application/json".toMediaType())).build()
             http.newCall(req).awaitParsed { response ->
+                com.example.security.CrashRecoveryHandler.recordHttpStatus("Gemini TTS", response.code)
                 if (response.code == 429) {
                     val seconds = response.header("Retry-After")?.toLongOrNull()?.coerceIn(15L, 3600L) ?: 60L
                     throw GeminiVoiceRateLimitException(seconds * 1000L)

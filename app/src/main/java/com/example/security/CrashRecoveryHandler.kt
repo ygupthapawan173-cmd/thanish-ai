@@ -1,66 +1,151 @@
 package com.example.security
 
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.content.Context
+import android.os.Build
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-data class CrashLogEntry(
-    val timestamp: String,
-    val threadName: String,
-    val summary: String,
-    val stackTrace: String
-)
+data class CrashLogEntry(val timestamp: String, val threadName: String, val summary: String, val stackTrace: String)
+data class ProviderAttemptError(val chainId: String, val provider: String, val timestampMs: Long, val httpStatus: Int?, val message: String, val stackTrace: String)
 
-/**
- * Automatic Crash Capture & Analyzer (v18 Supreme):
- * Captures uncaught exceptions to local app storage so the Health & Crash Analyzer
- * can diagnose issues without external telemetry.
- */
 object CrashRecoveryHandler {
-
     private const val LOG_FILE = "omega_crash_logs.txt"
-
+    private const val LAST_FILE = "omega_last_exception.txt"
+    private const val LIMIT = 262144
+    private val _attempts = MutableStateFlow<List<ProviderAttemptError>>(emptyList())
+    val attempts = _attempts.asStateFlow()
+    private val _httpStatuses = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val httpStatuses = _httpStatuses.asStateFlow()
+    private val _audioFocus = MutableStateFlow("Not requested")
+    val audioFocus = _audioFocus.asStateFlow()
+    fun recordAudioFocus(status: String) { _audioFocus.value = status }
+    @Synchronized fun recordHttpStatus(provider: String, code: Int) {
+        if (code in 100..599) _httpStatuses.value = _httpStatuses.value + (provider to code)
+    }
+    private val io = java.util.concurrent.ThreadPoolExecutor(1, 1, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
+        java.util.concurrent.ArrayBlockingQueue<Runnable>(32),
+        java.util.concurrent.ThreadFactory { task -> Thread(task, "jarvis-diagnostic-io").apply { isDaemon = true } },
+        java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy())
+    private val _lastException = MutableStateFlow<CrashLogEntry?>(null)
+    val lastException = _lastException.asStateFlow()
+    @Volatile private var installed = false
+    @Volatile private var app: Context? = null
+    private val http = Regex("(?i)\\bHTTP\\s*[:=]?\\s*(\\d{3})\\b")
+    private fun stamp(ms: Long = System.currentTimeMillis()) = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date(ms))
+    private fun bounded(s: String): String = if (s.length <= LIMIT) s else s.take(LIMIT) + "\n[Trace truncated at storage limit]"
+    @Synchronized
     fun install(context: Context) {
-        val appContext = context.applicationContext
+        if (installed) return
+        installed = true
+        val ctx = context.applicationContext
+        app = ctx
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            runCatching {
-                val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
-                val entry = buildString {
-                    append("=== CRASH [$ts] Thread=${thread.name} ===\n")
-                    append("${throwable.javaClass.simpleName}: ${throwable.message}\n")
-                    append(throwable.stackTraceToString().take(2400))
-                    append("\n\n")
-                }
-                val file = File(appContext.filesDir, LOG_FILE)
-                val existing = if (file.exists()) file.readText().takeLast(12000) else ""
-                file.writeText(DiagnosticRedaction.clean(existing + entry).takeLast(16000))
-            }
-            previous?.uncaughtException(thread, throwable)
+            try {
+                saveException(ctx, CrashLogEntry(stamp(), thread.name, throwable.javaClass.name + ": " + throwable.message.orEmpty(), throwable.stackTraceToString()))
+            } catch (_: Throwable) { }
+            if (previous != null) previous.uncaughtException(thread, throwable)
+            else { android.os.Process.killProcess(android.os.Process.myPid()); kotlin.system.exitProcess(10) }
         }
+        Thread({
+            runCatching { restoreLast(ctx) }
+            if (Build.VERSION.SDK_INT >= 30) collectExitReasons(ctx)
+        }, "jarvis-exit-diagnostics").apply { isDaemon = true; start() }
     }
-
-    /** Record a recoverable failure without treating it as an uncaught process crash. */
     @Synchronized
-    fun recordRecoverable(context: Context, component: String, reason: String) {
+    private fun restoreLast(ctx: Context) {
+        if (_lastException.value != null) return
+        val f = File(ctx.filesDir, LAST_FILE)
+        if (!f.isFile || f.length() > LIMIT * 4L + 4096) return
+        val fields = DiagnosticRedaction.clean(f.readText()).split("\n", limit = 4)
+        if (fields.size == 4) _lastException.value = CrashLogEntry(fields[0], fields[1], fields[2], fields[3])
+    }
+    @Synchronized
+    private fun saveException(ctx: Context, raw: CrashLogEntry, retainLatest: Boolean = true) {
+        val e = CrashLogEntry(raw.timestamp, DiagnosticRedaction.clean(raw.threadName), DiagnosticRedaction.clean(raw.summary).replace('\n', ' '), bounded(DiagnosticRedaction.clean(raw.stackTrace)))
+        if (retainLatest) {
+            _lastException.value = e
+            runCatching { File(ctx.filesDir, LAST_FILE).writeText(listOf(e.timestamp,e.threadName,e.summary,e.stackTrace).joinToString("\n")) }
+        }
+        append(ctx, "=== EXCEPTION [" + e.timestamp + "] " + e.threadName + " ===\n" + e.summary + "\n" + e.stackTrace + "\n\n")
+    }
+    @Synchronized
+    private fun append(ctx: Context, text: String) {
         runCatching {
-            val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
-            val file = File(context.applicationContext.filesDir, LOG_FILE)
-            val existing = if (file.exists()) file.readText().takeLast(12000) else ""
-            file.writeText(DiagnosticRedaction.clean(existing + "=== RECOVERED [$ts] $component ===\n" + reason.take(1000) + "\n\n").takeLast(16000))
+            val f = File(ctx.filesDir, LOG_FILE)
+            val existing = if (f.isFile && f.length() <= LIMIT * 4L) f.readText().takeLast(LIMIT) else ""
+            f.writeText(DiagnosticRedaction.clean(existing + text).takeLast(LIMIT))
         }
     }
-
-    fun readLogs(context: Context): String {
-        val file = File(context.applicationContext.filesDir, LOG_FILE)
-        return if (file.exists()) DiagnosticRedaction.clean(file.readText()).ifBlank { "No crashes recorded in this log." }
-        else "No crashes recorded in this log."
+    fun recordRecoverable(context: Context, component: String, reason: String) {
+        val ctx = context.applicationContext
+        val safe = DiagnosticRedaction.clean("=== RECOVERED [" + stamp() + "] " + component + " ===\n" + reason + "\n\n")
+        io.execute { append(ctx, safe) }
     }
-
+    @Synchronized
+    fun recordProviderFailure(chainId: String, provider: String, reason: String, throwable: Throwable? = null, httpStatus: Int? = null) {
+        val message = DiagnosticRedaction.clean(reason)
+        val trace = bounded(DiagnosticRedaction.clean(throwable?.stackTraceToString() ?: "No exception object supplied"))
+        val now = System.currentTimeMillis()
+        val event = ProviderAttemptError(chainId, provider, now, httpStatus ?: http.find(message)?.groupValues?.get(1)?.toIntOrNull(), message, trace)
+        if (_attempts.value.lastOrNull()?.let { it.chainId == chainId && it.provider == provider && it.message == message } == true && throwable == null) return
+        _attempts.value = (_attempts.value + event).takeLast(64)
+        event.httpStatus?.let { recordHttpStatus(provider, it) }
+        val entry = CrashLogEntry(stamp(now), provider, message.replace('\n', ' '), trace)
+        _lastException.value = entry
+        val ctx = app ?: return
+        io.execute {
+            synchronized(this) { saveException(ctx, entry, _lastException.value == entry) }
+        }
+    }
+    @android.annotation.TargetApi(30)
+    private fun collectExitReasons(ctx: Context) {
+        runCatching {
+            val manager = ctx.getSystemService(ActivityManager::class.java) ?: return
+            val prefs = ctx.getSharedPreferences("diagnostic_exit_cursor", Context.MODE_PRIVATE)
+            val cursor = prefs.getLong("timestamp", 0L)
+            val exits = manager.getHistoricalProcessExitReasons(ctx.packageName, 0, 16)
+                .filter { it.timestamp > cursor && (it.reason == ApplicationExitInfo.REASON_CRASH_NATIVE || it.reason == ApplicationExitInfo.REASON_ANR) }
+                .sortedBy { it.timestamp }
+            for (exit in exits) {
+                val trace = if (exit.reason == ApplicationExitInfo.REASON_ANR) runCatching {
+                    exit.traceInputStream?.bufferedReader()?.use { reader ->
+                        val chars = CharArray(4096)
+                        val out = StringBuilder()
+                        while (out.length < LIMIT) {
+                            val n = reader.read(chars, 0, minOf(chars.size, LIMIT - out.length))
+                            if (n < 0) break
+                            out.append(chars, 0, n)
+                        }
+                        out.toString()
+                    }
+                }.getOrNull() else null
+                val kind = if (exit.reason == ApplicationExitInfo.REASON_CRASH_NATIVE) "Native crash" else "ANR"
+                val entry = CrashLogEntry(stamp(exit.timestamp), exit.processName ?: ctx.packageName,
+                    kind + "; status=" + exit.status + "; " + exit.description.orEmpty(),
+                    trace ?: "Android did not provide a readable text trace; native tombstones may be binary.")
+                synchronized(this) { saveException(ctx, entry, _lastException.value?.timestamp?.let { it <= entry.timestamp } ?: true) }
+                prefs.edit().putLong("timestamp", exit.timestamp).apply()
+            }
+        }.onFailure { recordRecoverable(ctx, "Historical process exit", it.javaClass.simpleName + ": " + it.message.orEmpty()) }
+    }
+    @Synchronized
+    fun readLogs(context: Context): String = runCatching {
+        val f = File(context.applicationContext.filesDir, LOG_FILE)
+        if (f.isFile && f.length() <= LIMIT * 4L) DiagnosticRedaction.clean(f.readText()).ifBlank { "No crashes recorded in this log." }
+        else "No crashes recorded in this log."
+    }.getOrDefault("Diagnostic log unavailable")
+    @Synchronized
     fun clearLogs(context: Context) {
-        val file = File(context.applicationContext.filesDir, LOG_FILE)
-        if (file.exists()) file.delete()
+        File(context.applicationContext.filesDir, LOG_FILE).delete()
+        File(context.applicationContext.filesDir, LAST_FILE).delete()
+        _attempts.value = emptyList()
+        _lastException.value = null
     }
 }

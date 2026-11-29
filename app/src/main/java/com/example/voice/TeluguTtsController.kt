@@ -14,6 +14,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import com.example.control.AgentHudBus
+import com.example.security.CrashRecoveryHandler
 import com.example.data.ApiSlotManager
 import com.example.data.OmegaSettings
 import kotlinx.coroutines.CancellationException
@@ -204,6 +205,7 @@ class TeluguTtsController(
         }
 
         val token = ++generation
+        val diagnosticChain = java.util.UUID.randomUUID().toString()
         lastSpeechSucceeded = false
         _isSpeaking.value = true
         AgentHudBus.setTtsBusy(this, true)
@@ -238,7 +240,7 @@ class TeluguTtsController(
                         OfflineHdVoicePacks.synthesizeSystem(appContext, clean, langCode)
                     } ?: Result.failure(java.io.IOException("Offline synthesis timed out"))
                     if (result.isFailure) {
-                        com.example.security.CrashRecoveryHandler.recordRecoverable(appContext, "Offline TTS fallback", result.exceptionOrNull()?.message ?: "Offline voice failed")
+                        result.exceptionOrNull()?.let { CrashRecoveryHandler.recordProviderFailure(diagnosticChain, "Android offline TTS", it.message ?: "Offline voice failed", it) }
                         _ttsStatus.value = "Offline voice unavailable; checking permitted fallback"
                     }
                 }
@@ -249,12 +251,14 @@ class TeluguTtsController(
                         speaker = s.sarvamSpeaker
                         result = withTimeoutOrNull(38_000L) { SarvamVoiceClient.synthesize(sarvamKey, clean, langCode, speaker, s.sarvamModel) }
                             ?: Result.failure(java.io.IOException("Sarvam voice timed out"))
+                        result.exceptionOrNull()?.let { CrashRecoveryHandler.recordProviderFailure(diagnosticChain, "Sarvam TTS", it.message ?: "Sarvam voice failed", it) }
                     }
                     if (result.isFailure && geminiKey.isNotBlank() && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s)) {
                         voiceProvider = "Gemini"
                         speaker = s.geminiTtsVoice
                         result = withTimeoutOrNull(timeoutMs) { GeminiSpeechOutput.synthesize(geminiKey, clean, speaker, langCode) }
                             ?: Result.failure(java.io.IOException("Gemini voice timed out"))
+                        result.exceptionOrNull()?.let { CrashRecoveryHandler.recordProviderFailure(diagnosticChain, "Gemini TTS", it.message ?: "Gemini voice failed", it) }
                     }
                     val cloudError = result.exceptionOrNull()
                     if (cloudError is GeminiVoiceRateLimitException) {
@@ -267,6 +271,7 @@ class TeluguTtsController(
                     speaker = "Android installed voice"
                     result = withTimeoutOrNull(timeoutMs) { OfflineHdVoicePacks.synthesizeSystem(appContext, clean, langCode) }
                         ?: Result.failure(java.io.IOException("Offline synthesis timed out"))
+                    result.exceptionOrNull()?.let { CrashRecoveryHandler.recordProviderFailure(diagnosticChain, "Android offline TTS", it.message ?: "Offline voice failed", it) }
                 }
 
                 if (token != generation) return@launch
@@ -292,10 +297,15 @@ class TeluguTtsController(
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
 
-                if (!requestSpeechFocus(attrs) { complete(token, false, "Audio focus interrupted") }) {
+                if (!requestSpeechFocus(attrs) {
+                    CrashRecoveryHandler.recordAudioFocus("Interrupted")
+                    complete(token, false, "Audio focus interrupted")
+                }) {
                     complete(token, success = false, status = "Audio focus denied")
+                    CrashRecoveryHandler.recordAudioFocus("Denied")
                     return@launch
                 }
+                CrashRecoveryHandler.recordAudioFocus("Granted")
 
                 val mp = MediaPlayer()
                 mediaPlayer = mp
@@ -356,6 +366,7 @@ class TeluguTtsController(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                CrashRecoveryHandler.recordProviderFailure(diagnosticChain, "TTS playback", e.message ?: "Speech failure", e)
                 Log.w("JarvisTtsController", "Speech failure: ${e.message}")
                 complete(token, success = false, status = e.message ?: "Voice error")
             }
@@ -367,6 +378,8 @@ class TeluguTtsController(
         ++generation
         cleanupPlayback()
         lastSpeechSucceeded = success
+        if (success) com.example.ai.MasterIntelligenceCore.recordVerified(com.example.ai.EngineId.VOICE)
+        else com.example.ai.MasterIntelligenceCore.recordFailure(com.example.ai.EngineId.VOICE, status)
         _isSpeaking.value = false
         _ttsStatus.value = status
         AgentHudBus.setTtsBusy(this, false)
@@ -422,6 +435,7 @@ class TeluguTtsController(
             legacyFocusListener = null
         }
         focus = null
+        if (CrashRecoveryHandler.audioFocus.value == "Granted") CrashRecoveryHandler.recordAudioFocus("Released")
     }
 
     @Suppress("DEPRECATION")
