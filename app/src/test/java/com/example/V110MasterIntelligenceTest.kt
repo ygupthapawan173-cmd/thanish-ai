@@ -188,6 +188,22 @@ class V110MasterIntelligenceTest {
     }
 
     @Test
+    fun tavilySearchUsesOnlyReturnedHttpsSourcesAndFailsWithoutEvidence() {
+        val json = JSONObject().put("answer", "Current report").put("results", JSONArray()
+            .put(JSONObject().put("url", "https://example.com/report").put("title", "Report").put("content", "Published today"))
+            .put(JSONObject().put("url", "http://example.com/unsafe").put("content", "Reject"))
+            .put(JSONObject().put("url", "https://example.com/empty").put("title", "Empty")))
+        val result = WebResearchClient.parseTavilySearch(json)
+        assertEquals("Current report", result.answerText)
+        assertEquals(listOf("https://example.com/report"), result.sources.map { it.url })
+        assertTrue(runCatching { WebResearchClient.parseTavilySearch(JSONObject().put("answer", "Unsupported")) }.isFailure)
+        val noAnswer = JSONObject(json.toString()).put("answer", JSONObject.NULL)
+        assertTrue(WebResearchClient.parseTavilySearch(noAnswer).answerText.contains("Published today"))
+        assertFalse(WebResearchClient.searchFailureDetail(java.io.IOException("Tavily Search HTTP 401 tvly-secret-test")).contains("tvly-secret"))
+        assertFalse(com.example.security.DiagnosticRedaction.clean("tvly-secret-test-123").contains("secret-test"))
+    }
+
+    @Test
     fun webResearchClientEnforcesSsrfStripsHtmlAndExtractsCitations() {
         val client = WebResearchClient()
         assertFalse(client.isPublicHttpsUrl("http://example.com"))

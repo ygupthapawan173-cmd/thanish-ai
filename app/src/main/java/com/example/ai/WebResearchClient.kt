@@ -232,6 +232,27 @@ internal class WebResearchClient {
         }.onFailure { if (it is CancellationException) throw it }
     }
 
+    /** Independent search: no Gemini grounding tools or additional model tokens. */
+    suspend fun searchTavily(apiKey: String, query: String): Result<WebResearchResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(apiKey.trim().startsWith("tvly-")) { "Configure a Tavily free Search key" }
+            val cleanQuery = query.trim().take(400)
+            require(cleanQuery.isNotBlank()) { "Empty search query" }
+            val payload = JSONObject().put("query", cleanQuery)
+                .put("search_depth", "basic").put("auto_parameters", false)
+                .put("max_results", 5).put("include_answer", "basic")
+                .put("include_raw_content", false)
+            val request = Request.Builder().url("https://api.tavily.com/search")
+                .header("Authorization", "Bearer " + apiKey.trim())
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
+            providerClient.newCall(request).awaitParsed { response ->
+                val raw = response.boundedJsonText(512L * 1024L)
+                if (!response.isSuccessful) throw IOException("Tavily Search HTTP ${response.code}")
+                parseTavilySearch(JSONObject(raw))
+            }
+        }.onFailure { if (it is CancellationException) throw it }
+    }
+
     // The paid Deep Research interaction endpoint is excluded by this account profile.
     @Suppress("UNUSED_PARAMETER")
     suspend fun runGeminiDeepResearch(apiKey: String, query: String): Result<WebResearchResult> =
@@ -287,11 +308,36 @@ internal class WebResearchClient {
     }
 
     companion object {
+        internal fun parseTavilySearch(json: JSONObject): WebResearchResult {
+            val rows = json.optJSONArray("results") ?: JSONArray()
+            val references = LinkedHashMap<String, WebSourceReference>()
+            val snippets = mutableListOf<String>()
+            for (i in 0 until minOf(rows.length(), 5)) {
+                val item = rows.optJSONObject(i) ?: continue
+                val url = item.optString("url").trim().toHttpUrlOrNull() ?: continue
+                if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty()) continue
+                val title = com.example.security.DiagnosticRedaction.clean(item.optString("title").trim()).take(200)
+                val content = com.example.security.DiagnosticRedaction.clean(item.optString("content").trim()).take(400)
+                if (content.isBlank() || item.isNull("content")) continue
+                if (references.containsKey(url.toString())) continue
+                references[url.toString()] = WebSourceReference(title.ifBlank { url.host }, url.toString(), "Tavily")
+                snippets.add(title.ifBlank { url.host } + ": " + content)
+            }
+            if (references.isEmpty()) throw IOException("Search returned no grounding sources")
+            val answer = if (json.isNull("answer")) "" else com.example.security.DiagnosticRedaction.clean(json.optString("answer").trim()).take(2500)
+            val text = answer.ifBlank { snippets.take(3).joinToString("\n") }
+            if (text.isBlank()) throw IOException("Empty grounded search response")
+            return WebResearchResult(text, references.values.toList(), "Tavily Live Search")
+        }
+
         internal fun searchFailureDetail(error: Throwable?): String {
             val message = error?.message.orEmpty()
             val code = Regex("HTTP\\s+(\\d{3})").find(message)?.groupValues?.getOrNull(1)
             return when {
                 message.contains("local model budget", true) -> "Local request budget exhausted"
+                message.contains("Configure a Tavily", true) -> "Add a free Tavily Search key in Settings → API Keys" 
+                message.contains("Tavily Search HTTP 432", true) -> "Tavily free search credits exhausted"
+                message.contains("Tavily Search", true) && code != null -> "Tavily Search HTTP $code: check key or free credits"
                 code == "401" -> "HTTP 401: API authentication rejected"
                 code == "403" -> "HTTP 403: Search permission or billing restriction"
                 code == "429" -> "HTTP 429: Search quota or billing limit"

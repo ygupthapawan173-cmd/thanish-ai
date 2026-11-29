@@ -63,7 +63,8 @@ data class OmegaSettings(
     val releaseRepoSlug: String = "ygupthapawan173-cmd/thanish-ai",
     val releaseAuthToken: String = "",
     val renderQuality: RenderQuality = RenderQuality.ADAPTIVE,
-    val voicePlaybackSpeed: Float = 1f
+    val voicePlaybackSpeed: Float = 1f,
+    val tavilySearchKey: String = ""
 ) {
     fun effectiveGeminiKey(): String = geminiApiKey.trim().ifEmpty { BuildConfig.GEMINI_API_KEY.trim() }
     fun effectiveOpenAiKey(): String = openAiApiKey.trim().ifEmpty {
@@ -116,6 +117,7 @@ class OmegaPreferences(context: Context) {
             geminiApiKey = KeystoreCryptoManager.decrypt(prefs.getString(KEY_GEMINI_KEY, "").orEmpty()),
             openAiApiKey = KeystoreCryptoManager.decrypt(storedOpenAiKey),
             sarvamApiKey = KeystoreCryptoManager.decrypt(prefs.getString(KEY_SARVAM_KEY, "").orEmpty()),
+            tavilySearchKey = KeystoreCryptoManager.decrypt(prefs.getString(KEY_TAVILY_SEARCH_KEY, "").orEmpty()),
             sarvamSpeaker = prefs.getString(KEY_SARVAM_SPEAKER, "shubh_enhi_ads")?.ifBlank { "shubh_enhi_ads" } ?: "shubh_enhi_ads",
             sarvamModel = prefs.getString(KEY_SARVAM_MODEL, "bulbul:v4-flash")?.ifBlank { "bulbul:v4-flash" } ?: "bulbul:v4-flash",
             geminiChatModel = prefs.getString(KEY_GEMINI_CHAT_MODEL, "gemini-3.5-flash-lite")?.ifBlank { "gemini-3.5-flash-lite" } ?: "gemini-3.5-flash-lite",
@@ -171,6 +173,7 @@ class OmegaPreferences(context: Context) {
         val geminiEnc = keepOrProtect(u.geminiApiKey, old.geminiApiKey, KEY_GEMINI_KEY)
         val openAiEnc = keepOrProtect(u.openAiApiKey, old.openAiApiKey, KEY_OPENAI_KEY)
         val sarvamEnc = keepOrProtect(u.sarvamApiKey, old.sarvamApiKey, KEY_SARVAM_KEY)
+        val searchEnc = keepOrProtect(u.tavilySearchKey, old.tavilySearchKey, KEY_TAVILY_SEARCH_KEY)
         val releaseTokEnc = keepOrProtect(u.releaseAuthToken, old.releaseAuthToken, KEY_RELEASE_TOKEN)
 
         val editor = prefs.edit()
@@ -179,6 +182,7 @@ class OmegaPreferences(context: Context) {
             .putString(KEY_GEMINI_KEY, geminiEnc)
             .putString(KEY_OPENAI_KEY, openAiEnc)
             .putString(KEY_SARVAM_KEY, sarvamEnc)
+            .putString(KEY_TAVILY_SEARCH_KEY, searchEnc)
             .putString(KEY_SARVAM_SPEAKER, u.sarvamSpeaker.trim().ifEmpty { "shubh_enhi_ads" })
             .putString(KEY_SARVAM_MODEL, u.sarvamModel.trim().ifEmpty { "bulbul:v4-flash" })
             .putString(KEY_GEMINI_CHAT_MODEL, u.geminiChatModel.trim().ifEmpty { "gemini-3.5-flash-lite" })
@@ -259,6 +263,7 @@ class OmegaPreferences(context: Context) {
         private const val KEY_LEGACY_OPENROUTER_KEY = "enc_openrouter_key"
         private const val KEY_OPENAI_KEY = "enc_openai_key"
         private const val KEY_SARVAM_KEY = "enc_sarvam_key"
+        private const val KEY_TAVILY_SEARCH_KEY = "enc_tavily_search_key"
         private const val KEY_SARVAM_SPEAKER = "sarvam_speaker"
         private const val KEY_SARVAM_MODEL = "sarvam_model"
         private const val KEY_GEMINI_CHAT_MODEL = "gemini_chat_model"

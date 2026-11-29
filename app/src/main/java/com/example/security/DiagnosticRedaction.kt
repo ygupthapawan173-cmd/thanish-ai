@@ -4,7 +4,7 @@ import com.example.ai.EngineId
 import com.example.ai.MasterIntelligenceCore
 
 internal object DiagnosticRedaction {
-    private val secret = Regex("(?i)(?:github_pat_[A-Za-z0-9_]{16,}|gh[pousr]_[A-Za-z0-9_]{16,}|AIza[0-9A-Za-z_-]{20,}|sk-[A-Za-z0-9_-]{8,})")
+    private val secret = Regex("(?i)(?:github_pat_[A-Za-z0-9_]{16,}|gh[pousr]_[A-Za-z0-9_]{16,}|AIza[0-9A-Za-z_-]{20,}|sk-[A-Za-z0-9_-]{8,}|tvly-[A-Za-z0-9_-]{8,})")
     private val headers = Regex("(?im)([\"']?(?:authorization|proxy-authorization|x-goog-api-key|x-api-key|api-subscription-key|api[_-]?key|access[_-]?key)[\"']?\\s*[:=]\\s*)(?:\"[^\"\\r\\n]*\"|'[^'\\r\\n]*'|[^\\r\\n,;}]+)")
     private val query = Regex("(?i)((?:[?&]|\\b)(?:key|token|api_key|access_token|apiKey)=)[^\\s&#\"'<>]+")
     private val bearer = Regex("(?i)\\bBearer\\s+[^\\s,;\"'<>]+")

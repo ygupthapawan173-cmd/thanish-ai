@@ -788,14 +788,26 @@ class PanduAiRepository(
             " Search the web for current facts before answering. Use only supported, cited results." +
             (if (!plan.prefersDeepResearch || !s.deepResearchEnabled) " Answer in two or three short natural spoken sentences." else "")
         var failure: Throwable = IOException("No eligible search provider")
+        // An explicitly configured search-only key bypasses unavailable Gemini 2.5 grounding.
+        // Send the current search query only; never attach private history or other credentials.
+        if (s.tavilySearchKey.isNotBlank()) {
+            onActivityChange(AiActivityState.SEARCHING, "Searching the live web via Tavily...")
+            val search = webResearch.searchTavily(s.tavilySearchKey, query)
+            if (search.isSuccess) return search
+            val error = search.exceptionOrNull()
+            if (error is CancellationException) throw error
+            if (error != null) failure = error
+        }
         onActivityChange(AiActivityState.SEARCHING, "Searching authorized Gemini models...")
         for (slot in orderedSlots.filter { it.provider == SlotProvider.GEMINI && (!it.isPaidTier || s.allowPaidModels) }) {
             coroutineContext.ensureActive()
-            val result = searchGeminiWithFallback(slot, query, instruction, s.allowPaidModels)
+            val result = try { searchGeminiWithFallback(slot, query, instruction, s.allowPaidModels) }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) { Result.failure<WebResearchResult>(e) }
             if (result.isSuccess) return result
             val error = result.exceptionOrNull()
             if (error is CancellationException) throw error
-            if (error != null && (!error.message.orEmpty().startsWith("No eligible") || failure.message.orEmpty().startsWith("No eligible"))) failure = error
+            if (s.tavilySearchKey.isBlank() && error != null && (!error.message.orEmpty().startsWith("No eligible") || failure.message.orEmpty().startsWith("No eligible"))) failure = error
             // Unknown project identity: never rotate keys to bypass project quota.
             if (GeminiModelSelectionPolicy.isProjectWideQuota(error?.message.orEmpty())) break
         }
@@ -812,6 +824,10 @@ class PanduAiRepository(
                 if (error is CancellationException) throw error
                 if (error != null) failure = error
             }
+        }
+        if (!s.allowPaidModels && s.tavilySearchKey.isBlank() &&
+            (parseHttpCode(failure.message) in setOf(400, 403, 404, 429) || failure.message.orEmpty().startsWith("No eligible"))) {
+            failure = IOException("Configure a Tavily free Search key", failure)
         }
         val detail = WebResearchClient.searchFailureDetail(failure)
         MasterIntelligenceCore.recordFailure(EngineId.INTERNET_SEARCH, detail)
@@ -903,7 +919,7 @@ class PanduAiRepository(
                     name = toolName,
                     args = args,
                     webSearchRunner = { q ->
-                        val sr = searchGeminiWithFallback(slot, q, plan.workflowInstruction, settings.allowPaidModels)
+                        val sr = runSearchPipeline(listOf(slot), q, plan, settings, onActivityChange)
                         sr.onSuccess { collectedSources.addAll(it.sources) }
                         sr.fold(onSuccess = { it.answerText }, onFailure = { "Live search unavailable: " + WebResearchClient.searchFailureDetail(it) })
                     }

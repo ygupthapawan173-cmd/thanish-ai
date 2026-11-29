@@ -347,6 +347,8 @@ private fun LiveDiagnosticXRay(uiState: PanduUiState, viewModel: PanduViewModel)
 @Composable
 private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewModel) {
     val s = uiState.settings
+    var searchKeyDraft by remember { mutableStateOf("") }
+    var searchKeyError by remember { mutableStateOf("") }
     var editingId by remember { mutableStateOf<String?>(null) }
     var editorOpen by remember { mutableStateOf(false) }
     var newProvider by remember { mutableStateOf(SlotProvider.GEMINI) }
@@ -384,6 +386,31 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
             if (uiState.slots.size > ApiSlotManager.MAX_SLOTS) {
                 Text("Existing extra slots preserved. Delete unused entries before adding more.", color = OmegaColors.AmberWarn, fontSize = 12.sp)
             }
+        }
+
+        Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Live Web Search • Tavily", color = OmegaColors.NeonCyan, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(if (s.tavilySearchKey.isNotBlank()) "Key configured • verify with a live query" else "Free search key required if Google grounding is unavailable",
+                color = OmegaColors.MutedSlate, fontSize = 12.sp)
+            Text("Use a free Researcher account without paid overage. Basic search uses one credit. Only search questions are sent to Tavily; no chat history or Gemini key.",
+                color = OmegaColors.MutedSlate, fontSize = 12.sp)
+            OutlinedTextField(value = searchKeyDraft, onValueChange = { searchKeyDraft = it.take(256); searchKeyError = "" },
+                label = { Text("Tavily free API key") }, singleLine = true,
+                visualTransformation = PasswordVisualTransformation(), colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    runCatching { viewModel.updateSettings { it.copy(tavilySearchKey = searchKeyDraft.trim()) } }
+                        .onSuccess { searchKeyDraft = ""; searchKeyError = "" }
+                        .onFailure { searchKeyError = "Could not securely store search key" }
+                }, enabled = searchKeyDraft.trim().startsWith("tvly-")) { Text("Add Search Key") }
+                OutlinedButton(onClick = {
+                    runCatching { viewModel.updateSettings { it.copy(tavilySearchKey = "") } }
+                        .onSuccess { searchKeyDraft = ""; searchKeyError = "" }
+                        .onFailure { searchKeyError = "Could not remove search key" }
+                }, enabled = s.tavilySearchKey.isNotBlank()) { Text("Remove") }
+            }
+            if (searchKeyError.isNotBlank()) Text(searchKeyError, color = OmegaColors.AmberWarn, fontSize = 12.sp)
+            Text("Get a free key at app.tavily.com", color = OmegaColors.NeonCyan, fontSize = 12.sp)
         }
 
         repeat(maxOf(ApiSlotManager.MAX_SLOTS, uiState.slots.size)) { index ->
