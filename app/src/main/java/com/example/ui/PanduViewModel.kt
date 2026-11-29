@@ -112,6 +112,7 @@ data class PanduUiState(
     val lastSources: List<WebSourceReference> = emptyList(),
     val lastDomainLabel: String = KnowledgeDomain.GENERAL_KNOWLEDGE.label,
     val lastModelUsed: String = "",
+    val activeBrainModel: com.example.ai.ActiveBrainModel = com.example.ai.ActiveBrainModel(),
     val lastLatencyMs: Long = 0L,
     val isListening: Boolean = false,
     val isThinking: Boolean = false,
@@ -268,6 +269,15 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             preferences.settings.collect { s ->
                 _uiState.update { it.copy(settings = s) }
                 refreshDerivedMetrics()
+            }
+        }
+        viewModelScope.launch(engineHandler) {
+            repository.activeBrainModel.collectLatest { model ->
+                _uiState.update { it.copy(activeBrainModel = model) }
+                if (model.shiftReason.isNotBlank()) {
+                    delay(5_000L)
+                    _uiState.update { if (it.activeBrainModel == model) it.copy(activeBrainModel = model.copy(shiftReason = "")) else it }
+                }
             }
         }
         viewModelScope.launch(engineHandler) {

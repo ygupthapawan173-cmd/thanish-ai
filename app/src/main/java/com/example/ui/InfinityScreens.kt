@@ -397,6 +397,16 @@ fun AiBrainTabScreen(
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item {
+            Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(12.dp)) {
+                val model = uiState.activeBrainModel
+                Text("Active: ${model.modelId.ifBlank { "Not connected yet" }}", color = OmegaColors.NeonCyan, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                if (model.shiftReason.isNotBlank()) {
+                    Text("Shifted to ${model.modelId} · ${model.shiftReason}", color = OmegaColors.EmeraldLive, fontSize = 11.sp,
+                        modifier = Modifier.padding(top = 5.dp).clip(RoundedCornerShape(12.dp)).background(OmegaColors.EmeraldLive.copy(alpha = 0.12f)).padding(horizontal = 10.dp, vertical = 6.dp))
+                }
+            }
+        }
         conversationItems(uiState, viewModel, onOpenCamera, context, promptDraft) { promptDraft = it }
         item {
             Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp)) {

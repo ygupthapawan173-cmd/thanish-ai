@@ -37,57 +37,42 @@ class ModelDiscoveryService {
     suspend fun discoverGeminiModels(apiKey: String): Result<DiscoveredModelsResult> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) return@withContext Result.failure(IllegalArgumentException("Enter Gemini API key first."))
         try {
-            val req = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/v1beta/models?pageSize=100")
-                .addHeader("x-goog-api-key", apiKey.trim())
-                .get()
-                .build()
-
-            client.newCall(req).awaitParsed { resp ->
-                val raw = resp.boundedJsonText(2L * 1024L * 1024L)
-                if (!resp.isSuccessful) {
-                    val msg = runCatching { JSONObject(raw).optJSONObject("error")?.optString("message") }.getOrNull()
-                    return@awaitParsed Result.failure(IOException("HTTP ${resp.code}: ${msg ?: "Gemini discovery failed"}"))
+            val chatList = mutableListOf<String>()
+            val liveList = mutableListOf<String>()
+            val seenTokens = mutableSetOf<String>()
+            var pageToken = ""
+            do {
+                val url = requireNotNull("https://generativelanguage.googleapis.com/v1beta/models".toHttpUrlOrNull())
+                    .newBuilder().addQueryParameter("pageSize", "100").apply {
+                        if (pageToken.isNotBlank()) addQueryParameter("pageToken", pageToken)
+                    }.build()
+                val req = Request.Builder().url(url).addHeader("x-goog-api-key", apiKey.trim()).get().build()
+                val page = client.newCall(req).awaitParsed { resp ->
+                    val raw = resp.boundedJsonText(2L * 1024L * 1024L)
+                    if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: Gemini discovery failed")
+                    JSONObject(raw)
                 }
-                val modelsArr = JSONObject(raw).optJSONArray("models")
-                    ?: return@awaitParsed Result.failure(IOException("No models returned by Gemini."))
-
-                val chatList = mutableListOf<String>()
-                val liveList = mutableListOf<String>()
-
-                for (i in 0 until minOf(modelsArr.length(), 2_000)) {
+                val modelsArr = page.optJSONArray("models") ?: throw IOException("No models returned by Gemini.")
+                for (i in 0 until modelsArr.length()) {
                     val m = modelsArr.optJSONObject(i) ?: continue
-                    val fullName = m.optString("name", "").removePrefix("models/")
-                    if (!fullName.startsWith("gemini-") || !SmartModelPolicy.validId(fullName)) continue
-                    val methods = m.optJSONArray("supportedGenerationMethods")
-                    var supportsGen = false
-                    var supportsBidi = false
-                    if (methods != null) {
-                        for (j in 0 until methods.length()) {
-                            val meth = methods.optString(j)
-                            if (meth == "generateContent") supportsGen = true
-                            if (meth == "bidiGenerateContent") supportsBidi = true
-                        }
-                    }
-                    if (supportsGen && GeminiCompatibility.isChat(fullName)) {
-                        chatList.add(fullName)
-                    }
-                    if (supportsBidi || fullName.contains("transcribe-live", true) || fullName.contains("-live", true)) {
-                        liveList.add(fullName)
-                    }
+                    val id = m.optString("name").removePrefix("models/")
+                    if (!SmartModelPolicy.validId(id)) continue
+                    val methods = m.optJSONArray("supportedGenerationMethods") ?: continue
+                    val supportsGen = (0 until methods.length()).any { methods.optString(it) == "generateContent" }
+                    val supportsBidi = (0 until methods.length()).any { methods.optString(it) == "bidiGenerateContent" }
+                    if (supportsGen && (GeminiCompatibility.isChat(id) || (id.startsWith("gemma-") && GeminiModelSelectionPolicy.isFreeTextModel(id)))) chatList.add(id)
+                    if (id.startsWith("gemini-") && (supportsBidi || id.contains("-live", true))) liveList.add(id)
                 }
-
-                val sortedChat = chatList.distinct().sortedByDescending { scoreGeminiRecency(it) }
-                val sortedLive = liveList.distinct().sortedByDescending { scoreGeminiRecency(it) }
-                Result.success(
-                    DiscoveredModelsResult(
-                        chatModels = sortedChat,
-                        liveVoiceModels = sortedLive,
-                        freeModelsCount = sortedChat.size,
-                        message = "Verified ${sortedChat.size} Gemini Chat & ${sortedLive.size} Live Voice models."
-                    )
-                )
-            }
+                pageToken = page.optString("nextPageToken")
+                if (pageToken.isNotBlank() && (!seenTokens.add(pageToken) || seenTokens.size >= 100)) {
+                    throw IOException("Gemini catalog pagination exceeded safety limit")
+                }
+            } while (pageToken.isNotBlank())
+            val sortedChat = chatList.distinct().sortedByDescending { scoreGeminiRecency(it) }
+            val sortedLive = liveList.distinct().sortedByDescending { scoreGeminiRecency(it) }
+            Result.success(DiscoveredModelsResult(sortedChat, sortedLive,
+                GeminiModelSelectionPolicy.freeQueue(sortedChat).size,
+                "Discovered ${sortedChat.size} chat and ${sortedLive.size} live models. Free eligibility is not account billing verification."))
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Result.failure(e)

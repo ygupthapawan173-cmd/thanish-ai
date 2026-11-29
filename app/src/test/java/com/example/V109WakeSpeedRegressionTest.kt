@@ -141,6 +141,25 @@ class V109WakeSpeedRegressionTest {
     }
 
     @Test
+    fun freeQueueIsDiscoveryBoundAndCooldownIsModelSpecific() {
+        val models = listOf("gemini-2.5-flash", "gemma-4-26b-it", "gemini-3.5-flash-lite", "gemini-2.5-pro", "gemini-3.5-flash-lite", "gemini-2.5-flash-image", "gemini-3.1-flash-lite", "gemini-3.8-flash")
+        val queue = GeminiModelSelectionPolicy.freeQueue(models)
+        assertEquals(5, queue.size)
+        assertTrue(queue.take(2).all { "flash-lite" in it })
+        assertTrue(queue.last().startsWith("gemma-"))
+        assertFalse(queue.contains("gemini-2.5-pro"))
+        val ledger = com.example.ai.ModelCooldownLedger()
+        ledger.mark("slot1", queue.first(), 1000L, 60_000L)
+        assertTrue(ledger.blocked("slot1", queue.first(), 1001L))
+        assertFalse(ledger.blocked("slot1", queue[1], 1001L))
+        assertFalse(ledger.blocked("slot2", queue.first(), 1001L))
+        assertFalse(ledger.blocked("slot1", queue.first(), 61_000L))
+        assertEquals(60_000L, GeminiModelSelectionPolicy.quotaDelayMs("HTTP 429 per minute", 0L))
+        assertTrue(GeminiModelSelectionPolicy.quotaDelayMs("HTTP 429 per day", 0L) > 60_000L)
+        assertEquals(120_000L, GeminiModelSelectionPolicy.quotaDelayMs("HTTP 429 retryAfter 120", 0L))
+    }
+
+    @Test
     fun keylessWakeAcceptsExplicitPhraseAndFinalBareNameOnly() {
         assertTrue(HandsFreeWakePolicy.matchesKeylessWake("Hey JARVIS", false))
         assertTrue(HandsFreeWakePolicy.matchesKeylessWake("  HEY   JARVIS! ", true))
