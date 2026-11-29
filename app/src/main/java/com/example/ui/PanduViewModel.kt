@@ -189,7 +189,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         sarvamKeyProvider = { preferences.settings.value.effectiveSarvamKey() },
         geminiKeyProvider = { effectiveGeminiKey() },
         openAiKeyProvider = { directOpenAiVoiceKey() },
-        cloudConsentProvider = { preferences.settings.value.cloudAudioConsentGranted }
+        cloudConsentProvider = { preferences.settings.value.cloudAudioConsentGranted && !preferences.settings.value.micPrivacyMuted }
     ) { spokenText ->
         askAssistant(spokenText, voiceTurn = true)
     }
@@ -805,6 +805,12 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startBackgroundWakeService() {
+        val s = preferences.settings.value
+        if (!s.cloudAudioConsentGranted || !s.onlineWakePriority) {
+            preferences.update { it.copy(wakeWordEnabled = false) }
+            _uiState.update { it.copy(statusBanner = "Enable cloud audio and always-online wake consent in Wake & Listening first") }
+            return
+        }
         appContext.getSharedPreferences("wake_recovery_guard", android.content.Context.MODE_PRIVATE).edit().putBoolean("pending", true).commit()
         val ok = OnlineBackgroundVoiceService.startWake(appContext)
         if (!ok) appContext.getSharedPreferences("wake_recovery_guard", android.content.Context.MODE_PRIVATE).edit().putBoolean("pending", false).apply()
@@ -1210,7 +1216,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             DashboardIndicator("6", "Master Intelligence", "${s.intelligenceMode.label} Mode", cur.lastDomainLabel, true, JarvisTab.AI_BRAIN),
             DashboardIndicator("7", "Live Internet Search", if (s.webSearchGrounding) "Grounding ON" else "Grounding OFF", if (s.deepResearchEnabled) "Deep Research Ready" else "Standard Search", s.webSearchGrounding, JarvisTab.AI_BRAIN),
             DashboardIndicator("8", "Streaming Voice STT", voiceBench.selectedEngine.label, if (voiceBench.sarvamLatencyMs > 0L) "Saaras V4 ${voiceBench.sarvamLatencyMs}ms" else voiceBench.reason, voiceBench.selectedEngine != StreamingVoiceEngineKind.LOCAL_KEYWORD_WAKE || !cur.internetValidated, JarvisTab.VOICE),
-            DashboardIndicator("9", "Wake Engine (FGS)", if (s.wakeWordEnabled) "Enabled" else "Off", cur.bgServiceStatus, cur.bgServiceStatus.contains("Listening • Offline local wake"), JarvisTab.VOICE),
+            DashboardIndicator("9", "Wake Engine (FGS)", if (s.wakeWordEnabled) "Enabled" else "Off", cur.bgServiceStatus, cur.bgServiceStatus.startsWith("Listening • Online"), JarvisTab.VOICE),
             DashboardIndicator("10", "Yes Boss Ack Latency", if (PreloadedAckPlayer.lastMeasuredAckMs > 0L) "${PreloadedAckPlayer.lastMeasuredAckMs}ms" else "Tap Test Ack", if (PreloadedAckPlayer.usingCachedSarvamAudio) "Preloaded offline voice" else "Instant local tone", PreloadedAckPlayer.lastMeasuredAckMs in 1L..500L, JarvisTab.VOICE),
             DashboardIndicator("11", "Telugu Voice", if (hasSarvam || hasGem) "Cloud configured" else "Android offline fallback", cur.ttsStatusNote, com.example.ai.MasterIntelligenceCore.snapshot.value.engines[com.example.ai.EngineId.VOICE]?.verifiedAtMs?.let { it > 0L } == true, JarvisTab.VOICE),
             DashboardIndicator("12", "Live Duplex Audio", if (liveConnected) "Connected" else "Standby", if (cur.liveDuplexState.isConnected) cur.liveDuplexState.activeModel else s.geminiLiveVoiceModel, liveConnected, JarvisTab.VOICE),

@@ -175,6 +175,20 @@ class V109WakeSpeedRegressionTest {
     }
 
     @Test
+    fun onlineWakeRequiresExplicitConsentNetworkAndExclusiveCapture() {
+        for (mask in 0 until 64) {
+            val b = List(6) { (mask and (1 shl it)) != 0 }
+            assertEquals(b[0] && b[1] && b[2] && (b[3] || b[4]) && !b[5],
+                HandsFreeWakePolicy.onlineCaptureAllowed(b[0], b[1], b[2], b[3], b[4], b[5]))
+        }
+        assertTrue(HandsFreeWakePolicy.matchesOnlineWake("JARVIS"))
+        assertTrue(HandsFreeWakePolicy.matchesOnlineWake("Hey JARVIS, what is the weather?"))
+        assertTrue(HandsFreeWakePolicy.matchesOnlineWake("హే జార్విస్"))
+        assertFalse(HandsFreeWakePolicy.matchesOnlineWake("I was talking about Jarvis"))
+        assertFalse(HandsFreeWakePolicy.matchesOnlineWake("not hey jarvis"))
+    }
+
+    @Test
     fun teluguAccentedHeyJarvisMatchesWithoutFalseTriggers() {
         assertNotNull(BackgroundVoicePolicy.matchWake("hey jarvis", HandsFreeWakePolicy.phrases))
         assertNotNull(BackgroundVoicePolicy.matchWake("hey jarvish", HandsFreeWakePolicy.phrases))

@@ -57,6 +57,13 @@ internal object HandsFreeWakePolicy {
             (finalResult && clean == "jarvis")
     }
 
+    /** Cloud-only wake accepts the explicit leading phrase or final bare JARVIS. */
+    fun matchesOnlineWake(transcript: String): Boolean = matchesKeylessWake(transcript, true) || matchesPartialWake(transcript)
+
+    fun onlineCaptureAllowed(cloudConsent: Boolean, ambientConsent: Boolean, internet: Boolean,
+        unlocked: Boolean, lockEnabled: Boolean, audioBusy: Boolean): Boolean =
+        cloudConsent && ambientConsent && internet && (unlocked || lockEnabled) && !audioBusy
+
     fun foregroundBusy(inForeground: Boolean, micBusy: Boolean, ttsBusy: Boolean, thinking: Boolean): Boolean =
         micBusy || ttsBusy || (inForeground && thinking)
 

@@ -20,6 +20,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    outputs:
+      signed: ${{ steps.verify.outputs.signed }}
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -65,6 +67,7 @@ jobs:
             cp app/build/outputs/apk/debug/app-debug.apk out/JARVIS-INFINITY-V113-DEBUG.apk
           fi
       - name: Verify APK and checksum
+        id: verify
         shell: bash
         run: |
           set -euo pipefail
@@ -73,10 +76,15 @@ jobs:
           apks=(out/*.apk)
           test "${#apks[@]}" -eq 1
           "$BT/apksigner" verify --verbose --print-certs "${apks[0]}"
-          python3 -c 'import sys, zipfile; z=zipfile.ZipFile(sys.argv[1]); assert not any("sherpa" in n.lower() or "onnxruntime" in n.lower() for n in z.namelist()), "Unexpected retired native runtime in APK"' "${apks[0]}"
+          python3 -c 'import sys, zipfile; z=zipfile.ZipFile(sys.argv[1]); assert not any("sherpa" in n.lower() or "onnxruntime" in n.lower() or "porcupine" in n.lower() for n in z.namelist()), "Unexpected retired native runtime in APK"' "${apks[0]}"
           "$BT/aapt" dump badging "${apks[0]}" | grep -F "name='com.aistudio.pandubabu.omega.v19ultra'"
           "$BT/aapt" dump badging "${apks[0]}" | grep -F "versionCode='$((121+JARVIS_FINAL_RUN_NUMBER))'"
           (cd out && sha256sum *.apk > SHA256SUMS.txt)
+          if [[ -f out/JARVIS-INFINITY-V113-PREMIUM-VOICE-INTELLIGENCE.apk ]]; then
+            echo 'signed=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'signed=false' >> "$GITHUB_OUTPUT"
+          fi
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
@@ -85,3 +93,45 @@ jobs:
             out/*.apk
             out/SHA256SUMS.txt
           if-no-files-found: error
+
+
+  publish:
+    needs: build
+    if: needs.build.outputs.signed == 'true' && github.ref == 'refs/heads/v113-final-master-single-phase'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified signed APK
+        uses: actions/download-artifact@v4
+        with:
+          name: JARVIS-V113-APK
+          path: out
+      - name: Publish stable verified update
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          apk=JARVIS-INFINITY-V113-PREMIUM-VOICE-INTELLIGENCE.apk
+          tag="v113-build-$((121+JARVIS_FINAL_RUN_NUMBER))"
+          test -s "out/$apk"
+          (cd out && sha256sum --check SHA256SUMS.txt)
+          # Never replace an already published version, or mark an old rerun as latest.
+          if gh release view "$tag" --json isDraft,isPrerelease --jq '(.isDraft or .isPrerelease)' > "$RUNNER_TEMP/release-status" 2>/dev/null; then
+            test "$(cat "$RUNNER_TEMP/release-status")" = false
+            test "$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
+            mkdir -p "$RUNNER_TEMP/existing-release"
+            gh release download "$tag" --dir "$RUNNER_TEMP/existing-release" --pattern "$apk" --pattern SHA256SUMS.txt
+            (cd "$RUNNER_TEMP/existing-release" && sha256sum --check SHA256SUMS.txt)
+            echo "Release $tag already exists and matches this source commit; leaving it unchanged."
+            exit 0
+          fi
+          latest=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name 2>/dev/null || true)
+          if [[ "$latest" =~ ^v113-build-([1-9][0-9]{0,9})$ ]] && (( BASH_REMATCH[1] >= 121+JARVIS_FINAL_RUN_NUMBER )); then
+            echo "A newer release already exists; not publishing an older build."
+            exit 0
+          fi
+          gh release create "$tag" "out/$apk" out/SHA256SUMS.txt --target "$GITHUB_SHA" --title "JARVIS V113 Build #$JARVIS_FINAL_RUN_NUMBER" --notes "Owner-signed APK from successful CI build. SHA-256 included. Android installer approval required." --latest

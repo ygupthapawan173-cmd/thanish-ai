@@ -138,7 +138,7 @@ class OmegaPreferences(context: Context) {
             languageTag = prefs.getString(KEY_LANGUAGE, "auto") ?: "auto",
             wakeWordEnabled = prefs.getBoolean(KEY_WAKE_ENABLED, false),
             screenLockWakeEnabled = prefs.getBoolean(KEY_LOCK_WAKE_ENABLED, true),
-            onlineWakePriority = false,
+            onlineWakePriority = prefs.getBoolean("v113_online_wake_consent", false),
             cloudAudioConsentGranted = prefs.getBoolean(KEY_CLOUD_CONSENT, false),
             useLiveSessionAudio = prefs.getBoolean(KEY_LIVE_AUDIO, false),
             micPrivacyMuted = prefs.getBoolean(KEY_MIC_MUTED, false),
@@ -167,7 +167,7 @@ class OmegaPreferences(context: Context) {
     @Synchronized
     fun update(transform: (OmegaSettings) -> OmegaSettings) {
         val old = _settings.value
-        val u = transform(old).copy(assistantName = "JARVIS INFINITY", onlineWakePriority = false)
+        val u = transform(old).copy(assistantName = "JARVIS INFINITY")
         val geminiEnc = keepOrProtect(u.geminiApiKey, old.geminiApiKey, KEY_GEMINI_KEY)
         val openAiEnc = keepOrProtect(u.openAiApiKey, old.openAiApiKey, KEY_OPENAI_KEY)
         val sarvamEnc = keepOrProtect(u.sarvamApiKey, old.sarvamApiKey, KEY_SARVAM_KEY)
@@ -201,7 +201,8 @@ class OmegaPreferences(context: Context) {
             .putString(KEY_LANGUAGE, u.languageTag)
             .putBoolean(KEY_WAKE_ENABLED, u.wakeWordEnabled)
             .putBoolean(KEY_LOCK_WAKE_ENABLED, u.screenLockWakeEnabled)
-            .putBoolean(KEY_ONLINE_WAKE_PRIORITY, u.onlineWakePriority)
+            .putBoolean("v113_online_wake_consent", u.onlineWakePriority)
+            .remove(KEY_ONLINE_WAKE_PRIORITY)
             .putBoolean(KEY_CLOUD_CONSENT, u.cloudAudioConsentGranted)
             .putBoolean(KEY_LIVE_AUDIO, u.useLiveSessionAudio)
             .putBoolean(KEY_MIC_MUTED, u.micPrivacyMuted)

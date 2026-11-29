@@ -86,7 +86,7 @@ private val SETTINGS_SECTIONS = listOf(
     SettingsSectionMeta(5, "App Security", "Confirm actions, biometric gate, keystore & lock-screen guard", "privacy security biometric keystore"),
     SettingsSectionMeta(6, "Self-Upgrade Center", "Verify signed GitHub releases, SHA-256 & install", "update upgrade release sha256 apk"),
     SettingsSectionMeta(7, "About", "Version · Developer · Licenses", "about guptha version developer license"),
-    SettingsSectionMeta(8, "Wake & Listening", "Hey JARVIS · screen lock", "wake yes boss listening porcupine background"),
+    SettingsSectionMeta(8, "Wake & Listening", "Online Hey JARVIS · screen lock", "wake yes boss listening online background"),
     SettingsSectionMeta(9, "HD Voice Studio", "Android offline voice · Sarvam · Gemini · Preview", "offline packs english telugu voice download"),
     SettingsSectionMeta(10, "Orb Theme & Neon Accents", "Rendering quality · Cosmic palette", "appearance rendering orb colors animation theme"),
     SettingsSectionMeta(11, "Master Intelligence Core", "Live System & Voice Diagnostics", "diagnostic xray error crash logs engine readiness http"),
@@ -101,10 +101,8 @@ fun SettingsTabScreen(
     val page = uiState.settingsCategoryPage
     val core by com.example.ai.MasterIntelligenceCore.snapshot.collectAsState()
     val context = LocalContext.current
-    var wakeConfigured by remember { mutableStateOf(false) }
-    LaunchedEffect(context, uiState.bgServiceStatus) {
-        wakeConfigured = withContext(Dispatchers.IO) { runCatching { Build.VERSION.SDK_INT >= 31 && android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrDefault(false) }
-    }
+    val wakeConfigured = uiState.settings.onlineWakePriority && uiState.settings.cloudAudioConsentGranted &&
+        (uiState.settings.effectiveGeminiKey().isNotBlank() || uiState.slots.any { it.provider == SlotProvider.GEMINI && it.enabled && it.apiKey.isNotBlank() })
     val readyCount = com.example.ai.EngineId.entries.count { id ->
         com.example.ui.components.engineReadiness(id, core.engines[id], uiState, wakeConfigured) == com.example.ai.EngineReadiness.READY
     }
@@ -287,10 +285,7 @@ private fun LiveDiagnosticXRay(uiState: PanduUiState, viewModel: PanduViewModel)
             kotlinx.coroutines.delay(1000)
         }
     }
-    val localStt = runCatching {
-        Build.VERSION.SDK_INT >= 31 && android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
-    }.getOrDefault(false)
-    val wakeConfig = if (localStt) "Keyless on-device service available" else "On-device speech unavailable"
+    val wakeConfig = if (s.onlineWakePriority && s.cloudAudioConsentGranted && (s.effectiveGeminiKey().isNotBlank() || uiState.slots.any { it.provider == SlotProvider.GEMINI && it.enabled && it.apiKey.isNotBlank() })) "Online Gemini configured; check live status" else "Online wake consent or Gemini key missing"
     fun yes(value: Boolean) = if (value) "Yes" else "No"
     Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Live System & Voice Diagnostics", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold, fontSize = 17.sp)
@@ -304,7 +299,7 @@ private fun LiveDiagnosticXRay(uiState: PanduUiState, viewModel: PanduViewModel)
         }
         Text("STT: " + DiagnosticRedaction.clean(uiState.voiceDiagNote), color = OmegaColors.IceWhite, fontSize = 12.sp)
         Text("TTS: " + DiagnosticRedaction.clean(uiState.ttsStatusNote), color = OmegaColors.IceWhite, fontSize = 12.sp)
-        Text("Android on-device recognizer available: " + yes(localStt) + " · Telugu data not verified until capture", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        Text("Cloud wake consent: " + yes(s.onlineWakePriority && s.cloudAudioConsentGranted) + " · No offline speech fallback", color = OmegaColors.MutedSlate, fontSize = 12.sp)
         Text("Mic: " + yes(uiState.micPermGranted) + " · Notifications: " + yes(uiState.notifPermGranted) +
             " · Accessibility: " + yes(uiState.accessibilityConnected) + " · Battery unrestricted: " + yes(uiState.batteryOptIgnored) +
             " · Lock wake: " + yes(s.screenLockWakeEnabled), color = OmegaColors.IceWhite, fontSize = 12.sp)
@@ -510,12 +505,14 @@ internal fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduView
 internal fun WakeSettingsSection(uiState: PanduUiState, viewModel: PanduViewModel) {
     val s = uiState.settings
     Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        BrainToggleRow("Hey JARVIS", s.wakeWordEnabled) { viewModel.toggleBackgroundWake(it) }
-        BrainToggleRow("Screen-lock local wake", s.screenLockWakeEnabled) { checked -> viewModel.updateSettings { it.copy(screenLockWakeEnabled = checked) } }
+        Text("Always-online mode continuously sends microphone audio to Google while enabled, including while minimized and (if allowed below) locked. This can use quota and mobile data. Stop or mute any time.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        BrainToggleRow("Allow cloud audio", s.cloudAudioConsentGranted) { checked -> viewModel.updateSettings { it.copy(cloudAudioConsentGranted = checked) } }
+        BrainToggleRow("Consent to always-online microphone", s.onlineWakePriority) { checked -> viewModel.updateSettings { it.copy(onlineWakePriority = checked) } }
+        BrainToggleRow("Hey JARVIS online listening", s.wakeWordEnabled) { viewModel.toggleBackgroundWake(it) }
+        BrainToggleRow("Screen-lock online wake", s.screenLockWakeEnabled) { checked -> viewModel.updateSettings { it.copy(screenLockWakeEnabled = checked) } }
         Text(uiState.bgServiceStatus, color = OmegaColors.MutedSlate, fontSize = 11.sp)
         OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.testYesBossAck() }, modifier = Modifier.fillMaxWidth()) { Text("Test Yes Boss") }
-        OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) { Text("Android voice settings") }
-        Text("Keyless offline wake • no account or AccessKey. Android 12+ with an installed English on-device speech model is required.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        Text("Requires Gemini API key, validated internet, microphone and notification permissions. No offline wake engine.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
     }
 }
 

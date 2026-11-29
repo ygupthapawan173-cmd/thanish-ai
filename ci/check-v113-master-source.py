@@ -62,9 +62,16 @@ assert 'AutomationTaskGraph' in (root / 'java/com/example/omega/QueueRunPolicy.k
 assert 'SecurityExecutionPolicy' in (root / 'java/com/example/security/DiagnosticRedaction.kt').read_text()
 assert '.omega.OnlineBackgroundVoiceService' in manifest
 assert 'sherpa-onnx' not in gradle
+assert 'porcupine-android' not in gradle
 assert 'android.intent.action.TTS_SERVICE' in manifest
 assert 'externalPacksEnabled = false' in (root / 'java/com/example/voice/OfflineHdVoicePacks.kt').read_text()
-assert 'createOnDeviceSpeechRecognizer' in (root / 'java/com/example/voice/VoiceInputController.kt').read_text()
+input_source = (root / 'java/com/example/voice/VoiceInputController.kt').read_text()
+wake_source = (root / 'java/com/example/omega/OnlineBackgroundVoiceService.kt').read_text()
+assert 'createOnDeviceSpeechRecognizer' not in input_source + wake_source
+assert 'createSpeechRecognizer' not in input_source + wake_source
+assert 'continuousWake = true' in wake_source and 's.cloudAudioConsentGranted && s.onlineWakePriority' in wake_source
+assert 'foregroundServiceType="microphone"' in manifest
+assert 'android:showWhenLocked="true"' in manifest and 'android:turnScreenOn="true"' in manifest
 assert 'armSherpaWake' not in (root / 'java/com/example/omega/OnlineBackgroundVoiceService.kt').read_text()
 
 print('PASS: JARVIS V113 PREMIUM VOICE INTELLIGENCE source audit passed')

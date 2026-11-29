@@ -681,17 +681,17 @@ fun VoiceTabScreen(
             }
         }
 
-        // Ultra Online Wake + Offline Fallback + Yes Boss Latency Card
+        // Online wake and Yes Boss latency
         item {
             Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp)) {
                 Text("Wake & Listening", color = OmegaColors.IceWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text("Active: ${uiState.voiceBenchmark.selectedEngine.label} • ${uiState.voiceBenchmark.reason}", color = OmegaColors.NeonCyan, fontSize = 12.sp)
+                Text("Wake: ${uiState.bgServiceStatus}", color = OmegaColors.NeonCyan, fontSize = 12.sp)
                 Spacer(Modifier.height(6.dp))
 
                 BrainToggleRow("Hey JARVIS Wake Service", s.wakeWordEnabled) { checked ->
                     viewModel.toggleBackgroundWake(checked)
                 }
-                Text("Keyless offline wake · Android on-device English model required", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+                Text("Online Gemini wake · cloud consent and internet required", color = OmegaColors.MutedSlate, fontSize = 11.sp)
                 OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.openSettingsPage(8) }, modifier = Modifier.fillMaxWidth()) { Text("Wake & Listening Settings") }
                 OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) { Text("Android Offline Voice") }
 
