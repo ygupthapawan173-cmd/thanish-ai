@@ -243,4 +243,30 @@ class MasterFeatureRuntimeTest {
             }
         }
     }
+
+    @Test fun smartNotificationCapture() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val inbox = com.example.control.NotificationInbox
+        val component = context.packageName + "/com.example.control.AssistantNotificationListener"
+        val marker = "jarvis-ci-" + java.util.UUID.randomUUID().toString()
+        fun shell(command: String): String =
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command))
+                .bufferedReader().use { it.readText() }
+        try {
+            shell("cmd notification allow_listener $component")
+            val deadline = SystemClock.elapsedRealtime() + 30000
+            var captured: com.example.control.CapturedNotification? = null
+            while (SystemClock.elapsedRealtime() < deadline) {
+                shell("cmd notification post -t $marker $marker $marker")
+                SystemClock.sleep(1000)
+                captured = inbox.items.value.firstOrNull { it.title == marker && it.body == marker }
+                if (captured != null) break
+            }
+            assertNotNull("Real Android notification not captured by listener", captured)
+            assertTrue(inbox.formatForAgent(25).contains(marker))
+        } finally {
+            shell("cmd notification disallow_listener $component")
+            inbox.items.value.filter { it.title == marker }.forEach { inbox.removeByKey(it.key) }
+        }
+    }
 }
