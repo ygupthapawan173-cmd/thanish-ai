@@ -83,13 +83,16 @@ object PreloadedAckPlayer {
         warmChimePcm.size
     }
 
-    fun warmLocalAckCache(context: Context, english: String, speaker: Int) {
+    fun warmLocalAckCache(context: Context, english: String, speaker: Int, allowNativeWarmup: Boolean = true) {
         val pack = OfflineHdVoicePacks.choose(context, "en-IN", english)
         selectedPack = pack
         val requestedProfile = (pack?.id ?: "none") + "_" + speaker
         if (profile != requestedProfile || pack == null) predictiveReady = false
         profile = requestedProfile
-        if (pack == null) {
+        // Avoid starting a native model as a side effect of file download or
+        // automatic startup on the owner's vendor family. Reuse verified cached audio.
+        val vendor = android.os.Build.MANUFACTURER.orEmpty().lowercase(java.util.Locale.ROOT)
+        if (pack == null || !allowNativeWarmup || vendor.contains("vivo") || vendor.contains("iqoo")) {
             preparePredictiveReadiness(context)
             return
         }

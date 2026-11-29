@@ -39,8 +39,12 @@ internal fun OfflineHdVoiceSettings(uiState: PanduUiState, viewModel: PanduViewM
                 scope.launch {
                     try {
                         val result = OfflineHdVoicePacks.install(context, pack)
-                        if (result.isSuccess) viewModel.refreshLocalAck()
-                        note = result.fold({ "Files verified; preview to test" }, { it.message ?: "Download failed" })
+                        if (result.isSuccess) viewModel.refreshLocalAck(allowNativeWarmup = false)
+                        note = result.fold({ "Files verified. Preview to test the downloaded voice." }, { it.message ?: "Download failed" })
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        note = "Voice download failed (" + e.javaClass.simpleName + ")"
                     } finally { busy = false; revision++ }
                 }
             }) { Text("Download", fontSize = 11.sp) }

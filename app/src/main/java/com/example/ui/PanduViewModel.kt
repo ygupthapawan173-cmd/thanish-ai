@@ -641,9 +641,9 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         ttsController.speak(if (telugu) "నమస్కారం బాస్! నేను మీ జార్విస్‌ని. మీకు ఎలా సహాయం చేయగలను?" else "Yes boss! All systems are ready. How can I help you?", offlinePreview = offline, previewLanguage = locale, cloudPreview = !offline)
     }
 
-    fun refreshLocalAck() {
+    fun refreshLocalAck(allowNativeWarmup: Boolean = true) {
         val s = preferences.settings.value
-        PreloadedAckPlayer.warmLocalAckCache(appContext, s.englishVoicePack, s.offlineEnglishSpeaker)
+        PreloadedAckPlayer.warmLocalAckCache(appContext, s.englishVoicePack, s.offlineEnglishSpeaker, allowNativeWarmup)
     }
 
     fun toggleLiveSession(useOpenAi: Boolean = false) {

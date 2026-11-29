@@ -82,9 +82,12 @@ object OfflineHdVoicePacks {
             if (installed(context, pack)) return@withLock Result.success(Unit)
             val dest = dir(context, pack)
             val tmp = File(dest.parentFile, pack.id + ".partial")
-            tmp.deleteRecursively()
-            check(tmp.mkdirs())
             try {
+                // Filesystem failures must be returned to the UI, not escape the coroutine.
+                check(!tmp.exists() || tmp.deleteRecursively()) { "Could not clear incomplete voice download" }
+                check(tmp.mkdirs()) { "Could not create voice download folder" }
+                val minFree = if (pack.size > 0L) pack.size * 3L + 20_000_000L else 220_000_000L
+                check(tmp.usableSpace >= minFree) { "Not enough free storage for voice files" }
                 if (pack == Pack.TELUGU) {
                     // Resolve one immutable HF revision, verify LFS weight digest from its metadata.
                     val meta = File(tmp, "metadata.json")
@@ -140,7 +143,7 @@ object OfflineHdVoicePacks {
                 check(tmp.renameTo(dest)) { "Could not install voice files" }
                 Result.success(Unit)
             } catch (e: Exception) {
-                tmp.deleteRecursively()
+                runCatching { tmp.deleteRecursively() }
                 if (e is CancellationException) throw e
                 Result.failure(e)
             }
