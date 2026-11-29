@@ -94,6 +94,28 @@ sleep 3
 adb shell am start -W -n "$ACT" | tee runtime-report/resume.txt
 adb shell pidof "$PKG"
 echo "PASS install-launch-settings-resume" >> runtime-report/test-results.txt
+# Exercise the actual Android back handler from the nested voice pack page.
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+adb shell uiautomator dump /sdcard/runtime-ui.xml >/dev/null
+adb pull /sdcard/runtime-ui.xml runtime-report/back-settings.xml >/dev/null
+python3 - runtime-report/back-settings.xml <<'PY'
+import sys,xml.etree.ElementTree as E
+nodes=list(E.parse(sys.argv[1]).iter("node"))
+assert any(n.get("text")=="Search settings" for n in nodes), "Back did not return to settings root"
+assert any(n.get("text")=="AI & API" for n in nodes), "Settings group missing"
+assert not any(n.get("text")=="Offline HD Voice Packs" for n in nodes), "Nested page still active"
+PY
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+adb shell uiautomator dump /sdcard/runtime-ui.xml >/dev/null
+adb pull /sdcard/runtime-ui.xml runtime-report/back-home.xml >/dev/null
+python3 - runtime-report/back-home.xml <<'PY'
+import sys,xml.etree.ElementTree as E
+nodes=list(E.parse(sys.argv[1]).iter("node"))
+assert any(n.get("selected")=="true" and any(c.get("content-desc")=="Home" for c in n.iter("node")) for n in nodes), "Back did not return Home"
+PY
+echo "PASS nested-back-navigation" >> runtime-report/test-results.txt
 # Actual tab selections are checked in UI hierarchy and captured for review.
 for tab in Home Dashboard "AI Brain" Voice Control Settings; do
   slug=$(echo "$tab" | tr '[:upper:] ' '[:lower:]-')

@@ -230,10 +230,18 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                     kotlinx.coroutines.delay(250L)
                     val s = preferences.settings.value
                     val cur = _uiState.value
-                    if (token == followUpGeneration && s.continuousConversation && !s.micPrivacyMuted && AgentHudBus.isAppInForeground.value && !cur.isThinking && !cur.liveDuplexState.isConnected && !cur.openAiLiveState.isConnected && !AgentHudBus.isMainMicBusy.value && !AgentHudBus.isTtsBusy.value) {
+                    if (token != followUpGeneration) return@launch
+                    if (com.example.voice.ForegroundFollowUpPolicy.canRearm(
+                            enabled = s.continuousConversation, muted = s.micPrivacyMuted,
+                            foreground = AgentHudBus.isAppInForeground.value, thinking = cur.isThinking,
+                            liveBusy = cur.liveDuplexState.isConnected || cur.liveDuplexState.isConnecting ||
+                                cur.openAiLiveState.isConnected || cur.openAiLiveState.isConnecting,
+                            micBusy = cur.isListening || AgentHudBus.isMainMicBusy.value,
+                            ttsBusy = AgentHudBus.isTtsBusy.value, turnsRemaining = followUpTurns
+                        )) {
                         followUpTurns--
                         voiceInputController.startListening(s.languageTag, timeoutMs = 15_000L)
-                    }
+                    } else clearFollowUp()
                 }
             } else clearFollowUp()
         }

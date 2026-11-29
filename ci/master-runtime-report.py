@@ -17,6 +17,7 @@ for n,k in (("SYSPIN Telugu","telugu"),("Kitten English","kitten"),("Kokoro Engl
 add("Hey JARVIS","synthetic-wake","Synthetic positive and silence negative; not human speech")
 add("Microphone recovery","mic","Emulated audio capture")
 add("Background and screen-off wake","wake-lifecycle","Emulator service lifecycle")
+add("Nested back navigation","nested-back-navigation","Android 16 emulator actual back from nested voice pack to Settings root and then Home")
 add("AI Brain mode layout","brain-mode-layout","Actual Android 16 UI bounds: all three intelligence modes visible on separate rows with non-squeezed text")
 add("Expanded settings persistence","expanded-settings","Production settings toggles and persistence for continuous conversation, render quality, auto-speak and screen lock")
 add("Wake timestamp handoff","expanded-wake-handoff","Injected timestamp through production event bus; no acoustic detection")

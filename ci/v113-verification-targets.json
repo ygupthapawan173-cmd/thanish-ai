@@ -63,7 +63,8 @@
     "name": "Microphone recovery",
     "expected": "Interrupt microphone and verify reacquisition",
     "evidence": [
-      "r:Microphone recovery"
+      "r:Microphone recovery",
+      "u:com.example.V109WakeSpeedRegressionTest#microphoneLeasePreventsConflictingOwnershipAndAllowsHandoffAfterRelease"
     ],
     "full_scope": false
   },
@@ -195,7 +196,9 @@
     "group": "Voice flow",
     "name": "Continuous conversation",
     "expected": "Wake, ask 3 successive questions without another wake; verify rearm",
-    "evidence": [],
+    "evidence": [
+      "u:com.example.V113FollowUpSafetyTest#foregroundRearmRejectsPrivacyAndConcurrentOwners"
+    ],
     "full_scope": false
   },
   {
@@ -219,7 +222,9 @@
     "group": "Voice flow",
     "name": "Background commands",
     "expected": "Minimize, wake, ask and hear answer",
-    "evidence": [],
+    "evidence": [
+      "u:com.example.BackgroundVoicePolicyTest#offlineCommandsAreExactAndBilingual"
+    ],
     "full_scope": false
   },
   {
@@ -227,7 +232,9 @@
     "group": "Voice flow",
     "name": "Noise reduction",
     "expected": "Compare recognition with and without ambient noise",
-    "evidence": [],
+    "evidence": [
+      "u:com.example.V112MasterIntelligenceCoreTest#adaptiveAcousticProcessor_handlesNoiseAndEmitsVadFrames"
+    ],
     "full_scope": false
   },
   {
@@ -510,7 +517,8 @@
     "name": "Brain screen",
     "expected": "Open and inspect routing and response",
     "evidence": [
-      "r:ai-brain tab"
+      "r:ai-brain tab",
+      "r:AI Brain mode layout"
     ],
     "full_scope": false
   },
@@ -589,7 +597,9 @@
     "group": "Settings",
     "name": "Automation",
     "expected": "Create approved safe routine and execute it",
-    "evidence": [],
+    "evidence": [
+      "u:com.example.V112MasterIntelligenceCoreTest#automationTaskGraph_executesDependenciesInOrder"
+    ],
     "full_scope": false
   },
   {
@@ -608,7 +618,9 @@
     "name": "Privacy & Security",
     "expected": "Verify mute, lock privacy, sensitive action confirmation",
     "evidence": [
-      "r:Safety protocol bounds"
+      "r:Safety protocol bounds",
+      "u:com.example.V112MasterIntelligenceCoreTest#securityExecutionPolicy_blocksCloudAudioWhenLockedOrMuted",
+      "u:com.example.V113FollowUpSafetyTest#foregroundRearmRejectsPrivacyAndConcurrentOwners"
     ],
     "full_scope": false
   },
@@ -645,7 +657,8 @@
     "name": "API slot switching",
     "expected": "Simulate failure then verify live authorized fallback",
     "evidence": [
-      "r:API switching policy"
+      "r:API switching policy",
+      "u:com.example.V110MasterIntelligenceTest#apiSlotSelectionRespectsPaidGateInvalidAuthAndRateLimits"
     ],
     "full_scope": false
   },
@@ -655,7 +668,8 @@
     "name": "429 recovery",
     "expected": "Induce quota failure, verify cooldown and offline fallback",
     "evidence": [
-      "r:API switching policy"
+      "r:API switching policy",
+      "u:com.example.SmartModelPolicyTest#retryOnlyKnownRecoverableStatuses"
     ],
     "full_scope": false
   },
@@ -665,7 +679,8 @@
     "name": "Free model priority",
     "expected": "Verify actual free-first selection with allowed accounts",
     "evidence": [
-      "u:com.example.V113MasterCoreConcurrencyTest#simultaneousNonCriticalAdmissionsRespectThermalCap"
+      "u:com.example.SmartModelPolicyTest#routesFastSmartDeepModesWithFreePriority",
+      "u:com.example.V110MasterIntelligenceTest#smartRouterRespectsFreePriorityAndPaidAuthorization"
     ],
     "full_scope": false
   },
@@ -675,7 +690,8 @@
     "name": "Resource allocation",
     "expected": "Observe engine resource allocation under concurrent load",
     "evidence": [
-      "u:com.example.V112MasterIntelligenceCoreTest#energyThermalPolicy_allocatesBudgetByDeviceState"
+      "u:com.example.V112MasterIntelligenceCoreTest#energyThermalPolicy_allocatesBudgetByDeviceState",
+      "u:com.example.V113MasterCoreConcurrencyTest#simultaneousNonCriticalAdmissionsRespectThermalCap"
     ],
     "full_scope": false
   },
@@ -802,8 +818,10 @@
     "group": "Android stability",
     "name": "Back navigation",
     "expected": "Open nested settings and back to parent/home",
-    "evidence": [],
-    "full_scope": false
+    "evidence": [
+      "r:Nested back navigation"
+    ],
+    "full_scope": true
   },
   {
     "id": 90,
@@ -854,7 +872,9 @@
     "group": "Final acceptance",
     "name": "Continuous voice session",
     "expected": "Three follow-ups after natural spoken reply",
-    "evidence": [],
+    "evidence": [
+      "u:com.example.V113FollowUpSafetyTest#foregroundRearmRejectsPrivacyAndConcurrentOwners"
+    ],
     "full_scope": false
   },
   {
