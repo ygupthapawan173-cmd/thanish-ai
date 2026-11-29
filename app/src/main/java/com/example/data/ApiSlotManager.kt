@@ -60,6 +60,12 @@ data class ApiSlot(
     }
 
     fun isCoolingDown(nowMs: Long = System.currentTimeMillis()): Boolean = cooldownUntilMs > nowMs
+
+    fun managementState(selectedKey: String, nowMs: Long = System.currentTimeMillis()): String = when {
+        isCoolingDown(nowMs) -> "COOLDOWN"
+        enabled && apiKey.isNotBlank() && apiKey == selectedKey -> "ACTIVE"
+        else -> "STANDBY"
+    }
 }
 
 /**
@@ -136,28 +142,48 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
 
         fun ensurePrimarySlot(id: String, label: String, prov: SlotProvider, key: String, model: String, url: String) {
             if (key.isBlank()) return
-            val idx = cur.indexOfFirst { it.id == id }
+            val matching = cur.indexOfFirst { it.provider == prov && it.apiKey == key }
+            val idx = if (matching >= 0) matching else cur.indexOfFirst { it.id == id }
             if (idx < 0) {
-                cur.add(ApiSlot(id = id, label = label, provider = prov, baseUrl = url, apiKey = key, preferredModel = model, isPaidTier = prov != SlotProvider.GEMINI, priority = 1))
+                if (cur.size >= MAX_SLOTS) return
+                cur.add(ApiSlot(id = id, label = label, provider = prov, baseUrl = url, apiKey = key, preferredModel = model, isPaidTier = prov.defaultPaid, priority = 0))
                 changed = true
-            } else if (cur[idx].apiKey != key || cur[idx].preferredModel != model || cur[idx].baseUrl != url) {
-                cur[idx] = cur[idx].copy(apiKey = key, preferredModel = model, baseUrl = url, status = SlotStatus.UNVERIFIED)
-                changed = true
+            } else {
+                val old = cur[idx]
+                val updated = if (old.apiKey != key || old.preferredModel != model || old.baseUrl != url) {
+                    old.copy(apiKey = key, preferredModel = model, baseUrl = url, status = SlotStatus.UNVERIFIED,
+                        lastHttpCode = 0, lastLatencyMs = 0L, lastError = "", cooldownUntilMs = 0L, priority = 0)
+                } else old.copy(priority = 0)
+                if (updated != old) {
+                    cur[idx] = updated
+                    changed = true
+                }
+            }
+            val selectedIndex = if (idx < 0) cur.lastIndex else idx
+            cur.indices.forEach { i ->
+                if (i != selectedIndex && cur[i].provider == prov && cur[i].priority == 0) {
+                    cur[i] = cur[i].copy(priority = 10)
+                    changed = true
+                }
             }
         }
 
         ensurePrimarySlot("primary_gemini", "Primary Gemini", SlotProvider.GEMINI, s.effectiveGeminiKey(), s.geminiChatModel, SlotProvider.GEMINI.defaultBaseUrl)
         ensurePrimarySlot("primary_openai", "Primary OpenAI GPT", SlotProvider.OPENAI, s.effectiveOpenAiKey(), s.openAiModel, s.openAiBaseUrl)
+        ensurePrimarySlot("primary_sarvam", "Primary Sarvam", SlotProvider.SARVAM, s.effectiveSarvamKey(), s.sarvamModel, SlotProvider.SARVAM.defaultBaseUrl)
 
         if (changed) saveSlots(cur)
     }
 
     @Synchronized
     fun upsertSlot(slot: ApiSlot) {
-        if (slot.provider == SlotProvider.SARVAM) return
         val list = _slots.value.toMutableList()
         val idx = list.indexOfFirst { it.id == slot.id }
+        require(idx >= 0 || list.size < MAX_SLOTS) { "Maximum five API slots" }
+        require(slot.apiKey.isNotBlank()) { "API key is required" }
+        require(list.none { it.id != slot.id && it.provider == slot.provider && it.apiKey == slot.apiKey.trim() }) { "Key already configured for this provider" }
         val normalized = slot.copy(
+            apiKey = slot.apiKey.trim(),
             label = slot.label.trim().ifEmpty { slot.provider.label },
             baseUrl = slot.baseUrl.trim().trimEnd('/').ifEmpty { slot.provider.defaultBaseUrl },
             preferredModel = slot.preferredModel.trim().ifEmpty { slot.provider.defaultModel }
@@ -238,11 +264,15 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
         )
     }
 
-    fun getActiveSarvamKeyAndUrl(): Pair<String, String> = "" to ""
+    fun getActiveSarvamKeyAndUrl(): Pair<String, String> {
+        val s = preferences.settings.value
+        val selected = _slots.value.firstOrNull { it.provider == SlotProvider.SARVAM && it.enabled && it.apiKey.isNotBlank() && it.apiKey == s.effectiveSarvamKey() }
+        return if (selected != null) selected.apiKey to selected.baseUrl else s.effectiveSarvamKey() to SlotProvider.SARVAM.defaultBaseUrl
+    }
 
     private fun saveSlots(list: List<ApiSlot>) {
         val arr = JSONArray()
-        list.filterNot { it.provider == SlotProvider.SARVAM }.forEach { slot ->
+        list.forEach { slot ->
             val encKey = if (slot.apiKey.isBlank()) "" else KeystoreCryptoManager.encrypt(slot.apiKey.trim())
             arr.put(
                 JSONObject().apply {
@@ -263,8 +293,8 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
                 }
             )
         }
-        prefs.edit().putString(KEY_SLOTS_JSON, arr.toString()).commit()
-        _slots.value = list.filterNot { it.provider == SlotProvider.SARVAM }
+        check(prefs.edit().putString(KEY_SLOTS_JSON, arr.toString()).commit()) { "API slot storage failed" }
+        _slots.value = list.toList()
     }
 
     private fun loadSlots(): List<ApiSlot> {
@@ -274,7 +304,6 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
             val arr = JSONArray(raw)
             (0 until arr.length()).mapNotNull { i ->
                 val o = arr.optJSONObject(i) ?: return@mapNotNull null
-                if (o.optString("provider").equals("SARVAM", true)) return@mapNotNull null
                 ApiSlot(
                     id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
                     label = o.optString("label"),
@@ -296,6 +325,7 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
     }
 
     companion object {
+        const val MAX_SLOTS = 5
         private const val PREFS_NAME = "jarvis_v110_api_slots"
         private const val KEY_SLOTS_JSON = "slots_json"
     }

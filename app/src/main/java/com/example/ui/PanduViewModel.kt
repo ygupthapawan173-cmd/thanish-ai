@@ -423,15 +423,57 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         refreshDerivedMetrics()
     }
 
-    fun upsertSlot(slot: ApiSlot) {
-        if (slot.provider == SlotProvider.SARVAM) return
-        slotManager.upsertSlot(slot)
-        if (slot.provider == SlotProvider.GEMINI && slot.enabled && slot.apiKey.isNotBlank() && preferences.settings.value.geminiApiKey.isBlank()) {
-            preferences.update { it.copy(geminiApiKey = slot.apiKey, geminiChatModel = slot.preferredModel) }
-        } else if (slot.provider == SlotProvider.OPENAI && slot.enabled && slot.apiKey.isNotBlank() && preferences.settings.value.openAiApiKey.isBlank()) {
-            preferences.update { it.copy(openAiApiKey = slot.apiKey, openAiModel = slot.preferredModel, openAiBaseUrl = slot.baseUrl) }
+    private fun selectedSlotKey(provider: SlotProvider): String {
+        val s = preferences.settings.value
+        return when (provider) {
+            SlotProvider.GEMINI -> s.effectiveGeminiKey()
+            SlotProvider.OPENAI -> s.effectiveOpenAiKey()
+            SlotProvider.SARVAM -> s.effectiveSarvamKey()
         }
-        refreshDerivedMetrics()
+    }
+
+    private fun setSelectedSlot(provider: SlotProvider, slot: ApiSlot?) {
+        preferences.update { s ->
+            when (provider) {
+                SlotProvider.GEMINI -> s.copy(geminiApiKey = slot?.apiKey.orEmpty(), geminiChatModel = slot?.preferredModel ?: s.geminiChatModel)
+                SlotProvider.OPENAI -> s.copy(openAiApiKey = slot?.apiKey.orEmpty(), openAiModel = slot?.preferredModel ?: s.openAiModel, openAiBaseUrl = slot?.baseUrl ?: s.openAiBaseUrl)
+                SlotProvider.SARVAM -> s.copy(sarvamApiKey = slot?.apiKey.orEmpty())
+            }
+        }
+    }
+
+    private fun performSlotAction(action: () -> Unit): Boolean {
+        return try {
+            action()
+            refreshDerivedMetrics()
+            true
+        } catch (_: Exception) {
+            _uiState.update { it.copy(statusBanner = "API slot change failed. Check slot limit, duplicate keys and secure storage.") }
+            false
+        }
+    }
+
+    fun upsertSlot(slot: ApiSlot): Boolean = performSlotAction {
+        val old = slotManager.slots.value.firstOrNull { it.id == slot.id }
+        val selected = selectedSlotKey(slot.provider)
+        val shouldSelect = selected.isBlank() || (old != null && old.apiKey == selected)
+        val normalized = slot.copy(apiKey = slot.apiKey.trim())
+        val updated = if (old != null && (old.apiKey != normalized.apiKey || old.preferredModel != normalized.preferredModel || old.baseUrl != normalized.baseUrl)) {
+            normalized.copy(status = SlotStatus.UNVERIFIED, lastHttpCode = 0, lastLatencyMs = 0L, lastError = "", cooldownUntilMs = 0L)
+        } else normalized
+        slotManager.upsertSlot(updated)
+        if (shouldSelect && updated.enabled) {
+            setSelectedSlot(updated.provider, updated)
+            slotManager.syncPrimarySettingsToSlots()
+        }
+    }
+
+    fun selectSlot(id: String): Boolean = performSlotAction {
+        val slot = requireNotNull(slotManager.slots.value.firstOrNull { it.id == id })
+        require(slot.apiKey.isNotBlank() && !slot.isCoolingDown() && slot.status != SlotStatus.INVALID_AUTH)
+        if (!slot.enabled) slotManager.toggleSlot(id, true)
+        setSelectedSlot(slot.provider, slot)
+        slotManager.syncPrimarySettingsToSlots()
     }
 
     fun toggleSlot(id: String, enabled: Boolean) {
@@ -439,13 +481,15 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         refreshDerivedMetrics()
     }
 
-    fun deleteSlot(id: String) {
+    fun deleteSlot(id: String): Boolean = performSlotAction {
+        val slot = requireNotNull(slotManager.slots.value.firstOrNull { it.id == id })
+        if (slot.apiKey.isNotBlank() && slot.apiKey == selectedSlotKey(slot.provider)) {
+            setSelectedSlot(slot.provider, null)
+        }
         slotManager.deleteSlot(id)
-        refreshDerivedMetrics()
     }
 
     fun testSlotConnection(slot: ApiSlot) {
-        if (slot.provider == SlotProvider.SARVAM) return
         viewModelScope.launch(engineHandler) {
             _uiState.update { it.copy(isTestingConnection = true, diagnosticResult = null) }
             val result = repository.testSlotConnection(slot)
