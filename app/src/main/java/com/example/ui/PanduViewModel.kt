@@ -66,6 +66,10 @@ import com.example.voice.VoiceEngineBenchmark
 import com.example.voice.VoiceEngineSelector
 import com.example.voice.VoiceInputController
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -207,6 +211,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<PanduUiState> = _uiState.asStateFlow()
 
     private var activeQueryJob: Job? = null
+    private var querySpeechGeneration = 0L
     private var followUpTurns = 0
     private var followUpAfterReply = false
     private var followUpGeneration = 0L
@@ -220,6 +225,17 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     init {
         slotManager.syncPrimarySettingsToSlots()
         refreshLocalAck()
+        viewModelScope.launch {
+            AgentHudBus.isAppInForeground.collectLatest { active ->
+                if (active) while (AgentHudBus.isAppInForeground.value) {
+                    val cm = appContext.getSystemService(ConnectivityManager::class.java)
+                    if (cm?.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true) {
+                        repository.warmConnections()
+                    }
+                    delay(120_000L)
+                }
+            }
+        }
         com.example.ai.MasterIntelligenceCore.runSelfDiagnostics()
         ttsController.setOnSpeechFinished {
             val rearm = followUpAfterReply && ttsController.lastSpeechSucceeded && followUpTurns > 0
@@ -467,7 +483,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun askAssistant(rawPrompt: String, overrideBitmap: Bitmap? = null, voiceTurn: Boolean = false) {
+    fun askAssistant(rawPrompt: String, overrideBitmap: Bitmap? = null, voiceTurn: Boolean = false, acknowledge: Boolean = true) {
         if (!voiceTurn) clearFollowUp()
         followUpAfterReply = false
         followUpGeneration++
@@ -480,8 +496,21 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         activeQueryJob?.cancel()
         ttsController.stop()
         voiceInputController.stopListening()
+        val speechToken = ++querySpeechGeneration
+        val ackReady = CompletableDeferred<Unit>()
+        val canSpeak = { speechToken == querySpeechGeneration && AgentHudBus.isAppInForeground.value &&
+            !preferences.settings.value.micPrivacyMuted && preferences.settings.value.autoSpeak &&
+            !AgentHudBus.isMainMicBusy.value &&
+            !runCatching { appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked }.getOrDefault(true) }
+        if (voiceTurn && acknowledge && canSpeak() && !AgentHudBus.isMainMicBusy.value && !AgentHudBus.isTtsBusy.value) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            val ended = voiceInputController.lastSpeechEndedAtMs.takeIf { it > 0L && now - it in 0L..10_000L } ?: now
+            PreloadedAckPlayer.playImmediateAck(appContext, s.languageTag, ended) { ackReady.complete(Unit) }
+        } else ackReady.complete(Unit)
 
         activeQueryJob = viewModelScope.launch {
+            var streamStarted = false
+            var streamFinalized = false
             _uiState.update {
                 it.copy(
                     lastQuery = text,
@@ -493,14 +522,28 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             try {
-                val res = repository.sendMessage(
+                val res = repository.sendInteractiveMessage(
                     userMessage = text,
                     attachedImageBase64 = imgBase64,
+                    fastVoice = voiceTurn,
                     onActivityChange = { actState, detail ->
                         _uiState.update { it.copy(aiActivityState = actState, lastBrainRouteSummary = detail) }
                     },
                     onPartialReply = { partial ->
                         _uiState.update { it.copy(streamingReply = partial) }
+                    },
+                    onSpeechPartial = { partial ->
+                        viewModelScope.launch {
+                            if (withTimeoutOrNull(5_500L) { ackReady.await(); true } != true) return@launch
+                            if (streamFinalized || !canSpeak()) return@launch
+                            if (!streamStarted) {
+                                if (AgentHudBus.isTtsBusy.value) return@launch
+                                ttsController.configure(TeluguVoiceReplies.effectiveLocale(s.languageTag, utterance = partial))
+                                ttsController.beginSentenceStream()
+                                streamStarted = true
+                            }
+                            ttsController.offerSentenceStream(partial)
+                        }
                     }
                 )
                 coroutineContext.ensureActive()
@@ -531,13 +574,24 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         null -> Unit
                     }
-                    if (s.autoSpeak) {
+                    if (s.autoSpeak && withTimeoutOrNull(5_500L) { ackReady.await(); true } == true && canSpeak()) {
                         followUpAfterReply = voiceTurn && followUpTurns > 0 && preferences.settings.value.continuousConversation && reply.releaseAction == null
-                        ttsController.configure(TeluguVoiceReplies.effectiveLocale(s.languageTag, utterance = reply.replyText))
-                        ttsController.speak(reply.replyText)
+                        streamFinalized = true
+                        if (streamStarted) {
+                            if (ttsController.isSentenceStreamActive) ttsController.offerSentenceStream(reply.replyText, final = true)
+                            else clearFollowUp()
+                        } else if (!AgentHudBus.isTtsBusy.value) {
+                            ttsController.configure(TeluguVoiceReplies.effectiveLocale(s.languageTag, utterance = reply.replyText))
+                            ttsController.speak(reply.replyText)
+                        } else clearFollowUp()
+                    } else {
+                        streamFinalized = true
+                        if (streamStarted && speechToken == querySpeechGeneration) ttsController.stop()
                     }
                     refreshSystemMetrics()
                 }.onFailure { err ->
+                    streamFinalized = true
+                    if (streamStarted && speechToken == querySpeechGeneration) ttsController.stop()
                     clearFollowUp()
                     _uiState.update {
                         it.copy(
@@ -550,6 +604,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             } catch (e: CancellationException) {
+                streamFinalized = true
+                if (streamStarted && speechToken == querySpeechGeneration) ttsController.stop()
                 throw e
             }
         }
@@ -569,6 +625,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startVoiceListening() {
+        ++querySpeechGeneration
         clearFollowUp()
         if (preferences.settings.value.continuousConversation) followUpTurns = 5
         if (preferences.settings.value.micPrivacyMuted) {
@@ -603,7 +660,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             if (inlineCmd.isNotBlank()) {
                 clearFollowUp()
                 if (preferences.settings.value.continuousConversation) followUpTurns = 5
-                askAssistant(inlineCmd, voiceTurn = true)
+                askAssistant(inlineCmd, voiceTurn = true, acknowledge = false)
             } else startVoiceListening()
         }
     }
@@ -711,6 +768,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun releaseForegroundVoice() {
+        ++querySpeechGeneration
         clearFollowUp()
         voiceInputController.stopListening()
         geminiLiveEngine.disconnect()

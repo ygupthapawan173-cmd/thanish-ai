@@ -13,6 +13,10 @@ import com.example.data.SlotProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -62,7 +66,7 @@ class PanduAiRepository(
     private val openAiClient = SmartGatewayClient()
     private val webResearch = WebResearchClient()
 
-    private val httpClient = OkHttpClient.Builder()
+    private val httpClient = ConnectionRecoveryManager.providerBuilder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(50, TimeUnit.SECONDS)
         .writeTimeout(25, TimeUnit.SECONDS)
@@ -95,6 +99,16 @@ class PanduAiRepository(
         private set
     @Volatile var lastActivityState: AiActivityState = AiActivityState.STANDBY
         private set
+
+    /** Called only while foreground and online. No credentials in warm-up requests. */
+    internal suspend fun warmConnections() = coroutineScope {
+        val s = settingsProvider()
+        val urls = slotManager.getOrderedChatSlots().map { slot ->
+            if (slot.provider == SlotProvider.GEMINI) "https://generativelanguage.googleapis.com" else slot.baseUrl
+        }.toMutableList()
+        if (s.cloudAudioConsentGranted && s.effectiveSarvamKey().isNotBlank()) urls.add("https://api.sarvam.ai")
+        urls.distinct().take(3).forEach { url -> launch { ConnectionRecoveryManager.prewarm(url) } }
+    }
 
     fun clearSessionContext() {
         synchronized(liveSessionHistory) { liveSessionHistory.clear() }
@@ -244,8 +258,11 @@ class PanduAiRepository(
 
         val bgInstruction = "${plan.workflowInstruction} No mobile control tools or private actions run during background Q&A."
         return@withContext runCatching {
-            if (plan.requiresWebSearch && first.provider == SlotProvider.GEMINI) {
-                webResearch.searchGeminiGrounded(first.apiKey, s.geminiChatModel, prompt, bgInstruction).getOrThrow().answerText
+            if (plan.requiresWebSearch) {
+                runSearchPipeline(slots, prompt, plan, s) { _, _ -> }?.answerText ?: liveSearchUnavailable(plan)
+            } else if (SmartAiTaskRouter.isFastVoiceQuestion(prompt, plan)) {
+                // Background replies remain a single text result; the service itself is unchanged.
+                fastVoiceReply(slots, prompt, plan, s, {}, {}).getOrThrow().replyText
             } else if (first.provider == SlotProvider.GEMINI) {
                 val payload = JSONObject()
                     .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", bgInstruction))))
@@ -271,6 +288,15 @@ class PanduAiRepository(
         attachedImageBase64: String? = null,
         onActivityChange: (AiActivityState, String) -> Unit = { _, _ -> },
         onPartialReply: (String) -> Unit = {}
+    ): Result<AgentReplyResult> = sendInteractiveMessage(userMessage, attachedImageBase64, false, onActivityChange, onPartialReply)
+
+    internal suspend fun sendInteractiveMessage(
+        userMessage: String,
+        attachedImageBase64: String? = null,
+        fastVoice: Boolean = false,
+        onActivityChange: (AiActivityState, String) -> Unit = { _, _ -> },
+        onPartialReply: (String) -> Unit = {},
+        onSpeechPartial: (String) -> Unit = {}
     ): Result<AgentReplyResult> = withContext(Dispatchers.IO) {
         val s = settingsProvider()
         val started = System.currentTimeMillis()
@@ -406,6 +432,20 @@ class PanduAiRepository(
                     )
                 )
             }
+            // A failed live lookup must not silently become an ungrounded current-facts answer.
+            return@withContext Result.success(AgentReplyResult(
+                replyText = liveSearchUnavailable(plan), providerUsed = "Live web search unavailable",
+                domain = plan.domain, intelligenceMode = plan.intelligenceMode,
+                latencyMs = (System.currentTimeMillis() - started).coerceAtLeast(1L)
+            ))
+        }
+
+        // Only ordinary Q&A uses a speculative fast path; tool calls keep the established route.
+        if (fastVoice && attachedImageBase64.isNullOrBlank() && SmartAiTaskRouter.isFastVoiceQuestion(userMessage, plan)) {
+            onActivityChange(AiActivityState.THINKING, "Fast voice response")
+            val fast = fastVoiceReply(orderedSlots, effectivePrompt, plan, s, onPartialReply, onSpeechPartial)
+            fast.onSuccess { rememberSessionTurn(userMessage, it.replyText) }
+            return@withContext fast
         }
 
         // 7. Execute AI Brain across ordered slots with automatic HTTP recovery & provider switching
@@ -472,6 +512,124 @@ class PanduAiRepository(
         Result.failure(lastErr ?: IOException("All configured AI providers failed"))
     }
 
+    private fun liveSearchUnavailable(plan: BrainTaskPlan): String =
+        if (plan.responseLanguage == "te-IN") "ప్రస్తుతం తాజా సమాచారాన్ని నిర్ధారించలేకపోయాను. దయచేసి మళ్లీ అడగండి."
+        else "I couldn't verify the latest information right now. Please try again."
+
+    private suspend fun fastVoiceReply(
+        slots: List<ApiSlot>, query: String, plan: BrainTaskPlan, s: OmegaSettings,
+        onPartial: (String) -> Unit, onSpeech: (String) -> Unit
+    ): Result<AgentReplyResult> {
+        var failure: Throwable = IOException("No available AI slot")
+        val started = System.currentTimeMillis()
+        val history = synchronized(liveSessionHistory) { liveSessionHistory.toList() }
+        val instruction = plan.workflowInstruction + " Give two or three concise natural spoken sentences. No markdown or tool calls."
+        val eligible = slots.filter { it.provider == SlotProvider.GEMINI || it.provider == SlotProvider.OPENAI }
+        for ((index, slot) in eligible.withIndex()) {
+            coroutineContext.ensureActive()
+            val emitted = AtomicBoolean(false)
+            val slotStarted = System.currentTimeMillis()
+            val result = ConnectionRecoveryManager.firstTextDeadline(index < eligible.lastIndex, { text ->
+                emitted.set(true)
+                onPartial(text)
+                onSpeech(text)
+            }) { partial ->
+                val reply = when (slot.provider) {
+                    SlotProvider.GEMINI -> streamGeminiVoice(slot, query, instruction, history, s, partial)
+                    SlotProvider.OPENAI -> openAiClient.answerOpenAi(
+                        baseUrl = slot.baseUrl, apiKey = slot.apiKey,
+                        preferredModel = s.openAiModel.ifBlank { slot.preferredModel },
+                        intelligenceMode = IntelligenceMode.FAST, freePriority = s.freeModelPriority,
+                        question = query, system = instruction, previous = history, onPartial = partial, fastStart = true
+                    )
+                    else -> throw IOException("Voice-only slot")
+                }
+                AgentReplyResult(replyText = reply.text, usedModel = reply.model,
+                    providerUsed = slot.provider.label, domain = plan.domain, intelligenceMode = plan.intelligenceMode,
+                    latencyMs = (System.currentTimeMillis() - started).coerceAtLeast(1L))
+            }
+            if (result.isSuccess) {
+                slotManager.recordOutcome(slot.id, 200, System.currentTimeMillis() - slotStarted, null)
+                return result
+            }
+            failure = result.exceptionOrNull() ?: IOException("AI slot failed")
+            if (failure is CancellationException) throw failure
+            slotManager.recordOutcome(slot.id, parseHttpCode(failure.message), System.currentTimeMillis() - slotStarted, failure.message)
+            // Never replay a request after exposing partial output.
+            if (emitted.get()) return Result.failure(IOException("Voice response interrupted; please ask again."))
+        }
+        return Result.failure(failure)
+    }
+
+    private suspend fun streamGeminiVoice(
+        slot: ApiSlot, query: String, instruction: String, history: List<Pair<String, String>>,
+        s: OmegaSettings, onPartial: (String) -> Unit
+    ): SmartGatewayClient.Reply {
+        val chain = GeminiModelSelectionPolicy.buildCandidates(s.geminiChatModel.ifBlank { slot.preferredModel }, modelsFor(slot.apiKey))
+        val contents = JSONArray()
+        history.takeLast(8).forEach { (role, value) ->
+            contents.put(JSONObject().put("role", if (role == "user") "user" else "model")
+                .put("parts", JSONArray().put(JSONObject().put("text", value))))
+        }
+        contents.put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", query))))
+        val payload = JSONObject().put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", instruction))))
+            .put("contents", contents).put("generationConfig", JSONObject().put("maxOutputTokens", 768))
+        var last: IOException? = null
+        for (model in chain.take(3)) {
+            var exposed = false
+            val req = Request.Builder()
+                .url("https://generativelanguage.googleapis.com/v1beta/models/${model.removePrefix("models/")}:streamGenerateContent?alt=sse")
+                .header("x-goog-api-key", slot.apiKey.trim())
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
+            try {
+                val streamStarted = System.currentTimeMillis()
+                val text = httpClient.newCall(req).awaitParsed { resp ->
+                    if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: Gemini streaming failed")
+                    val source = resp.body?.source() ?: throw IOException("Empty Gemini stream")
+                    val answer = StringBuilder()
+                    var bytes = 0L
+                    var complete = false
+                    var promptTokens: Long? = null
+                    var outputTokens: Long? = null
+                    while (!source.exhausted()) {
+                        val line = source.readUtf8LineStrict(262144L)
+                        bytes += line.toByteArray(Charsets.UTF_8).size + 1L
+                        if (bytes > 4L * 1024 * 1024) throw IOException("Gemini stream exceeds limit")
+                        if (!line.startsWith("data:")) continue
+                        val data = line.substring(5).trim()
+                        if (data.isBlank() || data == "[DONE]") continue
+                        val json = JSONObject(data)
+                        if (json.has("error")) throw IOException("Gemini stream error")
+                        json.optJSONObject("usageMetadata")?.let { usage ->
+                            promptTokens = usage.optLong("promptTokenCount", -1).takeIf { it >= 0 } ?: promptTokens
+                            outputTokens = usage.optLong("candidatesTokenCount", -1).takeIf { it >= 0 } ?: outputTokens
+                        }
+                        val candidate = json.optJSONArray("candidates")?.optJSONObject(0) ?: continue
+                        val parts = candidate.optJSONObject("content")?.optJSONArray("parts") ?: JSONArray()
+                        for (i in 0 until parts.length()) {
+                            val part = parts.optJSONObject(i) ?: continue
+                            if (part.optBoolean("thought", false)) continue
+                            val delta = part.optString("text")
+                            if (answer.length + delta.length > 65536) throw IOException("Gemini answer exceeds limit")
+                            answer.append(delta)
+                            if (delta.isNotBlank()) { exposed = true; onPartial(answer.toString()) }
+                        }
+                        if (candidate.optString("finishReason") == "STOP") complete = true
+                    }
+                    if (!complete || answer.isBlank()) throw IOException("Incomplete Gemini stream")
+                    ApiQuotaTracker.recordSuccess(model, promptTokens, outputTokens, (System.currentTimeMillis() - streamStarted).coerceAtLeast(1L))
+                    answer.toString().trim()
+                }
+                return SmartGatewayClient.Reply(text, model)
+            } catch (e: IOException) {
+                ApiQuotaTracker.recordFailure(model)
+                last = e
+                if (exposed || !GeminiCompatibility.tryAnotherModel(e.message.orEmpty())) throw e
+            }
+        }
+        throw last ?: IOException("Gemini streaming unavailable")
+    }
+
     private suspend fun runSearchPipeline(
         orderedSlots: List<ApiSlot>,
         query: String,
@@ -479,6 +637,23 @@ class PanduAiRepository(
         s: OmegaSettings,
         onActivityChange: (AiActivityState, String) -> Unit
     ): WebResearchResult? {
+        if (!plan.prefersDeepResearch || !s.deepResearchEnabled) {
+            onActivityChange(AiActivityState.SEARCHING, "Live web search (3-second budget)")
+            val instruction = plan.workflowInstruction + " Use current cited sources. Answer in two or three short natural spoken sentences."
+            val attempts = orderedSlots.filter { it.provider == SlotProvider.GEMINI || it.provider == SlotProvider.OPENAI }
+                .distinctBy { it.provider }.take(2).map { slot ->
+                    val search: suspend () -> Result<WebResearchResult> = {
+                        if (slot.provider == SlotProvider.GEMINI) {
+                            val model = GeminiModelSelectionPolicy.buildCandidates(s.geminiChatModel.ifBlank { slot.preferredModel }, modelsFor(slot.apiKey)).first()
+                            webResearch.searchGeminiGrounded(slot.apiKey, model, query, instruction, requireGrounding = true)
+                        } else {
+                            webResearch.searchOpenAiWeb(slot.apiKey, slot.baseUrl, s.openAiModel.ifBlank { slot.preferredModel }, query, instruction, requireGrounding = true)
+                        }
+                    }
+                    search
+                }
+            return webResearch.firstGrounded(attempts)
+        }
         for (slot in orderedSlots) {
             if (slot.provider == SlotProvider.GEMINI) {
                 if (plan.prefersDeepResearch && s.deepResearchEnabled) {

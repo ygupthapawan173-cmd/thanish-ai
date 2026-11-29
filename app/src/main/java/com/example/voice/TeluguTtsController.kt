@@ -62,6 +62,74 @@ class TeluguTtsController(
 
     private var onSpeechFinishedCallback: (() -> Unit)? = null
 
+    // Main-thread owned sentence queue. A new query or stop invalidates the entire stream.
+    private val streamQueue = ArrayDeque<String>()
+    private var streamActive = false
+    val isSentenceStreamActive: Boolean get() = streamActive
+    private var streamPlaying = false
+    private var streamFinal = false
+    private var streamText = ""
+    private var streamCursor = 0
+    private val sentenceEnd = Regex("[.!?।॥](?=\\s)")
+
+    fun beginSentenceStream() {
+        stop()
+        streamActive = true
+        lastSpeechSucceeded = false
+    }
+
+    fun offerSentenceStream(cumulative: String, final: Boolean = false) {
+        if (!streamActive || streamFinal || released) return
+        if (cumulative.startsWith(streamText)) {
+            streamText = cumulative
+            while (streamCursor < streamText.length) {
+                val match = sentenceEnd.find(streamText, streamCursor) ?: break
+                val end = match.range.last + 1
+                val sentence = streamText.substring(streamCursor, end).trim()
+                streamCursor = end
+                if (sentence.isNotBlank()) streamQueue.addLast(sentence)
+            }
+        }
+        if (final) {
+            // Final response is trimmed by providers; keep already queued text, never replay it.
+            val tail = streamText.substring(streamCursor).trim()
+            if (tail.isNotBlank()) streamQueue.addLast(tail)
+            streamCursor = streamText.length
+            streamFinal = true
+        }
+        pumpSentenceStream()
+    }
+
+    private fun pumpSentenceStream() {
+        if (!streamActive || streamPlaying) return
+        val next = streamQueue.removeFirstOrNull()
+        if (next != null) {
+            streamPlaying = true
+            speakChunk(next)
+        } else if (streamFinal) {
+            streamActive = false
+            AgentHudBus.setTtsBusy(this, false)
+            onSpeechFinishedCallback?.invoke()
+        } else {
+            // Prevent the wake engine from acquiring the mic between streamed sentences.
+            AgentHudBus.setTtsBusy(this, true)
+        }
+    }
+
+    private fun notifySpeechFinished() {
+        if (!streamActive) {
+            onSpeechFinishedCallback?.invoke()
+            return
+        }
+        streamPlaying = false
+        if (!lastSpeechSucceeded) {
+            streamActive = false
+            streamQueue.clear()
+            AgentHudBus.setTtsBusy(this, false)
+            onSpeechFinishedCallback?.invoke()
+        } else pumpSentenceStream()
+    }
+
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
 
@@ -94,12 +162,18 @@ class TeluguTtsController(
 
     fun speak(rawText: String, offlinePreview: Boolean = false, previewLanguage: String? = null, cloudPreview: Boolean = false) {
         stop()
+        speakChunk(rawText, offlinePreview, previewLanguage, cloudPreview)
+    }
+
+    private fun speakChunk(rawText: String, offlinePreview: Boolean = false, previewLanguage: String? = null, cloudPreview: Boolean = false) {
+        stopPlayback()
         if (released) return
+        lastSpeechSucceeded = false
         val s = cloudSettings?.invoke() ?: OmegaSettings()
         val langCode = VoiceSpeechPolicy.language(rawText, configuredLocale, previewLanguage)
         val clean = SarvamVoiceClient.normalizeForSarvamSpeech(rawText, langCode == "te-IN")
         if (clean.isBlank()) {
-            onSpeechFinishedCallback?.invoke()
+            notifySpeechFinished()
             return
         }
         val geminiKey = effectiveGeminiKey(s)
@@ -108,7 +182,7 @@ class TeluguTtsController(
         if (((offlinePreview || localOnly) && pack == null) || (cloudPreview && geminiKey.isBlank() && sarvamKey.isBlank())) {
             lastSpeechSucceeded = false
             _ttsStatus.value = if (offlinePreview || localOnly) "Download the requested offline voice pack first" else "Add a Gemini or Sarvam API key for premium voice preview"
-            onSpeechFinishedCallback?.invoke()
+            notifySpeechFinished()
             return
         }
         val cooling = SystemClock.elapsedRealtime() < cooldownUntil
@@ -116,14 +190,14 @@ class TeluguTtsController(
         if (privacyBlocked(s, cloud = !useLocal)) {
             lastSpeechSucceeded = false
             _ttsStatus.value = "Speech paused for privacy / lock-screen policy"
-            onSpeechFinishedCallback?.invoke()
+            notifySpeechFinished()
             return
         }
         val now = SystemClock.elapsedRealtime()
         if (!useLocal && now < cooldownUntil) {
             lastSpeechSucceeded = false
             _ttsStatus.value = "Cloud voice cooling down for ${(cooldownUntil - now) / 1000L + 1L}s. Install an offline voice pack for quota-independent replies."
-            onSpeechFinishedCallback?.invoke()
+            notifySpeechFinished()
             return
         }
 
@@ -290,10 +364,20 @@ class TeluguTtsController(
         _isSpeaking.value = false
         _ttsStatus.value = status
         AgentHudBus.setTtsBusy(this, false)
-        onSpeechFinishedCallback?.invoke()
+        notifySpeechFinished()
     }
 
     fun stop() {
+        streamActive = false
+        streamPlaying = false
+        streamFinal = false
+        streamText = ""
+        streamCursor = 0
+        streamQueue.clear()
+        stopPlayback()
+    }
+
+    private fun stopPlayback() {
         ++generation
         cleanupPlayback()
         _isSpeaking.value = false

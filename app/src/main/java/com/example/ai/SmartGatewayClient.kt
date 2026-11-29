@@ -1,6 +1,7 @@
 package com.example.ai
 
 import com.example.data.ApiQuotaTracker
+import kotlinx.coroutines.CancellationException
 import com.example.data.IntelligenceMode
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -34,8 +35,7 @@ internal class SmartGatewayClient(private val networkAllowed: () -> Boolean = { 
         return "$url|$digest"
     }
 
-    private val client = OkHttpClient.Builder()
-        .connectionPool(okhttp3.ConnectionPool(6, 5, TimeUnit.MINUTES))
+    private val client = ConnectionRecoveryManager.providerBuilder()
         .followRedirects(false)
         .followSslRedirects(false)
         .retryOnConnectionFailure(false)
@@ -86,13 +86,14 @@ internal class SmartGatewayClient(private val networkAllowed: () -> Boolean = { 
         system: String,
         previous: List<Pair<String, String>> = emptyList(),
         imageBase64: String? = null,
-        onPartial: ((String) -> Unit)? = null
+        onPartial: ((String) -> Unit)? = null,
+        fastStart: Boolean = false
     ): Reply {
         check(networkAllowed()) { "Internet unavailable" }
         if (apiKey.isBlank()) throw IOException("OpenAI API key missing")
 
         val task = SmartModelPolicy.task(question, !imageBase64.isNullOrBlank())
-        val discovered = runCatching { discover(baseUrl, apiKey, refresh = false) }.getOrDefault(emptyList())
+        val discovered = if (fastStart) emptyList() else try { discover(baseUrl, apiKey, refresh = false) } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
         val url = endpoint(baseUrl, "/chat/completions")
         val scope = keyScope(url, apiKey)
 

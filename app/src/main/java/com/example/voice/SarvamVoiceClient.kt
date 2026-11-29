@@ -40,7 +40,7 @@ object SarvamVoiceClient {
         SarvamSpeakerProfile("mohan_te_conversational", "Mohan (Telugu Conversational • Bulbul v4-Flash)", "bulbul:v4-flash")
     )
 
-    private val client = OkHttpClient.Builder()
+    private val client = com.example.ai.ConnectionRecoveryManager.providerBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(28, TimeUnit.SECONDS)
         .callTimeout(35, TimeUnit.SECONDS)

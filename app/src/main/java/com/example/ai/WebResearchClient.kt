@@ -4,6 +4,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.channels.Channel
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -45,6 +49,39 @@ internal class WebResearchClient {
         .followRedirects(false)
         .followSslRedirects(false)
         .build()
+
+    // Provider clients share warm TLS/DNS; arbitrary website extraction keeps its own transport.
+    private val providerClient = ConnectionRecoveryManager.providerBuilder()
+        .connectTimeout(5, TimeUnit.SECONDS).readTimeout(45, TimeUnit.SECONDS)
+        .callTimeout(60, TimeUnit.SECONDS).build()
+
+    internal suspend fun firstGrounded(
+        attempts: List<suspend () -> Result<WebResearchResult>>
+    ): WebResearchResult? = withTimeoutOrNull(3_000L) {
+        coroutineScope {
+            val selected = attempts.take(2)
+            val results = Channel<WebResearchResult?>(selected.size.coerceAtLeast(1))
+            val jobs = selected.map { attempt ->
+                launch {
+                    val value = try { attempt().getOrNull() }
+                        catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { null }
+                    results.send(value?.takeIf { it.answerText.isNotBlank() && it.sources.isNotEmpty() })
+                }
+            }
+            try {
+                var winner: WebResearchResult? = null
+                for (i in selected.indices) {
+                    val result = results.receive()
+                    if (result != null) { winner = result; break }
+                }
+                winner
+            } finally {
+                jobs.forEach { it.cancel() }
+                results.cancel()
+            }
+        }
+    }
 
     fun isPublicHttpsUrl(rawUrl: String): Boolean {
         val parsed = rawUrl.trim().toHttpUrlOrNull() ?: return false
@@ -115,7 +152,8 @@ internal class WebResearchClient {
         apiKey: String,
         model: String,
         query: String,
-        systemInstruction: String
+        systemInstruction: String,
+        requireGrounding: Boolean = false
     ): Result<WebResearchResult> = withContext(Dispatchers.IO) {
         runCatching {
             require(apiKey.isNotBlank()) { "Gemini API key missing" }
@@ -132,6 +170,7 @@ internal class WebResearchClient {
                     )
                 )
                 put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+                if (requireGrounding) put("generationConfig", JSONObject().put("maxOutputTokens", 384))
             }
             val url = "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent"
             val req = Request.Builder()
@@ -141,7 +180,7 @@ internal class WebResearchClient {
                 .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
 
-            client.newCall(req).awaitParsed { resp ->
+            providerClient.newCall(req).awaitParsed { resp ->
                 val raw = resp.boundedJsonText(2L * 1024L * 1024L)
                 if (!resp.isSuccessful) {
                     val msg = runCatching { JSONObject(raw).optJSONObject("error")?.optString("message") }.getOrNull()
@@ -152,12 +191,13 @@ internal class WebResearchClient {
                     ?: throw IOException("No grounded candidates returned")
                 val parts = cand.optJSONObject("content")?.optJSONArray("parts") ?: JSONArray()
                 val text = (0 until parts.length())
-                    .mapNotNull { parts.optJSONObject(it)?.optString("text")?.takeIf { t -> t.isNotBlank() } }
+                    .mapNotNull { i -> parts.optJSONObject(i)?.takeUnless { it.optBoolean("thought", false) }?.optString("text")?.takeIf { it.isNotBlank() } }
                     .joinToString("\n")
                     .trim()
                 if (text.isBlank()) throw IOException("Empty grounded search response")
 
                 val refs = rankAndVerifySources(parseGeminiGroundingSources(cand.optJSONObject("groundingMetadata")))
+                if (requireGrounding && refs.isEmpty()) throw IOException("Search returned no grounding sources")
                 WebResearchResult(
                     answerText = text,
                     sources = refs,
@@ -232,17 +272,21 @@ internal class WebResearchClient {
         baseUrl: String,
         model: String,
         query: String,
-        systemInstruction: String
+        systemInstruction: String,
+        requireGrounding: Boolean = false
     ): Result<WebResearchResult> = withContext(Dispatchers.IO) {
         runCatching {
             require(apiKey.isNotBlank()) { "OpenAI API key missing" }
             val cleanBase = baseUrl.trim().trimEnd('/').ifEmpty { "https://api.openai.com/v1" }
+            val parsedBase = cleanBase.toHttpUrlOrNull() ?: throw IOException("Invalid API URL")
+            require(parsedBase.isHttps && parsedBase.username.isEmpty() && parsedBase.password.isEmpty()) { "HTTPS API URL required" }
             val cleanModel = model.trim().ifBlank { "gpt-6.2-sol" }
             val payload = JSONObject()
                 .put("model", cleanModel)
                 .put("instructions", systemInstruction)
                 .put("input", query)
                 .put("tools", JSONArray().put(JSONObject().put("type", "web_search")))
+            if (requireGrounding) payload.put("max_output_tokens", 384)
 
             val req = Request.Builder()
                 .url("$cleanBase/responses")
@@ -251,15 +295,16 @@ internal class WebResearchClient {
                 .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
 
-            client.newCall(req).awaitParsed { resp ->
+            providerClient.newCall(req).awaitParsed { resp ->
                 val raw = resp.boundedJsonText(2L * 1024L * 1024L)
                 if (!resp.isSuccessful) {
                     val msg = runCatching { JSONObject(raw).optJSONObject("error")?.optString("message") }.getOrNull()
                     throw IOException("OpenAI Web Search HTTP ${resp.code}: ${msg ?: "failed"}")
                 }
                 val json = JSONObject(raw)
-                val (text, rawRefs) = parseOpenAiResponsesOutput(json)
+                val (text, rawRefs) = parseOpenAiResponsesOutput(json, allowTextUrls = !requireGrounding)
                 val refs = rankAndVerifySources(rawRefs)
+                if (requireGrounding && refs.isEmpty()) throw IOException("Search returned no citation annotations")
                 if (text.isBlank()) throw IOException("OpenAI Responses returned empty text")
                 WebResearchResult(
                     answerText = text,
@@ -286,7 +331,7 @@ internal class WebResearchClient {
             return out.values.take(6)
         }
 
-        fun parseOpenAiResponsesOutput(json: JSONObject): Pair<String, List<WebSourceReference>> {
+        fun parseOpenAiResponsesOutput(json: JSONObject, allowTextUrls: Boolean = true): Pair<String, List<WebSourceReference>> {
             val directText = json.optString("output_text").trim()
             val outArr = json.optJSONArray("output")
             val sb = StringBuilder()
@@ -316,7 +361,7 @@ internal class WebResearchClient {
                 }
             }
             val finalText = sb.toString().trim().ifBlank { directText }
-            val mergedRefs = if (refs.isEmpty()) extractUrlsAsRefs(finalText, "OpenAI Web Search") else refs.values.take(6)
+            val mergedRefs = if (refs.isEmpty() && allowTextUrls) extractUrlsAsRefs(finalText, "OpenAI Web Search") else refs.values.take(6)
             return finalText to mergedRefs
         }
 

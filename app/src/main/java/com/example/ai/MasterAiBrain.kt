@@ -60,10 +60,10 @@ object MasterAiBrain {
     private val TELUGU_SCRIPT = Regex("[\\u0C00-\\u0C7F]")
     private val HTTPS_URL = Regex("""https://[^\s<>"']+""", RegexOption.IGNORE_CASE)
     private val LIVE_NEWS_OR_WEB = Regex(
-        "\\b(?:latest|today|current|news|score|price|stock|weather|release|update|now|2025|2026|who won|live|verify|fact check)\\b",
+        "\\b(?:latest|today|current|news|scores?|prices?|stock|weather|forecast|sports|cricket|football|match result|exchange rate|release|update|now|2025|2026|who won|live|verify|fact check)\\b",
         RegexOption.IGNORE_CASE
     )
-    private val TELUGU_LIVE_WORDS = listOf("ఈరోజు", "తాజా", "వార్తలు", "వాతావరణం", "ధర", "లైవ్", "సెర్చ్", "వెతకండి")
+    private val TELUGU_LIVE_WORDS = listOf("ఈరోజు", "ఈ రోజు", "తాజా", "వార్తలు", "వాతావరణం", "ధర", "లైవ్", "సెర్చ్", "వెతకండి", "స్కోర్", "క్రికెట్", "మ్యాచ్", "ఎవరు గెలిచారు", "నిజమా", "రేటు", "ఇప్పుడు", "నేటి")
     private val DEEP_RESEARCH_WORDS = Regex(
         "\\b(?:deep research|comprehensive|compare multiple|thorough report|multi[-\\s]?source|evidence review|research)\\b",
         RegexOption.IGNORE_CASE

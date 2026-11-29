@@ -135,18 +135,8 @@ object PreloadedAckPlayer {
             playCachedMp3(context, ramBytes, wakeDetectedAtElapsedMs, onDone)
             return
         }
-        val cached = if (installed) cacheFile(context, key).takeIf { it.isFile && it.length() > 100L } else null
-
-        if (cached != null) {
-            val bytes = runCatching { cached.takeIf { it.length() <= 2_000_000 }?.readBytes() }.getOrNull()
-            if (bytes != null && AckCachePolicy.validWav(bytes)) {
-                ramAckCache[key] = bytes
-                if (profile == key) predictiveReady = true
-                usingCachedSarvamAudio = true
-                playCachedMp3(context, bytes, wakeDetectedAtElapsedMs, onDone)
-                return
-            }
-        }
+        // Never read a voice file on the reaction path. Warm the cache for the next wake.
+        if (installed) scope.launch { preparePredictiveReadiness(context) }
         usingCachedSarvamAudio = false
         if (profile == key) predictiveReady = false
         playInstantChime(context, wakeDetectedAtElapsedMs, onDone)

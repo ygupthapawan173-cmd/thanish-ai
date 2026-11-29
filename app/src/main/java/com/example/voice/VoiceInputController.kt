@@ -80,6 +80,8 @@ class VoiceInputController(
     private var sessionDeadlineMs = 0L
     private fun remainingSessionMs() = VoiceSessionDeadlinePolicy.remaining(sessionDeadlineMs, SystemClock.elapsedRealtime())
     private var startedAtMs = 0L
+    @Volatile var lastSpeechEndedAtMs = 0L
+        private set
 
     private val _state = MutableStateFlow(VoiceInputState())
     val state: StateFlow<VoiceInputState> = _state.asStateFlow()
@@ -89,6 +91,7 @@ class VoiceInputController(
             if (released) return@post
             stopInternal()
             _state.value = VoiceInputState()
+            lastSpeechEndedAtMs = 0L
             language = languageTag
             offline = VoiceSessionPolicy.localOnly(preferOffline, privacyRestricted())
             attempts = 0
@@ -150,6 +153,7 @@ class VoiceInputController(
                 )
                 stopInternal()
                 _state.value = VoiceInputState(partialTranscript = transcript, activeLocale = locale, activeEngine = engine.label, diagnosticsNote = "Captured")
+                if (lastSpeechEndedAtMs == 0L) lastSpeechEndedAtMs = SystemClock.elapsedRealtime()
                 onFinalTranscript(transcript)
             }
         }
@@ -191,6 +195,7 @@ class VoiceInputController(
                     activeEngine = "Sarvam Saaras V4",
                     diagnosticsNote = "Saaras V4 captured (${elapsed}ms)"
                 )
+                if (lastSpeechEndedAtMs == 0L) lastSpeechEndedAtMs = SystemClock.elapsedRealtime()
                 onFinalTranscript(transcript)
             }
         )
@@ -334,7 +339,10 @@ class VoiceInputController(
 
             override fun onBufferReceived(buffer: ByteArray?) = Unit
             override fun onEndOfSpeech() {
-                if (current()) _state.value = _state.value.copy(audioAmplitude = 0f, diagnosticsNote = "Processing speech")
+                if (current()) {
+                    lastSpeechEndedAtMs = SystemClock.elapsedRealtime()
+                    _state.value = _state.value.copy(audioAmplitude = 0f, diagnosticsNote = "Processing speech")
+                }
             }
 
             override fun onError(error: Int) {
@@ -356,6 +364,7 @@ class VoiceInputController(
                     activeEngine = "Streaming ASR",
                     diagnosticsNote = "Captured (${final.length} chars)"
                 )
+                if (lastSpeechEndedAtMs == 0L) lastSpeechEndedAtMs = SystemClock.elapsedRealtime()
                 onFinalTranscript(final)
             }
 

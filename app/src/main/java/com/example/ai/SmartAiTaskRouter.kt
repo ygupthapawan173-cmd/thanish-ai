@@ -27,6 +27,19 @@ data class SmartRouteResult(
  * Gemini Direct free-tier priority, OpenAI GPT capability fallback, and paid authorization checks.
  */
 object SmartAiTaskRouter {
+    /** Restrict speculative/streamed voice requests to ordinary questions, not phone actions. */
+    internal fun isFastVoiceQuestion(question: String, plan: BrainTaskPlan): Boolean {
+        if (plan.requiresWebSearch || plan.extractedUrl != null || plan.releaseAction != null ||
+            plan.intelligenceMode == IntelligenceMode.DEEP) return false
+        val q = question.trim()
+        if (q.length !in 3..400 || SmartModelPolicy.task(q, false) != SmartModelPolicy.Task.CHAT) return false
+        val begins = Regex("^(?:what is|what are|who is|who was|when was|where is|explain|define|tell me about)\\b", RegexOption.IGNORE_CASE)
+        val actions = Regex("\\b(?:my|phone|screen|open|launch|send|call|message|delete|install|turn|set|notification|camera|settings)\\b", RegexOption.IGNORE_CASE)
+        return !actions.containsMatchIn(q) && (begins.containsMatchIn(q) ||
+            listOf("అంటే ఏమిటి", "అంటే ఏంటి", "ఎవరు", "గురించి చెప్పు", "వివరించు").any { it in q } &&
+            listOf("నా", "ఫోన్", "మెసేజ్", "కాల్", "తెరువు", "ఆన్ చేయి", "ఆఫ్ చేయి").none { it in q })
+    }
+
 
     fun route(
         plan: BrainTaskPlan,
