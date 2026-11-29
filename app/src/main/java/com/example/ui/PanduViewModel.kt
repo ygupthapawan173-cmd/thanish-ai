@@ -183,6 +183,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         slotManager = slotManager
     )
 
+    private var wakeCommandPending = false
+
     private val voiceInputController = VoiceInputController(
         context = appContext,
         owner = "foreground-main",
@@ -191,8 +193,13 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         openAiKeyProvider = { directOpenAiVoiceKey() },
         cloudConsentProvider = { preferences.settings.value.cloudAudioConsentGranted && !preferences.settings.value.micPrivacyMuted }
     ) { spokenText ->
-        // Wake acknowledgement has already played before capture. Do not say it again.
-        askAssistant(spokenText, voiceTurn = true, acknowledge = false)
+        val command = com.example.voice.HandsFreeWakePolicy.commandAfterWake(spokenText)
+        val afterWake = wakeCommandPending
+        wakeCommandPending = false
+        if (command.isBlank()) {
+            if (afterWake) startVoiceListening(afterWake = true)
+            else handleInlineWakeCommand("")
+        } else askAssistant(command, voiceTurn = true, acknowledge = false)
     }
 
     private val geminiLiveEngine = GeminiLiveDuplexEngine(
@@ -420,7 +427,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openSettingsPage(pageIndex: Int) {
-        _uiState.update { it.copy(currentTab = if (pageIndex in setOf(1, 8, 9)) JarvisTab.VOICE else JarvisTab.SETTINGS, settingsCategoryPage = pageIndex) }
+        _uiState.update { it.copy(currentTab = JarvisTab.SETTINGS, settingsCategoryPage = pageIndex) }
     }
 
     fun clearBanner() {
@@ -615,7 +622,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                             streamingReply = "",
                             lastSources = reply.sources,
                             lastDomainLabel = reply.domain.label,
-                            lastModelUsed = "${reply.providerUsed} (${reply.usedModel})",
+                            lastModelUsed = if (reply.usedModel.isBlank() || reply.providerUsed.contains(reply.usedModel)) reply.providerUsed else "${reply.providerUsed} (${reply.usedModel})",
                             lastLatencyMs = reply.latencyMs,
                             lastBrainRouteSummary = routeSummary
                         )
@@ -689,7 +696,10 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun startVoiceListening() {
+    fun startVoiceListening() = startVoiceListening(afterWake = false)
+
+    private fun startVoiceListening(afterWake: Boolean) {
+        wakeCommandPending = afterWake
         ++querySpeechGeneration
         clearFollowUp()
         if (preferences.settings.value.continuousConversation) followUpTurns = 5
@@ -729,11 +739,12 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             wakeAckInProgress = false
             _uiState.update { it.copy(aiActivityState = AiActivityState.STANDBY) }
             if (preferences.settings.value.micPrivacyMuted || !AgentHudBus.isAppInForeground.value) return@playImmediateAck
-            if (inlineCmd.isNotBlank()) {
+            val command = com.example.voice.HandsFreeWakePolicy.commandAfterWake(inlineCmd)
+            if (command.isNotBlank()) {
                 clearFollowUp()
                 if (preferences.settings.value.continuousConversation) followUpTurns = 5
-                askAssistant(inlineCmd, voiceTurn = true, acknowledge = false)
-            } else startVoiceListening()
+                askAssistant(command, voiceTurn = true, acknowledge = false)
+            } else startVoiceListening(afterWake = true)
         }
     }
 
@@ -855,6 +866,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopAllActivity() {
+        wakeCommandPending = false
         activeQueryJob?.cancel()
         activeQueryJob = null
         releaseForegroundVoice()
@@ -959,7 +971,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                                 isThinking = false,
                                 aiActivityState = AiActivityState.STANDBY,
                                 lastAiReply = reply.replyText,
-                                lastModelUsed = "${reply.providerUsed} (${reply.usedModel})",
+                                lastModelUsed = if (reply.usedModel.isBlank() || reply.providerUsed.contains(reply.usedModel)) reply.providerUsed else "${reply.providerUsed} (${reply.usedModel})",
                                 lastLatencyMs = reply.latencyMs
                             )
                         }

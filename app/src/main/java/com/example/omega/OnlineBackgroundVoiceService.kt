@@ -457,6 +457,8 @@ class OnlineBackgroundVoiceService : Service() {
             returnToWake("Screen locked")
             return
         }
+        val command = HandsFreeWakePolicy.commandAfterWake(text)
+        if (command.isBlank()) { listen(); return }
         listenDeadline = 0L
         phase = "Thinking"
         publish("Thinking...")
@@ -465,7 +467,7 @@ class OnlineBackgroundVoiceService : Service() {
             var streamStarted = false
             var streamFinalized = false
             val reply = withTimeoutOrNull(45_000L) {
-                repository.answerBackgroundQuestion(text.take(1_000)) { partial ->
+                repository.answerBackgroundQuestion(command.take(1_000)) { partial ->
                     main.post {
                         if (responseToken == responseGeneration && !streamFinalized && allowedOnlineAction() &&
                             prefs.settings.value.autoSpeak && phase in listOf("Thinking", "Speaking")) {

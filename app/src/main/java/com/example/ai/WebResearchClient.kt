@@ -253,6 +253,23 @@ internal class WebResearchClient {
         }.onFailure { if (it is CancellationException) throw it }
     }
 
+    /** Low-cost cached web excerpts; do not claim these are freshly fetched facts. */
+    suspend fun searchExa(apiKey: String, query: String): Result<WebResearchResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(apiKey.isNotBlank()) { "Configure an Exa free Search key" }
+            val cleanQuery = query.trim().take(400)
+            require(cleanQuery.isNotBlank()) { "Empty search query" }
+            val payload = JSONObject().put("query", cleanQuery).put("type", "lite").put("numResults", 5)
+                .put("contents", JSONObject().put("highlights", JSONObject().put("maxCharacters", 400)))
+            val request = Request.Builder().url("https://api.exa.ai/search").header("x-api-key", apiKey.trim())
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
+            providerClient.newCall(request).awaitParsed { response ->
+                if (!response.isSuccessful) throw IOException("Exa Search HTTP ${response.code}")
+                parseExaSearch(JSONObject(response.boundedJsonText(512L * 1024L)))
+            }
+        }.onFailure { if (it is CancellationException) throw it }
+    }
+
     // The paid Deep Research interaction endpoint is excluded by this account profile.
     @Suppress("UNUSED_PARAMETER")
     suspend fun runGeminiDeepResearch(apiKey: String, query: String): Result<WebResearchResult> =
@@ -308,6 +325,25 @@ internal class WebResearchClient {
     }
 
     companion object {
+        internal fun parseExaSearch(json: JSONObject): WebResearchResult {
+            val rows = json.optJSONArray("results") ?: JSONArray()
+            val references = LinkedHashMap<String, WebSourceReference>()
+            val snippets = mutableListOf<String>()
+            for (i in 0 until minOf(rows.length(), 5)) {
+                val item = rows.optJSONObject(i) ?: continue
+                val url = item.optString("url").trim().toHttpUrlOrNull() ?: continue
+                if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() || references.containsKey(url.toString())) continue
+                val title = com.example.security.DiagnosticRedaction.clean(item.optString("title").trim()).take(200).ifBlank { url.host }
+                val highlights = item.optJSONArray("highlights") ?: continue
+                val content = com.example.security.DiagnosticRedaction.clean((0 until minOf(highlights.length(), 3)).filter { !highlights.isNull(it) }.joinToString(" ") { highlights.optString(it) }).trim().take(400)
+                if (content.isBlank()) continue
+                references[url.toString()] = WebSourceReference(title, url.toString(), "Exa")
+                snippets.add("$title: $content")
+            }
+            if (references.isEmpty()) throw IOException("Exa returned no grounding sources")
+            return WebResearchResult("Cached web excerpts (freshness not verified):\n" + snippets.take(3).joinToString("\n"), references.values.toList(), "Exa Lite Search")
+        }
+
         internal fun parseTavilySearch(json: JSONObject): WebResearchResult {
             val rows = json.optJSONArray("results") ?: JSONArray()
             val references = LinkedHashMap<String, WebSourceReference>()
@@ -336,6 +372,7 @@ internal class WebResearchClient {
             return when {
                 message.contains("local model budget", true) -> "Local request budget exhausted"
                 message.contains("Configure a Tavily", true) -> "Add a free Tavily Search key in Settings → API Keys" 
+                message.contains("Exa Search", true) && code != null -> "Exa Search HTTP $code: check key or free credits"
                 message.contains("Tavily Search HTTP 432", true) -> "Tavily free search credits exhausted"
                 message.contains("Tavily Search", true) && code != null -> "Tavily Search HTTP $code: check key or free credits"
                 code == "401" -> "HTTP 401: API authentication rejected"

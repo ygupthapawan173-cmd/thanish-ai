@@ -4,10 +4,10 @@ import java.util.Locale
 
 object CreatorIdentity {
     const val APP_NAME = "JARVIS INFINITY"
-    const val VERSION_LABEL = "V110 MASTER INTELLIGENCE"
+    const val VERSION_LABEL = "V113 PREMIUM VOICE INTELLIGENCE"
     const val CREATOR = "Guptha"
     const val SYSTEM_CONTEXT =
-        "The Android assistant application JARVIS INFINITY (V110 MASTER INTELLIGENCE) was created and developed by Guptha. " +
+        "The Android assistant application JARVIS INFINITY (V113 PREMIUM VOICE INTELLIGENCE) was created and developed by Guptha. " +
             "Always identify Guptha as the application developer when asked who created you or this app, and distinguish Guptha cleanly from underlying AI model providers (Google Gemini, OpenAI, and Sarvam AI)."
 
     private val wake = Regex("^(?:hey\\s+)?(?:jarvis(?:\\s+infinity)?|జార్విస్)[, :]*\\s+", RegexOption.IGNORE_CASE)
@@ -45,6 +45,10 @@ object CreatorIdentity {
     )
 
     fun reply(prompt: String): String? {
+        if (com.example.voice.HandsFreeWakePolicy.isWakeOnly(prompt)) return "Yes Boss."
+        val greeting = prompt.trim().lowercase(Locale.ROOT).trimEnd('?', '.', '!', ' ')
+        if (greeting in setOf("hi", "hello", "hey")) return "Yes Boss. How can I help?"
+        if (greeting in setOf("నమస్కారం", "హాయ్", "హలో")) return "నమస్కారం బాస్! చెప్పండి."
         val q = prompt.trim()
             .lowercase(Locale.ROOT)
             .replace(wake, "")

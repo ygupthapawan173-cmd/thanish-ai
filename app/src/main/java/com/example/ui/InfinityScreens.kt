@@ -114,7 +114,8 @@ fun HomeTabScreen(
         modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center
     ) {
-        val orbSize = minOf(maxWidth * 0.98f, maxHeight * 0.69f, 400.dp)
+        val orbSize = minOf(maxWidth * 0.94f, maxHeight * 0.58f, 360.dp)
+        Column(Modifier.fillMaxWidth().padding(bottom = 42.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         SapphireMicOrb(
             rawAmplitude = uiState.audioAmplitude,
             listeningState = uiState.aiActivityState,
@@ -125,6 +126,9 @@ fun HomeTabScreen(
                 viewModel.toggleVoiceListening()
             }
         )
+        ParticleRibbonWaveform(isActive = uiState.isListening || uiState.isSpeaking, audioAmplitude = uiState.audioAmplitude, height = 44.dp, modifier = Modifier.fillMaxWidth(0.84f))
+        Text(if (active) detail else "HEY JARVIS", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
+        }
         androidx.compose.animation.AnimatedVisibility(
             visible = active,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
@@ -389,7 +393,6 @@ fun AiBrainTabScreen(
     val s = uiState.settings
     val context = LocalContext.current
     var promptDraft by rememberSaveable { mutableStateOf("") }
-    var quickSearch by remember { mutableStateOf("") }
 
     LazyColumn(
         modifier = Modifier
@@ -409,145 +412,16 @@ fun AiBrainTabScreen(
         }
         conversationItems(uiState, viewModel, onOpenCamera, context, promptDraft) { promptDraft = it }
         item {
-            Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp)) {
-                Text("AI Brain Architecture", color = OmegaColors.IceWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text("Gemini Direct & OpenAI GPT with Live Search Grounding", color = OmegaColors.MutedSlate, fontSize = 12.sp)
-                Spacer(Modifier.height(10.dp))
-
-                Text("Active Provider", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                    AiProvider.entries.forEach { provider ->
-                        FilterChip(
-                            selected = s.activeProvider == provider,
-                            onClick = { viewModel.updateSettings { it.copy(activeProvider = provider) } },
-                            label = { Text(provider.displayName) },
-                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = OmegaColors.NeonBlue, selectedLabelColor = OmegaColors.IceWhite)
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(10.dp))
-                Text("Intelligence Mode", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                    IntelligenceMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = s.intelligenceMode == mode,
-                            onClick = { viewModel.updateSettings { it.copy(intelligenceMode = mode) } },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
-                            label = { Text(mode.label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2) },
-                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = OmegaColors.NeonBlue, selectedLabelColor = OmegaColors.IceWhite)
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(8.dp))
-                BrainToggleRow("Live Internet Search Grounding", s.webSearchGrounding) { checked ->
+            Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Automatic Intelligence", color = OmegaColors.IceWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("Task routing • Model fallback • Quota protection", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+                Text(if (s.allowPaidModels) "Paid models explicitly authorized" else "Free-model protection active", color = OmegaColors.NeonCyan, fontSize = 12.sp)
+                BrainToggleRow("Live Internet Search", s.webSearchGrounding) { checked ->
                     viewModel.updateSettings { it.copy(webSearchGrounding = checked) }
                 }
-                BrainToggleRow("Gemini Deep Research Workflows", s.deepResearchEnabled) { checked ->
-                    viewModel.updateSettings { it.copy(deepResearchEnabled = checked) }
-                }
-                BrainToggleRow("Free Model Priority", s.freeModelPriority) { checked ->
-                    viewModel.updateSettings { it.copy(freeModelPriority = checked) }
-                }
-
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = { viewModel.discoverAllModels() },
-                    enabled = !uiState.isDiscoveringModels,
-                    colors = ButtonDefaults.buttonColors(containerColor = OmegaColors.NeonBlue),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(if (uiState.isDiscoveringModels) "Discovering Official Catalogs..." else "Discover Live Provider Models")
-                }
-            }
-        }
-
-        // Live Internet Search Quick Runner
-        item {
-            Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Public, contentDescription = null, tint = OmegaColors.NeonCyan, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Live Internet Research / Website URL", color = OmegaColors.IceWhite, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = quickSearch,
-                        onValueChange = { quickSearch = it },
-                        placeholder = { Text("News, fact check, or https://...", color = OmegaColors.MutedSlate) },
-                        colors = omegaTextFieldColors(),
-                        modifier = Modifier.weight(1f),
-                        singleLine = true
-                    )
-                    Button(
-                        onClick = {
-                            if (quickSearch.isNotBlank()) {
-                                val q = quickSearch
-                                quickSearch = ""
-                                viewModel.askAssistant(q)
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = OmegaColors.NeonBlue)
-                    ) { Text("Research") }
-                }
-            }
-        }
-
-        // 8 Requested Models Honest Verification Cards
-        item {
-            Text("Target Models & Catalog Substitution Status", color = OmegaColors.IceWhite, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-        }
-        items(uiState.catalogStatuses) { status ->
-            val selected = status.effectiveModelId == s.activeChatModel() || status.spec.officialId == s.activeChatModel()
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .omegaGlassCard(14.dp, highlighted = selected)
-                    .clickable {
-                        viewModel.updateSettings { cur ->
-                            if (status.spec.provider == "GEMINI") {
-                                cur.copy(activeProvider = AiProvider.GEMINI, geminiChatModel = status.effectiveModelId)
-                            } else {
-                                cur.copy(activeProvider = AiProvider.OPENAI, openAiModel = status.effectiveModelId)
-                            }
-                        }
-                    }
-                    .padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("${status.spec.displayName} → ${status.effectiveModelId}", color = OmegaColors.IceWhite, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    Text("${status.spec.specialty}", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-                    Text(status.note, color = when (status.state) {
-                        CatalogVerificationState.VERIFIED_IN_CATALOG -> OmegaColors.EmeraldLive
-                        CatalogVerificationState.SUBSTITUTED -> OmegaColors.NeonCyan
-                        CatalogVerificationState.UNVERIFIED_KEY_REQUIRED -> OmegaColors.AmberWarn
-                    }, fontSize = 11.sp)
-                }
-                Text(if (selected) "ACTIVE" else "USE", color = OmegaColors.NeonCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-
-        // 20 Knowledge Domains
-        item {
-            Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp)) {
-                Text("20 Master Intelligence Knowledge Workflows", color = OmegaColors.IceWhite, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    KnowledgeDomain.entries.forEach { d ->
-                        Text(
-                            text = d.label,
-                            color = OmegaColors.IceWhite,
-                            fontSize = 11.sp,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(OmegaColors.ElevatedNavy)
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { viewModel.openSettingsPage(0) }, modifier = Modifier.weight(1f)) { Text("API Vault") }
+                    OutlinedButton(onClick = { viewModel.openSettingsPage(2) }, modifier = Modifier.weight(1f)) { Text("AI Health") }
                 }
             }
         }

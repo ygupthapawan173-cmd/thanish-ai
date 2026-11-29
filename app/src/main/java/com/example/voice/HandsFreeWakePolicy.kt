@@ -23,10 +23,12 @@ internal object HandsFreeWakePolicy {
         "okay jarvis"
     )
 
+    private val teluguPhrases = listOf("హే జార్విస్", "ఏ జార్విస్", "హేయ్ జార్విస్", "హే జార్విస్‌")
+
     // Match only an explicit leading greeting and complete wake phrase.
     // Use one matcher for detection and command extraction; longest aliases first.
     private val WAKE_PREFIX_REGEX = Regex(
-        "^(?:" + (phrases + "హే జార్విస్").sortedByDescending { it.length }
+        "^(?:" + (phrases + teluguPhrases).sortedByDescending { it.length }
             .joinToString("|") { Regex.escape(it) } + ")(?=$|[\\s,:.!?;])",
         RegexOption.IGNORE_CASE
     )
@@ -53,8 +55,17 @@ internal object HandsFreeWakePolicy {
     /** Keyless ASR accepts a complete explicit wake phrase; bare JARVIS only on final results. */
     fun matchesKeylessWake(transcript: String, finalResult: Boolean): Boolean {
         val clean = normalizedTranscript(transcript).lowercase(Locale.ROOT).trimEnd('.', '!', '?', ',')
-        return clean in phrases || clean == "హే జార్విస్" ||
+        return clean in phrases || clean in teluguPhrases ||
             (finalResult && (clean == "jarvis" || clean == "జార్విస్"))
+    }
+
+    /** Only a complete standalone wake is consumed locally; commands keep their content. */
+    fun isWakeOnly(transcript: String): Boolean = matchesKeylessWake(transcript, true)
+
+    fun commandAfterWake(transcript: String): String = when {
+        isWakeOnly(transcript) -> ""
+        matchesPartialWake(transcript) -> stripWakePrefix(transcript)
+        else -> transcript.trim()
     }
 
     /** Early wake only for a complete standalone phrase, never a partial command. */

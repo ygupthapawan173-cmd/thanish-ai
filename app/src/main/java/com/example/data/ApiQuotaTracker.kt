@@ -44,7 +44,32 @@ object ApiQuotaTracker {
     private val modelBudget = com.example.ai.GeminiModelSelectionPolicy.requestBudget
     val modelBudgetDiagnostics = modelBudget.diagnostics
     fun refreshModelBudgetDiagnostics() = modelBudget.refresh()
-    fun attachModelBudget(context: android.content.Context) {
+    private var searchPrefs: android.content.SharedPreferences? = null
+    private val searchCooldown = mutableMapOf<String, Long>()
+    private fun month(now: Long) = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneOffset.UTC).let { it.year * 12L + it.monthValue }
+    @Synchronized fun searchUsage(provider: String, now: Long = System.currentTimeMillis()): Int {
+        val prefs = searchPrefs ?: return 0
+        val stored = prefs.getLong(provider + "_month", 0L)
+        return if (stored >= month(now)) prefs.getInt(provider + "_count", 0).coerceAtLeast(0) else 0
+    }
+    /** Local conservative attempt cap, not provider-reported balance. Fail closed if storage fails. */
+    @Synchronized fun reserveSearch(provider: String, now: Long = System.currentTimeMillis()): Boolean {
+        val cap = when (provider) { "tavily" -> 1000; "exa" -> 2500; else -> return false }
+        val prefs = searchPrefs ?: return false
+        if ((searchCooldown[provider] ?: 0L) > android.os.SystemClock.elapsedRealtime()) return false
+        val count = searchUsage(provider, now)
+        if (count >= cap) return false
+        val period = maxOf(month(now), prefs.getLong(provider + "_month", 0L))
+        return prefs.edit().putLong(provider + "_month", period).putInt(provider + "_count", count + 1).commit()
+    }
+    @Synchronized fun coolSearch(provider: String, error: Throwable?) {
+        val message = error?.message.orEmpty()
+        if (listOf("HTTP 401", "HTTP 403", "HTTP 429", "HTTP 432").any { it in message }) {
+            searchCooldown[provider] = android.os.SystemClock.elapsedRealtime() + 60_000L
+        }
+    }
+    @Synchronized fun attachModelBudget(context: android.content.Context) {
+        searchPrefs = context.applicationContext.getSharedPreferences("search_attempt_budget", android.content.Context.MODE_PRIVATE)
         val prefs = context.applicationContext.getSharedPreferences("gemini_model_budget", android.content.Context.MODE_PRIVATE)
         modelBudget.attach(
             load = { prefs.getString("reservations", "").orEmpty() },

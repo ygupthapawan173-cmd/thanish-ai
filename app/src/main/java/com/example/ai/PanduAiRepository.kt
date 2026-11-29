@@ -790,13 +790,24 @@ class PanduAiRepository(
         var failure: Throwable = IOException("No eligible search provider")
         // An explicitly configured search-only key bypasses unavailable Gemini 2.5 grounding.
         // Send the current search query only; never attach private history or other credentials.
-        if (s.tavilySearchKey.isNotBlank()) {
+        if (s.tavilySearchKey.isNotBlank() && ApiQuotaTracker.reserveSearch("tavily")) {
             onActivityChange(AiActivityState.SEARCHING, "Searching the live web via Tavily...")
             val search = webResearch.searchTavily(s.tavilySearchKey, query)
             if (search.isSuccess) return search
             val error = search.exceptionOrNull()
             if (error is CancellationException) throw error
             if (error != null) failure = error
+            ApiQuotaTracker.coolSearch("tavily", error)
+        }
+        if (s.exaSearchKey.isNotBlank() && ApiQuotaTracker.reserveSearch("exa")) {
+            coroutineContext.ensureActive()
+            onActivityChange(AiActivityState.SEARCHING, "Searching cached web sources via Exa...")
+            val search = webResearch.searchExa(s.exaSearchKey, query)
+            if (search.isSuccess) return search
+            val error = search.exceptionOrNull()
+            if (error is CancellationException) throw error
+            if (error != null) failure = error
+            ApiQuotaTracker.coolSearch("exa", error)
         }
         onActivityChange(AiActivityState.SEARCHING, "Searching authorized Gemini models...")
         for (slot in orderedSlots.filter { it.provider == SlotProvider.GEMINI && (!it.isPaidTier || s.allowPaidModels) }) {
@@ -807,7 +818,7 @@ class PanduAiRepository(
             if (result.isSuccess) return result
             val error = result.exceptionOrNull()
             if (error is CancellationException) throw error
-            if (s.tavilySearchKey.isBlank() && error != null && (!error.message.orEmpty().startsWith("No eligible") || failure.message.orEmpty().startsWith("No eligible"))) failure = error
+            if (s.tavilySearchKey.isBlank() && s.exaSearchKey.isBlank() && error != null && (!error.message.orEmpty().startsWith("No eligible") || failure.message.orEmpty().startsWith("No eligible"))) failure = error
             // Unknown project identity: never rotate keys to bypass project quota.
             if (GeminiModelSelectionPolicy.isProjectWideQuota(error?.message.orEmpty())) break
         }
@@ -825,7 +836,7 @@ class PanduAiRepository(
                 if (error != null) failure = error
             }
         }
-        if (!s.allowPaidModels && s.tavilySearchKey.isBlank() &&
+        if (!s.allowPaidModels && s.tavilySearchKey.isBlank() && s.exaSearchKey.isBlank() &&
             (parseHttpCode(failure.message) in setOf(400, 403, 404, 429) || failure.message.orEmpty().startsWith("No eligible"))) {
             failure = IOException("Configure a Tavily free Search key", failure)
         }

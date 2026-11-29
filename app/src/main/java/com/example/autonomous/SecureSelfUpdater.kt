@@ -117,6 +117,10 @@ class SecureSelfUpdater(
             var handedOff = false
             try {
             val req = Request.Builder().url(release.apkDownloadUrl).get().build()
+            var downloaded = false
+            for (attempt in 1..3) {
+                coroutineContext.ensureActive()
+                try {
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) throw IOException("APK download failed HTTP ${resp.code}")
                 val body = resp.body ?: throw IOException("Empty APK stream.")
@@ -134,10 +138,23 @@ class SecureSelfUpdater(
                             require(total <= UpdateTransferPolicy.MAX_APK_BYTES) { "APK exceeds size limit" }
                             out.write(buffer, 0, n)
                         }
-                        require(total > 0L && (body.contentLength() < 0L || total == body.contentLength())) { "Incomplete APK stream" }
+                        if (total <= 0L || (body.contentLength() >= 0L && total != body.contentLength())) throw IOException("Incomplete APK stream")
                     }
                 }
             }
+
+                    downloaded = true
+                    break
+                } catch (e: IOException) {
+                    coroutineContext.ensureActive()
+                    if (attempt == 3) throw e
+                    // Never append unverified partial bytes; retry a clean bounded transfer.
+                    apkFile.outputStream().use { }
+                    onProgress("Download interrupted — retrying (" + (attempt + 1) + "/3)")
+                    kotlinx.coroutines.delay(750L * attempt)
+                }
+            }
+            check(downloaded) { "APK download incomplete" }
 
             // 4. Mandatory SHA-256 verification
             onProgress("Verifying SHA-256 integrity...")

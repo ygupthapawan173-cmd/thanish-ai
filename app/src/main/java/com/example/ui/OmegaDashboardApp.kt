@@ -89,7 +89,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
     val haptic = LocalHapticFeedback.current
     BackHandler(enabled = uiState.currentTab != JarvisTab.HOME) {
         if (uiState.currentTab == JarvisTab.SETTINGS && uiState.settingsCategoryPage >= 0) viewModel.openSettingsPage(-1)
-        else if (uiState.currentTab == JarvisTab.VOICE && uiState.settingsCategoryPage in setOf(1, 8, 9)) viewModel.navigateTo(JarvisTab.VOICE)
+        else if (uiState.currentTab in setOf(JarvisTab.VOICE, JarvisTab.CONTROL, JarvisTab.DASHBOARD)) viewModel.openSettingsPage(-1)
         else viewModel.navigateTo(JarvisTab.HOME)
     }
     MicFirstLaunchPermissions(viewModel)
@@ -239,24 +239,30 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                 }
             }
 
-            // Floating six-tab glass dock; no live blur allocations.
+            // Three primary tabs; legacy tools remain accessible on demand from Settings.
+            val primaryTabs = listOf(JarvisTab.HOME, JarvisTab.AI_BRAIN, JarvisTab.SETTINGS)
+            val selectedTab = when (uiState.currentTab) {
+                JarvisTab.HOME -> JarvisTab.HOME
+                JarvisTab.AI_BRAIN -> JarvisTab.AI_BRAIN
+                else -> JarvisTab.SETTINGS
+            }
             BoxWithConstraints(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
                     .clip(RoundedCornerShape(30.dp))
-                    .background(Color(0xC51B2944))
+                    .background(Brush.horizontalGradient(listOf(Color(0xE50A234D), Color(0xE5122459), Color(0xE52E1459))))
                     .border(1.dp, Brush.horizontalGradient(listOf(Color(0x5565E9FF), Color(0x228C8AFF), Color(0x555D78FF))), RoundedCornerShape(30.dp))
                     .padding(horizontal = 4.dp, vertical = 6.dp)
             ) {
-                val cellWidth = maxWidth / JarvisTab.entries.size
-                val pillOffset by animateDpAsState(cellWidth * uiState.currentTab.ordinal,
+                val cellWidth = maxWidth / primaryTabs.size
+                val pillOffset by animateDpAsState(cellWidth * primaryTabs.indexOf(selectedTab),
                     animationSpec = tween(if (reduced) 0 else 260, easing = FastOutSlowInEasing), label = "Dock active pill")
                 Box(Modifier.offset(x = pillOffset).width(cellWidth).height(52.dp)
                     .clip(RoundedCornerShape(22.dp)).background(OmegaColors.NeonCyan.copy(alpha = 0.15f))
                     .border(1.dp, OmegaColors.NeonCyan.copy(alpha = 0.24f), RoundedCornerShape(22.dp)))
                 Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically) {
-                JarvisTab.entries.forEach { tab ->
-                    val selected = uiState.currentTab == tab
+                primaryTabs.forEach { tab ->
+                    val selected = selectedTab == tab
                     val icon = when (tab) {
                         JarvisTab.HOME -> R.drawable.mic_ic_nav_home
                         JarvisTab.DASHBOARD -> R.drawable.mic_ic_nav_core

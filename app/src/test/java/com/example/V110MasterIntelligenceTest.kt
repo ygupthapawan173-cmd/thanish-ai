@@ -296,4 +296,16 @@ class V110MasterIntelligenceTest {
         assertTrue(ReleaseVersionPolicy.newer("v111", "V110 MASTER INTELLIGENCE"))
         assertTrue(UpdateTransferPolicy.validRepo("ygupthapawan173-cmd/thanish-ai"))
     }
+    @Test fun exaSearchRequiresHttpsEvidenceAndLabelsCachedResults() {
+        val rows = org.json.JSONArray().put(JSONObject().put("url", "http://invalid.example").put("highlights", org.json.JSONArray().put("Bad")))
+            .put(JSONObject().put("url", "https://valid.example/info").put("title", "Evidence").put("highlights", org.json.JSONArray().put("Example excerpt")))
+        val result = WebResearchClient.parseExaSearch(JSONObject().put("results", rows))
+        assertTrue(result.answerText.contains("freshness not verified"))
+        assertTrue(result.answerText.contains("Example excerpt"))
+        assertFalse(result.answerText.contains("Bad"))
+        assertTrue(runCatching { WebResearchClient.parseExaSearch(JSONObject()) }.isFailure)
+        assertEquals("Yes Boss.", CreatorIdentity.reply("ఏ జార్విస్"))
+        assertTrue(CreatorIdentity.reply("Who created JARVIS INFINITY?")!!.contains("V113"))
+    }
+
 }

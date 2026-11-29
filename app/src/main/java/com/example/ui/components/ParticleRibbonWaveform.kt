@@ -45,8 +45,9 @@ fun ParticleRibbonWaveform(
             val d = abs(i - (count - 1) / 2f) / ((count - 1) / 2f)
             val h = size.height * 0.43f * levels[i] * (1f - 0.25f*d)
             val x = (i+1)*step
-            drawLine(color.copy(alpha = 0.18f), Offset(x,middle-h), Offset(x,middle+h), 5.dp.toPx(), StrokeCap.Round)
-            drawLine(color, Offset(x,middle-h-1f), Offset(x,middle+h+1f), 1.8.dp.toPx(), StrokeCap.Round)
+            val bandColor = androidx.compose.ui.graphics.lerp(Color(0xFFB975FF), Color(0xFF00DFFF), d)
+            drawLine(bandColor.copy(alpha = 0.18f), Offset(x,middle-h), Offset(x,middle+h), 5.dp.toPx(), StrokeCap.Round)
+            drawLine(bandColor, Offset(x,middle-h-1f), Offset(x,middle+h+1f), 1.8.dp.toPx(), StrokeCap.Round)
         }
         if (levels.all { it < 0.01f }) drawLine(color.copy(alpha = 0.55f), Offset(step,middle), Offset(size.width-step,middle), 1.dp.toPx())
     }

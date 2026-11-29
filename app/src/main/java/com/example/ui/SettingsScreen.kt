@@ -38,6 +38,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -108,6 +109,7 @@ fun SettingsTabScreen(
     }
     val apiReady = uiState.internetValidated && uiState.slots.any { it.enabled && it.status == SlotStatus.VERIFIED && !it.isCoolingDown(System.currentTimeMillis()) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var showAdvanced by rememberSaveable { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier
@@ -164,7 +166,7 @@ fun SettingsTabScreen(
                     )
                 }
             }
-            val visible = listOf(0, 2, 10, 5, 11, 12, 3, 4, 6, 7).map { SETTINGS_SECTIONS[it] }.filter { sec ->
+            val visible = (if (showAdvanced || searchQuery.isNotBlank()) listOf(0, 1, 8, 4, 5, 6, 2, 9, 3, 10, 11, 12, 7) else listOf(0, 1, 8, 4, 5, 6)).map { SETTINGS_SECTIONS[it] }.filter { sec ->
                 SettingsSearchPolicy.matches(searchQuery, sec.title, sec.subtitle, sec.aliases)
             }
             if (visible.isEmpty()) item { Text("No matching settings. Try another search.", color = OmegaColors.IceWhite, modifier = Modifier.fillMaxWidth().omegaGlassCard().padding(16.dp)) }
@@ -229,22 +231,26 @@ fun SettingsTabScreen(
                     }
                 }
             }
-            item { Spacer(Modifier.height(10.dp)) }
+            item {
+                OutlinedButton(onClick = { showAdvanced = !showAdvanced }, modifier = Modifier.fillMaxWidth()) { Text(if (showAdvanced) "Hide advanced settings" else "Advanced settings") }
+                if (showAdvanced) OutlinedButton(onClick = { viewModel.navigateTo(JarvisTab.CONTROL) }, modifier = Modifier.fillMaxWidth()) { Text("Manual device setup") }
+                Spacer(Modifier.height(10.dp))
+            }
             return@LazyColumn
         }
 
         // Stable page IDs preserve existing navigation deep links.
         when (page) {
             0 -> item { ApiSlotManagerSection(uiState, viewModel) }
-            1 -> item { OutlinedButton(onClick = { viewModel.openSettingsPage(1) }) { Text("Open Voice Preferences") } }
+            1 -> item { VoicePreferencesSection(uiState, viewModel) }
             2 -> item { ModelDiscoverySection(uiState, viewModel) }
             3 -> item { BackgroundBatterySection(uiState, viewModel) }
             4 -> item { MicPermissionCenter(uiState, viewModel) }
             5 -> item { PrivacySecuritySection(uiState, viewModel) }
             6 -> item { SelfUpgradeSection(uiState, viewModel) }
             7 -> item { AboutSection() }
-            8 -> item { OutlinedButton(onClick = { viewModel.openSettingsPage(8) }) { Text("Open Wake & Listening") } }
-            9 -> item { OutlinedButton(onClick = { viewModel.openSettingsPage(9) }) { Text("Open HD Voice Studio") } }
+            8 -> item { WakeSettingsSection(uiState, viewModel) }
+            9 -> item { Column(Modifier.fillMaxWidth().omegaGlassCard(20.dp).padding(14.dp)) { OfflineHdVoiceSettings(uiState, viewModel) } }
             11 -> item { LiveDiagnosticXRay(uiState, viewModel) }
             12 -> item { ExportConfigSection(uiState) }
             10 -> item {
@@ -349,6 +355,8 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
     val s = uiState.settings
     var searchKeyDraft by remember { mutableStateOf("") }
     var searchKeyError by remember { mutableStateOf("") }
+    var exaDraft by remember { mutableStateOf("") }
+    var exaError by remember { mutableStateOf("") }
     var editingId by remember { mutableStateOf<String?>(null) }
     var editorOpen by remember { mutableStateOf(false) }
     var newProvider by remember { mutableStateOf(SlotProvider.GEMINI) }
@@ -411,6 +419,27 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
             }
             if (searchKeyError.isNotBlank()) Text(searchKeyError, color = OmegaColors.AmberWarn, fontSize = 12.sp)
             Text("Get a free key at app.tavily.com", color = OmegaColors.NeonCyan, fontSize = 12.sp)
+        }
+
+        Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Web Search fallback • Exa", color = OmegaColors.NeonCyan, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(if (s.exaSearchKey.isNotBlank()) "Key configured • verify with a live query" else "Optional free account key", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+            Text("Tavily first, Exa Lite fallback (cached excerpts). Local monthly attempts: Tavily " + com.example.data.ApiQuotaTracker.searchUsage("tavily") + "/1000 • Exa " + com.example.data.ApiQuotaTracker.searchUsage("exa") + "/2500. Provider balances can differ. Keep paid billing disabled at both providers.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+            OutlinedTextField(value = exaDraft, onValueChange = { exaDraft = it.take(256); exaError = "" }, label = { Text("Exa free API key") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    runCatching { viewModel.updateSettings { it.copy(exaSearchKey = exaDraft.trim()) } }
+                        .onSuccess { exaDraft = ""; exaError = "" }
+                        .onFailure { exaError = "Could not securely store search key" }
+                }, enabled = exaDraft.trim().isNotBlank()) { Text("Add Exa Key") }
+                OutlinedButton(onClick = {
+                    runCatching { viewModel.updateSettings { it.copy(exaSearchKey = "") } }
+                        .onSuccess { exaDraft = ""; exaError = "" }
+                        .onFailure { exaError = "Could not remove search key" }
+                }, enabled = s.exaSearchKey.isNotBlank()) { Text("Remove") }
+            }
+            if (exaError.isNotBlank()) Text(exaError, color = OmegaColors.AmberWarn, fontSize = 12.sp)
+            Text("Free account: dashboard.exa.ai", color = OmegaColors.NeonCyan, fontSize = 12.sp)
         }
 
         repeat(maxOf(ApiSlotManager.MAX_SLOTS, uiState.slots.size)) { index ->
@@ -512,19 +541,25 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
 
 @Composable
 internal fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduViewModel) {
-    Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp)) {
-        val s = uiState.settings
-        BrainToggleRow("Microphone Privacy Mute (Instant Kill)", s.micPrivacyMuted) { checked -> viewModel.updateSettings { it.copy(micPrivacyMuted = checked) } }
-        BrainToggleRow("Cloud Audio Streaming Consent", s.cloudAudioConsentGranted) { checked -> viewModel.updateSettings { it.copy(cloudAudioConsentGranted = checked) } }
-        BrainToggleRow("Auto-Speak Replies", s.autoSpeak) { checked -> viewModel.updateSettings { it.copy(autoSpeak = checked) } }
-        BrainToggleRow("Continuous Conversation", s.continuousConversation) { checked -> viewModel.updateSettings { it.copy(continuousConversation = checked) } }
-        Text("Up to 5 follow-ups after spoken replies; stops on silence, mute or leaving app.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-        BrainToggleRow("Live Audio Session Mode", s.useLiveSessionAudio) { checked -> viewModel.updateSettings { it.copy(useLiveSessionAudio = checked) } }
-        OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) { Text("Offline Voice Packs") }
-        Spacer(Modifier.height(8.dp))
-        OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.navigateTo(JarvisTab.VOICE) }, modifier = Modifier.fillMaxWidth()) {
-            Text("Open Full Voice Tab", color = OmegaColors.NeonCyan)
+    val s = uiState.settings
+    Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Language & voice", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf("auto" to "Auto", "te-IN" to "Telugu", "en-IN" to "English").forEach { (tag, label) ->
+                FilterChip(selected = s.languageTag == tag, onClick = { viewModel.updateSettings { it.copy(languageTag = tag) } }, label = { Text(label) })
+            }
         }
+        BrainToggleRow("Speak replies", s.autoSpeak) { checked -> viewModel.updateSettings { it.copy(autoSpeak = checked) } }
+        BrainToggleRow("Microphone privacy mute", s.micPrivacyMuted) { checked -> viewModel.updateSettings { it.copy(micPrivacyMuted = checked) } }
+        var speed by remember(s.voicePlaybackSpeed) { mutableStateOf(s.voicePlaybackSpeed) }
+        Text("Playback speed: " + String.format(java.util.Locale.US, "%.1f×", speed), color = OmegaColors.MutedSlate)
+        Slider(value = speed, onValueChange = { speed = it }, valueRange = 0.8f..1.2f, steps = 3, onValueChangeFinished = { viewModel.updateSettings { it.copy(voicePlaybackSpeed = speed) } })
+        var volume by remember(uiState.mediaVolumePercent) { mutableStateOf(uiState.mediaVolumePercent.toFloat()) }
+        Text("Volume: " + volume.toInt() + "%", color = OmegaColors.MutedSlate)
+        Slider(value = volume, onValueChange = { volume = it }, valueRange = 0f..100f, onValueChangeFinished = { viewModel.setMediaVolume(volume.toInt()) })
+        OutlinedButton(onClick = { viewModel.toggleLiveSession(useOpenAi = false) }, modifier = Modifier.fillMaxWidth()) { Text(if (uiState.liveDuplexState.isConnected || uiState.liveDuplexState.isConnecting) "Stop Gemini Live" else "Start Gemini Live") }
+        OutlinedButton(onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) { Text("Voice previews & advanced") }
+        Text("Voice engine selection and recovery use existing automatic policies.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
     }
 }
 

@@ -102,8 +102,8 @@ fun SapphireMicOrb(
     val isActive = listeningState != AiActivityState.STANDBY
 
     // Load AGSL RuntimeShader once on API 33+
-    val orbShader = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    val orbShader = remember(pureOrb) {
+        if (!pureOrb && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             runCatching {
                 val src = context.resources.openRawResource(R.raw.mic_sapphire_orb)
                     .bufferedReader().use { it.readText() }
@@ -130,8 +130,8 @@ fun SapphireMicOrb(
 
     // Adaptive FPS animation clock: pauses completely when backgrounded to save battery & GPU
     var timeSeconds by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(frameMs, foreground, isActive) {
-        if (!foreground) return@LaunchedEffect
+    LaunchedEffect(frameMs, foreground, isActive, pureOrb) {
+        if (!foreground || (pureOrb && !isActive)) return@LaunchedEffect
         val minFrameNanos = (if (isActive) frameMs else maxOf(frameMs, 66L)) * 1_000_000L
         var lastTick = 0L
         var lastEmit = 0L
@@ -171,7 +171,9 @@ fun SapphireMicOrb(
             if (!pureOrb) drawHolographicRings(center, minDim, timeSeconds, amplitude, isActive)
 
             // 3. 3D Volumetric Sapphire Core (AGSL on API 33+ or Canvas Fallback)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && orbShader != null) {
+            if (pureOrb) {
+                drawMinimalGlassOrb(center, minDim * 0.39f, amplitude, timeSeconds, isActive, listeningState)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && orbShader != null) {
                 orbShader.setFloatUniform("iResolution", size.width, size.height)
                 orbShader.setFloatUniform("iTime", timeSeconds)
                 orbShader.setFloatUniform("iAmplitude", amplitude)
@@ -201,7 +203,7 @@ fun SapphireMicOrb(
             }
 
             // 4. Adaptive Orbital Energy Particles
-            val activeParticles = (particles.size * particleScale * (if (pureOrb) 0.28f else 1f)).toInt().coerceIn(0, particles.size)
+            val activeParticles = if (pureOrb) 0 else (particles.size * particleScale).toInt().coerceIn(0, particles.size)
             for (i in 0 until activeParticles) {
                 val p = particles[i]
                 val angleRad = Math.toRadians((p.baseAngleDeg + timeSeconds * p.speedDegPerSec).toDouble())
@@ -251,6 +253,31 @@ fun SapphireMicOrb(
                 textAlign = TextAlign.Center
             )
         }
+    }
+}
+
+/** Native gradient sphere: no shader, texture, particles or animated work while idle. */
+private fun DrawScope.drawMinimalGlassOrb(center: Offset, baseRadius: Float, amplitude: Float, time: Float, active: Boolean, state: AiActivityState) {
+    val r = baseRadius * (1f + amplitude * 0.06f)
+    if (r <= 0f) return
+    val cyan = Color(0xFF00E5FF)
+    val violet = Color(0xFF874DFF)
+    val energy = when (state) {
+        AiActivityState.THINKING -> violet
+        AiActivityState.SPEAKING -> Color(0xFF70F5DF)
+        else -> cyan
+    }
+    val glow = if (active) (0.23f + 0.2f * amplitude) else 0.17f
+    drawCircle(Brush.radialGradient(listOf(energy.copy(alpha = glow), Color.Transparent), center, r * 1.32f), radius = r * 1.32f, center = center)
+    drawCircle(Brush.radialGradient(listOf(Color(0xFF17458F), Color(0xFF061734), Color(0xFF020A1C)), Offset(center.x - r * 0.12f, center.y - r * 0.20f), r * 1.15f), radius = r, center = center)
+    val shift = if (active) sin(time * 1.6f) * r * 0.10f else 0f
+    val inner = Offset(center.x + shift, center.y + r * 0.17f)
+    drawCircle(Brush.radialGradient(listOf(energy.copy(alpha = 0.68f + 0.2f * amplitude), Color(0xFF155BD3).copy(alpha = 0.28f), Color.Transparent), inner, r * 0.75f), radius = r * 0.75f, center = inner)
+    drawCircle(Brush.radialGradient(listOf(Color.Transparent, Color.Transparent, Color(0xFF1769CB).copy(alpha = 0.62f), cyan.copy(alpha = 0.92f)), center, r), radius = r, center = center)
+    drawCircle(Brush.sweepGradient(listOf(cyan, Color(0xFF5090FF), violet, Color(0xFF75EFFF), cyan), center), radius = r, center = center, style = Stroke(width = 2.dp.toPx()))
+    rotate(-34f, center) {
+        val highlight = Offset(center.x - r * 0.50f, center.y - r * 0.78f)
+        drawOval(brush = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.85f), Color(0xFF89DFFF).copy(alpha = 0.04f)), highlight.y, highlight.y + r * 0.28f), topLeft = highlight, size = Size(r * 1.0f, r * 0.28f))
     }
 }
 

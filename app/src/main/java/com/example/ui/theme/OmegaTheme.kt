@@ -51,8 +51,8 @@ object OmegaColors {
 }
 
 private val LocalCosmicGlass = staticCompositionLocalOf { false }
-private val cosmicBackdrop = Brush.verticalGradient(listOf(Color(0xFF0B1120), Color(0xFF131B3A), Color(0xFF1B1535)))
-private val cosmicBorder = Brush.linearGradient(listOf(Color(0x5565E9FF), Color(0x226E65FF), Color(0x449B88FF)))
+private val cosmicBackdrop = Brush.verticalGradient(listOf(Color(0xFF071F65), Color(0xFF164DB5), Color(0xFF402078), Color(0xFF100B26)))
+private val cosmicBorder = Brush.linearGradient(listOf(Color(0x8800E5FF), Color(0x442979FF), Color(0x66BD54FF)))
 
 @Composable
 fun CosmicSecondaryStyle(content: @Composable () -> Unit) {
@@ -62,7 +62,7 @@ fun CosmicSecondaryStyle(content: @Composable () -> Unit) {
 @Composable
 fun omegaSwitchColors(): SwitchColors = SwitchDefaults.colors(
     checkedThumbColor = OmegaColors.IceWhite,
-    checkedTrackColor = if (LocalCosmicGlass.current) Color(0xFF087A91) else OmegaColors.NeonBlue,
+    checkedTrackColor = if (LocalCosmicGlass.current) Color(0xFF00B8D4) else OmegaColors.NeonBlue,
     checkedBorderColor = OmegaColors.NeonCyan,
     uncheckedThumbColor = OmegaColors.MutedSlate,
     uncheckedTrackColor = OmegaColors.ElevatedNavy,
@@ -118,7 +118,7 @@ fun OmegaNavyBackdrop(
             .fillMaxSize()
             .background(
                 if (cosmic) cosmicBackdrop else Brush.verticalGradient(
-                    colors = listOf(JarvisColors.DeepVoid, JarvisColors.Obsidian, Color(0xFF0A1728), JarvisColors.DeepVoid)
+                    colors = listOf(Color.Black, Color.Black, Color(0xFF020610), Color.Black)
                 )
             )
     ) {
@@ -132,7 +132,7 @@ fun Modifier.omegaGlassCard(
 ): Modifier = composed {
     if (LocalCosmicGlass.current) {
         Modifier.clip(RoundedCornerShape(20.dp))
-            .background(Color.White.copy(alpha = 0.06f))
+            .background(Color(0xD0101929))
             .border(1.dp, cosmicBorder, RoundedCornerShape(20.dp))
     } else legacyGlassCard(cornerRadius, highlighted)
 }

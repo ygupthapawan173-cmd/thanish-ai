@@ -30,6 +30,10 @@ class V109WakeSpeedRegressionTest {
         assertFalse(HandsFreeWakePolicy.matchesEarlyOnlineWake("JARVIS"))
         assertFalse(HandsFreeWakePolicy.matchesEarlyOnlineWake("Hey JARVIS open camera"))
         assertTrue(HandsFreeWakePolicy.matchesOnlineWake("Hey JARVIS open camera"))
+        assertTrue(HandsFreeWakePolicy.isWakeOnly("ఏ జార్విస్"))
+        assertEquals("", HandsFreeWakePolicy.commandAfterWake("hey Jarvis!"))
+        assertEquals("open camera", HandsFreeWakePolicy.commandAfterWake("Hey JARVIS open camera"))
+        assertEquals("weather today", HandsFreeWakePolicy.commandAfterWake("weather today"))
     }
 
     @Test

@@ -30,11 +30,11 @@ class WakeOrbActivity : ComponentActivity() {
         }
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                Column(Modifier.fillMaxSize().background(Color(0xFF050D20)), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                    SapphireMicOrb(rawAmplitude = 0f, listeningState = AiActivityState.STANDBY, onOrbClick = { openAfterUnlock() })
+                Column(Modifier.fillMaxSize().background(Color.Black), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                    SapphireMicOrb(rawAmplitude = 0f, listeningState = AiActivityState.STANDBY, pureOrb = true, orbSize = 260.dp, onOrbClick = { openAfterUnlock() })
                     Spacer(Modifier.height(24.dp))
-                    Text("Hey JARVIS detected")
-                    Button(onClick = { openAfterUnlock() }) { Text("Unlock to continue") }
+                    Text("Hey JARVIS detected", color = Color(0xFFE8F4FF))
+                    Button(onClick = { openAfterUnlock() }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF164DB5), contentColor = Color.White)) { Text("Unlock to continue") }
                     TextButton(onClick = { finish() }) { Text("Dismiss") }
                 }
             }
