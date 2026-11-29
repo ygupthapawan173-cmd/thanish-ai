@@ -77,6 +77,8 @@ class VoiceInputController(
     private var offline = false
     private var lastLocale = AutoLanguageSession.DEFAULT_AUTO_LOCALE
     private var sessionTimeoutMs = 45_000L
+    private var sessionDeadlineMs = 0L
+    private fun remainingSessionMs() = VoiceSessionDeadlinePolicy.remaining(sessionDeadlineMs, SystemClock.elapsedRealtime())
     private var startedAtMs = 0L
 
     private val _state = MutableStateFlow(VoiceInputState())
@@ -93,6 +95,7 @@ class VoiceInputController(
             tried.clear()
             sessionTimeoutMs = timeoutMs.coerceIn(5_000L, 60_000L)
             startedAtMs = SystemClock.elapsedRealtime()
+            sessionDeadlineMs = startedAtMs + sessionTimeoutMs
 
             if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 _state.value = VoiceInputState(
@@ -113,6 +116,7 @@ class VoiceInputController(
     private fun cloudAllowed() = !released && !offline && !privacyRestricted() && hasValidatedInternet() && cloudConsentProvider()
 
     private fun tryNextCloudEngine() {
+        if (remainingSessionMs() == 0L) { finishError(6, "Speech session timed out"); return }
         if (!cloudAllowed()) {
             finishError(8, "Unlock screen and grant cloud audio consent; internet required")
             return
@@ -163,7 +167,7 @@ class VoiceInputController(
                 }
             }
         }
-        client.start(language)
+        client.start(language, remainingSessionMs())
     }
 
     private fun startSarvamStreaming(languageTag: String) {
@@ -252,6 +256,7 @@ class VoiceInputController(
     }
 
     private fun beginSystemRecognizer() {
+        if (remainingSessionMs() == 0L) { finishError(6, "Speech session timed out"); return }
         destroyRecognizer()
         val token = ++generation
         if (!VoiceMic.lease.owns(this)) {
@@ -392,9 +397,11 @@ class VoiceInputController(
         var launched = false
         fun launchCapture() {
             if (!current() || launched || enforcePrivacy()) return
+            val remaining = remainingSessionMs()
+            if (remaining == 0L) { finishError(6, "Speech session timed out"); return }
             launched = true
             runCatching { sr.startListening(intent) }.onFailure { retry(5) }
-            main.postDelayed({ if (current()) retry(6) }, sessionTimeoutMs)
+            if (current()) main.postDelayed({ if (current()) finishError(6, "Speech session timed out") }, remaining)
         }
 
         if (Build.VERSION.SDK_INT >= 33) {
@@ -435,7 +442,7 @@ class VoiceInputController(
         ++generation
         destroyRecognizer()
         main.removeCallbacksAndMessages(null)
-        if (VoiceRecoveryPolicy.retryable(code, language == "auto", attempts)) {
+        if (VoiceSessionDeadlinePolicy.canRetry(remainingSessionMs(), if (attempts == 0) 600L else 1200L) && VoiceRecoveryPolicy.retryable(code, language == "auto", attempts)) {
             attempts++
             if (language == "auto" && code in setOf(6, 7, 12, 13)) {
                 lastLocale = VoiceRecoveryPolicy.nextLocale(lastLocale)

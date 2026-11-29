@@ -45,8 +45,10 @@ internal class CloudTranscribeClient(
     private var lease = false
 
     @Synchronized
-    fun start(languageTag: String) {
+    fun start(languageTag: String, remainingMs: Long = 35_000L) {
         if (finished) return
+        if (remainingMs <= 0L) { fail("Speech session timed out"); return }
+        val captureBudget = remainingMs.coerceAtMost(35_000L)
         if (key.isBlank() || !allowed()) { fail("Cloud transcription unavailable"); return }
         if (!VoiceMic.lease.acquire(this)) { fail("Microphone busy"); return }
         lease = true
@@ -79,7 +81,8 @@ internal class CloudTranscribeClient(
             while (isActive && !finished) {
                 delay(200)
                 if (!allowed()) { fail("Cloud audio stopped for privacy"); break }
-                if (SystemClock.elapsedRealtime() - startMs > 35000L) { fail("Transcription timed out"); break }
+                val elapsed = SystemClock.elapsedRealtime() - startMs
+                if (VoiceSessionDeadlinePolicy.cloudExpired(elapsed, captureBudget, captureStarted)) { fail(if (captureStarted) "Transcription timed out" else "Transcription connection timed out"); break }
             }
         }
     }
