@@ -11,7 +11,7 @@ internal object DiagnosticRedaction {
     fun clean(text: String): String {
         val a = headers.replace(text) { it.groupValues[1] + "[REDACTED]" }
         val b = query.replace(a) { it.groupValues[1] + "[REDACTED]" }
-        return secret.replace(bearer.replace(b, "Bearer [REDACTED]"), "[REDACTED]")
+        return secret.replace(bearer.replace(b, "[REDACTED]"), "[REDACTED]")
     }
 }
 
