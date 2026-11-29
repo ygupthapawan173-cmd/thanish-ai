@@ -108,8 +108,7 @@ class PanduAiRepository(
         val delay = GeminiModelSelectionPolicy.quotaDelayMs(message, now)
         modelCooldown.mark(scopeFor(slot), model, now, delay)
         modelCooldown.mark(sharedQuotaScope, model, now, delay)
-        val low = message.lowercase(java.util.Locale.ROOT)
-        if ("spend" in low || "billing" in low || "project-wide" in low || "project wide" in low) {
+        if (GeminiModelSelectionPolicy.isProjectWideQuota(message)) {
             modelCooldown.mark(sharedQuotaScope, "*", now, delay)
         }
     }
@@ -125,8 +124,11 @@ class PanduAiRepository(
             discoveryService.discoverGeminiModels(slot.apiKey).getOrNull()?.let { rememberCatalog(slot.apiKey, it) }
         }
         val catalog = modelsFor(slot.apiKey)
-        return if (freePriority && !slot.isPaidTier) GeminiModelSelectionPolicy.orderedFreeQueue(catalog)
-        else GeminiModelSelectionPolicy.buildCandidates(preferred, catalog)
+        return if (!slot.isPaidTier) GeminiModelSelectionPolicy.orderedFreeQueue(catalog)
+        else if (freePriority) {
+            val free = GeminiModelSelectionPolicy.orderedFreeQueue(catalog)
+            (free + GeminiModelSelectionPolicy.buildCandidates(preferred, catalog)).distinct()
+        } else GeminiModelSelectionPolicy.buildCandidates(preferred, catalog)
     }
 
     @Volatile var cachedGeminiModels: List<String> = emptyList()
@@ -423,10 +425,10 @@ class PanduAiRepository(
         // 4. Cost Protection Guard
         val snap = ApiQuotaTracker.snapshot.value
         val costGuard = CostProtectionPolicy.evaluateRequest(
-            totalRequests = snap.totalRequests,
+            totalRequests = ApiQuotaTracker.requestsToday(),
             knownCostUsd = snap.knownCostUsd,
             providerBudgetUsd = 0.0,
-            isFreeMode = s.freeModelPriority
+            isFreeMode = !s.allowPaidModels || s.freeModelPriority
         )
         if (!costGuard.allowed) {
             return@withContext Result.failure(IllegalStateException(costGuard.reason ?: "Request quota cap reached"))
@@ -579,7 +581,7 @@ class PanduAiRepository(
             coroutineContext.ensureActive()
             val emitted = AtomicBoolean(false)
             val slotStarted = System.currentTimeMillis()
-            val result = ConnectionRecoveryManager.firstTextDeadline(index < eligible.lastIndex && !(slot.provider == SlotProvider.GEMINI && s.freeModelPriority && !slot.isPaidTier), { text ->
+            val result = ConnectionRecoveryManager.firstTextDeadline(index < eligible.lastIndex && !(slot.provider == SlotProvider.GEMINI && !slot.isPaidTier), { text ->
                 emitted.set(true)
                 onPartial(text)
                 onSpeech(text)
@@ -749,10 +751,8 @@ class PanduAiRepository(
     ): AgentReplyResult {
         val started = System.currentTimeMillis()
         val apiKey = slot.apiKey.trim()
-        val chain = GeminiModelSelectionPolicy.buildCandidates(
-            settings.geminiChatModel.ifBlank { slot.preferredModel },
-            modelsFor(apiKey)
-        )
+        val chain = geminiQueue(slot, settings.geminiChatModel.ifBlank { slot.preferredModel }, settings.freeModelPriority)
+        if (chain.isEmpty()) throw IOException("No discovered compatible Gemini text models available")
         val executedTools = mutableListOf<String>()
         val collectedSources = mutableListOf<WebSourceReference>()
         var activeModel = chain.first()
@@ -1006,7 +1006,7 @@ class PanduAiRepository(
         // Keep quota evidence for cooldown decisions, but never expose raw provider bodies.
         val evidence = (text + " " + details).lowercase(java.util.Locale.ROOT)
         val daily = listOf("perday", "per_day", "per day", "daily", "rpd", "tokensperday").any { it in evidence }
-        val broad = listOf("spend", "billing", "project-wide", "project wide").any { it in evidence }
+        val broad = GeminiModelSelectionPolicy.isProjectWideQuota(evidence)
         val retry = retryAfter?.toLongOrNull() ?: Regex("retryDelay[^0-9]{0,12}([0-9]{1,6})", RegexOption.IGNORE_CASE)
             .find(details)?.groupValues?.getOrNull(1)?.toLongOrNull()
         val quota = code == 429 || status == "RESOURCE_EXHAUSTED"

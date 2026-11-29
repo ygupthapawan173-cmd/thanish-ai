@@ -32,6 +32,9 @@ class V106MasterUpgradeTest {
     fun costProtectionAndTtsDiagnosticsWorkTogether() {
         assertTrue(CostProtectionPolicy.evaluateRequest(10, 0.05, 1.0, isFreeMode = false).allowed)
         assertFalse(CostProtectionPolicy.evaluateRequest(500, 0.05, 1.0, isFreeMode = false).allowed)
+        assertTrue(CostProtectionPolicy.evaluateRequest(500, 0.0, 0.0, isFreeMode = true).allowed)
+        assertTrue(CostProtectionPolicy.evaluateRequest(29_999, 0.0, 0.0, isFreeMode = true).allowed)
+        assertFalse(CostProtectionPolicy.evaluateRequest(30_000, 0.0, 0.0, isFreeMode = true).allowed)
         assertFalse(CostProtectionPolicy.evaluateRequest(10, 1.0, 1.0, isFreeMode = false).allowed)
 
         ApiQuotaTracker.reset()

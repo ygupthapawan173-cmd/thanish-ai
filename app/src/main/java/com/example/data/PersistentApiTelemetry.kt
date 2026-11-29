@@ -13,7 +13,9 @@ class PersistentApiTelemetry(context: Context) : ApiTelemetryStore {
         lastUsedModel = prefs.getString("model", "").orEmpty(), persistenceHealthy = true,
         ttsRequests = prefs.getInt("tts_requests", 0),
         ttsCharacters = prefs.getLong("tts_chars", 0L),
-        ttsFallbackCount = prefs.getInt("tts_fallbacks", 0)
+        ttsFallbackCount = prefs.getInt("tts_fallbacks", 0),
+        requestQuotaDay = prefs.getLong("request_quota_day", 0L),
+        dailyRequests = prefs.getInt("daily_requests", 0)
     )
     override fun save(snapshot: ApiTelemetrySnapshot): Boolean = runCatching {
         prefs.edit().putInt("total", snapshot.totalRequests).putInt("failed", snapshot.failedRequests)
@@ -24,6 +26,8 @@ class PersistentApiTelemetry(context: Context) : ApiTelemetryStore {
             .putInt("tts_requests", snapshot.ttsRequests)
             .putLong("tts_chars", snapshot.ttsCharacters)
             .putInt("tts_fallbacks", snapshot.ttsFallbackCount)
+            .putLong("request_quota_day", snapshot.requestQuotaDay)
+            .putInt("daily_requests", snapshot.dailyRequests)
             .commit()
     }.getOrDefault(false)
 }

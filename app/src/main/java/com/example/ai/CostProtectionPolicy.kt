@@ -6,6 +6,7 @@ package com.example.ai
  */
 object CostProtectionPolicy {
     const val DEFAULT_MAX_DAILY_REQUESTS = 500
+    const val FREE_MAX_DAILY_REQUESTS = 30_000
     const val DEFAULT_MAX_SESSION_USD = 2.0
 
     data class GuardResult(
@@ -18,7 +19,7 @@ object CostProtectionPolicy {
         knownCostUsd: Double,
         providerBudgetUsd: Double,
         isFreeMode: Boolean,
-        maxDailyRequests: Int = DEFAULT_MAX_DAILY_REQUESTS
+        maxDailyRequests: Int = if (isFreeMode) FREE_MAX_DAILY_REQUESTS else DEFAULT_MAX_DAILY_REQUESTS
     ): GuardResult {
         if (totalRequests < 0 || !knownCostUsd.isFinite() || knownCostUsd < 0.0) {
             return GuardResult(false, "Invalid telemetry state")

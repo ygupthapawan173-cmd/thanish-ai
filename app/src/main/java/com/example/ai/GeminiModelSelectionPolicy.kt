@@ -7,7 +7,7 @@ internal object GeminiModelSelectionPolicy {
 
     // Published free-tier text families; discovery confirms availability, not billing status.
     // Fail closed on unknown model families rather than silently invoke paid-only models.
-    private val freeGemini = Regex("^gemini-(?:2\\.5-(?:flash-lite|flash)|3\\.1-flash-lite|3\\.5-(?:flash-lite|flash)|3\\.8-flash)(?:-preview(?:-[0-9-]+)?|-[0-9]{3})?$")
+    private val freeGemini = Regex("^gemini-(?:2\\.5-(?:flash-lite|flash)|3\\.1-flash-lite|3\\.5-(?:flash-lite|flash)|3\\.6-flash|3\\.8-flash|3-flash|4-hydrogen)(?:-preview(?:-[0-9-]+)?|-[0-9]{3})?$")
     private val freeGemma = Regex("^gemma-(?:3|4)-[a-z0-9-]+$")
     fun isFreeTextModel(id: String): Boolean {
         val clean = id.trim().removePrefix("models/").lowercase(java.util.Locale.ROOT)
@@ -17,7 +17,7 @@ internal object GeminiModelSelectionPolicy {
 
     val requestedFreeOrder = listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
         "gemma-4-31b", "gemma-4-26b", "gemini-4-hydrogen", "gemini-3.8-flash",
-        "gemini-3.6-flash", "gemini-3-flash", "gemini-2.5-flash")
+        "gemini-3.6-flash", "gemini-3-flash", "gemini-2.5-flash", "gemini-2.5-flash-lite")
 
     fun orderedFreeQueue(discovered: List<String>): List<String> {
         val available = discovered.map { it.trim().removePrefix("models/") }.toSet()
@@ -57,15 +57,21 @@ internal object GeminiModelSelectionPolicy {
 
     fun isQuota(message: String): Boolean = ConnectionRecoveryManager.isQuotaError(message)
 
+    // Generic quota messages routinely mention billing; that is not a project-wide block.
+    fun isProjectWideQuota(message: String): Boolean {
+        val m = message.lowercase(java.util.Locale.ROOT)
+        return listOf("project-wide", "project wide", "billing disabled", "billing is disabled", "spend limit").any { it in m }
+    }
+
     fun buildCandidates(
         primary: String,
         discoveredModels: List<String>,
-        maxDiscovered: Int = 5
+        maxDiscovered: Int = Int.MAX_VALUE
     ): List<String> {
         val cleanPrimary = primary.trim().removePrefix("models/")
         val valid = discoveredModels
             .map { it.trim().removePrefix("models/") }
-            .filter { SmartModelPolicy.validId(it) && GeminiCompatibility.isChat(it) }
+            .filter { SmartModelPolicy.validId(it) && (GeminiCompatibility.isChat(it) || (it.startsWith("gemma-") && isFreeTextModel(it))) }
             .distinct()
         if (valid.isNotEmpty()) {
             val ordered = LinkedHashSet<String>()

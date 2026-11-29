@@ -31,6 +31,16 @@ class SmartModelPolicyTest {
         assertEquals("gpt-6.2-astra", P.rank(catalog, P.Task.REASONING, IntelligenceMode.DEEP, "gpt-6.2-astra", freePriority = false).first().id)
     }
 
+    @Test fun discoveredFreeModelsAreNotTruncatedOrMixedWithVoice() {
+        val expected = listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemma-4-31b", "gemma-4-26b", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash", "gemini-2.5-flash", "gemini-2.5-flash-lite")
+        val catalog = expected.reversed() + listOf("gemini-4-carbon", "gemini-3.8-live", "gemini-3.8-flash-tts")
+        val policy = com.example.ai.GeminiModelSelectionPolicy
+        assertEquals(expected, policy.orderedFreeQueue(catalog))
+        assertTrue(expected.all { policy.isFreeTextModel(it) })
+        assertTrue(policy.buildCandidates(expected.first(), catalog).containsAll(expected))
+        assertFalse(policy.isProjectWideQuota("Quota exceeded. Check your plan and billing details."))
+        assertTrue(policy.isProjectWideQuota("HTTP 429 project-wide"))
+    }
     @Test fun retryOnlyKnownRecoverableStatuses() {
         assertTrue(P.mayTryAnother(429))
         assertTrue(P.mayTryAnother(404))
