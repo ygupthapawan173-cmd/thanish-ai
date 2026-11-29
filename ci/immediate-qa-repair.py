@@ -22,6 +22,15 @@ def stop(msg):
 if not KEY:
     stop("Immediate repair blocked: Gemini CI key absent.")
 def allowed(p):
+    if os.environ.get("JARVIS_REPAIR_NARROW_SCOPE") == "true":
+        narrow = {
+            ROOT / "voice" / "PreloadedAckPlayer.kt",
+            ROOT / "voice" / "VoiceSessionDeadlinePolicy.kt",
+            ROOT / "voice" / "ForegroundFollowUpPolicy.kt",
+            ROOT / "ai" / "MasterIntelligenceCore.kt",
+        }
+        if p not in narrow:
+            return False
     return (p.is_file() and not p.is_symlink() and p.suffix == ".kt"
             and p.is_relative_to(ROOT)
             and p.relative_to(ROOT).parts[0] in {"ai", "autonomous", "control", "data", "omega", "security", "ui", "voice"}

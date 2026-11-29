@@ -4,6 +4,11 @@ on:
   push:
     branches: [ v113-final-master-single-phase ]
   workflow_dispatch:
+    inputs:
+      repair_attempt:
+        description: 'Internal bounded repair attempt (0–3)'
+        type: string
+        default: '0'
 
 permissions:
   contents: read
@@ -450,3 +455,84 @@ jobs:
       - name: Final acceptance gate (no unverified release)
         run: |
           python3 -c 'import json; r=json.load(open("verification/report/100-feature-report.json")); assert r["counts"]["PASS"]==100, "Final qualification blocked: unresolved targets remain. See report."'
+
+  immediate-repair:
+    needs: [build-and-verify, code-security, final-verification]
+    if: ${{ always() && !cancelled() && github.ref == 'refs/heads/v113-final-master-single-phase' && (needs.build-and-verify.result == 'failure' || needs.code-security.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: write
+    env:
+      REPAIR_BRANCH: v113-final-master-single-phase
+      REPAIR_ATTEMPT: ${{ inputs.repair_attempt || '0' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Guard current candidate and bounded repair chain
+        id: guard
+        run: |
+          set -euo pipefail
+          case "$REPAIR_ATTEMPT" in 0|1|2) ;; *) echo "Automatic repair limit reached; manual diagnosis required." >> "$GITHUB_STEP_SUMMARY"; exit 0;; esac
+          [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]
+          remote="$(git ls-remote origin "refs/heads/$REPAIR_BRANCH" | cut -f1)"
+          if [ "$remote" != "$GITHUB_SHA" ]; then
+            echo "Candidate superseded; no repair." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "eligible=true" >> "$GITHUB_OUTPUT"
+      - name: Collect only failed technical job logs
+        if: steps.guard.outputs.eligible == 'true'
+        id: logs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --paginate --jq '.jobs[] | select((.name=="build-and-verify" or .name=="code-security") and .conclusion=="failure") | .id' > "$RUNNER_TEMP/repair-job-ids"
+          : > "$RUNNER_TEMP/repair.log"
+          while IFS= read -r job; do
+            [ -n "$job" ] || continue
+            gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job/logs" >> "$RUNNER_TEMP/repair.log"
+          done < "$RUNNER_TEMP/repair-job-ids"
+          [ -s "$RUNNER_TEMP/repair.log" ]
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Prepare bounded source correction using existing CI provider
+        id: correction
+        if: steps.logs.outputs.ready == 'true'
+        env:
+          JARVIS_CI_GEMINI_KEY: ${{ secrets.JARVIS_CI_GEMINI_KEY }}
+          JARVIS_REPAIR_NARROW_SCOPE: 'true'
+        run: python3 ci/immediate-qa-repair.py "$RUNNER_TEMP/repair.log"
+      - name: Commit verified-scope correction and dispatch mandatory QA
+        if: steps.correction.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git diff --check
+          python3 - <<'PY'
+          import subprocess
+          allowed = {
+              "app/src/main/java/com/example/voice/PreloadedAckPlayer.kt",
+              "app/src/main/java/com/example/voice/VoiceSessionDeadlinePolicy.kt",
+              "app/src/main/java/com/example/voice/ForegroundFollowUpPolicy.kt",
+              "app/src/main/java/com/example/ai/MasterIntelligenceCore.kt",
+          }
+          names = set(subprocess.check_output(["git", "diff", "--name-only"], text=True).splitlines())
+          assert 0 < len(names) <= 2 and names <= allowed, "Automatic patch scope rejected"
+          assert not subprocess.check_output(["git", "ls-files", "--others", "--exclude-standard"], text=True).strip(), "Unexpected new files"
+          PY
+          remote="$(git ls-remote origin "refs/heads/$REPAIR_BRANCH" | cut -f1)"
+          [ "$remote" = "$GITHUB_SHA" ] || { echo "Candidate superseded; correction not pushed." >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+          next=$((REPAIR_ATTEMPT+1))
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -u -- app/src/main/java/com/example/
+          git commit -m "JARVIS bounded automatic repair attempt $next"
+          git push origin "HEAD:refs/heads/$REPAIR_BRANCH"
+          # GITHUB_TOKEN pushes do not trigger push workflows; explicitly dispatch.
+          gh workflow run jarvis-final-single-phase.yml --ref "$REPAIR_BRANCH" -f repair_attempt="$next"
+          echo "Correction pushed; Android 16 and all mandatory gates dispatched. Attempt $next of 3." >> "$GITHUB_STEP_SUMMARY"
