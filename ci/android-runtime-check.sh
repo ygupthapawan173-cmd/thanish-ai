@@ -110,6 +110,8 @@ run_test cached-spoken-ack 'com.example.MasterFeatureRuntimeTest#cachedSpokenAck
 run_test explicit-local-command 'com.example.MasterFeatureRuntimeTest#explicitLocalCommandExecution'
 run_test waveform-pipeline 'com.example.MasterFeatureRuntimeTest#waveformSignalPipeline'
 run_test volume-battery 'com.example.MasterFeatureRuntimeTest#mediaVolumeAndBattery'
+run_test brain-routing 'com.example.MasterFeatureRuntimeTest#masterBrainRouting'
+run_test scheduled-lifecycle 'com.example.MasterFeatureRuntimeTest#scheduledAutomationLifecycle'
 if [ "${JARVIS_ULTIMATE:-false}" = "true" ]; then
   run_test stress-1000 'com.example.UltimateQaRuntimeTest#seededCommandPolicyStress'
   run_test safety-policy 'com.example.UltimateQaRuntimeTest#privacyAndExecutionBounds'

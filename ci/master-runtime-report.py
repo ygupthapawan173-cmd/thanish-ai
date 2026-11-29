@@ -33,7 +33,12 @@ gemini=(p/"gemini.txt").read_text() if (p/"gemini.txt").exists() else ""
 add("Gemini REST chat",scope="Authenticated external endpoint smoke only",status="PASS" if "PASS authenticated Gemini chat" in gemini else "NOT_TESTED")
 add("Gemini REST Telugu TTS",scope="Authenticated external endpoint smoke only",status="PASS" if "PASS authenticated Gemini Telugu TTS" in gemini else "NOT_TESTED")
 for name in ("Spoken Yes Boss on actual wake","End-to-end wake reaction latency <500ms","Orb/aura visual reaction","Live waveform animation","Telugu + English recognition","Continuous conversation","Gemini Live duplex","OpenAI chat","Live model discovery","Network API fallback","Master AI Brain routing","Live web search","Deep thinking","Camera vision","Open apps by voice","Physical flashlight","Calls and messages","Accessibility automation","Smart notifications","Scheduled automation","Physical secure lock-screen wake","Physical microphone and speaker","Natural pronunciation","Physical battery drain"):
-    add(name,scope="Requires additional end-to-end, authenticated or physical-device verification")
+    if name == "Master AI Brain routing":
+        add(name,"brain-routing","Production planner/router on Android; language, deep/search routing and paid authorization; no provider inference")
+    elif name == "Scheduled automation":
+        add(name,scope="Schedule/create/restore/cancel evidence: "+results.get("scheduled-lifecycle","NOT_TESTED")+"; actual timed worker execution still unverified",status="FAIL" if results.get("scheduled-lifecycle")=="FAIL" else "NOT_TESTED")
+    else:
+        add(name,scope="Requires additional end-to-end, authenticated or physical-device verification")
 report=dict(commit=os.environ.get("GITHUB_SHA"),run=os.environ.get("GITHUB_RUN_ID"),features=features)
 (p/"master-feature-report.json").write_text(json.dumps(report,indent=2))
 md=["# JARVIS Master Feature Qualification","","PASS applies only to the stated scope. NOT_TESTED is not PASS.","","| Feature | Status | Scope |","|---|---|---|"]

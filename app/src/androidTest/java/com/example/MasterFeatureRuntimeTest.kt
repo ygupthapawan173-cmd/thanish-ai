@@ -136,4 +136,55 @@ class MasterFeatureRuntimeTest {
             assertTrue(phone.getBatterySummary().contains("%"))
         } finally { am.setStreamVolume(AudioManager.STREAM_MUSIC,old,0) }
     }
+
+    @Test fun masterBrainRouting() {
+        val brain = com.example.ai.MasterAiBrain
+        val router = com.example.ai.SmartAiTaskRouter
+        fun route(plan: com.example.ai.BrainTaskPlan, gemini: Boolean = true, openai: Boolean = true, paid: Boolean = false) =
+            router.route(plan, AiProvider.GEMINI, gemini, openai, true, paid, "", "")
+        val math = brain.classifyAndPlan("solve an equation")
+        assertEquals(com.example.ai.KnowledgeDomain.MATHEMATICS, math.domain)
+        assertEquals(IntelligenceMode.DEEP, math.intelligenceMode)
+        assertEquals(com.example.ai.RouteTarget.DEEP_THINKING_ENGINE, route(math).target)
+        val news = brain.classifyAndPlan("latest news")
+        assertTrue(news.requiresWebSearch)
+        assertEquals(com.example.ai.RouteTarget.LIVE_WEB_SEARCH, route(news).target)
+        val research = brain.classifyAndPlan("deep research about photosynthesis")
+        assertTrue(research.prefersDeepResearch)
+        assertEquals(com.example.ai.RouteTarget.DEEP_RESEARCH_ENGINE, route(research).target)
+        assertFalse(brain.classifyAndPlan("latest news", webSearchEnabled=false).requiresWebSearch)
+        assertEquals("te-IN", brain.classifyAndPlan("ఈరోజు వార్తలు").responseLanguage)
+        val basic = brain.classifyAndPlan("hello")
+        assertEquals(com.example.ai.RouteTarget.BLOCKED_ZERO_CREDITS, route(basic, gemini=false).target)
+        assertEquals(com.example.ai.RouteTarget.AUTHORIZED_PAID_FALLBACK, route(basic, gemini=false, paid=true).target)
+    }
+
+    @Test fun scheduledAutomationLifecycle() {
+        val prefs = OmegaPreferences(context)
+        val original = prefs.settings.value
+        val name = "ci-schedule-" + java.util.UUID.randomUUID().toString()
+        val db = AppDatabase(context)
+        val scheduler = com.example.omega.TimeAutomationScheduler
+        try {
+            prefs.update { it.copy(biometricSafetyLock=false) }
+            db.saveRoutine(VoiceRoutine(name=name, triggerPhrase=name, actionsSummary="CI volume test",
+                stepsJson="""[{"tool":"set_media_volume","args":{"percent":50}}]"""))
+            val next = java.time.LocalTime.now().plusHours(2)
+            assertNull(scheduler.status(context, name))
+            scheduler.scheduleDailyRoutine(context, name, next.hour, next.minute)
+            val expected = String.format(java.util.Locale.ROOT, "%02d:%02d daily · inexact", next.hour, next.minute)
+            assertEquals(expected, scheduler.status(context, name))
+            scheduler.restore(context)
+            assertEquals(expected, scheduler.status(context, name))
+            scheduler.cancel(context, name)
+            assertNull(scheduler.status(context, name))
+        } finally {
+            try { scheduler.cancel(context, name) } finally {
+                db.getAllRoutines().filter { it.name == name }.forEach { db.deleteRoutine(it.id) }
+                prefs.update { original }
+                prefs.close()
+                db.close()
+            }
+        }
+    }
 }
