@@ -64,7 +64,7 @@ object PreloadedAckPlayer {
     fun preparePredictiveReadiness(context: Context) {
         val pack = selectedPack
         val key = profile
-        if (pack != null && OfflineHdVoicePacks.installed(context, pack) && ramAckCache.containsKey(key)) {
+        if (pack != null && OfflineHdVoicePacks.installed(context, pack) && AckCachePolicy.validWav(ramAckCache[key])) {
             if (profile == key) predictiveReady = true
             return
         }
@@ -72,7 +72,7 @@ object PreloadedAckPlayer {
             val f = cacheFile(context, key)
             if (f.isFile && f.length() in 101L..2_000_000L) {
                 runCatching { f.readBytes() }.getOrNull()?.let { bytes ->
-                    if (bytes.isNotEmpty()) {
+                    if (AckCachePolicy.validWav(bytes)) {
                         ramAckCache[key] = bytes
                         if (profile == key) predictiveReady = true
                     }
@@ -95,8 +95,13 @@ object PreloadedAckPlayer {
         }
         val target = File(File(context.applicationContext.filesDir, "local_ack_cache").apply { mkdirs() }, "yes_boss_" + requestedProfile + ".wav")
         scope.launch { warmLock.withLock {
-            if (!target.isFile || target.length() <= 100L) {
+            val existing = runCatching { target.takeIf { it.isFile && it.length() in 45L..2_000_000L }?.readBytes() }.getOrNull()
+            if (!AckCachePolicy.validWav(existing)) {
+                runCatching { target.delete() }
+                ramAckCache.remove(requestedProfile)
+                if (profile == requestedProfile) predictiveReady = false
                 OfflineHdVoicePacks.synthesize(context, pack, "Yes Boss.", speaker).onSuccess { bytes ->
+                    if (!AckCachePolicy.validWav(bytes)) return@onSuccess
                     ramAckCache[requestedProfile] = bytes
                     if (profile == requestedProfile) predictiveReady = true
                     runCatching {
@@ -122,7 +127,7 @@ object PreloadedAckPlayer {
         val pack = selectedPack
         val installed = pack != null && OfflineHdVoicePacks.installed(context, pack)
         val ramBytes = if (installed) ramAckCache[key] else null
-        if (ramBytes != null && ramBytes.isNotEmpty()) {
+        if (ramBytes != null && AckCachePolicy.validWav(ramBytes)) {
             usingCachedSarvamAudio = true
             playCachedMp3(ramBytes, wakeDetectedAtElapsedMs, onDone)
             return
@@ -131,7 +136,7 @@ object PreloadedAckPlayer {
 
         if (cached != null) {
             val bytes = runCatching { cached.takeIf { it.length() <= 2_000_000 }?.readBytes() }.getOrNull()
-            if (bytes != null && bytes.isNotEmpty()) {
+            if (bytes != null && AckCachePolicy.validWav(bytes)) {
                 ramAckCache[key] = bytes
                 if (profile == key) predictiveReady = true
                 usingCachedSarvamAudio = true
@@ -140,28 +145,42 @@ object PreloadedAckPlayer {
             }
         }
         usingCachedSarvamAudio = false
+        if (profile == key) predictiveReady = false
         playInstantChime(wakeDetectedAtElapsedMs, onDone)
     }
 
     private fun playCachedMp3(bytes: ByteArray, wakeDetectedAtMs: Long, onDone: () -> Unit, allowChimeFallback: Boolean = true) {
         main.post {
-            val player = MediaPlayer()
+            val player = runCatching { MediaPlayer() }.getOrElse {
+                usingCachedSarvamAudio = false
+                if (allowChimeFallback) playInstantChime(wakeDetectedAtMs, onDone) else onDone()
+                return@post
+            }
             com.example.control.AgentHudBus.setTtsBusy(player, true)
-            val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                .build()
-            player.setAudioAttributes(attrs)
             var finished = false
-            fun doneOnce() {
+            var started = false
+            var prepareTimer: Runnable? = null
+            var completionTimer: Runnable? = null
+            fun doneOnce(failed: Boolean = false) {
                 if (finished) return
                 finished = true
+                prepareTimer?.let { main.removeCallbacks(it) }
+                completionTimer?.let { main.removeCallbacks(it) }
                 runCatching { player.release() }
                 com.example.control.AgentHudBus.setTtsBusy(player, false)
-                if (lastMeasuredAckMs <= 0L) usingCachedSarvamAudio = false
+                if (failed && !started) {
+                    usingCachedSarvamAudio = false
+                    if (allowChimeFallback) {
+                        playInstantChime(wakeDetectedAtMs, onDone)
+                        return
+                    }
+                }
                 onDone()
             }
             runCatching {
+                player.setAudioAttributes(AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                 player.setDataSource(object : MediaDataSource() {
                     override fun getSize(): Long = bytes.size.toLong()
                     override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
@@ -173,31 +192,30 @@ object PreloadedAckPlayer {
                     override fun close() {}
                 })
                 player.setOnPreparedListener { mp ->
-                    runCatching {
-                        mp.start()
-                        val elapsed = (SystemClock.elapsedRealtime() - wakeDetectedAtMs).coerceAtLeast(1L)
-                        lastMeasuredAckMs = elapsed
-                        com.example.ai.MasterIntelligenceCore.recordSuccess(
-                            com.example.ai.EngineId.VOICE,
-                            elapsed,
-                            if (usingCachedSarvamAudio) "RAM HD Ack (${elapsed}ms)" else "Instant Chime (${elapsed}ms)"
-                        )
-                    }.onFailure { doneOnce() }
+                    if (!finished) {
+                        prepareTimer?.let { main.removeCallbacks(it) }
+                        runCatching {
+                            mp.start()
+                            started = true
+                            val elapsed = (SystemClock.elapsedRealtime() - wakeDetectedAtMs).coerceAtLeast(1L)
+                            lastMeasuredAckMs = elapsed
+                            com.example.ai.MasterIntelligenceCore.recordSuccess(
+                                com.example.ai.EngineId.VOICE, elapsed,
+                                if (allowChimeFallback) "RAM HD Ack (${elapsed}ms)" else "Instant Chime (${elapsed}ms)"
+                            )
+                        }.onFailure { doneOnce(true) }
+                    }
                 }
                 player.setOnCompletionListener { doneOnce() }
-                player.setOnErrorListener { _, _, _ -> doneOnce(); true }
-                main.postDelayed({ doneOnce() }, 2_000L)
+                player.setOnErrorListener { _, _, _ -> doneOnce(true); true }
+                prepareTimer = Runnable { if (!started) doneOnce(true) }.also {
+                    main.postDelayed(it, if (allowChimeFallback) 1_000L else 750L)
+                }
+                completionTimer = Runnable { doneOnce(!started) }.also {
+                    main.postDelayed(it, if (allowChimeFallback) 2_000L else 1_000L)
+                }
                 player.prepareAsync()
-            }.onFailure {
-                if (finished) return@onFailure
-                finished = true
-                runCatching { player.release() }
-                com.example.control.AgentHudBus.setTtsBusy(player, false)
-                if (allowChimeFallback) {
-                    usingCachedSarvamAudio = false
-                    playInstantChime(wakeDetectedAtMs, onDone)
-                } else onDone()
-            }
+            }.onFailure { doneOnce(true) }
         }
     }
 

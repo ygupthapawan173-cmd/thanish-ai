@@ -23,7 +23,8 @@
     "name": "Natural instant Yes Boss",
     "expected": "Hear spoken phrase on actual wake; no chime; record audio",
     "evidence": [
-      "r:Cached neural Yes Boss playback"
+      "r:Cached neural Yes Boss playback",
+      "u:com.example.V113AckCacheTest#validNeuralWavAcceptedAndCorruptCacheRejected"
     ],
     "full_scope": false
   },
@@ -214,7 +215,9 @@
     "group": "Voice flow",
     "name": "Silence detection",
     "expected": "Remain silent; verify listening closes within configured bound",
-    "evidence": [],
+    "evidence": [
+      "u:com.example.V113VoiceDeadlineTest#stalledCloudSetupAndCaptureExpireWithinBudget"
+    ],
     "full_scope": false
   },
   {
@@ -262,7 +265,8 @@
     "expected": "Induce recognition failure and verify retry",
     "evidence": [
       "r:Microphone recovery",
-      "u:com.example.V113ExpandedPolicyTest#voiceRetryAndPrivacyBoundary"
+      "u:com.example.V113ExpandedPolicyTest#voiceRetryAndPrivacyBoundary",
+      "u:com.example.V113VoiceDeadlineTest#retryConsumesOriginalMonotonicBudget"
     ],
     "full_scope": false
   },
@@ -839,7 +843,8 @@
     "name": "Spoken Yes Boss",
     "expected": "Human wake produces audible spoken acknowledgement",
     "evidence": [
-      "r:Cached neural Yes Boss playback"
+      "r:Cached neural Yes Boss playback",
+      "u:com.example.V113AckCacheTest#validNeuralWavAcceptedAndCorruptCacheRejected"
     ],
     "full_scope": false
   },
