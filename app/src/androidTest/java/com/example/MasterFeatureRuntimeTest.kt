@@ -187,4 +187,60 @@ class MasterFeatureRuntimeTest {
             }
         }
     }
+
+    @Test fun scheduledWorkerExecution() {
+        val prefs = OmegaPreferences(context)
+        val original = prefs.settings.value
+        val name = "ci-worker-" + java.util.UUID.randomUUID().toString()
+        val db = AppDatabase(context)
+        val scheduler = com.example.omega.TimeAutomationScheduler
+        val am = context.getSystemService(AudioManager::class.java)
+        val old = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val wm = androidx.work.WorkManager.getInstance(context)
+        try {
+            prefs.update { it.copy(biometricSafetyLock=false) }
+            db.saveRoutine(VoiceRoutine(name=name, triggerPhrase=name, actionsSummary="CI worker volume",
+                stepsJson="""[{"tool":"set_media_volume","args":{"percent":50}}]"""))
+            val next = java.time.LocalTime.now().plusHours(2)
+            scheduler.scheduleDailyRoutine(context, name, next.hour, next.minute)
+            val store = context.getSharedPreferences("infinity_daily_schedules_v1", Context.MODE_PRIVATE)
+            val token = org.json.JSONObject(requireNotNull(store.getString(name,null))).getString("token")
+            val day = java.time.LocalDate.now(java.time.ZoneId.systemDefault()).toString()
+            val unique = "infinity-$token-$day"
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
+            assertTrue(max >= 2)
+            fun dispatch() {
+                val done = CountDownLatch(1)
+                scheduler.dispatch(context, name, token) { done.countDown() }
+                assertTrue("Dispatch timeout", done.await(10,TimeUnit.SECONDS))
+            }
+            dispatch()
+            val deadline = SystemClock.elapsedRealtime() + 45000
+            var state: androidx.work.WorkInfo.State? = null
+            while (SystemClock.elapsedRealtime() < deadline) {
+                state = wm.getWorkInfosForUniqueWork(unique).get(5,TimeUnit.SECONDS).lastOrNull()?.state
+                if (state?.isFinished == true) break
+                SystemClock.sleep(300)
+            }
+            assertEquals(androidx.work.WorkInfo.State.SUCCEEDED, state)
+            assertEquals(max / 2, am.getStreamVolume(AudioManager.STREAM_MUSIC))
+            val recorded = org.json.JSONObject(requireNotNull(store.getString(name,null)))
+            assertEquals(day, recorded.getString("lastRunDay"))
+            assertEquals("DISPATCHED", recorded.getString("lastRunState"))
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
+            dispatch()
+            assertEquals("Duplicate dispatch must not repeat side effects",0,am.getStreamVolume(AudioManager.STREAM_MUSIC))
+            scheduler.cancel(context,name)
+            assertNull(scheduler.status(context,name))
+        } finally {
+            try { scheduler.cancel(context,name) } finally {
+                am.setStreamVolume(AudioManager.STREAM_MUSIC,old,0)
+                db.getAllRoutines().filter { it.name == name }.forEach { db.deleteRoutine(it.id) }
+                prefs.update { original }
+                prefs.close()
+                db.close()
+            }
+        }
+    }
 }

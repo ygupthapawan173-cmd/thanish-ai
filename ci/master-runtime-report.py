@@ -36,7 +36,7 @@ for name in ("Spoken Yes Boss on actual wake","End-to-end wake reaction latency 
     if name == "Master AI Brain routing":
         add(name,"brain-routing","Production planner/router on Android; language, deep/search routing and paid authorization; no provider inference")
     elif name == "Scheduled automation":
-        add(name,scope="Schedule/create/restore/cancel evidence: "+results.get("scheduled-lifecycle","NOT_TESTED")+"; actual timed worker execution still unverified",status="FAIL" if results.get("scheduled-lifecycle")=="FAIL" else "NOT_TESTED")
+        add(name,scope="Schedule/create/restore/cancel: "+results.get("scheduled-lifecycle","NOT_TESTED")+"; dispatched WorkManager worker/device volume: "+results.get("scheduled-worker","NOT_TESTED")+"; real wall-clock alarm delivery still unverified",status="FAIL" if "FAIL" in (results.get("scheduled-lifecycle"),results.get("scheduled-worker")) else "NOT_TESTED")
     else:
         add(name,scope="Requires additional end-to-end, authenticated or physical-device verification")
 report=dict(commit=os.environ.get("GITHUB_SHA"),run=os.environ.get("GITHUB_RUN_ID"),features=features)

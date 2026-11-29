@@ -112,6 +112,7 @@ run_test waveform-pipeline 'com.example.MasterFeatureRuntimeTest#waveformSignalP
 run_test volume-battery 'com.example.MasterFeatureRuntimeTest#mediaVolumeAndBattery'
 run_test brain-routing 'com.example.MasterFeatureRuntimeTest#masterBrainRouting'
 run_test scheduled-lifecycle 'com.example.MasterFeatureRuntimeTest#scheduledAutomationLifecycle'
+run_test scheduled-worker 'com.example.MasterFeatureRuntimeTest#scheduledWorkerExecution'
 if [ "${JARVIS_ULTIMATE:-false}" = "true" ]; then
   run_test stress-1000 'com.example.UltimateQaRuntimeTest#seededCommandPolicyStress'
   run_test safety-policy 'com.example.UltimateQaRuntimeTest#privacyAndExecutionBounds'
