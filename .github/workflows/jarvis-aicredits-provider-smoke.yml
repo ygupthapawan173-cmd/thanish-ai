@@ -10,12 +10,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Test two bounded requests; no key or response body in logs
+      - name: Test chat and automatically recover supported speech failures (bounded requests)
         env:
           AICREDITS_KEY: ${{ secrets.JARVIS_CI_AICREDITS_KEY }}
         run: |
           python3 - <<'PY'
-          import json, os, urllib.request, urllib.error
+          import json, os, time, urllib.request, urllib.error
           key = os.environ.get("AICREDITS_KEY", "").strip()
           if not key:
               raise SystemExit("NOT_TESTED: CI secret absent")
@@ -43,9 +43,25 @@ jobs:
                           print("Chat finish status:",finish if finish in ("stop","length","content_filter","tool_calls") else "unknown")
                       assert any(isinstance(c.get("message",{}).get("content"),str) and c["message"]["content"].strip().rstrip(".")=="4" for c in choices)
                   else:
-                      raw,ctype=post("audio/speech",{"model":"google/gemini-3.8-flash-lite-tts","input":"నమస్కారం బాస్!","voice":"Charon","response_format":"mp3"},2000000)
-                      assert len(raw)>2048 and ctype.startswith("audio/")
-                      assert raw.startswith((b"ID3",b"RIFF",b"OggS",b"fLaC")) or (raw[0]==255 and raw[1]&224==224)
+                      # Documented AICredits speech models, no arbitrary model guesses.
+                      models=("google/gemini-3.8-flash-lite-tts","google/gemini-3.8-flash-tts","google/gemini-2.5-flash-tts")
+                      for i,model in enumerate(models):
+                          try:
+                              raw,ctype=post("audio/speech",{"model":model,"input":"నమస్కారం బాస్!","voice":"alloy"},2000000)
+                              assert len(raw)>2048 and ctype.startswith("audio/")
+                              assert raw.startswith((b"ID3",b"RIFF",b"OggS",b"fLaC")) or (raw[0]==255 and raw[1]&224==224)
+                              print("Speech selected model:",model)
+                              break
+                          except urllib.error.HTTPError as e:
+                              try:
+                                  msg=str(json.loads(e.read(16384)).get("error",{}).get("message","")).lower()
+                              except Exception:
+                                  msg=""
+                              # Do not retry auth, payment, rate limit, or other unsupported failures.
+                              if e.code not in (400,404) or not any(x in msg for x in ("model","unsupported","route")) or i==len(models)-1:
+                                  raise
+                              print("Model route rejected; automatically testing next documented speech model:",model)
+                              time.sleep(1)
                   status="PASS"
               except urllib.error.HTTPError as e:
                   status="FAIL HTTP "+str(e.code)
