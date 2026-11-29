@@ -35,31 +35,62 @@ import org.junit.Test
 class V110MasterIntelligenceTest {
 
     @Test
-    fun requestedEightBrainAndFiveVoiceModelsMapCleanlyAndExcludeThirdParty() {
-        assertEquals(8, ModelCatalogPolicy.REQUESTED_BRAIN_MODELS.size)
-        assertEquals(8, ModelCatalogPolicy.REQUESTED_VOICE_MODELS.size)
+    fun requestedFreeBrainAndVoiceModelsMapCleanlyAndExcludeBlockedModels() {
+        val freeGemini = listOf(
+            "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemma-4-31b-it", "gemma-4-26b-it",
+            "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash",
+            "gemini-2.5-flash", "gemini-2.5-flash-lite"
+        )
+        val paidOpenAi = listOf("gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna")
+        val brain = ModelCatalogPolicy.REQUESTED_BRAIN_MODELS
+        assertEquals(freeGemini + paidOpenAi, brain.map { it.officialId })
+        assertEquals(freeGemini, brain.filter { it.provider == "GEMINI" && it.freeTierEligible }.map { it.officialId })
+        assertEquals(paidOpenAi, brain.filter { it.provider == "OPENAI" && !it.freeTierEligible }.map { it.officialId })
+        assertEquals(listOf(
+            "saaras:v4", "gemini-3.8-live", "gemini-3-flash-live", "gemini-2.5-flash-native-audio-dialog",
+            "gemini-3.8-live-extended-thinking", "gemini-3.5-transcribe-live", "gpt-live-1.1",
+            "gpt-realtime-2.1", "gpt-realtime-2.1-mini", "gpt-live-transcribe"
+        ), ModelCatalogPolicy.REQUESTED_VOICE_MODELS.map { it.officialId })
         assertEquals(20, KnowledgeDomain.entries.size)
         assertEquals(6, AiActivityState.entries.size)
 
-        assertTrue(ModelCatalogPolicy.isSupportedProviderModel("gemini-4-carbon"))
-        assertTrue(ModelCatalogPolicy.isSupportedProviderModel("gpt-6.2-astra"))
-        for (removed in listOf("claude-3-opus", "deepseek-r1", "qwen-2.5", "grok-3", "kimi-k2", "mistral-large", "llama-3.3", "gpt-oss-120b")) {
-            assertFalse("Must exclude removed model $removed", ModelCatalogPolicy.isSupportedProviderModel(removed))
+        for (id in freeGemini + paidOpenAi) {
+            assertTrue("Expected supported catalog model $id", ModelCatalogPolicy.isSupportedProviderModel(id))
+        }
+        for (removed in listOf(
+            "gemini-4-carbon", "gemini-4-neon", "gemini-4-argon", "gemini-3.1-pro", "gemini-2.5-pro",
+            "gemini-2.5-pro-tts", "gemini-2-flash", "gemini-2-flash-lite", "genie-4",
+            "gemini-omni-1.1-flash", "gemini-omni-1.2-flash", "nano-banana-pro", "lyria-3-pro",
+            "deep-research-pro-preview", "computer-use-preview",
+            "claude-3-opus", "deepseek-r1", "qwen-2.5", "grok-3", "kimi-k2", "mistral-large", "llama-3.3", "gpt-oss-120b"
+        )) {
+            assertFalse("Must exclude blocked model $removed", ModelCatalogPolicy.isSupportedProviderModel(removed))
         }
 
         val resolved = ModelCatalogPolicy.evaluateCatalog(
-            discoveredGemini = listOf("models/gemini-4-hydrogen", "models/gemini-2.5-flash"),
+            discoveredGemini = listOf("models/gemini-4-hydrogen", "models/gemini-2.5-flash", "models/gemini-4-carbon"),
             discoveredOpenAi = listOf("gpt-6.2-sol", "gpt-4o-mini"),
             hasGeminiKey = true,
             hasOpenAiKey = true
         )
         val hydrogen = resolved.first { it.spec.officialId == "gemini-4-hydrogen" }
-        val carbon = resolved.first { it.spec.officialId == "gemini-4-carbon" }
+        val lite = resolved.first { it.spec.officialId == "gemini-3.5-flash-lite" }
         val sol = resolved.first { it.spec.officialId == "gpt-6.2-sol" }
         assertEquals(CatalogVerificationState.VERIFIED_IN_CATALOG, hydrogen.state)
-        assertEquals(CatalogVerificationState.SUBSTITUTED, carbon.state)
-        assertEquals("gemini-2.5-flash", carbon.effectiveModelId)
+        assertEquals(CatalogVerificationState.SUBSTITUTED, lite.state)
+        assertEquals("gemini-4-hydrogen", lite.effectiveModelId)
         assertEquals(CatalogVerificationState.VERIFIED_IN_CATALOG, sol.state)
+        assertTrue(resolved.filter { it.spec.provider == "GEMINI" }.all {
+            it.effectiveModelId in setOf("gemini-4-hydrogen", "gemini-2.5-flash")
+        })
+
+        val blockedOnly = ModelCatalogPolicy.evaluateCatalog(
+            discoveredGemini = listOf("models/gemini-4-carbon", "models/gemini-2.5-pro"),
+            discoveredOpenAi = emptyList(),
+            hasGeminiKey = true,
+            hasOpenAiKey = false
+        )
+        assertTrue(blockedOnly.all { it.state == CatalogVerificationState.UNVERIFIED_KEY_REQUIRED })
     }
 
     @Test
