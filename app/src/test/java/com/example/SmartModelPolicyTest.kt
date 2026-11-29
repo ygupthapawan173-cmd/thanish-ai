@@ -96,6 +96,33 @@ class SmartModelPolicyTest {
         assertEquals(500, policy.SEARCH_DAILY_LIMIT)
         assertEquals(10, policy.requestedFreeOrder.size)
     }
+    @Test fun modelSpecificErrorsCanFailOverWithoutTreatingInvalidKeysAsModels() {
+        val compatibility = com.example.ai.GeminiCompatibility
+        assertTrue(compatibility.tryAnotherTextModel("HTTP 403: Permission denied for this model"))
+        assertTrue(compatibility.tryAnotherTextModel("HTTP 400: Model does not support generateContent"))
+        assertTrue(compatibility.tryAnotherTextModel("HTTP 404: Model unavailable"))
+        assertTrue(compatibility.tryAnotherTextModel("HTTP 429: Quota exceeded"))
+        assertTrue(compatibility.tryAnotherTextModel("Empty Gemini model response"))
+        assertFalse(compatibility.tryAnotherTextModel("HTTP 401: Invalid API key"))
+        assertFalse(compatibility.tryAnotherTextModel("HTTP 403: API key not valid for model access"))
+        assertFalse(compatibility.tryAnotherTextModel("HTTP 403: Billing disabled for model access"))
+        assertFalse(compatibility.tryAnotherTextModel("HTTP 400: Invalid request"))
+        assertFalse(compatibility.tryAnotherTextModel("Gemini response blocked by provider policy"))
+    }
+
+    @Test fun freeModelQueueSkipsExhaustedAndUndiscoveredModels() {
+        val policy = com.example.ai.GeminiModelSelectionPolicy
+        val budget = com.example.ai.GeminiModelSelectionPolicy.RequestBudget()
+        val now = 1_800_000_000_000L
+        val queue = policy.orderedFreeQueue(listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemma-4-31b", "gemini-4-carbon"))
+        repeat(15) { assertTrue(budget.reserve(queue[0], 100, now)) }
+        assertEquals("gemini-3.1-flash-lite", queue.firstOrNull { budget.reserve(it, 100, now) })
+        repeat(14) { assertTrue(budget.reserve(queue[1], 100, now)) }
+        assertEquals("gemma-4-31b", queue.firstOrNull { budget.reserve(it, 100, now) })
+        assertEquals("gemini-3.5-flash-lite", queue.firstOrNull { budget.reserve(it, 100, now + 60_001L) })
+        assertFalse(queue.contains("gemini-4-carbon"))
+    }
+
     @Test fun retryOnlyKnownRecoverableStatuses() {
         assertTrue(P.mayTryAnother(429))
         assertTrue(P.mayTryAnother(404))

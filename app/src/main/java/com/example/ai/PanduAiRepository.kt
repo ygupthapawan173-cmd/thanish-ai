@@ -82,12 +82,14 @@ class PanduAiRepository(
     // Temporary live-session context only (explicitly permitted & cleared on exit per Section 16)
     private val liveSessionHistory = mutableListOf<Pair<String, String>>()
 
-    private val geminiCatalogs = java.util.concurrent.ConcurrentHashMap<String, DiscoveredModelsResult>()
+    private data class CachedGeminiCatalog(val catalog: DiscoveredModelsResult, val verifiedAtMs: Long)
+    private val geminiCatalogs = java.util.concurrent.ConcurrentHashMap<String, CachedGeminiCatalog>()
+    private val catalogRefreshMs = 5 * 60_000L
     private fun geminiKeyId(key: String) = java.security.MessageDigest.getInstance("SHA-256").digest(key.trim().toByteArray()).joinToString("") { "%02x".format(it.toInt() and 255) }
-    private fun modelsFor(key: String) = geminiCatalogs[geminiKeyId(key)]?.chatModels.orEmpty()
+    private fun modelsFor(key: String) = geminiCatalogs[geminiKeyId(key)]?.catalog?.chatModels.orEmpty()
     private fun rememberCatalog(key: String, catalog: DiscoveredModelsResult) {
         if (geminiCatalogs.size >= 16) geminiCatalogs.clear()
-        geminiCatalogs[geminiKeyId(key)] = catalog
+        geminiCatalogs[geminiKeyId(key)] = CachedGeminiCatalog(catalog, android.os.SystemClock.elapsedRealtime())
         cachedGeminiModels = catalog.chatModels
         cachedGeminiLiveModels = catalog.liveVoiceModels
     }
@@ -115,7 +117,10 @@ class PanduAiRepository(
         }
     }
     private fun markUnavailable(slot: ApiSlot, model: String, message: String) {
-        if (parseHttpCode(message) in setOf(404, 500, 502, 503, 504)) {
+        if (parseHttpCode(message) in setOf(404, 500, 502, 503, 504) ||
+            GeminiCompatibility.isModelAccessDenied(message) ||
+            (parseHttpCode(message) == 400 && GeminiCompatibility.tryAnotherTextModel(message)) ||
+            message.contains("Empty Gemini model response", true)) {
             modelCooldown.mark(scopeFor(slot), GeminiModelSelectionPolicy.canonical(model), System.currentTimeMillis(), 60_000L)
         }
     }
@@ -127,8 +132,19 @@ class PanduAiRepository(
     }
     private suspend fun geminiQueue(slot: ApiSlot, preferred: String, freePriority: Boolean): List<String> {
         val id = geminiKeyId(slot.apiKey)
-        if (!geminiCatalogs.containsKey(id)) {
-            discoveryService.discoverGeminiModels(slot.apiKey).getOrNull()?.let { rememberCatalog(slot.apiKey, it) }
+        val cached = geminiCatalogs[id]
+        if (cached == null || android.os.SystemClock.elapsedRealtime() - cached.verifiedAtMs >= catalogRefreshMs) {
+            val result = discoveryService.discoverGeminiModels(slot.apiKey)
+            val catalog = result.getOrNull()
+            if (catalog != null) {
+                rememberCatalog(slot.apiKey, catalog)
+            } else {
+                val error = result.exceptionOrNull()
+                if (error is CancellationException) throw error
+                if (cached == null || parseHttpCode(error?.message) in setOf(401, 403)) {
+                    throw IOException(error?.message ?: "Gemini model discovery failed", error)
+                }
+            }
         }
         val catalog = modelsFor(slot.apiKey)
         // Gemini is restricted to the account's free allowlist, even on a paid-authorized slot.
@@ -645,7 +661,6 @@ class PanduAiRepository(
             if (cooling(slot, model)) { quotaShift = true; continue }
             val requestPayload = if (model.startsWith("gemma-")) gemmaTextPayload(payload) ?: continue else payload
             if (GeminiModelSelectionPolicy.isFreeTextModel(model) && !GeminiModelSelectionPolicy.requestBudget.reserve(model, GeminiModelSelectionPolicy.estimatedTokens(requestPayload.toString()))) { quotaShift = true; continue }
-            activateModel(model, quotaShift)
             var exposed = false
             val req = Request.Builder()
                 .url("https://generativelanguage.googleapis.com/v1beta/models/${model.removePrefix("models/")}:streamGenerateContent?alt=sse")
@@ -690,6 +705,7 @@ class PanduAiRepository(
                     ApiQuotaTracker.recordSuccess(model, promptTokens, outputTokens, (System.currentTimeMillis() - streamStarted).coerceAtLeast(1L))
                     answer.toString().trim()
                 }
+                activateModel(model, quotaShift)
                 return SmartGatewayClient.Reply(text, model)
             } catch (e: IOException) {
                 ApiQuotaTracker.recordFailure(model)
@@ -701,8 +717,11 @@ class PanduAiRepository(
                     continue
                 }
                 markUnavailable(slot, model, e.message.orEmpty())
-                if (exposed || !GeminiCompatibility.tryAnotherModel(e.message.orEmpty())) throw e
+                if (exposed || !GeminiCompatibility.tryAnotherTextModel(e.message.orEmpty())) throw e
             }
+        }
+        if (GeminiCompatibility.isModelAccessDenied(last?.message.orEmpty())) {
+            throw IOException("No eligible free model has access to streaming", last)
         }
         throw last ?: IOException(if (quotaShift) "HTTP 429: All eligible free models cooling down" else "Gemini streaming unavailable")
     }
@@ -835,7 +854,7 @@ class PanduAiRepository(
             for (i in 0 until parts.length()) {
                 val p = parts.getJSONObject(i)
                 if (p.has("functionCall")) calls.add(p.getJSONObject("functionCall"))
-                val t = p.optString("text", "")
+                val t = if (p.optBoolean("thought", false)) "" else p.optString("text", "")
                 if (t.isNotBlank()) {
                     if (sb.isNotEmpty()) sb.append("\n")
                     sb.append(t)
@@ -909,9 +928,10 @@ class PanduAiRepository(
             if (cooling(slot, model)) { quotaShift = true; continue }
             // Gemma text models lack the Gemini tool protocol; use them only for plain text.
             val requestPayload = if (model.startsWith("gemma-")) gemmaTextPayload(payload) ?: continue else payload
-            if (reportActive) activateModel(model, quotaShift)
             try {
-                return postGemini(slot.apiKey, model, requestPayload) to model
+                val response = postGemini(slot.apiKey, model, requestPayload)
+                if (reportActive) activateModel(model, quotaShift)
+                return response to model
             } catch (e: IOException) {
                 lastErr = e
                 val msg = e.message.orEmpty()
@@ -923,7 +943,11 @@ class PanduAiRepository(
                 val hasToolHistory = payload.toString().contains("\"functionCall\"") || payload.toString().contains("\"functionResponse\"")
                 if (GeminiCompatibility.canDowngrade(msg, requestPayload.has("tools"), hasToolHistory)) {
                     val stripped = JSONObject(requestPayload.toString()).apply { remove("tools") }
-                    try { return postGemini(slot.apiKey, model, stripped) to model } catch (retry: IOException) {
+                    try {
+                        val response = postGemini(slot.apiKey, model, stripped)
+                        if (reportActive) activateModel(model, quotaShift)
+                        return response to model
+                    } catch (retry: IOException) {
                         lastErr = retry
                         val reason = retry.message.orEmpty()
                         if (GeminiModelSelectionPolicy.isQuota(reason)) {
@@ -932,13 +956,16 @@ class PanduAiRepository(
                             continue
                         }
                         markUnavailable(slot, model, reason)
-                        if (!GeminiCompatibility.tryAnotherModel(reason)) throw retry
+                        if (!GeminiCompatibility.tryAnotherTextModel(reason)) throw retry
                     }
                 } else {
                     markUnavailable(slot, model, msg)
-                    if (!GeminiCompatibility.tryAnotherModel(msg)) throw e
+                    if (!GeminiCompatibility.tryAnotherTextModel(msg)) throw e
                 }
             }
+        }
+        if (GeminiCompatibility.isModelAccessDenied(lastErr?.message.orEmpty())) {
+            throw IOException("No eligible free model has access to text generation", lastErr)
         }
         throw lastErr ?: IOException(if (quotaShift) "HTTP 429: All eligible free models cooling down" else "No compatible Gemini text model available")
     }
@@ -984,6 +1011,20 @@ class PanduAiRepository(
                     throw geminiHttpError(resp.code, raw, resp.header("Retry-After"))
                 }
                 val json = JSONObject(raw)
+                val candidate = json.optJSONArray("candidates")?.optJSONObject(0)
+                val finish = candidate?.optString("finishReason").orEmpty()
+                val block = json.optJSONObject("promptFeedback")?.optString("blockReason").orEmpty()
+                if (block.isNotBlank() && block != "BLOCK_REASON_UNSPECIFIED" ||
+                    finish in setOf("SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY")) {
+                    throw IOException("Gemini response blocked by provider policy")
+                }
+                val parts = candidate?.optJSONObject("content")?.optJSONArray("parts") ?: JSONArray()
+                val usable = (0 until parts.length()).any { i ->
+                    val part = parts.optJSONObject(i)
+                    part != null && !part.optBoolean("thought", false) &&
+                        (part.optString("text").isNotBlank() || part.optJSONObject("functionCall") != null)
+                }
+                if (!usable) throw IOException("Empty Gemini model response")
                 val usage = json.optJSONObject("usageMetadata")
                 val p = usage?.optLong("promptTokenCount", -1)?.takeIf { it >= 0 }
                 val o = usage?.optLong("candidatesTokenCount", -1)?.takeIf { it >= 0 }
@@ -1006,7 +1047,7 @@ class PanduAiRepository(
         val parts = json.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
             ?: return ""
         return (0 until parts.length())
-            .mapNotNull { parts.optJSONObject(it)?.optString("text")?.takeIf { t -> t.isNotBlank() } }
+            .mapNotNull { parts.optJSONObject(it)?.takeUnless { part -> part.optBoolean("thought", false) }?.optString("text")?.takeIf { t -> t.isNotBlank() } }
             .joinToString("\n")
             .trim()
     }
