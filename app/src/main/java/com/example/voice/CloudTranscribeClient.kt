@@ -46,6 +46,8 @@ internal class CloudTranscribeClient(
     private var aec: AcousticEchoCanceler? = null
     private var ns: NoiseSuppressor? = null
     private val partial = StringBuilder()
+    // receive() is synchronized; emit only one wake event per microphone session.
+    private var wakeDelivered = false
     private var startMs = 0L
     private var lease = false
     @Volatile private var lastFrameAt = 0L
@@ -122,9 +124,23 @@ internal class CloudTranscribeClient(
         if (gemini) {
             val content = j.optJSONObject("serverContent") ?: return
             val interim = content.optJSONObject("interimInputTranscription")?.optString("text").orEmpty()
-            if (!continuousWake && interim.isNotBlank()) _state.value = _state.value.copy(partialTranscript = interim)
             val final = content.optJSONObject("inputTranscription")?.optString("text").orEmpty()
-            if (final.isNotBlank()) { if (continuousWake) onFinal(final.trim()) else complete(final) }
+            if (continuousWake) {
+                if (wakeDelivered) return
+                // Prefer a complete final result (including an inline command) if present.
+                val wakeText = when {
+                    HandsFreeWakePolicy.matchesOnlineWake(final) -> final.trim()
+                    HandsFreeWakePolicy.matchesEarlyOnlineWake(interim) -> interim.trim()
+                    else -> ""
+                }
+                if (wakeText.isNotBlank()) {
+                    wakeDelivered = true
+                    onFinal(wakeText)
+                }
+            } else {
+                if (interim.isNotBlank()) _state.value = _state.value.copy(partialTranscript = interim)
+                if (final.isNotBlank()) complete(final)
+            }
         } else {
             if (type == "conversation.item.input_audio_transcription.delta") {
                 partial.append(j.optString("delta"))

@@ -23,6 +23,16 @@ class V109WakeSpeedRegressionTest {
     }
 
     @Test
+    fun earlyWakeRequiresCompleteStandaloneGreeting() {
+        assertTrue(HandsFreeWakePolicy.matchesEarlyOnlineWake("Hey JARVIS"))
+        assertTrue(HandsFreeWakePolicy.matchesEarlyOnlineWake("హే జార్విస్"))
+        assertFalse(HandsFreeWakePolicy.matchesEarlyOnlineWake("Hey Jar"))
+        assertFalse(HandsFreeWakePolicy.matchesEarlyOnlineWake("JARVIS"))
+        assertFalse(HandsFreeWakePolicy.matchesEarlyOnlineWake("Hey JARVIS open camera"))
+        assertTrue(HandsFreeWakePolicy.matchesOnlineWake("Hey JARVIS open camera"))
+    }
+
+    @Test
     fun duplicateCleanupIsIdempotentAndReleasesMicLeaseExactlyOnce() {
         var cancelCalls = 0
         var shutdownCalls = 0

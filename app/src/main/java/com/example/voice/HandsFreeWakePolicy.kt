@@ -57,6 +57,9 @@ internal object HandsFreeWakePolicy {
             (finalResult && (clean == "jarvis" || clean == "జార్విస్"))
     }
 
+    /** Early wake only for a complete standalone phrase, never a partial command. */
+    fun matchesEarlyOnlineWake(transcript: String): Boolean = matchesKeylessWake(transcript, false)
+
     /** Cloud-only wake accepts the explicit leading phrase or final bare JARVIS. */
     fun matchesOnlineWake(transcript: String): Boolean = matchesKeylessWake(transcript, true) || matchesPartialWake(transcript)
 

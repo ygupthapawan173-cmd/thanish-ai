@@ -191,7 +191,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         openAiKeyProvider = { directOpenAiVoiceKey() },
         cloudConsentProvider = { preferences.settings.value.cloudAudioConsentGranted && !preferences.settings.value.micPrivacyMuted }
     ) { spokenText ->
-        askAssistant(spokenText, voiceTurn = true)
+        // Wake acknowledgement has already played before capture. Do not say it again.
+        askAssistant(spokenText, voiceTurn = true, acknowledge = false)
     }
 
     private val geminiLiveEngine = GeminiLiveDuplexEngine(
@@ -747,7 +748,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                     statusBanner = when {
                         PreloadedAckPlayer.lastMeasuredAckMs <= 0L -> "Acknowledgement playback not verified"
                         PreloadedAckPlayer.usingCachedSarvamAudio -> "Spoken ack started in ${PreloadedAckPlayer.lastMeasuredAckMs}ms"
-                        else -> "Chime only — download an English HD voice pack for spoken Yes Boss"
+                        else -> "Local spoken acknowledgement unavailable — chime fallback"
                     }
                 )
             }

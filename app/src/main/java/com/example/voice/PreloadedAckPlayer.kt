@@ -12,15 +12,6 @@ import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
-import java.io.File
-import java.security.MessageDigest
-import java.util.concurrent.ConcurrentHashMap
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -28,8 +19,6 @@ import kotlin.math.sin
 object PreloadedAckPlayer {
 
     private val main = Handler(Looper.getMainLooper())
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO +
-        com.example.security.CrashRecoveryHandler.engineExceptionHandler("Wake acknowledgement"))
 
     @Volatile var lastMeasuredAckMs: Long = 0L
         private set
@@ -37,9 +26,12 @@ object PreloadedAckPlayer {
     @Volatile var usingCachedSarvamAudio: Boolean = false
         private set
 
-    private val warmLock = Mutex()
-    private val ramAckCache = ConcurrentHashMap<String, ByteArray>()
-    @Volatile private var profile = "legacy"
+    // Fixed, locally generated English "Yes boss." (eSpeak, 0.684s mono MP3).
+    // Keep the small asset in this existing source file; no TTS or network call on wake.
+    private const val YES_BOSS_MP3 = "//MoxAANCAKxlUAAAAKBapQwIIAgCCnTgIA+fB8HwcBCUBAHwfB8HwcBA5IA/wICDhBA4Pg+8oc/l/8oCBzf/ggqrAv/AAEH//MoxAYOEhrdiYkQAEFR71UCIiVG3vJTaEXVWfd////////pEL0OVOijrXcjMp1QgzpcgRw45Uupzs//B++G6hqZNGAOiDQB//MoxAgPQXbuX884AP9kd/KKcPVWY58il2iDDHGq2OzzWNGf////0V44aN3Hwdkrk85pz9+r1JwE4O/6jhJ//sWNNSM2EIAh//MoxAYNkRb5ulYOxsMDMX8Y6jKYHpFikF0yGVLBhwZZDTP6bMUFamf/1Q24QDGPvic7Hv+xZ5Tv/22equo0AKbQgAgAmGKl//MoxAoPUQbxvAHYEh8llSNVvTQP4vTmSlITD69yUfXijmbzN//Fm8squSIwIB9jDOZSjzxL/5UaKf/3r/4be6pv2hd1UOeU//MoxAcNsO7MAEgFBL3HLIUVpAGE0Uibdv//0DFZQESHQl/9UQw0z/8RHv6HJQc+FpQMASQECJQPrB8fqmAIBABIB/T/9L////MoxAsPqxrZp0I4AOb//////////////////p+6TD0Sd6oHC8XA8Gg0HxWAwAUmJxKHXEsbiosIh5w8dOVR1E1gWCAUCgUC//MoxAcOopsCXYIQAoFAtGFAA/wjl6/Vf6KYT/saRf/o2X/98tn//1yi3Mq11//v3ndnOF////RJDtHFMTMe2SWG/a1juF6n//MoxAcNcPrIAY9QAIqZpVt+fiojFVwkAgGgtAgBt4XhrxND4RZb+0/6GfLHEd8/sMVAMwi+np0s/V+tZ2dt1KIQGqTtCiZG//MoxAwNeMrUAYZIAAIjPGzBsIiJAqaNePFQrUmBzE/+KZb+IT3/9/5DuEbaQKx8P1+414sRMLJHa7wDcAA9B8EJod9BO4YM//MoxBENALcWP8MYAgBG4aCHWiRYuQjJAyDOAhFHNs2z//+qgu78IphE2yBwwG1IqBQgAEMKPJtI9jcPjsl5CpEVcYNYg3te//MoxBgMwLLh+jmSTJDyi7YXHUBh4O2f//9RhoHu7C8aAS9jB54AmOkYAjAH536sMS5VNP6WmEmA0RASpABYhkVlMQYMQWUP//MoxCANKY7lXUYQAHLv//////+h1CvFMn84xTnJVCaQPS/7/SgQP23wAL6aeLESMhNiqzbZvUhEFsC5iZDmDUDtLhmOFbmw//MoxCYWqlLdlYloAewyMjIwLzjtE+HxT5UcfHMdV////X/f9azqDdSZ82T1nTsyLzUkWMjF3QV/vUbGzfskYmtKQw8M/MP8//MoxAYOIK7dlYIYAL9QAEXwjeONNwKCh39jIpM/bNQs2/qfZ5XZ4VzJ5mhaWx4of9M/spOSH/idEU0nA0LCegBIBBJJBI2g//MoxAgPEarYfYAQAAD/y9n/9Nn+6DLWi/T22Si//kM6s/uKISU3aMoJ2puOPAjVIStYCS4qCQsRbMKpXbuBUKIqFtKP//////MoxAYNEvqMG8AQAflKWUpWQwEBFmM/6/yl0MY39eUpWmMX6GN///6lKX/+UpaG/qylKWYCAgIuQUNqTEFNRTMuMTAwqqqq//MoxAwAAANIAAAAAKqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq//MoxEcAAANIAAAAAKqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+    private val spokenAckBytes: ByteArray by lazy {
+        android.util.Base64.decode(YES_BOSS_MP3, android.util.Base64.NO_WRAP)
+    }
     private val _spokenReady = kotlinx.coroutines.flow.MutableStateFlow(false)
     val spokenReady: kotlinx.coroutines.flow.StateFlow<Boolean> = _spokenReady
     @Volatile var predictiveReady: Boolean = false
@@ -59,30 +51,13 @@ object PreloadedAckPlayer {
         }
     }
 
-    @Volatile private var lastWarmAttempt = -60_000L
-
     fun preparePredictiveReadiness(context: Context) {
         warmChimePcm.size
-        predictiveReady = AckCachePolicy.validWav(ramAckCache["android-system"])
+        predictiveReady = runCatching { spokenAckBytes.size == 1368 }.getOrDefault(false)
     }
 
     fun warmLocalAckCache(context: Context, english: String, speaker: Int) {
         preparePredictiveReadiness(context)
-        if (predictiveReady) return
-        scope.launch {
-            warmLock.withLock {
-                if (predictiveReady) return@withLock
-                val now = SystemClock.elapsedRealtime()
-                if (now - lastWarmAttempt < 60_000L) return@withLock
-                lastWarmAttempt = now
-                OfflineHdVoicePacks.synthesizeSystem(context, "Yes Boss.", "en-IN").onSuccess { bytes ->
-                    if (AckCachePolicy.validWav(bytes)) {
-                        ramAckCache["android-system"] = bytes
-                        predictiveReady = true
-                    }
-                }
-            }
-        }
     }
 
     fun playImmediateAck(
@@ -92,12 +67,11 @@ object PreloadedAckPlayer {
         onDone: () -> Unit
     ) {
         lastMeasuredAckMs = 0L
-        val bytes = ramAckCache["android-system"]
-        if (bytes != null && AckCachePolicy.validWav(bytes)) {
-            usingCachedSarvamAudio = true
-            playCachedMp3(context, bytes, wakeDetectedAtElapsedMs, onDone)
+        preparePredictiveReadiness(context)
+        usingCachedSarvamAudio = predictiveReady
+        if (predictiveReady) {
+            playCachedMp3(context, spokenAckBytes, wakeDetectedAtElapsedMs, onDone)
         } else {
-            usingCachedSarvamAudio = false
             playInstantChime(context, wakeDetectedAtElapsedMs, onDone)
         }
     }
@@ -178,7 +152,7 @@ object PreloadedAckPlayer {
                             lastMeasuredAckMs = elapsed
                             com.example.ai.MasterIntelligenceCore.recordSuccess(
                                 com.example.ai.EngineId.VOICE, elapsed,
-                                if (allowChimeFallback) "RAM HD Ack (${elapsed}ms)" else "Instant Chime (${elapsed}ms)"
+                                if (allowChimeFallback) "Fixed Yes Boss (${elapsed}ms)" else "Instant Chime (${elapsed}ms)"
                             )
                         }.onFailure { doneOnce(true) }
                     }
@@ -186,7 +160,7 @@ object PreloadedAckPlayer {
                 player.setOnCompletionListener { doneOnce() }
                 player.setOnErrorListener { _, _, _ -> doneOnce(true); true }
                 prepareTimer = Runnable { if (!started) doneOnce(true) }.also {
-                    main.postDelayed(it, if (allowChimeFallback) 1_000L else 750L)
+                    main.postDelayed(it, 750L)
                 }
                 completionTimer = Runnable { doneOnce(!started) }.also {
                     main.postDelayed(it, if (allowChimeFallback) 2_000L else 1_000L)
