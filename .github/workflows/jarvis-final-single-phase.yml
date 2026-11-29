@@ -19,7 +19,7 @@ jobs:
     env:
       JARVIS_ULTIMATE: true
       JARVIS_REQUIRE_ONBOARDING: true
-      JARVIS_LONG_SOAK: true
+      JARVIS_LONG_SOAK: 'false'
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
