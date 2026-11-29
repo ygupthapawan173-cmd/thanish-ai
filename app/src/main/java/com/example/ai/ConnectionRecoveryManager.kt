@@ -40,15 +40,17 @@ data class ConnectionHealthSnapshot(
 object ConnectionRecoveryManager {
     private data class DnsEntry(val addresses: List<InetAddress>, val expiresNs: Long)
     private val dnsCache = LinkedHashMap<String, DnsEntry>()
-    private val providerDns = Dns { host ->
-        val now = System.nanoTime()
-        synchronized(dnsCache) { dnsCache[host]?.takeIf { it.expiresNs > now } }?.addresses
-            ?: Dns.SYSTEM.lookup(host).also { addresses ->
-                synchronized(dnsCache) {
-                    if (dnsCache.size >= 64) dnsCache.clear()
-                    dnsCache[host] = DnsEntry(addresses, System.nanoTime() + TimeUnit.SECONDS.toNanos(30))
+    private val providerDns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val now = System.nanoTime()
+            return synchronized(dnsCache) { dnsCache[hostname]?.takeIf { it.expiresNs > now } }?.addresses
+                ?: Dns.SYSTEM.lookup(hostname).also { addresses ->
+                    synchronized(dnsCache) {
+                        if (dnsCache.size >= 64) dnsCache.clear()
+                        dnsCache[hostname] = DnsEntry(addresses, System.nanoTime() + TimeUnit.SECONDS.toNanos(30))
+                    }
                 }
-            }
+        }
     }
     private val providerPool = ConnectionPool(8, 3, TimeUnit.MINUTES)
     internal fun providerBuilder(): OkHttpClient.Builder =
