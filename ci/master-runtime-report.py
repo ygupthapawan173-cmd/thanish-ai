@@ -31,7 +31,7 @@ add("Voice waveform signal pipeline","waveform-pipeline","Production FFT data; n
 add("Media volume and battery read","volume-battery","Actual emulator system values")
 add("60-second stability","stability-60s","Repeated foreground/resume and unchanged PID")
 add("10-minute stability","stability-600s","Automatic Ultimate QA endurance; same app PID and repeated foreground/resume")
-add("60-minute stability","stability-3600s","Opt-in manual emulator soak; not physical battery life")
+add("60-minute stability","stability-3600s","Opt-in extended emulator soak; not physical battery life")
 add("1000 command protocol stress","stress-1000","Seeded production parser cases; not 1000 live AI requests")
 add("Safety protocol bounds","safety-policy","Production parser and execution bound checks; not full security audit")
 add("Network toggle survival","network-toggle-survival","Emulator Wi-Fi/data off/on and same app PID; not authenticated reconnect")
@@ -40,7 +40,26 @@ gemini=(p/"gemini.txt").read_text() if (p/"gemini.txt").exists() else ""
 add("Gemini REST chat",scope="Authenticated external endpoint smoke only",status="PASS" if "PASS authenticated Gemini chat" in gemini else "NOT_TESTED")
 add("Gemini REST Telugu TTS",scope="Authenticated external endpoint smoke only",status="PASS" if "PASS authenticated Gemini Telugu TTS" in gemini else "NOT_TESTED")
 for name in ("Spoken Yes Boss on actual wake","End-to-end wake reaction latency <500ms","Orb/aura visual reaction","Live waveform animation","Telugu + English recognition","Continuous conversation","Gemini Live duplex","OpenAI chat","Live model discovery","Network API fallback","Master AI Brain routing","Live web search","Deep thinking","Camera vision","Open apps by voice","Physical flashlight","Calls and messages","Accessibility automation","Smart notifications","Scheduled automation","Physical secure lock-screen wake","Physical microphone and speaker","Natural pronunciation","Physical battery drain"):
-    add(name,scope="Requires additional end-to-end, authenticated or physical-device verification")
+    if name == "Master AI Brain routing":
+        add(name,"brain-routing","Production planner/router on Android; language, deep/search routing and paid authorization; no provider inference")
+    elif name == "Live model discovery":
+        add(name,"live-model-discovery","Authenticated Android production ModelDiscoveryService; real Gemini catalog and eligible chat models")
+    elif name == "Live web search":
+        add(name,"grounded-search","Android production WebResearchClient; live Google grounding and returned source references")
+    elif name == "Deep thinking":
+        add(name,"deep-reasoning","Production repository DEEP routing with authenticated inference and correct arithmetic answer; not broad reasoning benchmark")
+    elif name == "Camera vision":
+        add(name,scope="Synthetic image inference: "+results.get("image-understanding","NOT_TESTED")+"; physical camera acquisition still unverified",status="FAIL" if results.get("image-understanding")=="FAIL" else "NOT_TESTED")
+    elif name == "Continuous conversation":
+        add(name,scope="Authenticated two-turn text session context: "+results.get("multi-turn-text","NOT_TESTED")+"; microphone conversation still unverified",status="FAIL" if results.get("multi-turn-text")=="FAIL" else "NOT_TESTED")
+    elif name == "Accessibility automation":
+        add(name,"accessibility-navigation","Actual emulator accessibility service connection and global Home action; not physical Vivo persistence or all cross-app controls")
+    elif name == "Smart notifications":
+        add(name,"smart-notifications","Real synthetic shell notification captured by Android notification listener on emulator; inbox text verified; not real personal messages or direct reply")
+    elif name == "Scheduled automation":
+        add(name,scope="Schedule/create/restore/cancel: "+results.get("scheduled-lifecycle","NOT_TESTED")+"; dispatched WorkManager worker/device volume: "+results.get("scheduled-worker","NOT_TESTED")+"; real wall-clock alarm delivery still unverified",status="FAIL" if "FAIL" in (results.get("scheduled-lifecycle"),results.get("scheduled-worker")) else "NOT_TESTED")
+    else:
+        add(name,scope="Requires additional end-to-end, authenticated or physical-device verification")
 report=dict(commit=os.environ.get("GITHUB_SHA"),run=os.environ.get("GITHUB_RUN_ID"),features=features)
 (p/"master-feature-report.json").write_text(json.dumps(report,indent=2))
 md=["# JARVIS Master Feature Qualification","","PASS applies only to the stated scope. NOT_TESTED is not PASS.","","| Feature | Status | Scope |","|---|---|---|"]

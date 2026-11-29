@@ -120,6 +120,8 @@ internal class WebResearchClient {
         runCatching {
             require(apiKey.isNotBlank()) { "Gemini API key missing" }
             val cleanModel = model.removePrefix("models/").trim().ifBlank { "gemini-3.5-flash-lite" }
+            require(SmartModelPolicy.validId(cleanModel) && GeminiCompatibility.isChat(cleanModel)) { "Invalid Gemini chat model" }
+            val candidates = (listOf(cleanModel) + GeminiModelSelectionPolicy.VERIFIED_FALLBACK_MODELS).distinct().take(3)
             val payload = JSONObject().apply {
                 put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction))))
                 put(
@@ -131,9 +133,11 @@ internal class WebResearchClient {
                         )
                     )
                 )
-                put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+                put("tools", JSONArray().put(JSONObject().put("googleSearch", JSONObject())))
             }
-            val url = "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent"
+            var lastCompatibilityError: IOException? = null
+            for (candidate in candidates) {
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/$candidate:generateContent"
             val req = Request.Builder()
                 .url(url)
                 .addHeader("x-goog-api-key", apiKey.trim())
@@ -141,11 +145,18 @@ internal class WebResearchClient {
                 .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
 
-            client.newCall(req).awaitParsed { resp ->
+            val grounded = client.newCall(req).awaitParsed { resp ->
                 val raw = resp.boundedJsonText(2L * 1024L * 1024L)
                 if (!resp.isSuccessful) {
                     val msg = runCatching { JSONObject(raw).optJSONObject("error")?.optString("message") }.getOrNull()
-                    throw IOException("HTTP ${resp.code}: ${msg ?: "Google Search grounding failed"}")
+                    val failure = IOException("HTTP ${resp.code}: ${msg ?: "Google Search grounding failed"}")
+                    // Only retry model/payload compatibility errors. Never rotate around
+                    // authentication rejection, quota exhaustion or other provider failures.
+                    if (resp.code == 400 || resp.code == 404) {
+                        lastCompatibilityError = failure
+                        return@awaitParsed null
+                    }
+                    throw failure
                 }
                 val json = JSONObject(raw)
                 val cand = json.optJSONArray("candidates")?.optJSONObject(0)
@@ -161,10 +172,13 @@ internal class WebResearchClient {
                 WebResearchResult(
                     answerText = text,
                     sources = refs,
-                    engineUsed = "Gemini Google Search Grounding ($cleanModel)",
+                    engineUsed = "Gemini Google Search Grounding ($candidate)",
                     usedDeepResearch = false
                 )
             }
+            if (grounded != null) return@runCatching grounded
+            }
+            throw lastCompatibilityError ?: IOException("No compatible grounded search model")
         }.onFailure { if (it is CancellationException) throw it }
     }
 

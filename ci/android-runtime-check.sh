@@ -7,6 +7,7 @@ APK="${1:-out/JARVIS-INFINITY-V111-ULTRA-VOICE-LIQUID-SAPPHIRE.apk}"
 DEBUG=app/build/outputs/apk/debug/app-debug.apk
 TEST=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 collect() {
+  adb shell run-as "$PKG" rm -f cache/ci-gemini-key >/dev/null 2>&1 || true
   adb logcat -d -v threadtime > runtime-report/logcat.txt 2>&1 || true
   adb shell dumpsys meminfo "$PKG" > runtime-report/memory.txt 2>&1 || true
   adb shell dumpsys cpuinfo > runtime-report/cpu.txt 2>&1 || true
@@ -219,6 +220,24 @@ run_test volume-battery 'com.example.MasterFeatureRuntimeTest#mediaVolumeAndBatt
 run_test expanded-settings 'com.example.V113ExpandedRuntimeTest#newSettingsPersistAndToggleBothWays'
 run_test expanded-wake-handoff 'com.example.V113ExpandedRuntimeTest#wakeTimestampSurvivesHandoff'
 run_test expanded-speaker-ownership 'com.example.V113ExpandedRuntimeTest#independentSpeakerOwnersDoNotReleaseEachOther'
+run_test brain-routing 'com.example.MasterFeatureRuntimeTest#masterBrainRouting'
+run_test scheduled-lifecycle 'com.example.MasterFeatureRuntimeTest#scheduledAutomationLifecycle'
+run_test scheduled-worker 'com.example.MasterFeatureRuntimeTest#scheduledWorkerExecution'
+run_test smart-notifications 'com.example.MasterFeatureRuntimeTest#smartNotificationCapture'
+run_test accessibility-navigation 'com.example.ExtendedFeatureRuntimeTest#accessibilityNavigation'
+# Only the disposable debug emulator receives the already authorized CI credential.
+# Never pass secrets as command arguments, print them, include them in APKs or retain them in artifacts.
+if [ -n "${JARVIS_CI_GEMINI_KEY:-}" ]; then
+  set +x
+  printf '%s' "$JARVIS_CI_GEMINI_KEY" | adb shell -T "run-as $PKG sh -c 'umask 077; mkdir -p cache; cat > cache/ci-gemini-key'"
+  run_test live-model-discovery 'com.example.ExtendedFeatureRuntimeTest#liveModelDiscovery'
+  run_test grounded-search 'com.example.ExtendedFeatureRuntimeTest#groundedSearch'
+  run_test deep-reasoning 'com.example.ExtendedFeatureRuntimeTest#deepReasoning'
+  run_test image-understanding 'com.example.ExtendedFeatureRuntimeTest#imageUnderstanding'
+  run_test multi-turn-text 'com.example.ExtendedFeatureRuntimeTest#multiTurnTextContext'
+  adb shell run-as "$PKG" rm -f cache/ci-gemini-key
+  unset JARVIS_CI_GEMINI_KEY
+fi
 if [ "${JARVIS_ULTIMATE:-false}" = "true" ]; then
   run_test stress-1000 'com.example.UltimateQaRuntimeTest#seededCommandPolicyStress'
   run_test safety-policy 'com.example.UltimateQaRuntimeTest#privacyAndExecutionBounds'
@@ -249,7 +268,10 @@ pid=$(adb shell pidof "$PKG" | tr -d '\r')
 if [ -z "$pid" ]; then
   echo "FAIL stability-${soak}s" >> runtime-report/test-results.txt; failures=$((failures+1))
 else
-  end=$((SECONDS+soak))
+  start=$SECONDS
+  end=$((start+soak))
+  checkpoint60=false
+  checkpoint600=false
   stable=true
   while [ "$SECONDS" -lt "$end" ]; do
     adb shell input keyevent KEYCODE_HOME
@@ -258,11 +280,20 @@ else
     if [ "$(adb shell pidof "$PKG" | tr -d '\r')" != "$pid" ]; then stable=false; break; fi
     adb shell dumpsys meminfo "$PKG" >> runtime-report/soak-memory.txt
     sleep 5
+    if [ "$(adb shell pidof "$PKG" | tr -d '\r')" != "$pid" ]; then stable=false; break; fi
+    elapsed=$((SECONDS-start))
+    if [ "$elapsed" -ge 60 ] && [ "$checkpoint60" = false ]; then
+      echo "PASS stability-60s" >> runtime-report/test-results.txt
+      checkpoint60=true
+    fi
+    if [ "$elapsed" -ge 600 ] && [ "$checkpoint600" = false ]; then
+      echo "PASS stability-600s" >> runtime-report/test-results.txt
+      checkpoint600=true
+    fi
   done
   if [ "$stable" = true ]; then
-    echo "PASS stability-${soak}s" >> runtime-report/test-results.txt
-    if [ "$soak" -eq 3600 ]; then echo "PASS stability-600s" >> runtime-report/test-results.txt; fi
-  else echo "FAIL stability" >> runtime-report/test-results.txt; failures=$((failures+1)); fi
+    if [ "$soak" -gt 600 ]; then echo "PASS stability-${soak}s" >> runtime-report/test-results.txt; fi
+  else echo "FAIL stability-${soak}s" >> runtime-report/test-results.txt; failures=$((failures+1)); fi
 fi
 for p in kitten kokoro telugu; do
   if ! adb exec-out run-as "$PKG" cat "files/runtime-$p.wav" > "runtime-report/$p.wav" || ! test -s "runtime-report/$p.wav"; then

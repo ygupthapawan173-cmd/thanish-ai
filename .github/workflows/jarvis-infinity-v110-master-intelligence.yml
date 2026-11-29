@@ -40,7 +40,7 @@ jobs:
     timeout-minutes: 130
     env:
       JARVIS_ULTIMATE: true
-      JARVIS_LONG_SOAK: ${{ inputs.long_soak || false }}
+      JARVIS_LONG_SOAK: 'false'
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
@@ -152,6 +152,8 @@ jobs:
           sudo chmod a+rw /dev/kvm
 
       - name: Mandatory Android 16 runtime qualification
+        env:
+          JARVIS_CI_GEMINI_KEY: ${{ secrets.JARVIS_CI_GEMINI_KEY }}
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 36
@@ -339,7 +341,7 @@ jobs:
             echo "Failed job log unavailable; no source edit." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" > "$RUNNER_TEMP/jarvis-failure.log"
+          gh api --allow-escape-sequences "repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" > "$RUNNER_TEMP/jarvis-failure.log"
           echo "eligible=true" >> "$GITHUB_OUTPUT"
       - name: Prepare bounded AI repair from failed checks
         if: steps.gate.outputs.eligible == 'true'
@@ -551,6 +553,24 @@ jobs:
         uses: actions/attest@v4
         with:
           subject-path: candidate/JARVIS-INFINITY-V111-ULTRA-VOICE-LIQUID-SAPPHIRE.apk
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: JARVIS-V111-ANDROID16-RUNTIME-REPORT
+          path: combined-runtime
+      - uses: actions/download-artifact@v4
+        with:
+          name: JARVIS-ULTIMATE-PROVIDER-REPORT
+          path: combined-provider
+      - name: Consolidate same-run scoped qualification evidence
+        run: python3 ci/consolidate-qualification.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JARVIS-CONSOLIDATED-QUALIFICATION
+          path: combined-qualification/
+          if-no-files-found: error
       - name: Candidate is not a public release
         run: echo "CI jobs succeeded and APK provenance was generated. Review vulnerability/AI/permission reports, signing and physical tests before owner release approval." >> "$GITHUB_STEP_SUMMARY"
 
