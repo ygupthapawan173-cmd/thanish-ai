@@ -79,7 +79,7 @@ data class MasterCoreSnapshot(
     val budget: ComputeBudget = ComputeBudget.FULL,
     val resources: SystemResourceSnapshot = SystemResourceSnapshot(),
     val engines: Map<EngineId, EngineTelemetry> = emptyMap(),
-    val healthyEngineCount: Int = EngineId.entries.size,
+    val healthyEngineCount: Int = 0,
     val isolatedEngineCount: Int = 0,
     val lastSelfTestSummary: String = "Not run"
 )
@@ -111,6 +111,7 @@ object MasterIntelligenceCore {
         EngineId.entries.forEach { put(it, EngineTelemetry(engine = it)) }
     }
     private val activeTasks = AtomicInteger(0)
+    private val snapshotLock = Any()
     private val lastTrimAtMs = AtomicLong(0L)
 
     @Volatile
@@ -140,8 +141,8 @@ object MasterIntelligenceCore {
         )
         if (resources.lowMemory) {
             val now = System.currentTimeMillis()
-            if (now - lastTrimAtMs.get() > 15_000L) {
-                lastTrimAtMs.set(now)
+            val previousTrim = lastTrimAtMs.get()
+            if (now - previousTrim > 15_000L && lastTrimAtMs.compareAndSet(previousTrim, now)) {
                 com.example.voice.VoiceResponseCache.clear()
             }
         }
@@ -154,14 +155,15 @@ object MasterIntelligenceCore {
     }
 
     fun tryAcquireExecutionSlot(engine: EngineId, nowMs: Long = System.currentTimeMillis()): Boolean {
-        if (!isEngineAvailable(engine, nowMs)) return false
-        val budget = currentBudget()
-        // Priority-1 engines (Voice, AI Brain, Speech, Battery, Security, Recovery) bypass non-critical cap.
-        if (engine.priority > 1 && activeTasks.get() >= budget.maxParallelTasks) {
-            return false
+        // Atomic admission prevents concurrent non-critical callers oversubscribing the cap.
+        // Priority-1 engines retain the existing safety/voice bypass.
+        while (true) {
+            if (!isEngineAvailable(engine, nowMs)) return false
+            val current = activeTasks.get()
+            if (engine.priority > 1 && current >= currentBudget().maxParallelTasks) return false
+            if (current == Int.MAX_VALUE) return false
+            if (activeTasks.compareAndSet(current, current + 1)) return true
         }
-        activeTasks.incrementAndGet()
-        return true
     }
 
     fun releaseExecutionSlot() {
@@ -231,20 +233,22 @@ object MasterIntelligenceCore {
         val started = System.nanoTime()
         var recovered = 0
         EngineId.entries.forEach { id ->
-            val t = telemetryMap[id]
-            if (t != null && t.health == EngineHealthState.ISOLATED && nowMs >= t.isolatedUntilMs) {
-                resetCircuit(id)
-                recovered++
+            telemetryMap.computeIfPresent(id) { _, t ->
+                if (t.health == EngineHealthState.ISOLATED && nowMs >= t.isolatedUntilMs) {
+                    recovered++
+                    t.copy(health = EngineHealthState.STANDBY, consecutiveFailures = 0,
+                        isolatedUntilMs = 0L, lastDetail = "Expired circuit reset; execution unverified")
+                } else t
             }
         }
         val elapsedMs = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L)
-        val summary = "Checked ${EngineId.entries.size} engines in ${elapsedMs}ms" +
+        val summary = "Inspected ${EngineId.entries.size} telemetry records in ${elapsedMs}ms" +
             if (recovered > 0) " • Recovered $recovered circuit(s)" else ""
         recordSuccess(EngineId.TESTING, elapsedMs, summary)
-        val snap = buildSnapshot(summary)
-        lastSelfTestSummary = summary
-        _snapshot.value = snap
-        return snap
+        return synchronized(snapshotLock) {
+            lastSelfTestSummary = summary
+            buildSnapshot(summary).also { _snapshot.value = it }
+        }
     }
 
     fun adaptiveThreadCount(): Int {
@@ -260,7 +264,7 @@ object MasterIntelligenceCore {
     private fun buildSnapshot(selfTestSummary: String? = null): MasterCoreSnapshot {
         val map = telemetryMap.toMap()
         val isolated = map.values.count { it.health == EngineHealthState.ISOLATED }
-        val healthy = map.values.count { it.health != EngineHealthState.ISOLATED }
+        val healthy = map.values.count { it.health == EngineHealthState.OPTIMAL && it.successCount > 0L }
         return MasterCoreSnapshot(
             budget = currentBudget(),
             resources = currentResources,
@@ -272,6 +276,6 @@ object MasterIntelligenceCore {
     }
 
     private fun publishSnapshot() {
-        _snapshot.value = buildSnapshot()
+        synchronized(snapshotLock) { _snapshot.value = buildSnapshot() }
     }
 }

@@ -56,6 +56,7 @@ fun MicEngineCommandCenter(viewModel: PanduViewModel, detailed: Boolean = false)
     Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp, highlighted = true).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("15 ENGINE COMMAND CENTER", color = OmegaColors.NeonCyan, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Text("$observed / ${EngineId.entries.size} engines with recorded events · not a QA pass count", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+        Text("${core.healthyEngineCount} last-event OK · ${core.isolatedEngineCount} isolated · telemetry only", color = OmegaColors.NeonCyan, fontSize = 11.sp)
         val sections = listOf(
             "VOICE & AI" to listOf(EngineId.VOICE, EngineId.SPEECH_RECOGNITION, EngineId.AI_BRAIN, EngineId.API, EngineId.INTERNET_SEARCH),
             "ACTIONS" to listOf(EngineId.MOBILE_CONTROL, EngineId.VISION, EngineId.AUTOMATION),

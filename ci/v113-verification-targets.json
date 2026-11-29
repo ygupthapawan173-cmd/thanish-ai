@@ -491,7 +491,8 @@
     "name": "Measured metrics",
     "expected": "Compare displayed memory, battery and CPU to OS",
     "evidence": [
-      "r:Media volume and battery read"
+      "r:Media volume and battery read",
+      "u:com.example.V113MasterCoreConcurrencyTest#healthyCountExcludesStandbyAndDegraded"
     ],
     "full_scope": false
   },
@@ -568,7 +569,9 @@
     "group": "Settings",
     "name": "Performance",
     "expected": "Select render mode; measure performance",
-    "evidence": [],
+    "evidence": [
+      "u:com.example.V113MasterCoreConcurrencyTest#simultaneousNonCriticalAdmissionsRespectThermalCap"
+    ],
     "full_scope": false
   },
   {
@@ -661,7 +664,9 @@
     "group": "Intelligence",
     "name": "Free model priority",
     "expected": "Verify actual free-first selection with allowed accounts",
-    "evidence": [],
+    "evidence": [
+      "u:com.example.V113MasterCoreConcurrencyTest#simultaneousNonCriticalAdmissionsRespectThermalCap"
+    ],
     "full_scope": false
   },
   {
@@ -706,7 +711,8 @@
     "name": "Engine isolation",
     "expected": "Induce engine failure; verify others survive",
     "evidence": [
-      "u:com.example.V112MasterIntelligenceCoreTest#masterIntelligenceCore_isolatesRepeatedFailuresAndRecoversOnDiagnosticReset"
+      "u:com.example.V112MasterIntelligenceCoreTest#masterIntelligenceCore_isolatesRepeatedFailuresAndRecoversOnDiagnosticReset",
+      "u:com.example.V113MasterCoreConcurrencyTest#recoveryResetsToStandbyNotVerifiedHealth"
     ],
     "full_scope": false
   },
