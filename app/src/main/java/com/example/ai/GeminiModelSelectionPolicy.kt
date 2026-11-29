@@ -5,42 +5,73 @@ package com.example.ai
 internal object GeminiModelSelectionPolicy {
     val VERIFIED_FALLBACK_MODELS = listOf("gemini-3.5-flash-lite", "gemini-3.8-flash")
 
-    // Published free-tier text families; discovery confirms availability, not billing status.
-    // Fail closed on unknown model families rather than silently invoke paid-only models.
-    private val freeGemini = Regex("^gemini-(?:2\\.5-(?:flash-lite|flash)|3\\.1-flash-lite|3\\.5-(?:flash-lite|flash)|3\\.6-flash|3\\.8-flash|3-flash|4-hydrogen)(?:-preview(?:-[0-9-]+)?|-[0-9]{3})?$")
-    private val freeGemma = Regex("^gemma-(?:3|4)-[a-z0-9-]+$")
-    fun isFreeTextModel(id: String): Boolean {
-        val clean = id.trim().removePrefix("models/").lowercase(java.util.Locale.ROOT)
-        return SmartModelPolicy.validId(clean) && (freeGemini.matches(clean) ||
-            (freeGemma.matches(clean) && listOf("embedding", "image", "audio", "tts", "live").none { it in clean }))
-    }
-
+    data class Limits(val rpm: Int, val tpm: Int, val rpd: Int)
     val requestedFreeOrder = listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
-        "gemma-4-31b", "gemma-4-26b", "gemini-4-hydrogen", "gemini-3.8-flash",
+        "gemma-4-31b-it", "gemma-4-26b-it", "gemini-4-hydrogen", "gemini-3.8-flash",
         "gemini-3.6-flash", "gemini-3-flash", "gemini-2.5-flash", "gemini-2.5-flash-lite")
-
-    fun orderedFreeQueue(discovered: List<String>): List<String> {
-        val available = discovered.map { it.trim().removePrefix("models/") }.toSet()
-        // Requested account catalog is authoritative for availability; unknown IDs are never injected.
-        return (requestedFreeOrder.filter { it in available } + freeQueue(discovered)).distinct()
+    val requestedLiveOrder = listOf("gemini-3.8-live", "gemini-3-flash-live",
+        "gemini-2.5-flash-native-audio-dialog", "gemini-3.8-live-extended-thinking")
+    val requestedTtsOrder = listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts",
+        "gemini-3.1-flash-tts", "gemini-2.5-flash-tts")
+    private val aliases = mapOf("gemma-4-31b" to "gemma-4-31b-it", "gemma-4-26b" to "gemma-4-26b-it",
+        "gemini-2.5-flash-native-audio-preview-12-2025" to "gemini-2.5-flash-native-audio-dialog",
+        "gemini-2.5-flash-preview-tts" to "gemini-2.5-flash-tts")
+    fun canonical(id: String): String {
+        val clean = id.trim().removePrefix("models/")
+        return aliases[clean] ?: clean
     }
-
-    val requestedLiveOrder = listOf("gemini-3.8-live", "gemini-3-flash-live", "gemini-2.5-flash-native-audio-dialog",
-        "gemini-2.5-flash-native-audio-preview-12-2025")
-
-    fun liveQueue(discovered: List<String>): List<String> {
-        val available = discovered.map { it.trim().removePrefix("models/") }.toSet()
-        return requestedLiveOrder.filter { it in available }
+    fun isFreeTextModel(id: String) = canonical(id) in requestedFreeOrder
+    fun isZeroQuota(id: String): Boolean {
+        val clean = canonical(id).lowercase(java.util.Locale.ROOT)
+        return clean in setOf("gemini-4-neon", "gemini-4-carbon", "gemini-4-argon", "gemini-3.1-pro",
+            "gemini-2.5-pro", "gemini-2.5-pro-tts", "gemini-2-flash", "gemini-2-flash-lite",
+            "genie-4", "gemini-omni-1.1-flash", "gemini-omni-1.2-flash", "lyria-3-pro", "lyria-3-clip",
+            "deep-research-pro-preview", "computer-use-preview") || clean.contains("nano-banana") ||
+            clean.startsWith("gemini-2.5-pro-") || clean.startsWith("gemini-3.1-pro-")
     }
-
-    fun freeQueue(discovered: List<String>): List<String> = discovered
-        .map { it.trim().removePrefix("models/") }.filter(::isFreeTextModel).distinct()
-        .sortedWith(compareBy<String> { when {
-            "flash-lite" in it -> 0
-            "flash" in it -> 1
-            it.startsWith("gemma-") -> 2
-            else -> 3
-        } }.thenBy { if ("preview" in it) 1 else 0 }.thenByDescending { it })
+    private fun queue(order: List<String>, discovered: List<String>): List<String> {
+        val available = discovered.map { it.trim().removePrefix("models/") }.toSet()
+        return order.mapNotNull { target -> if (target in available) target else available.firstOrNull { canonical(it) == target } }
+    }
+    fun orderedFreeQueue(discovered: List<String>) = queue(requestedFreeOrder, discovered)
+    fun freeQueue(discovered: List<String>) = orderedFreeQueue(discovered)
+    fun liveQueue(discovered: List<String>) = queue(requestedLiveOrder, discovered)
+    fun ttsQueue(discovered: List<String>) = queue(requestedTtsOrder, discovered)
+    // Public free-tier grounding is limited to eligible 2.5 models, and consumes text budget.
+    fun searchQueue(discovered: List<String>, allowPaid: Boolean) = queue(
+        if (allowPaid) requestedFreeOrder.filter { it.startsWith("gemini-") }
+        else listOf("gemini-2.5-flash", "gemini-2.5-flash-lite"), discovered)
+    private fun limits(model: String): Limits? = when (canonical(model)) {
+        "gemini-3.5-flash-lite", "gemini-3.1-flash-lite" -> Limits(15, 250_000, 500)
+        "gemma-4-31b-it", "gemma-4-26b-it" -> Limits(30, 16_000, 14_400)
+        "gemini-2.5-flash-lite" -> Limits(10, 250_000, 20)
+        in requestedFreeOrder -> Limits(5, 250_000, 20)
+        in requestedTtsOrder -> Limits(3, 10_000, 10)
+        else -> null
+    }
+    // Local conservative estimates, shared across credentials with unknown project identity.
+    class RequestBudget {
+        private data class Event(val time: Long, val tokens: Int)
+        private data class Usage(var day: Long, var requests: Int = 0,
+            val events: java.util.ArrayDeque<Event> = java.util.ArrayDeque())
+        private val usage = mutableMapOf<String, Usage>()
+        @Synchronized fun reserve(model: String, tokens: Int, nowMs: Long = System.currentTimeMillis()): Boolean {
+            val cap = limits(model) ?: return false
+            if (tokens < 0 || tokens > cap.tpm) return false
+            val id = canonical(model)
+            val day = java.time.Instant.ofEpochMilli(nowMs).atZone(java.time.ZoneId.of("America/Los_Angeles")).toLocalDate().toEpochDay()
+            val current = usage.getOrPut(id) { Usage(day) }
+            if (current.day != day) { current.day = day; current.requests = 0 }
+            while (current.events.isNotEmpty() && current.events.peekFirst().time <= nowMs - 60_000L) current.events.removeFirst()
+            if (current.requests >= cap.rpd || current.events.size >= cap.rpm ||
+                current.events.sumOf { it.tokens.toLong() } + tokens > cap.tpm) return false
+            current.requests++
+            current.events.addLast(Event(nowMs, tokens))
+            return true
+        }
+    }
+    val requestBudget = RequestBudget()
+    fun estimatedTokens(text: String): Int = text.toByteArray(Charsets.UTF_8).size
 
     fun quotaDelayMs(message: String, nowMs: Long = System.currentTimeMillis()): Long {
         val m = message.lowercase(java.util.Locale.ROOT)
@@ -71,7 +102,7 @@ internal object GeminiModelSelectionPolicy {
         val cleanPrimary = primary.trim().removePrefix("models/")
         val valid = discoveredModels
             .map { it.trim().removePrefix("models/") }
-            .filter { SmartModelPolicy.validId(it) && (GeminiCompatibility.isChat(it) || (it.startsWith("gemma-") && isFreeTextModel(it))) }
+            .filter { SmartModelPolicy.validId(it) && !isZeroQuota(it) && (GeminiCompatibility.isChat(it) || (it.startsWith("gemma-") && isFreeTextModel(it))) }
             .distinct()
         if (valid.isNotEmpty()) {
             val ordered = LinkedHashSet<String>()

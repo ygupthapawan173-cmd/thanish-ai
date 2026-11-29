@@ -14,7 +14,8 @@ data class DiscoveredModelsResult(
     val chatModels: List<String>,
     val liveVoiceModels: List<String>,
     val freeModelsCount: Int,
-    val message: String
+    val message: String,
+    val ttsModels: List<String> = emptyList()
 )
 
 /**
@@ -39,6 +40,7 @@ class ModelDiscoveryService {
         try {
             val chatList = mutableListOf<String>()
             val liveList = mutableListOf<String>()
+            val ttsList = mutableListOf<String>()
             val seenTokens = mutableSetOf<String>()
             var pageToken = ""
             do {
@@ -60,8 +62,9 @@ class ModelDiscoveryService {
                     val methods = m.optJSONArray("supportedGenerationMethods") ?: continue
                     val supportsGen = (0 until methods.length()).any { methods.optString(it) == "generateContent" }
                     val supportsBidi = (0 until methods.length()).any { methods.optString(it) == "bidiGenerateContent" }
-                    if (supportsGen && (GeminiCompatibility.isChat(id) || (id.startsWith("gemma-") && GeminiModelSelectionPolicy.isFreeTextModel(id)))) chatList.add(id)
-                    if (id.startsWith("gemini-") && (supportsBidi || id.contains("-live", true))) liveList.add(id)
+                    if (supportsGen && !GeminiModelSelectionPolicy.isZeroQuota(id) && (GeminiCompatibility.isChat(id) || (id.startsWith("gemma-") && GeminiModelSelectionPolicy.isFreeTextModel(id)))) chatList.add(id)
+                    if (supportsBidi && GeminiModelSelectionPolicy.liveQueue(listOf(id)).isNotEmpty()) liveList.add(id)
+                    if (supportsGen && GeminiModelSelectionPolicy.ttsQueue(listOf(id)).isNotEmpty()) ttsList.add(id)
                 }
                 pageToken = page.optString("nextPageToken")
                 if (pageToken.isNotBlank() && (!seenTokens.add(pageToken) || seenTokens.size >= 100)) {
@@ -72,7 +75,7 @@ class ModelDiscoveryService {
             val sortedLive = liveList.distinct().sortedByDescending { scoreGeminiRecency(it) }
             Result.success(DiscoveredModelsResult(sortedChat, sortedLive,
                 GeminiModelSelectionPolicy.freeQueue(sortedChat).size,
-                "Discovered ${sortedChat.size} chat and ${sortedLive.size} live models. Free eligibility is not account billing verification."))
+                "Discovered ${sortedChat.size} chat and ${sortedLive.size} live models. Free eligibility is not account billing verification.", GeminiModelSelectionPolicy.ttsQueue(ttsList)))
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Result.failure(e)

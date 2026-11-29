@@ -637,6 +637,7 @@ class PanduAiRepository(
             coroutineContext.ensureActive()
             if (cooling(slot, model)) { quotaShift = true; continue }
             val requestPayload = if (model.startsWith("gemma-")) gemmaTextPayload(payload) ?: continue else payload
+            if (GeminiModelSelectionPolicy.isFreeTextModel(model) && !GeminiModelSelectionPolicy.requestBudget.reserve(model, GeminiModelSelectionPolicy.estimatedTokens(requestPayload.toString()))) { quotaShift = true; continue }
             activateModel(model, quotaShift)
             var exposed = false
             val req = Request.Builder()
@@ -698,6 +699,30 @@ class PanduAiRepository(
         throw last ?: IOException(if (quotaShift) "HTTP 429: All eligible free models cooling down" else "Gemini streaming unavailable")
     }
 
+    private suspend fun searchGeminiWithFallback(slot: ApiSlot, query: String, instruction: String, allowPaid: Boolean): Result<WebResearchResult> {
+        geminiQueue(slot, slot.preferredModel, true)
+        val models = GeminiModelSelectionPolicy.searchQueue(modelsFor(slot.apiKey), allowPaid && slot.isPaidTier)
+        var last: Throwable = IOException("No eligible Google Search model")
+        for (model in models) {
+            coroutineContext.ensureActive()
+            if (cooling(slot, model)) continue
+            val searchId = "search:" + GeminiModelSelectionPolicy.canonical(model)
+            if (modelCooldown.blocked(sharedQuotaScope, searchId, System.currentTimeMillis())) continue
+            if (!GeminiModelSelectionPolicy.requestBudget.reserve(model, GeminiModelSelectionPolicy.estimatedTokens(query + instruction) + 512)) continue
+            val result = webResearch.searchGeminiGrounded(slot.apiKey, model, query, instruction, requireGrounding = true)
+            if (result.isSuccess) return result
+            last = result.exceptionOrNull() ?: last
+            if (last is CancellationException) throw last
+            val message = last.message.orEmpty()
+            if ("HTTP 401" in message || "HTTP 403" in message) break
+            if (GeminiModelSelectionPolicy.isQuota(message)) {
+                val now = System.currentTimeMillis()
+                modelCooldown.mark(sharedQuotaScope, searchId, now, GeminiModelSelectionPolicy.quotaDelayMs(message, now))
+            }
+        }
+        return Result.failure(last)
+    }
+
     private suspend fun runSearchPipeline(
         orderedSlots: List<ApiSlot>,
         query: String,
@@ -712,8 +737,7 @@ class PanduAiRepository(
                 .distinctBy { it.provider }.take(2).map { slot ->
                     val search: suspend () -> Result<WebResearchResult> = {
                         if (slot.provider == SlotProvider.GEMINI) {
-                            val model = GeminiModelSelectionPolicy.buildCandidates(s.geminiChatModel.ifBlank { slot.preferredModel }, modelsFor(slot.apiKey)).first()
-                            webResearch.searchGeminiGrounded(slot.apiKey, model, query, instruction, requireGrounding = true)
+                            searchGeminiWithFallback(slot, query, instruction, s.allowPaidModels)
                         } else {
                             webResearch.searchOpenAiWeb(slot.apiKey, slot.baseUrl, slot.preferredModel.ifBlank { s.openAiModel }, query, instruction, requireGrounding = true)
                         }
@@ -724,13 +748,8 @@ class PanduAiRepository(
         }
         for (slot in orderedSlots) {
             if (slot.provider == SlotProvider.GEMINI) {
-                if (plan.prefersDeepResearch && s.deepResearchEnabled) {
-                    onActivityChange(AiActivityState.SEARCHING, "Running Gemini Deep Research...")
-                    webResearch.runGeminiDeepResearch(slot.apiKey, query).getOrNull()?.let { return it }
-                }
                 onActivityChange(AiActivityState.SEARCHING, "Searching Google via Gemini...")
-                val model = GeminiModelSelectionPolicy.buildCandidates(s.geminiChatModel, modelsFor(slot.apiKey)).first()
-                webResearch.searchGeminiGrounded(slot.apiKey, model, query, plan.workflowInstruction)
+                searchGeminiWithFallback(slot, query, plan.workflowInstruction, s.allowPaidModels)
                     .getOrNull()?.let { return it }
             } else if (slot.provider == SlotProvider.OPENAI) {
                 onActivityChange(AiActivityState.SEARCHING, "Searching web via OpenAI...")
@@ -826,7 +845,7 @@ class PanduAiRepository(
                     name = toolName,
                     args = args,
                     webSearchRunner = { q ->
-                        val sr = webResearch.searchGeminiGrounded(apiKey, activeModel, q, plan.workflowInstruction)
+                        val sr = searchGeminiWithFallback(slot, q, plan.workflowInstruction, settings.allowPaidModels)
                         sr.onSuccess { collectedSources.addAll(it.sources) }
                         sr.getOrElse { "Live search unavailable: ${it.message}" }.let { if (it is WebResearchResult) it.answerText else it.toString() }
                     }
@@ -877,7 +896,7 @@ class PanduAiRepository(
                 lastErr = e
                 val msg = e.message.orEmpty()
                 if (GeminiModelSelectionPolicy.isQuota(msg)) {
-                    markQuota(slot, model, msg)
+                    if (!msg.contains("local model budget")) markQuota(slot, model, msg)
                     quotaShift = true
                     continue
                 }
@@ -888,7 +907,7 @@ class PanduAiRepository(
                         lastErr = retry
                         val reason = retry.message.orEmpty()
                         if (GeminiModelSelectionPolicy.isQuota(reason)) {
-                            markQuota(slot, model, reason)
+                            if (!reason.contains("local model budget")) markQuota(slot, model, reason)
                             quotaShift = true
                             continue
                         }
@@ -913,12 +932,18 @@ class PanduAiRepository(
         val instruction = result.optJSONObject("system_instruction")?.optJSONArray("parts")?.optJSONObject(0)?.optString("text").orEmpty()
         result.remove("system_instruction")
         result.remove("tools")
-        val first = result.optJSONArray("contents")?.optJSONObject(0)?.optJSONArray("parts")?.optJSONObject(0) ?: return null
+        val turns = result.optJSONArray("contents") ?: return null
+        while (GeminiModelSelectionPolicy.estimatedTokens(result.toString()) + GeminiModelSelectionPolicy.estimatedTokens(instruction) > 11_500 && turns.length() > 2) {
+            turns.remove(0)
+            if (turns.optJSONObject(0)?.optString("role") == "model") turns.remove(0)
+        }
+        val first = turns.optJSONObject(0)?.optJSONArray("parts")?.optJSONObject(0) ?: return null
         if (instruction.isNotBlank()) first.put("text", instruction + "\n\n" + first.optString("text"))
-        return result
+        return result.takeIf { GeminiModelSelectionPolicy.estimatedTokens(it.toString()) <= 11_500 }
     }
 
     private suspend fun postGemini(apiKey: String, model: String, payload: JSONObject): JSONObject {
+        if (GeminiModelSelectionPolicy.isFreeTextModel(model) && !GeminiModelSelectionPolicy.requestBudget.reserve(model, GeminiModelSelectionPolicy.estimatedTokens(payload.toString()))) throw IOException("HTTP 429 local model budget exhausted")
         val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
         val req = Request.Builder()
             .url(url)

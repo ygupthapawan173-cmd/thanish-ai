@@ -267,14 +267,18 @@ class GeminiLiveDuplexEngine(
         if (failedModel.isNotBlank() && (quota || unavailable)) {
             val now = System.currentTimeMillis()
             liveCooldown.mark(liveScope, failedModel, now, if (quota) GeminiModelSelectionPolicy.quotaDelayMs(message, now) else 60_000L)
-            if (quota && listOf("project-wide", "billing", "spend").any { message.contains(it, true) }) {
+            if (quota && GeminiModelSelectionPolicy.isProjectWideQuota(message)) {
                 liveCatalog.forEach { liveCooldown.mark(liveScope, it, now, GeminiModelSelectionPolicy.quotaDelayMs(message, now)) }
             }
+        }
+        if (!quota && !unavailable && failedModel.isNotBlank() && retryCount >= 1 && LiveRetryPolicy.mayRetry(message, 0, failedModel, failedModel)) {
+            liveCooldown.mark(liveScope, failedModel, System.currentTimeMillis(), 60_000L)
         }
         ++session
         closeSession()
         val next = currentLiveModel()
         val retryable = if (quota || unavailable) next != null && next != failedModel
+            else if (next != null && next != failedModel) LiveRetryPolicy.mayRetry(message, 0, failedModel, next)
             else LiveRetryPolicy.mayRetry(message, retryCount, failedModel, next.orEmpty())
         if (wanted && isAllowed() && retryable && retryCount < maxOf(2, liveCatalog.size - 1)) {
             retryCount++

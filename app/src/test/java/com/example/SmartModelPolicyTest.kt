@@ -41,6 +41,25 @@ class SmartModelPolicyTest {
         assertFalse(policy.isProjectWideQuota("Quota exceeded. Check your plan and billing details."))
         assertTrue(policy.isProjectWideQuota("HTTP 429 project-wide"))
     }
+    @Test fun accountBudgetsAndModalityRouting() {
+        val policy = com.example.ai.GeminiModelSelectionPolicy
+        val budget = com.example.ai.GeminiModelSelectionPolicy.RequestBudget()
+        val now = java.time.Instant.parse("2026-11-30T08:01:00Z").toEpochMilli()
+        repeat(15) { assertTrue(budget.reserve("gemini-3.5-flash-lite", 100, now)) }
+        assertFalse(budget.reserve("gemini-3.5-flash-lite", 100, now))
+        assertTrue(budget.reserve("gemini-3.1-flash-lite", 100, now))
+        assertTrue(budget.reserve("gemini-3.5-flash-lite", 100, now + 60_000L))
+        assertFalse(budget.reserve("gemma-4-31b-it", 16_001, now))
+        assertTrue(budget.reserve("gemma-4-31b-it", 12_000, now))
+        assertFalse(budget.reserve("gemma-4-31b", 4_001, now))
+        val tts = com.example.ai.GeminiModelSelectionPolicy.RequestBudget()
+        repeat(10) { assertTrue(tts.reserve("gemini-3.8-flash-tts", 100, now + it * 60_000L)) }
+        assertFalse(tts.reserve("gemini-3.8-flash-tts", 100, now + 600_000L))
+        assertTrue(tts.reserve("gemini-3.8-flash-tts", 100, now + 86_400_000L))
+        assertEquals(listOf("gemini-2.5-flash"), policy.searchQueue(listOf("gemini-3.5-flash-lite", "gemma-4-31b-it", "gemini-2.5-flash"), false))
+        assertEquals(listOf("gemini-3.8-live", "gemini-3.8-live-extended-thinking"), policy.liveQueue(listOf("gemini-3.5-transcribe-live", "gemini-3.8-live-extended-thinking", "gemini-3.8-live")))
+        assertEquals(listOf("gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts"), policy.ttsQueue(listOf("gemini-2.5-flash-preview-tts", "gemini-3.8-flash-lite-tts")))
+    }
     @Test fun retryOnlyKnownRecoverableStatuses() {
         assertTrue(P.mayTryAnother(429))
         assertTrue(P.mayTryAnother(404))
