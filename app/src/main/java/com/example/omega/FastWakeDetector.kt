@@ -15,6 +15,9 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import java.nio.FloatBuffer
+import java.nio.LongBuffer
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.example.voice.AudioCapturePolicy
 import com.example.voice.HandsFreeWakePolicy
 import com.example.voice.MicLease
@@ -105,10 +108,38 @@ internal class FastWakeDetector(
     }
 }
 
-/** OpenWakeWord v0.5.1 CPU inference. Persistent sessions per listening period,
+/** OpenWakeWord v0.5.1 CPU inference. Persistent sessions per service lifetime,
  * raw 16-bit PCM, 80ms hops, no cloud audio before wake.
  */
-internal class OfflineWakeSession(private val context: Context) {
+internal class OfflineWakeSession(private val bank: ModelBank) {
+    data class Metrics(val score: Float = 0f, val peak: Float = 0f, val vad: Float = 0f,
+        val rms: Int = 0, val inferenceMs: Long = 0, val hits: Long = 0, val loads: Int = 0)
+    companion object {
+        private val _metrics = kotlinx.coroutines.flow.MutableStateFlow(Metrics())
+        val metrics: kotlinx.coroutines.flow.StateFlow<Metrics> = _metrics
+    }
+
+    internal class ModelBank(private val context: Context) {
+        private val lock = Mutex()
+        private var models: Models? = null
+        private var loads = 0
+        private var retired = false
+        suspend fun capture(block: suspend (Models) -> Unit) = lock.withLock {
+            check(!retired) { "Offline model bank closed" }
+            val m = models ?: Models(context).also {
+                models = it
+                loads++
+                _metrics.value = Metrics(loads = loads)
+            }
+            m.reset()
+            block(m)
+        }
+        suspend fun close() = lock.withLock {
+            retired = true
+            models?.close()
+            models = null
+        }
+    }
     private val gate = Any()
     @Volatile private var stopped = false
     private var recorder: AudioRecord? = null
@@ -142,21 +173,26 @@ internal class OfflineWakeSession(private val context: Context) {
     suspend fun capture(allowed: () -> Boolean, onReady: () -> Unit, onWake: (Long) -> Unit) {
         try {
             if (stopped || !allowed()) return
-            Models(context).use { models ->
+            bank.capture { models ->
                 currentCoroutineContext().ensureActive()
-                if (!allowed() || !openMic()) return
+                if (!allowed() || !openMic()) return@capture
                 val frame = ShortArray(1280)
                 var filled = 0
                 var ready = false
                 var lastRead = SystemClock.elapsedRealtime()
                 var lastSilenceCheck = 0L
                 var silencedAt = 0L
+                var previousHit = false
+                var speechFrames = 0
+                var lastMetric = 0L
+                var peakScore = 0f
+                var discardHistory = false
                 while (!stopped && allowed()) {
                     currentCoroutineContext().ensureActive()
                     val n = synchronized(gate) {
                         recorder?.read(frame, filled, frame.size - filled, AudioRecord.READ_NON_BLOCKING) ?: 0
                     }
-                    if (stopped) return
+                    if (stopped) return@capture
                     val now = SystemClock.elapsedRealtime()
                     if (Build.VERSION.SDK_INT >= 29 && now - lastSilenceCheck >= 500L) {
                         lastSilenceCheck = now
@@ -165,8 +201,23 @@ internal class OfflineWakeSession(private val context: Context) {
                         }
                         if (silenced) {
                             if (silencedAt == 0L) silencedAt = now
-                            check(now - silencedAt < 1500L) { "Android wake microphone silenced" }
-                        } else silencedAt = 0L
+                            // Do not repeatedly destroy the mic merely because Android temporarily silences it.
+                            discardHistory = true
+                            check(now - silencedAt < 15_000L) { "Android wake microphone silenced for 15 seconds" }
+                        } else {
+                            if (discardHistory) {
+                                models.reset()
+                                filled = 0
+                                previousHit = false
+                                speechFrames = 0
+                                discardHistory = false
+                                silencedAt = 0L
+                                lastRead = now
+                                // Discard the read made before the reset; it used the old frame offset.
+                                continue
+                            }
+                            silencedAt = 0L
+                        }
                     }
                     check(n >= 0 && n <= frame.size - filled) { "Wake microphone read failed ($n)" }
                     if (n == 0) {
@@ -178,13 +229,29 @@ internal class OfflineWakeSession(private val context: Context) {
                     filled += n
                     if (filled < frame.size) continue
                     filled = 0
+                    if (silencedAt != 0L) continue
+                    val startedAt = SystemClock.elapsedRealtime()
+                    val vad = models.speechProbability(frame)
+                    if (vad >= 0.45f) speechFrames = 7 else if (speechFrames > 0) speechFrames--
+                    // Always advance the acoustic history; skipping frames would corrupt the rolling window.
                     val score = models.predict(frame) ?: continue
                     if (!ready) { ready = true; onReady() }
-                    if (HandsFreeWakePolicy.acceptsOfflineScore(score) && !stopped && allowed()) {
+                    peakScore = maxOf(peakScore, score)
+                    val hit = HandsFreeWakePolicy.acceptsCalibratedWake(score, previousHit, speechFrames > 0)
+                    previousHit = score >= HandsFreeWakePolicy.CALIBRATED_WAKE_THRESHOLD
+                    val finishedAt = SystemClock.elapsedRealtime()
+                    if (hit || finishedAt - lastMetric >= 250L) {
+                        val rms = kotlin.math.sqrt(frame.sumOf { it.toDouble() * it } / frame.size).toInt()
+                        val old = _metrics.value
+                        _metrics.value = old.copy(score = score, peak = peakScore, vad = vad,
+                            rms = rms, inferenceMs = finishedAt - startedAt, hits = old.hits + if (hit) 1 else 0)
+                        lastMetric = finishedAt
+                    }
+                    if (hit && !stopped && allowed()) {
                         val detectedAt = SystemClock.elapsedRealtime()
                         stop()
                         onWake(detectedAt)
-                        return
+                        return@capture
                     }
                 }
             }
@@ -193,17 +260,23 @@ internal class OfflineWakeSession(private val context: Context) {
         }
     }
 
-    private class Models(context: Context) : AutoCloseable {
+    internal class Models(context: Context) : AutoCloseable {
         private val env = OrtEnvironment.getEnvironment()
-        private val sessions = ArrayList<OrtSession>(3)
+        private val sessions = ArrayList<OrtSession>(4)
         private val pcm = FloatArray(1760)
         private val mel = FloatArray(76 * 32) { 1f }
         private val features = FloatArray(16 * 96)
         private var frames = 0
+        private val vadInput = FloatArray(576)
+        private val vadState = FloatArray(256)
+        private var vadUsed = 0
+        private var lastVad = 0f
+        private val silenceEmbedding = FloatArray(96)
+        private val silenceMel = FloatArray(76 * 32)
 
         init {
             try {
-                for (name in listOf("melspectrogram.onnx", "embedding_model.onnx", "hey_jarvis_v0.1.onnx")) {
+                for (name in listOf("melspectrogram.onnx", "embedding_model.onnx", "hey_jarvis_v0.1.onnx", "silero_vad_v5.onnx")) {
                     val bytes = context.assets.open("neural-wake/$name").use { it.readBytes() }
                     OrtSession.SessionOptions().use { options ->
                         options.setIntraOpNumThreads(1)
@@ -211,6 +284,16 @@ internal class OfflineWakeSession(private val context: Context) {
                         sessions.add(env.createSession(bytes, options))
                     }
                 }
+                // Seed the feature history with an actual silence embedding once, not zero logits.
+                val spec = infer(0, pcm, longArrayOf(1, 1760))
+                check(spec.size >= 8 * 32 && spec.size % 32 == 0)
+                for (i in mel.indices) mel[i] = spec[spec.size - 32 + i % 32] / 10f + 2f
+                mel.copyInto(silenceMel)
+                infer(1, mel, longArrayOf(1, 76, 32, 1)).also {
+                    check(it.size == 96 && it.all { value -> value.isFinite() })
+                    it.copyInto(silenceEmbedding)
+                }
+                reset()
             } catch (error: Throwable) {
                 close()
                 throw error
@@ -227,6 +310,45 @@ internal class OfflineWakeSession(private val context: Context) {
             }
         }
 
+        fun reset() {
+            pcm.fill(0f)
+            silenceMel.copyInto(mel)
+            for (i in 0 until 16) silenceEmbedding.copyInto(features, i * 96)
+            frames = 0
+            vadInput.fill(0f)
+            vadState.fill(0f)
+            vadUsed = 0
+            lastVad = 0f
+        }
+
+        // Silero v5.1.2: 512 normalized PCM samples + 64 context, recurrent state, scalar 16kHz.
+        // WakeWord itself still consumes unnormalized PCM.
+        fun speechProbability(frame: ShortArray): Float {
+            var peak = 0f
+            for (sample in frame) {
+                vadInput[64 + vadUsed++] = sample / 32768f
+                if (vadUsed == 512) {
+                    OnnxTensor.createTensor(env, FloatBuffer.wrap(vadInput), longArrayOf(1, 576)).use { audio ->
+                        OnnxTensor.createTensor(env, FloatBuffer.wrap(vadState), longArrayOf(2, 1, 128)).use { state ->
+                            OnnxTensor.createTensor(env, LongBuffer.wrap(longArrayOf(16000L)), longArrayOf()).use { rate ->
+                                sessions[3].run(mapOf("input" to audio, "state" to state, "sr" to rate)).use { out ->
+                                    val probability = requireNotNull((out[0] as OnnxTensor).floatBuffer).get()
+                                    val next = requireNotNull((out[1] as OnnxTensor).floatBuffer)
+                                    check(probability.isFinite() && next.remaining() == vadState.size)
+                                    next.get(vadState)
+                                    lastVad = probability.coerceIn(0f, 1f)
+                                    peak = maxOf(peak, lastVad)
+                                }
+                            }
+                        }
+                    }
+                    vadInput.copyInto(vadInput, 0, 512, 576)
+                    vadUsed = 0
+                }
+            }
+            return maxOf(lastVad, peak)
+        }
+
         fun predict(frame: ShortArray): Float? {
             // Use raw PCM magnitude as in upstream AudioFeatures, not +/-1.
             pcm.copyInto(pcm, 0, 1280, 1760)
@@ -239,8 +361,9 @@ internal class OfflineWakeSession(private val context: Context) {
             check(embedding.size == 96 && embedding.all { it.isFinite() }) { "Unexpected embedding model output" }
             features.copyInto(features, 0, 96, features.size)
             embedding.copyInto(features, features.size - 96)
-            frames = (frames + 1).coerceAtMost(16)
-            if (frames < 16) return null
+            // History is silence-seeded. Ignore the first 400ms of real capture.
+            frames = (frames + 1).coerceAtMost(5)
+            if (frames < 5) return null
             val score = infer(2, features, longArrayOf(1, 16, 96))
             check(score.size == 1 && score[0].isFinite()) { "Unexpected wake model output" }
             return score[0]

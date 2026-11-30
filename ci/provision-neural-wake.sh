@@ -14,11 +14,21 @@ for name in melspectrogram.onnx embedding_model.onnx hey_jarvis_v0.1.onnx; do
   test "$(wc -c < "$p/$name")" -eq "$expected"
   (cd "$p"; sha256sum "$name" | cut -d' ' -f1 > "$name.sha256")
 done
+# Silero VAD v5.1.2, immutable upstream commit (MIT).
+curl --fail --location --proto '=https' --retry 2 --max-time 120 \
+  https://raw.githubusercontent.com/snakers4/silero-vad/6478567951ae5c9979ad7b234185b5515f4be7a1/src/silero_vad/data/silero_vad.onnx \
+  -o "$p/silero_vad_v5.onnx"
+test "$(wc -c < "$p/silero_vad_v5.onnx")" -eq 2327524
+(cd "$p"; sha256sum silero_vad_v5.onnx | cut -d' ' -f1 > silero_vad_v5.onnx.sha256)
+curl --fail --location --proto '=https' --retry 2 --max-time 120 \
+  https://raw.githubusercontent.com/snakers4/silero-vad/6478567951ae5c9979ad7b234185b5515f4be7a1/LICENSE \
+  -o "$p/SILERO-LICENSE.txt"
 cat > "$p/MODEL-NOTICE.txt" <<'NOTICE'
 openWakeWord upstream v0.5.1 model files, unmodified.
 https://github.com/dscripka/openWakeWord
 Pretrained classifier license: CC BY-NC-SA 4.0 (non-commercial).
 https://creativecommons.org/licenses/by-nc-sa/4.0/
+Silero VAD v5.1.2: MIT, upstream https://github.com/snakers4/silero-vad (see SILERO-LICENSE.txt).
 No production or commercial rights are asserted. Verify all model licenses before redistribution.
 NOTICE
 
@@ -36,5 +46,5 @@ assert len(audio) == 1368
 Path(sys.argv[1]).write_bytes(audio)
 PY
 mkdir -p app/src/main/res/raw
-ffmpeg -nostdin -v error -y -i "$tmp/yes_boss.mp3" -ac 1 -c:a libvorbis app/src/main/res/raw/yes_boss.ogg
-ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 app/src/main/res/raw/yes_boss.ogg | awk '{ if ($1 <= 0 || $1 > 0.8) exit 1; ok=1 } END { if (!ok) exit 1 }'
+ffmpeg -nostdin -v error -y -i "$tmp/yes_boss.mp3" -ac 1 -ar 24000 -c:a pcm_s16le app/src/main/res/raw/yes_boss.wav
+ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 app/src/main/res/raw/yes_boss.wav | awk '{ if ($1 <= 0 || $1 > 0.8) exit 1; ok=1 } END { if (!ok) exit 1 }'

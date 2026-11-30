@@ -84,6 +84,13 @@ internal object HandsFreeWakePolicy {
     const val OFFLINE_WAKE_THRESHOLD = 0.5f
     fun acceptsOfflineScore(score: Float): Boolean = score.isFinite() && score in OFFLINE_WAKE_THRESHOLD..1f
 
+    // Experimental calibration; VAD gates the more sensitive two-frame path.
+    // Retain a high-confidence escape path for very quiet voices; calibrate with real recordings.
+    const val CALIBRATED_WAKE_THRESHOLD = 0.38f
+    fun acceptsCalibratedWake(score: Float, previousHit: Boolean, recentSpeech: Boolean): Boolean =
+        score.isFinite() && score in 0f..1f &&
+            (score >= 0.65f || (recentSpeech && previousHit && score >= CALIBRATED_WAKE_THRESHOLD))
+
     fun foregroundBusy(inForeground: Boolean, micBusy: Boolean, ttsBusy: Boolean, thinking: Boolean): Boolean =
         micBusy || ttsBusy || (inForeground && thinking)
 

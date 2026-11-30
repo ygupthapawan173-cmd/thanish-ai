@@ -23,6 +23,16 @@ class V109WakeSpeedRegressionTest {
     }
 
     @Test
+    fun calibratedWakeRequiresSpeechAndConsecutiveHitsUnlessHighConfidence() {
+        assertFalse(HandsFreeWakePolicy.acceptsCalibratedWake(0.38f, false, true))
+        assertFalse(HandsFreeWakePolicy.acceptsCalibratedWake(0.38f, true, false))
+        assertTrue(HandsFreeWakePolicy.acceptsCalibratedWake(0.38f, true, true))
+        assertFalse(HandsFreeWakePolicy.acceptsCalibratedWake(0.37f, true, true))
+        assertTrue(HandsFreeWakePolicy.acceptsCalibratedWake(0.65f, false, false))
+        assertFalse(HandsFreeWakePolicy.acceptsCalibratedWake(Float.NaN, true, true))
+    }
+
+    @Test
     fun offlineWakePolicyDoesNotDependOnCloudOrNetwork() {
         assertTrue(HandsFreeWakePolicy.offlineCaptureAllowed(true, true, false, false))
         assertTrue(HandsFreeWakePolicy.offlineCaptureAllowed(true, false, true, false))

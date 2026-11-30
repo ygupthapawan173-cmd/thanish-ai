@@ -38,9 +38,21 @@ object PreloadedAckPlayer {
             val pool = SoundPool.Builder().setMaxStreams(1).setAudioAttributes(ackAttributes).build()
             soundPool = pool
             pool.setOnLoadCompleteListener { loadedPool, id, status ->
-                if (loadedPool === soundPool && id == soundId) soundReady = status == 0
+                if (loadedPool === soundPool && id == soundId) {
+                    soundReady = status == 0
+                    if (!soundReady) {
+                        com.example.security.CrashRecoveryHandler.recordAudioFocus("Wake acknowledgement: preload failed ($status)")
+                        main.post {
+                            if (soundPool === loadedPool) {
+                                runCatching { loadedPool.release() }
+                                soundPool = null
+                            }
+                        }
+                    }
+                }
             }
             soundId = pool.load(context.applicationContext, com.example.R.raw.yes_boss, 1)
+            check(soundId != 0) { "SoundPool failed to queue local acknowledgement" }
         }.onFailure {
             runCatching { soundPool?.release() }
             soundPool = null
@@ -51,7 +63,7 @@ object PreloadedAckPlayer {
     // SoundPool has no completion callback. CI verifies the clip is <=800ms.
     // The 900ms handoff includes a short tail before the command mic starts.
     @Suppress("DEPRECATION")
-    private fun playPreloaded(context: Context, detectedAt: Long, onDone: () -> Unit): Boolean {
+    private fun playPreloaded(context: Context, detectedAt: Long, onDone: () -> Unit, retryFocus: Boolean = true): Boolean {
         val pool = soundPool ?: return false
         if (!soundReady) return false
         val audio = context.applicationContext.getSystemService(AudioManager::class.java) ?: return false
@@ -85,8 +97,22 @@ object PreloadedAckPlayer {
                 audio.requestAudioFocus(r)
             } else audio.requestAudioFocus(listener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
             if (granted != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-                com.example.security.CrashRecoveryHandler.recordAudioFocus("Wake acknowledgement: audio focus denied")
-                finish()
+                com.example.security.CrashRecoveryHandler.recordAudioFocus("Wake acknowledgement: audio focus denied" + if (retryFocus) " — retrying once" else " — skipped safely")
+                usingCachedSarvamAudio = false
+                if (retryFocus) {
+                    done = true
+                    clear()
+                    com.example.control.AgentHudBus.setTtsBusy(owner, true)
+                    main.postDelayed({
+                        try {
+                            if (!playPreloaded(context, detectedAt, onDone, retryFocus = false)) {
+                                playCachedMp3(context, ramAckCache, detectedAt, onDone)
+                            }
+                        } finally {
+                            com.example.control.AgentHudBus.setTtsBusy(owner, false)
+                        }
+                    }, 100L)
+                } else finish()
                 true
             } else {
                 com.example.control.AgentHudBus.setTtsBusy(owner, true)

@@ -73,8 +73,8 @@ assert 'continuousWake = true' not in wake_source and 'CloudTranscribeClient' no
 assert 'OfflineWakeSession' in wake_source and 'offlineCaptureAllowed' in wake_source
 assert 'onnxruntime-android:1.24.3' in gradle and 'noCompress += "onnx"' in gradle
 assert 'SoundPool' in (root / 'java/com/example/voice/PreloadedAckPlayer.kt').read_text()
-assert (root / 'res/raw/yes_boss.ogg').is_file()
-for name in ('melspectrogram.onnx', 'embedding_model.onnx', 'hey_jarvis_v0.1.onnx'):
+assert (root / 'res/raw/yes_boss.wav').is_file()
+for name in ('melspectrogram.onnx', 'embedding_model.onnx', 'hey_jarvis_v0.1.onnx', 'silero_vad_v5.onnx'):
     assert (root / 'assets/neural-wake' / name).is_file()
 assert 'foregroundServiceType="microphone"' in manifest
 assert 'android:showWhenLocked="true"' in manifest and 'android:turnScreenOn="true"' in manifest

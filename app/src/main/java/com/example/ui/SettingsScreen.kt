@@ -294,6 +294,9 @@ private fun LiveDiagnosticXRay(uiState: PanduUiState, viewModel: PanduViewModel)
     fun yes(value: Boolean) = if (value) "Yes" else "No"
     Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Live System & Voice Diagnostics", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+        val neural by com.example.omega.OfflineWakeSession.metrics.collectAsState()
+        Text("Wake score: ${(neural.score * 100).toInt()}% · peak: ${(neural.peak * 100).toInt()}% · VAD: ${(neural.vad * 100).toInt()}%", color = OmegaColors.IceWhite, fontSize = 12.sp)
+        Text("PCM RMS: ${neural.rms} · inference: ${neural.inferenceMs}ms · hits: ${neural.hits} · model loads: ${neural.loads}", color = OmegaColors.MutedSlate, fontSize = 12.sp)
         Text(DiagnosticRedaction.clean("Wake: " + wakeConfig + " · " + uiState.bgServiceStatus), color = OmegaColors.IceWhite, fontSize = 12.sp)
         Text("Kotlin VAD: capture-session dependent; Sherpa disabled", color = OmegaColors.MutedSlate, fontSize = 12.sp)
         Text("Mic lease: " + if (!uiState.micPermGranted || s.micPrivacyMuted) "Blocked" else if (micLeaseBusy || micBusy) "Busy" else "Free", color = OmegaColors.IceWhite, fontSize = 12.sp)

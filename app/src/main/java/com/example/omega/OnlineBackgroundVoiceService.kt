@@ -75,6 +75,7 @@ class OnlineBackgroundVoiceService : Service() {
     private lateinit var tts: TeluguTtsController
 
     private var offlineWake: OfflineWakeSession? = null
+    private val wakeModelBank by lazy { OfflineWakeSession.ModelBank(applicationContext) }
     private var wakeCollector: Job? = null
     private var listeningWakeLock: PowerManager.WakeLock? = null
     private var wakeSessionDeadline = 0L
@@ -181,7 +182,7 @@ class OnlineBackgroundVoiceService : Service() {
         input.stopListening()
         tts.stop()
         releaseWake(keepCpuAwake = true)
-        retryAt = SystemClock.elapsedRealtime() + 150L
+        retryAt = SystemClock.elapsedRealtime() + 100L
         publish(message)
     }
 
@@ -211,7 +212,7 @@ class OnlineBackgroundVoiceService : Service() {
         }
         val token = ++wakeGeneration
         fun current() = started && !closed && wakeMode && token == wakeGeneration && phase == "Wake idle"
-        val session = OfflineWakeSession(applicationContext)
+        val session = OfflineWakeSession(wakeModelBank)
         offlineWake = session
         wakeSessionDeadline = now + 310_000L
         holdWakeCpu(320_000L)
@@ -287,7 +288,7 @@ class OnlineBackgroundVoiceService : Service() {
         }
 
         if (AgentHudBus.isAppInForeground.value) {
-            retryAt = SystemClock.elapsedRealtime() + 750L
+            retryAt = SystemClock.elapsedRealtime() + 1_100L
             publish("Hey JARVIS — handed to active app")
             AgentHudBus.emitWakeTrigger(inlineCommand, wakeDetectedAtMs)
             return
@@ -599,6 +600,8 @@ class OnlineBackgroundVoiceService : Service() {
         releaseWake()
         if (instance === this) instance = null
         scope.cancel()
+        // Bank shutdown waits for the cancelled inference worker, never closes an active native session.
+        CoroutineScope(Dispatchers.IO + exceptionHandler).launch { wakeModelBank.close() }
         if (::input.isInitialized) runCatching { input.release() }
         if (::tts.isInitialized) runCatching { tts.release() }
         if (::prefs.isInitialized) runCatching { prefs.close() }

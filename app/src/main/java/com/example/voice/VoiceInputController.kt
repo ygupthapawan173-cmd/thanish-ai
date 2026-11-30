@@ -108,12 +108,21 @@ class VoiceInputController(
         }
     }
 
-    private fun cloudAllowed() = !released && !privacyRestricted() && hasValidatedInternet() && cloudConsentProvider()
+    private fun cloudBlockReason(): String? = when {
+        released -> "Cloud audio stopped — session released"
+        !cloudConsentProvider() -> "Cloud audio stopped — microphone privacy or cloud consent disabled"
+        privacyRestricted() -> "Cloud audio stopped — screen off or device locked"
+        !hasValidatedInternet() -> "Cloud audio stopped — validated internet unavailable"
+        else -> null
+    }
+
+    private fun cloudAllowed() = cloudBlockReason() == null
 
     private fun tryNextCloudEngine() {
         if (remainingSessionMs() == 0L) { finishError(6, "Speech session timed out"); return }
-        if (!cloudAllowed()) {
-            finishError(8, "Online speech requires internet, cloud consent and an unlocked device")
+        val blocked = cloudBlockReason()
+        if (blocked != null) {
+            finishError(8, blocked)
             return
         }
         val engine = VoiceEngineSelector.selectBest(true, false, true,
@@ -158,7 +167,9 @@ class VoiceInputController(
                     CrashRecoveryHandler.recordProviderFailure(diagnosticChain, engine.label, st.error)
                     cloudClient?.release(); cloudClient = null
                     sarvamCollectorJob?.cancel(); sarvamCollectorJob = null
-                    if (st.error.startsWith("No speech detected") || st.error.contains("microphone capture silenced")) finishError(7, st.error)
+                    val blocked = cloudBlockReason()
+                    if (blocked != null || st.error.startsWith("Cloud audio stopped") || st.error.startsWith("Cloud audio not permitted")) finishError(8, blocked ?: st.error)
+                    else if (st.error.startsWith("No speech detected") || st.error.contains("microphone capture silenced")) finishError(7, st.error)
                     else tryNextCloudEngine()
                 } else {
                     if (st.measuredConnectLatencyMs > 0L) VoiceEngineSelector.recordLatency(engine, st.measuredConnectLatencyMs)
@@ -177,6 +188,7 @@ class VoiceInputController(
             apiKeyProvider = sarvamKeyProvider,
             wakeMode = false,
             captureAllowed = ::cloudAllowed,
+            captureBlockReason = ::cloudBlockReason,
             diagnosticChainId = { diagnosticChain },
             onFinalTranscript = { transcript ->
                 if (token != generation || released || !cloudAllowed()) return@SarvamRealtimeSttClient
@@ -209,7 +221,9 @@ class VoiceInputController(
                     sarvamClient?.release()
                     sarvamClient = null
                     sarvamCollectorJob?.cancel(); sarvamCollectorJob = null
-                    if (s.error.startsWith("No speech detected") || s.error.contains("microphone capture silenced")) finishError(7, s.error)
+                    val blocked = cloudBlockReason()
+                    if (blocked != null || s.error.startsWith("Cloud audio stopped") || s.error.startsWith("Cloud audio not permitted")) finishError(8, blocked ?: s.error)
+                    else if (s.error.startsWith("No speech detected") || s.error.contains("microphone capture silenced")) finishError(7, s.error)
                     else tryNextCloudEngine()
                 } else {
                     _state.value = VoiceInputState(

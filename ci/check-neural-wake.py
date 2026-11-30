@@ -21,3 +21,15 @@ assert y.size==96
 z=infer(h,np.tile(y,(16,1)).reshape(1,16,96).astype(np.float32))
 assert z.size==1 and 0<=z.item()<=1
 print('Optional openWakeWord real CPU pipeline passed shape and finite checks; accuracy untested')
+
+# Stateful neural VAD uses the upstream v5.1.2 input signature, not the older v4 graph.
+vad=session('silero_vad_v5.onnx')
+state=np.zeros((2,1,128),dtype=np.float32)
+ctx=np.zeros((1,64),dtype=np.float32)
+for _ in range(20):
+    audio=np.concatenate((ctx,np.zeros((1,512),dtype=np.float32)),axis=1)
+    prob,state=vad.run(None,{'input':audio,'state':state,'sr':np.array(16000,dtype=np.int64)})
+    assert state.shape==(2,1,128) and np.isfinite(state).all()
+    assert prob.size==1 and 0<=prob.item()<=1
+    ctx=audio[:,-64:]
+print('Silero v5.1.2 recurrent CPU inference passed; acoustic recall/false accepts require recorded speech')

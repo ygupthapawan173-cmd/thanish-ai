@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
@@ -130,8 +131,8 @@ fun SapphireMicOrb(
 
     // Adaptive FPS animation clock: pauses completely when backgrounded to save battery & GPU
     var timeSeconds by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(frameMs, foreground, isActive, pureOrb) {
-        if (!foreground || (pureOrb && !isActive)) return@LaunchedEffect
+    LaunchedEffect(frameMs, foreground, isActive, pureOrb, reduced) {
+        if (!foreground || (pureOrb && !isActive && reduced)) return@LaunchedEffect
         val minFrameNanos = (if (isActive) frameMs else maxOf(frameMs, 66L)) * 1_000_000L
         var lastTick = 0L
         var lastEmit = 0L
@@ -256,29 +257,70 @@ fun SapphireMicOrb(
     }
 }
 
-/** Native gradient sphere: no shader, texture, particles or animated work while idle. */
+/** Pure Orb Home: liquid sapphire glass, layered cyan/violet silk waves,
+ * no face, lettering, bitmap or fake voice meter. Idle motion is decorative;
+ * active displacement is controlled by the actual voice amplitude.
+ */
 private fun DrawScope.drawMinimalGlassOrb(center: Offset, baseRadius: Float, amplitude: Float, time: Float, active: Boolean, state: AiActivityState) {
-    val r = baseRadius * (1f + amplitude * 0.06f)
+    val energy = amplitude.coerceIn(0f, 1f)
+    val breath = if (active) 0.008f else 0.012f * sin(time * 1.4f)
+    val r = baseRadius * (1f + breath + energy * 0.045f)
     if (r <= 0f) return
-    val cyan = Color(0xFF00E5FF)
-    val violet = Color(0xFF874DFF)
-    val energy = when (state) {
+    val cyan = Color(0xFF31E8FF)
+    val blue = Color(0xFF145BFF)
+    val violet = Color(0xFFAA54FF)
+    val accent = when (state) {
         AiActivityState.THINKING -> violet
-        AiActivityState.SPEAKING -> Color(0xFF70F5DF)
+        AiActivityState.SPEAKING -> Color(0xFF68EFFF)
         else -> cyan
     }
-    val glow = if (active) (0.23f + 0.2f * amplitude) else 0.17f
-    drawCircle(Brush.radialGradient(listOf(energy.copy(alpha = glow), Color.Transparent), center, r * 1.32f), radius = r * 1.32f, center = center)
-    drawCircle(Brush.radialGradient(listOf(Color(0xFF17458F), Color(0xFF061734), Color(0xFF020A1C)), Offset(center.x - r * 0.12f, center.y - r * 0.20f), r * 1.15f), radius = r, center = center)
-    val shift = if (active) sin(time * 1.6f) * r * 0.10f else 0f
-    val inner = Offset(center.x + shift, center.y + r * 0.17f)
-    drawCircle(Brush.radialGradient(listOf(energy.copy(alpha = 0.68f + 0.2f * amplitude), Color(0xFF155BD3).copy(alpha = 0.28f), Color.Transparent), inner, r * 0.75f), radius = r * 0.75f, center = inner)
-    drawCircle(Brush.radialGradient(listOf(Color.Transparent, Color.Transparent, Color(0xFF1769CB).copy(alpha = 0.62f), cyan.copy(alpha = 0.92f)), center, r), radius = r, center = center)
-    drawCircle(Brush.sweepGradient(listOf(cyan, Color(0xFF5090FF), violet, Color(0xFF75EFFF), cyan), center), radius = r, center = center, style = Stroke(width = 2.dp.toPx()))
-    rotate(-34f, center) {
-        val highlight = Offset(center.x - r * 0.50f, center.y - r * 0.78f)
-        drawOval(brush = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.85f), Color(0xFF89DFFF).copy(alpha = 0.04f)), highlight.y, highlight.y + r * 0.28f), topLeft = highlight, size = Size(r * 1.0f, r * 0.28f))
+    // Floating light bloom and elliptical reflection beneath the sphere.
+    drawCircle(Brush.radialGradient(listOf(accent.copy(alpha = 0.19f + energy * 0.15f), Color.Transparent),
+        center, r * 1.30f), radius = r * 1.30f, center = center)
+    val floor = Offset(center.x, center.y + r * 1.10f)
+    drawOval(Brush.radialGradient(listOf(blue.copy(alpha = 0.33f), Color.Transparent), floor, r * 0.9f),
+        topLeft = Offset(floor.x - r * 0.88f, floor.y - r * 0.09f), size = Size(r * 1.76f, r * 0.18f))
+    drawCircle(Brush.radialGradient(listOf(Color(0xFF10295D), Color(0xFF040A20), Color(0xFF01030C)),
+        Offset(center.x - r * 0.28f, center.y - r * 0.40f), r * 1.42f), radius = r, center = center)
+    val globe = Path().apply { addOval(androidx.compose.ui.geometry.Rect(center.x - r, center.y - r, center.x + r, center.y + r)) }
+    clipPath(globe) {
+        // Two interleaved silk bands. Real speech expands the wave, not the idle animation clock.
+        val phase = time * (if (active) 1.7f else 0.48f)
+        for (band in 0..1) {
+            val count = 19
+            for (i in 0 until count) {
+                val layer = i.toFloat() / (count - 1)
+                val path = Path()
+                for (j in 0..42) {
+                    val x = j / 42f * 2f - 1f
+                    val span = (1f - x * x).coerceAtLeast(0f)
+                    val sweep = sin(x * 3.05f + phase + band * 2.1f)
+                    val cross = sin(x * 2.1f - phase * 0.65f + layer * 0.7f)
+                    val y = (if (band == 0) -0.17f else 0.24f) +
+                        sweep * (0.29f + energy * 0.20f) +
+                        (layer - 0.5f) * (0.31f + energy * 0.10f) * span +
+                        cross * 0.12f * span
+                    val px = center.x + x * r
+                    val py = center.y + y * r
+                    if (j == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                }
+                val edge = 0.18f + 0.62f * sin(layer * PI.toFloat()).coerceAtLeast(0f)
+                val colors = if (band == 0) listOf(cyan.copy(alpha = edge), blue.copy(alpha = edge * 0.85f), violet.copy(alpha = edge))
+                    else listOf(blue.copy(alpha = edge), violet.copy(alpha = edge), cyan.copy(alpha = edge * 0.9f))
+                drawPath(path, Brush.horizontalGradient(colors, center.x - r, center.x + r),
+                    style = Stroke(width = (0.60f + energy * 0.35f).dp.toPx(), cap = StrokeCap.Round))
+            }
+        }
+        // Fresnel glass rim and a softly shaded lower hemisphere.
+        drawCircle(Brush.radialGradient(listOf(Color.Transparent, Color.Transparent, blue.copy(alpha = 0.28f),
+            accent.copy(alpha = 0.76f)), center, r), radius = r, center = center)
+        drawCircle(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.56f), cyan.copy(alpha = 0.19f), Color.Transparent),
+            Offset(center.x - r * 0.48f, center.y - r * 0.74f), r * 0.53f), radius = r, center = center)
     }
+    drawCircle(Brush.sweepGradient(listOf(cyan, Color(0xFF386AFF), violet, Color(0xFFEFACFF), blue, cyan), center),
+        radius = r, center = center, style = Stroke(width = (1.6f + energy).dp.toPx()))
+    if (active) drawCircle(accent.copy(alpha = 0.14f + energy * 0.22f), radius = r * (1.07f + energy * 0.05f),
+        center = center, style = Stroke(width = 1.4.dp.toPx()))
 }
 
 private fun DrawScope.drawHolographicPedestal(

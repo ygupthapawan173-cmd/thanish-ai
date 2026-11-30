@@ -56,6 +56,7 @@ class SarvamRealtimeSttClient(
     private val captureAllowed: () -> Boolean = { true },
     private val onWakeDetected: (inlineCommand: String) -> Unit = {},
     private val diagnosticChainId: () -> String = { "" },
+    private val captureBlockReason: () -> String? = { null },
     private val onFinalTranscript: (String) -> Unit = {}
 ) {
     private val appContext = context.applicationContext
@@ -91,7 +92,7 @@ class SarvamRealtimeSttClient(
     fun start(languageTag: String = "auto") {
         stop()
         diagnosticChain = diagnosticChainId().ifBlank { java.util.UUID.randomUUID().toString() }
-        if (!captureAllowed()) { _state.value = StreamSttState(error = "Cloud audio not permitted"); return }
+        if (!captureAllowed()) { _state.value = StreamSttState(error = captureBlockReason() ?: "Cloud audio not permitted"); return }
         val key = apiKeyProvider().trim()
         if (key.isBlank()) {
             _state.value = StreamSttState(error = "Sarvam API key required for Saaras V4 streaming")
@@ -125,7 +126,7 @@ class SarvamRealtimeSttClient(
                 if (token != sessionToken || this@SarvamRealtimeSttClient.webSocket !== webSocket) return
                 CrashRecoveryHandler.recordHttpStatus("Sarvam STT", response.code)
                 connectTimeoutJob?.cancel(); connectTimeoutJob = null
-                if (!captureAllowed()) { fail(token, "Cloud audio not permitted"); return }
+                if (!captureAllowed()) { fail(token, captureBlockReason() ?: "Cloud audio not permitted"); return }
                 val connectMs = (SystemClock.elapsedRealtime() - startedAtMs).coerceAtLeast(1L)
                 socketReady = true
                 _state.value = _state.value.copy(measuredConnectLatencyMs = connectMs, diagnosticsNote = if (audioRecord?.recordingState == AudioRecord.RECORDSTATE_RECORDING) "Listening (Saaras V4 • ${connectMs}ms)" else "Starting microphone")
@@ -251,7 +252,7 @@ class SarvamRealtimeSttClient(
         watchdogJob = scope.launch {
             while (isActive && token == sessionToken && webSocket === ws) {
                 delay(400L)
-                if (!captureAllowed()) { fail(token, "Cloud audio stopped for privacy"); break }
+                if (!captureAllowed()) { fail(token, captureBlockReason() ?: "Cloud audio stopped — capture permission changed"); break }
                 val cur = SystemClock.elapsedRealtime()
                 if (cur - lastFrameAt > 3_500L) {
                     fail(token, "Microphone stall detected")
@@ -315,7 +316,7 @@ class SarvamRealtimeSttClient(
 
                     // Preserve the PCM timeline: server-side VAD needs silence as well as speech.
                     // Cloud capture is enabled only by the caller after explicit consent.
-                    if (!captureAllowed()) { fail(token, "Cloud audio stopped for privacy"); break }
+                    if (!captureAllowed()) { fail(token, captureBlockReason() ?: "Cloud audio stopped — capture permission changed"); break }
                     if (!wakeMode) AudioSpectrumBus.feed(buf, read, rate, false)
                     if (!socketReady) { pending.offer(buf, read); continue }
                     if (!pending.drain { sendPcm(it, it.size) } || !sendPcm(buf, read)) {
