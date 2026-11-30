@@ -80,7 +80,7 @@ private data class SettingsSectionMeta(val index: Int, val title: String, val su
 
 private val SETTINGS_SECTIONS = listOf(
     SettingsSectionMeta(0, "API Keys & Multi-Slot Manager", "Gemini & Sarvam key slots", "api key slot gemini sarvam"),
-    SettingsSectionMeta(1, "Voice Engine Preferences", "Telugu/English recognition & offline HD voices", "voice offline wake lock telugu"),
+    SettingsSectionMeta(1, "Voice & Natural Audio", "Gemini Live · Telugu / English · voice selection", "voice offline wake lock telugu live audio"),
     SettingsSectionMeta(2, "Model Discovery & Health", "Free priority, paid authorization & catalog discovery", "models discover health free paid"),
     SettingsSectionMeta(3, "Background Wake Service", "Foreground microphone service & battery optimization", "battery background service ram"),
     SettingsSectionMeta(4, "Permissions Manager", "Microphone, Notifications, Camera, Contacts, Accessibility", "permissions mic notification camera accessibility"),
@@ -154,6 +154,10 @@ fun SettingsTabScreen(
                         Text("›", color = OmegaColors.NeonCyan, fontSize = 22.sp)
                     }
                     Spacer(Modifier.height(6.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { viewModel.navigateTo(JarvisTab.VOICE) }, modifier = Modifier.weight(1f)) { Text("Voice Studio") }
+                        OutlinedButton(onClick = { viewModel.navigateTo(JarvisTab.DASHBOARD) }, modifier = Modifier.weight(1f)) { Text("Engine Core") }
+                    }
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
@@ -554,6 +558,17 @@ internal fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduView
             }
         }
         BrainToggleRow("Speak replies", s.autoSpeak) { checked -> viewModel.updateSettings { it.copy(autoSpeak = checked) } }
+        BrainToggleRow("Gemini Live after background wake", s.useLiveSessionAudio) { checked -> viewModel.updateSettings { it.copy(useLiveSessionAudio = checked) } }
+        Text("Natural audio for general conversation. Turn off for phone commands and verified web research. Requires cloud consent and an unlocked device.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        Text("Gemini natural voice", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
+        listOf(listOf("Charon", "Fenrir"), listOf("Kore", "Aoede")).forEach { voices ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                voices.forEach { voice ->
+                    FilterChip(selected = s.geminiTtsVoice == voice, onClick = { viewModel.updateSettings { it.copy(geminiTtsVoice = voice) } }, label = { Text(voice) }, modifier = Modifier.weight(1f))
+                }
+            }
+        }
+        Text("Applies to the next Live session. Status: ${uiState.liveDuplexState.statusText}", color = OmegaColors.MutedSlate, fontSize = 11.sp)
         BrainToggleRow("Microphone privacy mute", s.micPrivacyMuted) { checked -> viewModel.updateSettings { it.copy(micPrivacyMuted = checked) } }
         var speed by remember(s.voicePlaybackSpeed) { mutableStateOf(s.voicePlaybackSpeed) }
         Text("Playback speed: " + String.format(java.util.Locale.US, "%.1f×", speed), color = OmegaColors.MutedSlate)

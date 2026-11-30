@@ -209,7 +209,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         apiKeyProvider = { effectiveGeminiKey() },
         liveModelProvider = { preferences.settings.value.geminiLiveVoiceModel },
         backgroundOwned = false,
-        allowedProvider = { preferences.settings.value.cloudAudioConsentGranted && !preferences.settings.value.micPrivacyMuted && AgentHudBus.isAppInForeground.value }
+        allowedProvider = { preferences.settings.value.cloudAudioConsentGranted && !preferences.settings.value.micPrivacyMuted && AgentHudBus.isAppInForeground.value },
+        voiceNameProvider = { preferences.settings.value.geminiTtsVoice }
     )
 
     private val _uiState = MutableStateFlow(PanduUiState())

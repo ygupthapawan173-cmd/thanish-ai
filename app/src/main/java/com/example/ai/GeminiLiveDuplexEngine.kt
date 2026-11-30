@@ -64,7 +64,10 @@ class GeminiLiveDuplexEngine(
     private val apiKeyProvider: () -> String,
     private val liveModelProvider: () -> String,
     private val backgroundOwned: Boolean = false,
-    private val allowedProvider: () -> Boolean = { true }
+    private val allowedProvider: () -> Boolean = { true },
+    private val voiceNameProvider: () -> String = { "Charon" },
+    private val singleTurn: Boolean = false,
+    private val onTurnFinished: () -> Unit = {}
 ) {
     private val appContext = context.applicationContext
     private val httpClient = OkHttpClient.Builder()
@@ -89,6 +92,7 @@ class GeminiLiveDuplexEngine(
     private var playbackJob: Job? = null
     private var playbackQueue: Channel<Pair<Long, ByteArray>>? = null
     @Volatile private var playbackEpoch = 0L
+    @Volatile private var singleTurnComplete = false
     @Volatile private var lastFrameAt = 0L
     @Volatile private var lastVoiceAt = 0L
     @Volatile private var lastNonzeroAt = 0L
@@ -209,7 +213,7 @@ class GeminiLiveDuplexEngine(
                             CrashRecoveryHandler.recordHttpStatus("Gemini Live", response.code)
                         if (!isAllowed()) { fail(token, "Live session paused"); return }
                             val generation = JSONObject().put("responseModalities", JSONArray().put("AUDIO"))
-                                .put("speechConfig", JSONObject().put("voiceConfig", JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", "Charon"))))
+                                .put("speechConfig", JSONObject().put("voiceConfig", JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", voiceNameProvider().takeIf { it in setOf("Charon", "Fenrir", "Kore", "Aoede") } ?: "Charon"))))
                             val setup = JSONObject().put(
                                 "setup",
                                 JSONObject()
@@ -267,22 +271,23 @@ class GeminiLiveDuplexEngine(
         if (json.has("setupComplete") && !_state.value.isConnected) {
             setupTimeout?.cancel()
             setupTimeout = null
-            main.postDelayed(
-                {
-                    synchronized(this@GeminiLiveDuplexEngine) {
-                        if (token == session && webSocket === ws && !_state.value.isConnected && isAllowed()) {
+            scope.launch {
+                synchronized(this@GeminiLiveDuplexEngine) {
+                    if (token == session && webSocket === ws && !_state.value.isConnected) {
+                        if (!isAllowed()) {
+                            fail(token, "Live session paused by privacy policy")
+                        } else {
                             runCatching {
                                 initPlayback()
-                                startMicStream(ws, token)
                                 _state.value = _state.value.copy(isConnecting = false, isConnected = true, statusText = "Gemini Live Active")
+                                startMicStream(ws, token)
                             }.onFailure {
                                 fail(token, "Live audio initialization failed: ${it.message.orEmpty()}", it)
                             }
                         }
                     }
-                },
-                320L
-            )
+                }
+            }
         } else if (_state.value.isConnected) {
             handleMessage(text)
         }
@@ -309,6 +314,7 @@ class GeminiLiveDuplexEngine(
         if (!quota && !unavailable && failedModel.isNotBlank() && retryCount >= 1 && LiveRetryPolicy.mayRetry(message, 0, failedModel, failedModel)) {
             liveCooldown.mark(liveScope, GeminiModelSelectionPolicy.canonical(failedModel), System.currentTimeMillis(), 60_000L)
         }
+        val completed = singleTurnComplete
         ++session
         closeSession()
         inputTranscript.clear()
@@ -317,7 +323,7 @@ class GeminiLiveDuplexEngine(
         val retryable = if (quota || unavailable) next != null && next != failedModel
             else if (next != null && next != failedModel) LiveRetryPolicy.mayRetry(message, 0, failedModel, next)
             else LiveRetryPolicy.mayRetry(message, retryCount, failedModel, next.orEmpty())
-        if (wanted && isAllowed() && retryable && retryCount < maxOf(2, liveCatalog.size - 1)) {
+        if (!completed && wanted && isAllowed() && retryable && retryCount < maxOf(2, liveCatalog.size - 1)) {
             retryCount++
             val attempt = retryCount
             _state.value = LiveDuplexState(isConnecting = true, activeModel = next.orEmpty(), statusText = if (quota) "Shifting Live model — quota limit" else "Reconnecting Live ($attempt)...")
@@ -338,6 +344,7 @@ class GeminiLiveDuplexEngine(
     private fun handleMessage(raw: String) {
         try {
             val sc = JSONObject(raw).optJSONObject("serverContent") ?: return
+            if (singleTurnComplete) return
             addTranscript(inputTranscript, sc.optJSONObject("inputTranscription")?.optString("text").orEmpty())
             addTranscript(outputTranscript, sc.optJSONObject("outputTranscription")?.optString("text").orEmpty())
             if (sc.optBoolean("interrupted", false)) {
@@ -366,7 +373,16 @@ class GeminiLiveDuplexEngine(
             }
             if (sc.optBoolean("turnComplete", false)) {
                 rememberCompletedTurn()
-                _state.value = _state.value.copy(isAiSpeaking = false, statusText = "Listening...")
+                if (singleTurn) {
+                    singleTurnComplete = true
+                    captureJob?.cancel()
+                    _state.value = _state.value.copy(statusText = "Finishing audio")
+                    if (playbackQueue?.trySend(playbackEpoch to ByteArray(0))?.isSuccess != true) {
+                        fail(session, "Live playback completion queue unavailable")
+                    }
+                } else {
+                    _state.value = _state.value.copy(isAiSpeaking = false, statusText = "Listening...")
+                }
             }
         } catch (e: Exception) {
             fail(session, "Live audio message rejected: ${e.message.orEmpty()}", e)
@@ -388,8 +404,36 @@ class GeminiLiveDuplexEngine(
         val queue = Channel<Pair<Long, ByteArray>>(32)
         playbackQueue = queue
         val track = audioTrack ?: error("AudioTrack unavailable")
+        val playbackSession = session
         playbackJob = scope.launch {
+            var writtenFrames = 0L
+            var countedEpoch = playbackEpoch
             for ((epoch, pcm) in queue) {
+                if (epoch != playbackEpoch || playbackSession != session) continue
+                if (epoch != countedEpoch) {
+                    countedEpoch = epoch
+                    writtenFrames = 0L
+                }
+                if (singleTurn && pcm.isEmpty()) {
+                    val deadline = SystemClock.elapsedRealtime() + 15_000L
+                    while (isActive && playbackSession == session && epoch == playbackEpoch &&
+                        (track.playbackHeadPosition.toLong() and 0xffffffffL) < writtenFrames &&
+                        SystemClock.elapsedRealtime() < deadline) {
+                        delay(20L)
+                    }
+                    if (isActive && playbackSession == session && epoch == playbackEpoch) {
+                        if ((track.playbackHeadPosition.toLong() and 0xffffffffL) < writtenFrames) {
+                            fail(playbackSession, "Live audio drain timeout")
+                        } else {
+                            main.post {
+                                synchronized(this@GeminiLiveDuplexEngine) {
+                                    if (playbackSession == session && singleTurnComplete && isAllowed()) onTurnFinished()
+                                }
+                            }
+                        }
+                    }
+                    break
+                }
                 var offset = 0
                 while (isActive && epoch == playbackEpoch && offset < pcm.size) {
                     val n = try { track.write(pcm, offset, pcm.size - offset, AudioTrack.WRITE_NON_BLOCKING) } catch (e: Exception) {
@@ -397,10 +441,10 @@ class GeminiLiveDuplexEngine(
                         -1
                     }
                     if (n < 0) {
-                        if (epoch == playbackEpoch) fail(session, "Gemini audio write failed ($n)")
+                        if (epoch == playbackEpoch) fail(playbackSession, "Gemini audio write failed ($n)")
                         break
                     }
-                    if (n == 0) delay(10) else { if (offset == 0) AudioSpectrumBus.feed(pcm, pcm.size, 24000, true); offset += n }
+                    if (n == 0) delay(10) else { if (offset == 0) AudioSpectrumBus.feed(pcm, pcm.size, 24000, true); offset += n; writtenFrames += n / 2L }
                 }
             }
         }
@@ -439,6 +483,7 @@ class GeminiLiveDuplexEngine(
             while (isActive && token == session && _state.value.isConnected) {
                 delay(500L)
                 if (!isAllowed()) { fail(token, "Live session paused by privacy policy"); break }
+                if (singleTurnComplete) continue
                 val cur = SystemClock.elapsedRealtime()
                 if (cur - lastFrameAt > 4_000L || cur - lastNonzeroAt > 10_000L) {
                     fail(token, "Microphone stall detected")
@@ -461,7 +506,7 @@ class GeminiLiveDuplexEngine(
                     fail(token, "Gemini microphone read failed", e)
                     break
                 }
-                if (token != session) break
+                if (token != session || singleTurnComplete) break
                 if (AudioCapturePolicy.validPcmRead(read, buf.size)) {
                     emptyReads = 0
                     val sampleNow = SystemClock.elapsedRealtime()
@@ -507,6 +552,8 @@ class GeminiLiveDuplexEngine(
 
     @Synchronized
     private fun closeSession() {
+        singleTurnComplete = false
+        ++playbackEpoch
         setupTimeout?.cancel(); setupTimeout = null
         watchdog?.cancel(); watchdog = null
         captureJob?.cancel(); captureJob = null

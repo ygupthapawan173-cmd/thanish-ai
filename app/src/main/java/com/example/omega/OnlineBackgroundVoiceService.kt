@@ -25,6 +25,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.ai.PanduAiRepository
+import com.example.ai.GeminiLiveDuplexEngine
 import com.example.control.AgentHudBus
 import com.example.control.AgentHudState
 import com.example.control.DeviceActionExecutor
@@ -73,6 +74,8 @@ class OnlineBackgroundVoiceService : Service() {
     private lateinit var repository: PanduAiRepository
     private lateinit var input: VoiceInputController
     private lateinit var tts: TeluguTtsController
+    private lateinit var live: GeminiLiveDuplexEngine
+    @Volatile private var liveKey = ""
 
     private var offlineWake: OfflineWakeSession? = null
     private val wakeModelBank by lazy { OfflineWakeSession.ModelBank(applicationContext) }
@@ -179,6 +182,8 @@ class OnlineBackgroundVoiceService : Service() {
         ++responseGeneration
         responseJob?.cancel()
         responseJob = null
+        if (::live.isInitialized) live.disconnect()
+        liveKey = ""
         input.stopListening()
         tts.stop()
         releaseWake(keepCpuAwake = true)
@@ -347,6 +352,26 @@ class OnlineBackgroundVoiceService : Service() {
             }
         }
 
+        live = GeminiLiveDuplexEngine(
+            context = this,
+            apiKeyProvider = { liveKey },
+            liveModelProvider = { prefs.settings.value.geminiLiveVoiceModel },
+            backgroundOwned = true,
+            allowedProvider = { started && !closed && phase == "Live" && allowedOnlineAction() &&
+                prefs.settings.value.useLiveSessionAudio && prefs.settings.value.autoSpeak && !AgentHudBus.isAppInForeground.value },
+            voiceNameProvider = { prefs.settings.value.geminiTtsVoice },
+            singleTurn = true,
+            onTurnFinished = { if (phase == "Live") returnToWake("Listening for Hey JARVIS") }
+        )
+        scope.launch {
+            live.state.collect { state ->
+                if (started && phase == "Live") {
+                    if (state.error != null) returnToWake("Gemini Live unavailable — say Hey JARVIS to retry or disable Live audio in Settings")
+                    else publish(state.statusText)
+                }
+            }
+        }
+
         val ackSettings = prefs.settings.value
         PreloadedAckPlayer.warmLocalAckCache(this, ackSettings.englishVoicePack, ackSettings.offlineEnglishSpeaker)
 
@@ -359,7 +384,7 @@ class OnlineBackgroundVoiceService : Service() {
         }
         scope.launch {
             AgentHudBus.isAppInForeground.collect { foreground ->
-                if (foreground && started && wakeMode && phase in listOf("Listening", "Acknowledging")) {
+                if (foreground && started && wakeMode && phase in listOf("Listening", "Acknowledging", "Live")) {
                     returnToWake("Foreground active — wake rearmed")
                 }
             }
@@ -430,7 +455,8 @@ class OnlineBackgroundVoiceService : Service() {
                     returnToWake("Acknowledgement timed out — rearming wake")
                 }
                 if (phase == "Listening" && listenDeadline != 0L && now >= listenDeadline) returnToWake("Command timed out — rearming wake")
-                if (phase in listOf("Thinking", "Speaking") && replyDeadline != 0L && now >= replyDeadline) returnToWake("Reply timed out — rearming wake")
+                if (phase == "Live" && (!allowedOnlineAction() || !prefs.settings.value.useLiveSessionAudio || !prefs.settings.value.autoSpeak)) returnToWake("Live audio paused")
+                if (phase in listOf("Thinking", "Speaking", "Live") && replyDeadline != 0L && now >= replyDeadline) returnToWake("Reply timed out — rearming wake")
                 if (wakeMode) {
                     if (phase == "Wake idle") {
                         val hasActiveWake = offlineWake != null
@@ -481,6 +507,17 @@ class OnlineBackgroundVoiceService : Service() {
             return
         }
         releaseWake(keepCpuAwake = true)
+        if (wakeMode && !AgentHudBus.isAppInForeground.value && prefs.settings.value.useLiveSessionAudio && prefs.settings.value.autoSpeak) {
+            liveKey = slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty()
+            if (liveKey.isNotBlank()) {
+                phase = "Live"
+                listenDeadline = 0L
+                replyDeadline = SystemClock.elapsedRealtime() + HandsFreeWakePolicy.REPLY_DEADLINE_MS
+                publish("Connecting Gemini Live native audio")
+                live.connect()
+                return
+            }
+        }
         phase = "Listening"
         listenDeadline = SystemClock.elapsedRealtime() + HandsFreeWakePolicy.COMMAND_DEADLINE_MS
         publish("Listening for command...")
@@ -588,6 +625,8 @@ class OnlineBackgroundVoiceService : Service() {
         releaseWake()
         ++responseGeneration
         responseJob?.cancel()
+        if (::live.isInitialized) runCatching { live.disconnect() }
+        liveKey = ""
         if (::input.isInitialized) runCatching { input.stopListening() }
         if (::tts.isInitialized) runCatching { tts.stop() }
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
@@ -602,6 +641,8 @@ class OnlineBackgroundVoiceService : Service() {
         scope.cancel()
         // Bank shutdown waits for the cancelled inference worker, never closes an active native session.
         CoroutineScope(Dispatchers.IO + exceptionHandler).launch { wakeModelBank.close() }
+        if (::live.isInitialized) runCatching { live.release() }
+        liveKey = ""
         if (::input.isInitialized) runCatching { input.release() }
         if (::tts.isInitialized) runCatching { tts.release() }
         if (::prefs.isInitialized) runCatching { prefs.close() }
