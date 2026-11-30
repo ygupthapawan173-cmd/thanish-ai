@@ -485,7 +485,7 @@ fun VoiceTabScreen(
                 }
             }
         }
-        // Sarvam Telugu Premium Voice Card
+        // Gemini Live voice preferences
         item {
             Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(18.dp, highlighted = uiState.isSpeaking).padding(14.dp)) {
                 Text("Voice Engine Preferences", color = OmegaColors.IceWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -534,27 +534,8 @@ fun VoiceTabScreen(
             }
         }
         item {
-            Column(Modifier.fillMaxWidth().omegaGlassCard(20.dp).padding(14.dp)) {
-                Text("Command Reply Audio", color = OmegaColors.IceWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                BrainToggleRow("Prefer Android offline voice", s.offlineVoicePreferred) { checked -> viewModel.updateSettings { it.copy(offlineVoicePreferred = checked) } }
-                OutlinedButton(onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) { Text("Voice studio") }
-
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = { viewModel.previewOfflineVoice(true) },
-                    colors = ButtonDefaults.buttonColors(containerColor = OmegaColors.NeonBlue),
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("Preview Offline Telugu Voice") }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.previewVoice(true, false) }, modifier = Modifier.weight(1f)) { Text("Cloud Telugu") }
-                    OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.previewVoice(false, false) }, modifier = Modifier.weight(1f)) { Text("Cloud English") }
-                }
-                OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.previewOfflineVoice(false) }, modifier = Modifier.fillMaxWidth()) { Text("Offline English") }
-
-                uiState.voiceTestStatus?.let {
-                    Spacer(Modifier.height(6.dp))
-                    Text(it, color = OmegaColors.NeonCyan, fontSize = 12.sp)
-                }
+            OutlinedButton(onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) {
+                Text("Command reply audio & previews")
             }
         }
 
@@ -570,7 +551,6 @@ fun VoiceTabScreen(
                 }
                 Text("Offline Vosk wake · Gemini Live conversation requires internet and cloud consent", color = OmegaColors.MutedSlate, fontSize = 11.sp)
                 OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.openSettingsPage(8) }, modifier = Modifier.fillMaxWidth()) { Text("Wake & Listening Settings") }
-                OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) { Text("Android Offline Voice") }
 
                 Spacer(Modifier.height(8.dp))
                 Text(

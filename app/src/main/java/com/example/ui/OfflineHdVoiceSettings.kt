@@ -8,8 +8,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.OmegaColors
-import com.example.voice.OfflineHdVoicePacks
-import kotlinx.coroutines.launch
 
 @Composable
 internal fun OfflineHdVoiceSettings(uiState: PanduUiState, viewModel: PanduViewModel) {
@@ -36,9 +34,9 @@ internal fun OfflineHdVoiceSettings(uiState: PanduUiState, viewModel: PanduViewM
         OutlinedButton(onClick = { viewModel.previewOfflineVoice(true) }, modifier = Modifier.fillMaxWidth()) { Text("Test offline Telugu") }
         OutlinedButton(onClick = { viewModel.previewOfflineVoice(false) }, modifier = Modifier.fillMaxWidth()) { Text("Test offline English") }
     }
-    Text("Cloud audio consent is required. Turn off offline preference for premium cloud speech.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+    Text("Cloud audio consent is required for Gemini command reply speech.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
     Text("Gemini cloud voice (API quota applies)", color = OmegaColors.IceWhite, fontSize = 13.sp)
-    listOf("Fenrir", "Charon", "Puck", "Kore", "Aoede").chunked(2).forEach { pair ->
+    com.example.voice.VoiceSpeechPolicy.geminiNaturalVoices.chunked(2).forEach { pair ->
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             pair.forEach { voice ->
                 FilterChip(selected = s.geminiTtsVoice == voice, onClick = { viewModel.updateSettings { it.copy(geminiTtsVoice = voice) } }, label = { Text(voice) })

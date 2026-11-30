@@ -117,7 +117,7 @@ internal class OfflineWakeSession(private val bank: ModelBank) {
     companion object {
         private val _metrics = kotlinx.coroutines.flow.MutableStateFlow(Metrics())
         val metrics: kotlinx.coroutines.flow.StateFlow<Metrics> = _metrics
-        private val greetings = listOf("hey jarvis", "hi jarvis", "hello jarvis", "ok jarvis", "okay jarvis", "hey jervis", "hey jar vis", "hey jarvish")
+        private val greetings = listOf("hey jarvis", "hi jarvis", "hello jarvis", "ok jarvis", "okay jarvis")
         private val grammar = JSONArray(greetings + "[unk]").toString()
         private fun explicitWake(text: String): Boolean = text.trim().lowercase(Locale.ROOT) in greetings
     }
@@ -218,8 +218,6 @@ internal class OfflineWakeSession(private val bank: ModelBank) {
                     var lastRead = SystemClock.elapsedRealtime()
                     var lastSilenceCheck = 0L
                     var silencedAt = 0L
-                    var previousPartial = ""
-                    var stablePartials = 0
                     var lastMetric = 0L
                     var peak = 0f
                     var ready = false
@@ -240,8 +238,6 @@ internal class OfflineWakeSession(private val bank: ModelBank) {
                                 check(now - silencedAt < 15_000L) { "Android wake microphone silenced for 15 seconds" }
                             } else if (silencedAt != 0L) {
                                 recognizer.reset()
-                                previousPartial = ""
-                                stablePartials = 0
                                 filled = 0
                                 silencedAt = 0L
                                 lastRead = now
@@ -264,23 +260,19 @@ internal class OfflineWakeSession(private val bank: ModelBank) {
                         val json = JSONObject(if (final) recognizer.result else recognizer.partialResult)
                         val phrase = json.optString(if (final) "text" else "partial")
                         var confidence = 0f
-                        val hit = if (final) {
-                            previousPartial = ""
-                            stablePartials = 0
+                        if (final) {
                             val words = json.optJSONArray("result")
-                            if (words != null && words.length() > 0) {
-                                confidence = (0 until words.length()).map {
-                                    words.optJSONObject(it)?.optDouble("conf", 0.0)?.toFloat() ?: 0f
-                                }.minOrNull() ?: 0f
+                            if (words != null) {
+                                for (i in 0 until words.length()) {
+                                    val word = words.optJSONObject(i) ?: continue
+                                    if (word.optString("word").equals("jarvis", ignoreCase = true)) {
+                                        confidence = word.optDouble("conf", 0.0).toFloat()
+                                    }
+                                }
                             }
-                            explicitWake(phrase) && confidence.isFinite() && confidence >= 0.5f
-                        } else {
-                            stablePartials = if (explicitWake(phrase)) {
-                                if (phrase == previousPartial) stablePartials + 1 else 1
-                            } else 0
-                            previousPartial = phrase
-                            stablePartials >= 2
                         }
+                        val hit = explicitWake(phrase) &&
+                            com.example.voice.AudioCapturePolicy.acceptsFinalJarvisWord(final, confidence.toDouble())
                         if (!ready) { ready = true; onReady() }
                         val finishedAt = SystemClock.elapsedRealtime()
                         peak = maxOf(peak, confidence)

@@ -310,7 +310,7 @@ private fun LiveDiagnosticXRay(uiState: PanduUiState, viewModel: PanduViewModel)
         Text("Mic lease: " + if (!uiState.micPermGranted || s.micPrivacyMuted) "Blocked" else if (micLeaseBusy || micBusy) "Busy" else "Free", color = OmegaColors.IceWhite, fontSize = 12.sp)
         Text("TTS activity: " + if (ttsBusy) "Busy" else "Idle", color = OmegaColors.IceWhite, fontSize = 12.sp)
         Text("TTS audio focus (last event): " + audioFocus, color = OmegaColors.IceWhite, fontSize = 12.sp)
-        for (provider in listOf("Sarvam STT", "Sarvam TTS", "Gemini TTS", "Gemini Live")) {
+        for (provider in listOf("Sarvam STT", "Gemini TTS", "Gemini Live")) {
             Text(provider + ": " + (httpStatuses[provider]?.let { "HTTP " + it } ?: "No HTTP response recorded"), color = OmegaColors.MutedSlate, fontSize = 12.sp)
         }
         val live = uiState.liveDuplexState

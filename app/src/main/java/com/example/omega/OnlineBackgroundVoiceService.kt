@@ -361,12 +361,16 @@ class OnlineBackgroundVoiceService : Service() {
                 prefs.settings.value.useLiveSessionAudio && prefs.settings.value.autoSpeak && !AgentHudBus.isAppInForeground.value },
             voiceNameProvider = { prefs.settings.value.geminiTtsVoice },
             singleTurn = true,
-            onTurnFinished = { if (phase == "Live") returnToWake("Listening for Hey JARVIS") }
+            onTurnFinished = { if (phase == "Live") returnToWake("Listening for Hey JARVIS") },
+            onAuthRejected = { key, code ->
+                slotManager.slots.value.filter { it.provider == com.example.data.SlotProvider.GEMINI && it.apiKey == key }
+                    .forEach { slotManager.recordOutcome(it.id, code, 0L) }
+            }
         )
         scope.launch {
             live.state.collect { state ->
                 if (started && phase == "Live") {
-                    if (state.error != null) returnToWake("Gemini Live unavailable — say Hey JARVIS to retry or disable Live audio in Settings")
+                    if (state.error != null) returnToWake("Gemini Live unavailable — " + com.example.security.DiagnosticRedaction.clean(state.error).take(160))
                     else publish(state.statusText)
                 }
             }

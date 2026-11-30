@@ -16,6 +16,9 @@ internal object AudioCapturePolicy {
     }
     fun confidenceAccepted(confidence: Double, threshold: Double) =
         confidence.isFinite() && threshold.isFinite() && confidence in 0.0..1.0 && threshold in 0.0..1.0 && confidence >= threshold
+    // Vosk word confidence is meaningful only for a finalized hypothesis.
+    fun acceptsFinalJarvisWord(final: Boolean, confidence: Double) =
+        final && confidenceAccepted(confidence, 0.70)
     fun ownerWakeAllowed(filterEnabled: Boolean, verified: Boolean) = !filterEnabled || verified
 }
 

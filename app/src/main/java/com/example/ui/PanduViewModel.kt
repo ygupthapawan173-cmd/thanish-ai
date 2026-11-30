@@ -206,12 +206,19 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
 
     private val geminiLiveEngine = GeminiLiveDuplexEngine(
         context = appContext,
-        apiKeyProvider = { effectiveGeminiKey() },
+        apiKeyProvider = { slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty() },
         liveModelProvider = { preferences.settings.value.geminiLiveVoiceModel },
         backgroundOwned = false,
-        allowedProvider = { preferences.settings.value.cloudAudioConsentGranted && !preferences.settings.value.micPrivacyMuted && AgentHudBus.isAppInForeground.value },
+        allowedProvider = { preferences.settings.value.cloudAudioConsentGranted && !preferences.settings.value.micPrivacyMuted &&
+            AgentHudBus.isAppInForeground.value &&
+            runCatching { appContext.getSystemService(PowerManager::class.java).isInteractive &&
+                !appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked }.getOrDefault(false) },
         voiceNameProvider = { preferences.settings.value.geminiTtsVoice },
-        onTurnFinished = { OnlineBackgroundVoiceService.foregroundReleased() }
+        onTurnFinished = { OnlineBackgroundVoiceService.foregroundReleased() },
+        onAuthRejected = { key, code ->
+            slotManager.slots.value.filter { it.provider == SlotProvider.GEMINI && it.apiKey == key }
+                .forEach { slotManager.recordOutcome(it.id, code, 0L) }
+        }
     )
 
     private val _uiState = MutableStateFlow(PanduUiState())
@@ -345,6 +352,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch(engineHandler) {
             geminiLiveEngine.state.collect { live ->
+                val wasActive = _uiState.value.liveDuplexState.let { it.isConnected || it.isConnecting }
                 _uiState.update { cur ->
                     val nextState = when {
                         live.isAiSpeaking -> AiActivityState.SPEAKING
@@ -362,6 +370,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                         audioAmplitude = if (live.isConnected) live.amplitude else 0f,
                         statusBanner = live.error?.let { "Gemini Live: $it — use Voice & Natural Audio for command mode" } ?: cur.statusBanner)
                 }
+                if (wasActive && !live.isConnected && !live.isConnecting) OnlineBackgroundVoiceService.foregroundReleased()
                 refreshDerivedMetrics()
             }
         }

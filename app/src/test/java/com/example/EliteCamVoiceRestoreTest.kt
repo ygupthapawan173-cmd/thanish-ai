@@ -4,6 +4,14 @@ import com.example.ai.GeminiCompatibility
 import org.junit.Test
 import org.junit.Assert.*
 class EliteCamVoiceRestoreTest {
+    @Test fun voskFinalWakeRejectsPartialAndWeakJarvisWords() {
+        assertFalse(com.example.voice.AudioCapturePolicy.acceptsFinalJarvisWord(false, 0.99))
+        assertFalse(com.example.voice.AudioCapturePolicy.acceptsFinalJarvisWord(true, 0.69))
+        assertFalse(com.example.voice.AudioCapturePolicy.acceptsFinalJarvisWord(true, Double.NaN))
+        assertFalse(com.example.voice.AudioCapturePolicy.acceptsFinalJarvisWord(true, 1.01))
+        assertTrue(com.example.voice.AudioCapturePolicy.acceptsFinalJarvisWord(true, 0.70))
+        assertTrue(com.example.voice.AudioCapturePolicy.acceptsFinalJarvisWord(true, 0.95))
+    }
     @Test fun zeroFramesAndDeadRecorderAreDetected() {
         assertFalse(VoiceHealthPolicy.stalled(12000,11900,0))
         assertTrue(VoiceHealthPolicy.stalled(12001,11900,0))

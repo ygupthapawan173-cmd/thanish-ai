@@ -67,7 +67,8 @@ class GeminiLiveDuplexEngine(
     private val allowedProvider: () -> Boolean = { true },
     private val voiceNameProvider: () -> String = { "Charon" },
     private val singleTurn: Boolean = false,
-    private val onTurnFinished: () -> Unit = {}
+    private val onTurnFinished: () -> Unit = {},
+    private val onAuthRejected: (String, Int) -> Unit = { _, _ -> }
 ) {
     private val appContext = context.applicationContext
     private val httpClient = OkHttpClient.Builder()
@@ -94,6 +95,8 @@ class GeminiLiveDuplexEngine(
     @Volatile private var playbackEpoch = 0L
     @Volatile private var singleTurnComplete = false
     @Volatile private var activeSingleTurn = singleTurn
+    private var connectedAtMs = 0L
+    private var renewAfterDrain = false
     @Volatile private var lastFrameAt = 0L
     @Volatile private var lastVoiceAt = 0L
     @Volatile private var lastNonzeroAt = 0L
@@ -199,6 +202,8 @@ class GeminiLiveDuplexEngine(
                         val reason = if (failure != null) {
                             val safe = com.example.security.DiagnosticRedaction.clean(failure.message ?: "Unknown discovery error").replace(key, "[REDACTED]")
                             CrashRecoveryHandler.recordProviderFailure(diagnosticChain, "Gemini Live", "Model discovery failed: $safe")
+                            val authCode = listOf(401, 403).firstOrNull { safe.contains("HTTP $it") }
+                            if (authCode != null) main.post { onAuthRejected(key, authCode) }
                             "Live model discovery failed: $safe"
                         } else "No requested Live model discovered for this key"
                         _state.value = LiveDuplexState(error = reason, statusText = "Live Disconnected")
@@ -331,6 +336,7 @@ class GeminiLiveDuplexEngine(
                         } else {
                             runCatching {
                                 initPlayback()
+                                connectedAtMs = SystemClock.elapsedRealtime()
                                 _state.value = _state.value.copy(isConnecting = false, isConnected = true, statusText = "Gemini Live Active")
                                 startMicStream(ws, token)
                             }.onFailure {
@@ -353,6 +359,9 @@ class GeminiLiveDuplexEngine(
             listOf("HTTP 401", "HTTP 403", "HTTP 404").any { message.contains(it, true) }) {
             verifiedCatalog = null
         }
+        val rejectedKey = catalogKey
+        val authCode = listOf(401, 403).firstOrNull { httpCode == it || message.contains("HTTP $it", true) }
+        if (authCode != null && rejectedKey.isNotBlank()) main.post { onAuthRejected(rejectedKey, authCode) }
         val failedModel = _state.value.activeModel
         val quota = GeminiModelSelectionPolicy.isQuota(message) || httpCode == 429
         val unavailable = httpCode in listOf(404, 500, 502, 503, 504) ||
@@ -431,10 +440,12 @@ class GeminiLiveDuplexEngine(
             }
             if (sc.optBoolean("turnComplete", false)) {
                 rememberCompletedTurn()
-                if (activeSingleTurn) {
+                renewAfterDrain = !activeSingleTurn && connectedAtMs > 0L &&
+                    SystemClock.elapsedRealtime() - connectedAtMs >= 9 * 60_000L
+                if (activeSingleTurn || renewAfterDrain) {
                     singleTurnComplete = true
                     captureJob?.cancel()
-                    _state.value = _state.value.copy(statusText = "Finishing audio")
+                    _state.value = _state.value.copy(statusText = if (renewAfterDrain) "Renewing Live after reply" else "Finishing audio")
                     if (playbackQueue?.trySend(playbackEpoch to ByteArray(0))?.isSuccess != true) {
                         fail(session, "Live playback completion queue unavailable")
                     }
@@ -485,7 +496,7 @@ class GeminiLiveDuplexEngine(
                     countedEpoch = epoch
                     writtenFrames = 0L
                 }
-                if (activeSingleTurn && pcm.isEmpty()) {
+                if (pcm.isEmpty()) {
                     val deadline = SystemClock.elapsedRealtime() + 15_000L
                     while (isActive && playbackSession == session && epoch == playbackEpoch &&
                         (track.playbackHeadPosition.toLong() and 0xffffffffL) < writtenFrames &&
@@ -499,8 +510,17 @@ class GeminiLiveDuplexEngine(
                             main.post {
                                 synchronized(this@GeminiLiveDuplexEngine) {
                                     if (playbackSession == session && singleTurnComplete && isAllowed()) {
-                                        if (!backgroundOwned) disconnect()
-                                        onTurnFinished()
+                                        if (renewAfterDrain && wanted) {
+                                            ++session
+                                            closeSession()
+                                            AgentHudBus.setMainMicBusy(true, this@GeminiLiveDuplexEngine)
+                                            retryCount = 0
+                                            micHandoffAttempts = 0
+                                            openSession()
+                                        } else {
+                                            if (!backgroundOwned) disconnect()
+                                            onTurnFinished()
+                                        }
                                     }
                                 }
                             }
@@ -610,7 +630,14 @@ class GeminiLiveDuplexEngine(
                 if (_state.value.isAiSpeaking) {
                     lastVoiceAt = cur
                 } else if (cur - lastVoiceAt > 45_000L) {
-                    fail(token, "Live silence timeout")
+                    main.post {
+                        synchronized(this@GeminiLiveDuplexEngine) {
+                            if (token == session && wanted && !singleTurnComplete) {
+                                disconnect()
+                                onTurnFinished()
+                            }
+                        }
+                    }
                     break
                 }
             }
@@ -690,6 +717,8 @@ class GeminiLiveDuplexEngine(
     @Synchronized
     private fun closeSession() {
         singleTurnComplete = false
+        renewAfterDrain = false
+        connectedAtMs = 0L
         ++playbackEpoch
         setupTimeout?.cancel(); setupTimeout = null
         watchdog?.cancel(); watchdog = null

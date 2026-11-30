@@ -187,15 +187,16 @@ object PreloadedAckPlayer {
         wakeDetectedAtElapsedMs: Long = SystemClock.elapsedRealtime(),
         onDone: () -> Unit
     ) {
-        main.post {
+        val play = Runnable {
             lastMeasuredAckMs = 0L
             preparePredictiveReadiness(context)
             usingCachedSarvamAudio = predictiveReady
-            if (playPreloaded(context, wakeDetectedAtElapsedMs, onDone)) return@post
+            if (playPreloaded(context, wakeDetectedAtElapsedMs, onDone)) return@Runnable
             // Fixed local audio fallback if SoundPool is still loading.
             if (predictiveReady) playCachedMp3(context, ramAckCache, wakeDetectedAtElapsedMs, onDone)
             else playInstantChime(context, wakeDetectedAtElapsedMs, onDone)
         }
+        if (Looper.myLooper() == Looper.getMainLooper()) play.run() else main.post(play)
     }
 
     private fun playCachedMp3(context: Context, bytes: ByteArray, wakeDetectedAtMs: Long, onDone: () -> Unit, allowChimeFallback: Boolean = true) {
