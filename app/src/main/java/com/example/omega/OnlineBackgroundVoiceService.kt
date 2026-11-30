@@ -444,7 +444,7 @@ class OnlineBackgroundVoiceService : Service() {
                                 !screenReady() && !prefs.settings.value.screenLockWakeEnabled -> "lock wake disabled"
                                 AgentHudBus.isMainMicBusy.value -> "command microphone busy"
                                 AgentHudBus.isTtsBusy.value -> "voice playback busy"
-                                else -> "audio mode or privacy restriction"
+                                else -> "audio mode ${runCatching { getSystemService(AudioManager::class.java)?.mode }.getOrNull() ?: -1} or privacy restriction"
                             }
                             publish("Offline wake paused — " + reason)
                         } else if (hasActiveWake && wakeSessionDeadline != 0L && now >= wakeSessionDeadline) {

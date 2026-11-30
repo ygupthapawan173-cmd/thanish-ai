@@ -249,8 +249,9 @@ class TeluguTtsController(
                     cloudInUse = true
                     if (sarvamKey.isNotBlank()) {
                         voiceProvider = "Sarvam"
-                        speaker = "shubh"
-                        result = withTimeoutOrNull(38_000L) { SarvamVoiceClient.synthesize(sarvamKey, clean, langCode, speaker, "bulbul:v3") }
+                        val model = if (s.sarvamModel == "bulbul:v3") "bulbul:v3" else "bulbul:v4-flash"
+                        speaker = if (model == "bulbul:v3") "shubh" else if (langCode == "te-IN") "mohan_te_conversational" else "shubh_enhi_ads"
+                        result = withTimeoutOrNull(38_000L) { SarvamVoiceClient.synthesize(sarvamKey, clean, langCode, speaker, model) }
                             ?: Result.failure(java.io.IOException("Sarvam voice timed out"))
                         result.exceptionOrNull()?.let { CrashRecoveryHandler.recordProviderFailure(diagnosticChain, "Sarvam TTS", it.message ?: "Sarvam voice failed", it) }
                     }
