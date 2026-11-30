@@ -25,7 +25,10 @@ internal object GeminiModelSelectionPolicy {
     private val aliases = mapOf("gemma-4-31b" to "gemma-4-31b-it", "gemma-4-26b" to "gemma-4-26b-a4b-it",
         "gemma-4-26b-it" to "gemma-4-26b-a4b-it",
         "gemini-2.5-flash-native-audio-preview-12-2025" to "gemini-2.5-flash-native-audio-dialog",
-        "gemini-2.5-flash-preview-tts" to "gemini-2.5-flash-tts")
+        "gemini-2.5-flash-preview-tts" to "gemini-2.5-flash-tts",
+        "gemini-3-flash-preview" to "gemini-3-flash",
+        "gemini-3.1-flash-live-preview" to "gemini-3-flash-live",
+        "gemini-3.1-flash-tts-preview" to "gemini-3.1-flash-tts")
     fun canonical(id: String): String {
         val clean = id.trim().removePrefix("models/")
         return aliases[clean] ?: clean
@@ -43,11 +46,33 @@ internal object GeminiModelSelectionPolicy {
     }
     private fun queue(order: List<String>, discovered: List<String>): List<String> {
         val available = discovered.map { it.trim().removePrefix("models/") }.toSet()
-        return order.mapNotNull { target -> if (target in available) target else available.firstOrNull { canonical(it) == target } }
+        return order.mapNotNull { target ->
+            val documented = when (target) {
+                "gemini-3-flash" -> "gemini-3-flash-preview"
+                "gemini-3-flash-live" -> "gemini-3.1-flash-live-preview"
+                "gemini-3.1-flash-tts" -> "gemini-3.1-flash-tts-preview"
+                else -> target
+            }
+            when {
+                documented in available -> documented
+                target in available -> target
+                else -> available.sorted().firstOrNull { canonical(it) == target }
+            }
+        }
     }
     fun orderedFreeQueue(discovered: List<String>) = queue(requestedFreeOrder, discovered)
     fun freeQueue(discovered: List<String>) = orderedFreeQueue(discovered)
-    fun liveQueue(discovered: List<String>) = queue(requestedLiveOrder, discovered)
+    fun prioritize(discovered: List<String>, preferred: String): List<String> {
+        val chosen = discovered.firstOrNull { canonical(it) == canonical(preferred) } ?: return discovered
+        return listOf(chosen) + discovered.filterNot { it == chosen }
+    }
+    fun liveQueue(discovered: List<String>, preferred: String = "") = prioritize(queue(requestedLiveOrder, discovered), preferred)
+    // Google redirects the legacy Flash endpoint to a newer model from December 1.
+    // Do not treat a redirected endpoint as independent available quota or free grounding.
+    fun runtimeEligible(id: String, nowMs: Long = System.currentTimeMillis()): Boolean =
+        canonical(id) != "gemini-2.5-flash" || nowMs < 1796083200000L
+    fun runtimeTextQueue(discovered: List<String>, nowMs: Long = System.currentTimeMillis()) =
+        orderedFreeQueue(discovered).filter { runtimeEligible(it, nowMs) }
     fun ttsQueue(discovered: List<String>) = queue(requestedTtsOrder, discovered)
     // Gemini 3+ grounding is billable; never infer authorization from discovery.
     fun searchQueue(discovered: List<String>, allowPaid: Boolean) =
@@ -91,7 +116,7 @@ internal object GeminiModelSelectionPolicy {
                     searchRequests = json.optInt("searchRequests").coerceIn(0, SEARCH_DAILY_LIMIT)
                     val models = json.optJSONObject("models") ?: JSONObject()
                     val cooldowns = json.optJSONObject("providerCooldowns") ?: JSONObject()
-                    for (id in requestedFreeOrder + listOf("*")) {
+                    for (id in requestedFreeOrder + requestedTtsOrder + requestedLiveOrder + listOf("*")) {
                         val deadline = cooldowns.optLong(id, 0L)
                         if (deadline > System.currentTimeMillis()) providerCooldowns[id] = deadline
                     }
@@ -161,7 +186,7 @@ internal object GeminiModelSelectionPolicy {
 
         @Synchronized fun markProviderCooldown(model: String, nowMs: Long, delayMs: Long) {
             val id = canonical(model)
-            if (id != "*" && !isFreeTextModel(id)) return
+            if (id != "*" && id !in requestedFreeOrder && id !in requestedTtsOrder && id !in requestedLiveOrder) return
             if (nowMs < 0 || delayMs <= 0L) return
             val deadline = nowMs + delayMs.coerceAtMost(Long.MAX_VALUE - nowMs)
             providerCooldowns[id] = maxOf(providerCooldowns[id] ?: 0L, deadline)
@@ -192,7 +217,9 @@ internal object GeminiModelSelectionPolicy {
                 val item = usage[id]
                 val recent = item?.events?.filter { it.time > nowMs - 60_000L }.orEmpty()
                 val daily = if (item != null && item.day >= today) item.requests else 0
-                "$id: RPM ${recent.size}/${cap.rpm} | est. TPM ${recent.sumOf { it.tokens.toLong() }}/${cap.tpm} | RPD $daily/${cap.rpd}"
+                val remaining = maxOf(providerCooldowns[id] ?: 0L, providerCooldowns["*"] ?: 0L) - nowMs
+                "$id: RPM ${recent.size}/${cap.rpm} | est. TPM ${recent.sumOf { it.tokens.toLong() }}/${cap.tpm} | RPD $daily/${cap.rpd}" +
+                    if (remaining > 0L) " | Cooldown ${(remaining + 999L) / 1000L}s" else if (!runtimeEligible(id, nowMs)) " | Retired endpoint" else ""
             }
             val search = if (searchDay >= today) searchRequests else 0
             _diagnostics.value = (listOf("Local estimates, shared project scope; reset midnight PT",
@@ -232,10 +259,7 @@ internal object GeminiModelSelectionPolicy {
         maxDiscovered: Int = Int.MAX_VALUE
     ): List<String> {
         val cleanPrimary = primary.trim().removePrefix("models/")
-        val valid = discoveredModels
-            .map { it.trim().removePrefix("models/") }
-            .filter { SmartModelPolicy.validId(it) && !isZeroQuota(it) && isFreeTextModel(it) }
-            .distinct()
+        val valid = orderedFreeQueue(discoveredModels).filter { SmartModelPolicy.validId(it) && !isZeroQuota(it) }
         if (valid.isNotEmpty()) {
             val ordered = LinkedHashSet<String>()
             if (cleanPrimary in valid) ordered.add(cleanPrimary)

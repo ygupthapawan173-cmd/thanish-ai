@@ -43,18 +43,18 @@ class V110MasterIntelligenceTest {
         )
         val paidOpenAi = listOf("gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna")
         val brain = ModelCatalogPolicy.REQUESTED_BRAIN_MODELS
-        assertEquals(freeGemini + paidOpenAi, brain.map { it.officialId })
+        assertEquals(freeGemini, brain.map { it.officialId })
         assertEquals(freeGemini, brain.filter { it.provider == "GEMINI" && it.freeTierEligible }.map { it.officialId })
-        assertEquals(paidOpenAi, brain.filter { it.provider == "OPENAI" && !it.freeTierEligible }.map { it.officialId })
+        assertTrue(brain.none { it.provider == "OPENAI" })
         assertEquals(listOf(
             "saaras:v4", "gemini-3.8-live", "gemini-3-flash-live", "gemini-2.5-flash-native-audio-dialog",
-            "gemini-3.8-live-extended-thinking", "gemini-3.5-transcribe-live", "gpt-live-1.1",
-            "gpt-realtime-2.1", "gpt-realtime-2.1-mini", "gpt-live-transcribe"
+            "gemini-3.8-live-extended-thinking", "gemini-3.5-transcribe-live"
         ), ModelCatalogPolicy.REQUESTED_VOICE_MODELS.map { it.officialId })
         assertEquals(20, KnowledgeDomain.entries.size)
         assertEquals(6, AiActivityState.entries.size)
 
-        for (id in freeGemini + paidOpenAi) {
+        assertTrue(paidOpenAi.none { ModelCatalogPolicy.isSupportedProviderModel(it) })
+        for (id in freeGemini) {
             assertTrue("Expected supported catalog model $id", ModelCatalogPolicy.isSupportedProviderModel(id))
         }
         for (removed in listOf(
@@ -75,11 +75,10 @@ class V110MasterIntelligenceTest {
         )
         val hydrogen = resolved.first { it.spec.officialId == "gemini-4-hydrogen" }
         val lite = resolved.first { it.spec.officialId == "gemini-3.5-flash-lite" }
-        val sol = resolved.first { it.spec.officialId == "gpt-6.2-sol" }
         assertEquals(CatalogVerificationState.VERIFIED_IN_CATALOG, hydrogen.state)
         assertEquals(CatalogVerificationState.SUBSTITUTED, lite.state)
         assertEquals("gemini-4-hydrogen", lite.effectiveModelId)
-        assertEquals(CatalogVerificationState.VERIFIED_IN_CATALOG, sol.state)
+        assertTrue(resolved.none { it.spec.provider == "OPENAI" })
         assertTrue(resolved.filter { it.spec.provider == "GEMINI" }.all {
             it.effectiveModelId in setOf("gemini-4-hydrogen", "gemini-2.5-flash")
         })

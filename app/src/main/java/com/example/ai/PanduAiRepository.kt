@@ -120,6 +120,7 @@ class PanduAiRepository(
         }
     }
     private fun markUnavailable(slot: ApiSlot, model: String, message: String) {
+        if (parseHttpCode(message) == 404) geminiCatalogs.remove(geminiKeyId(slot.apiKey))
         if (parseHttpCode(message) in setOf(404, 500, 502, 503, 504) ||
             GeminiCompatibility.isModelAccessDenied(message) ||
             (parseHttpCode(message) == 400 && GeminiCompatibility.tryAnotherTextModel(message)) ||
@@ -152,7 +153,7 @@ class PanduAiRepository(
         }
         val catalog = modelsFor(slot.apiKey)
         // Gemini is restricted to the account's free allowlist, even on a paid-authorized slot.
-        return GeminiModelSelectionPolicy.orderedFreeQueue(catalog)
+        return GeminiModelSelectionPolicy.runtimeTextQueue(catalog)
     }
 
     @Volatile var cachedGeminiModels: List<String> = emptyList()
@@ -485,6 +486,7 @@ class PanduAiRepository(
         for (slot in orderedSlots) {
             coroutineContext.ensureActive()
             val slotStarted = System.currentTimeMillis()
+            var actionStarted = false
             val attempt = ConnectionRecoveryManager.runWithAutoRecovery(maxAttempts = 2) {
                 runCatching {
                     when (slot.provider) {
@@ -494,11 +496,18 @@ class PanduAiRepository(
                             settings = s,
                             plan = plan,
                             imageBase64 = attachedImageBase64,
-                            onActivityChange = onActivityChange
+                            onActivityChange = { state, detail ->
+                                if (state == AiActivityState.EXECUTING) actionStarted = true
+                                onActivityChange(state, detail)
+                            }
                         )
                         SlotProvider.OPENAI -> throw IOException("Retired AI provider")
                         SlotProvider.SARVAM -> throw IOException("Sarvam slot is dedicated to Voice engine")
                     }
+                }.recoverCatching { error ->
+                    if (error is CancellationException) throw error
+                    if (actionStarted) throw IOException("Device action already started; automatic replay disabled", error)
+                    throw error
                 }
             }
             if (attempt.isSuccess) {
@@ -512,6 +521,7 @@ class PanduAiRepository(
             }
             val err = attempt.exceptionOrNull() as? Exception
             if (err is CancellationException) throw err
+            if (actionStarted) return@withContext Result.failure(err ?: IOException("Device action already started; automatic replay disabled"))
             lastErr = err
             val code = parseHttpCode(err?.message)
             com.example.security.CrashRecoveryHandler.recordProviderFailure(diagnosticChain, slot.provider.label, err?.message ?: "AI provider failed", err, code.takeIf { it > 0 })
@@ -670,6 +680,7 @@ class PanduAiRepository(
         val authorized = allowPaid && slot.isPaidTier
         if (slot.isPaidTier && !authorized) return Result.failure(IOException("No eligible authorized Search slot"))
         val models = GeminiModelSelectionPolicy.searchQueue(modelsFor(slot.apiKey), authorized)
+            .filter { GeminiModelSelectionPolicy.runtimeEligible(it) }
         var last: Throwable = IOException(if (models.isEmpty()) "No eligible Google Search model" else "Search models in cooldown")
         for (model in models) {
             coroutineContext.ensureActive()
@@ -761,7 +772,12 @@ class PanduAiRepository(
     ): AgentReplyResult {
         val started = System.currentTimeMillis()
         val apiKey = slot.apiKey.trim()
-        val chain = geminiQueue(slot, settings.geminiChatModel.ifBlank { slot.preferredModel }, settings.freeModelPriority)
+        val available = geminiQueue(slot, settings.geminiChatModel.ifBlank { slot.preferredModel }, settings.freeModelPriority)
+        val compatible = if (!imageBase64.isNullOrBlank()) available.filterNot { it.startsWith("gemma-") } else available
+        val chain = if (plan.intelligenceMode == IntelligenceMode.DEEP) {
+            val reasoning = listOf("gemini-4-hydrogen", "gemini-3.8-flash")
+            compatible.sortedBy { reasoning.indexOf(GeminiModelSelectionPolicy.canonical(it)).let { rank -> if (rank < 0) reasoning.size else rank } }
+        } else compatible
         if (chain.isEmpty()) throw IOException("No discovered compatible Gemini text models available")
         val executedTools = mutableListOf<String>()
         val collectedSources = mutableListOf<WebSourceReference>()
@@ -871,7 +887,8 @@ class PanduAiRepository(
     }
 
     private suspend fun postGeminiWithFallback(slot: ApiSlot, chain: List<String>, payload: JSONObject, freePriority: Boolean, reportActive: Boolean = true): Pair<JSONObject, String> {
-        val models = geminiQueue(slot, chain.firstOrNull().orEmpty(), freePriority)
+        val discovered = geminiQueue(slot, chain.firstOrNull().orEmpty(), freePriority)
+        val models = (chain.filter { it in discovered } + discovered).distinct()
         if (models.isEmpty()) throw IOException("No discovered free-tier Gemini text models available")
         var lastErr: IOException? = null
         var quotaShift = false
@@ -945,7 +962,7 @@ class PanduAiRepository(
     }
 
     private suspend fun postGemini(apiKey: String, model: String, payload: JSONObject): JSONObject {
-        if (!GeminiModelSelectionPolicy.isFreeTextModel(model)) throw IOException("Gemini model excluded by free account policy")
+        if (!GeminiModelSelectionPolicy.isFreeTextModel(model) || !GeminiModelSelectionPolicy.runtimeEligible(model)) throw IOException("Gemini model excluded by free account policy")
         if (!GeminiModelSelectionPolicy.requestBudget.reserve(model, GeminiModelSelectionPolicy.estimatedTokens(payload.toString()))) throw IOException("HTTP 429 local model budget exhausted")
         val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
         val req = Request.Builder()

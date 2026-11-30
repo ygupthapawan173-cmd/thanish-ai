@@ -52,40 +52,7 @@ object ModelCatalogPolicy {
                 GeminiModelSelectionPolicy.requestedFreeOrder.filter { it != id },
                 if (id.startsWith("gemma-")) "High-volume text; no Search or tools" else "Free-tier text and reasoning",
                 true)
-        } + listOf(
-        RequestedBrainModelSpec(
-            displayName = "GPT-6.2 Astra",
-            officialId = "gpt-6.2-astra",
-            provider = "OPENAI",
-            fallbackEquivalents = listOf("gpt-6.2-sol", "gpt-5", "gpt-4o"),
-            specialty = "Flagship deep reasoning, research & web synthesis",
-            freeTierEligible = false
-        ),
-        RequestedBrainModelSpec(
-            displayName = "GPT-6.2 Sol",
-            officialId = "gpt-6.2-sol",
-            provider = "OPENAI",
-            fallbackEquivalents = listOf("gpt-6.1-terra", "gpt-5-mini", "gpt-4o"),
-            specialty = "Balanced daily intelligence & structured synthesis",
-            freeTierEligible = false
-        ),
-        RequestedBrainModelSpec(
-            displayName = "GPT-6.1 Terra",
-            officialId = "gpt-6.1-terra",
-            provider = "OPENAI",
-            fallbackEquivalents = listOf("gpt-6.2-sol", "gpt-4o", "gpt-4o-mini"),
-            specialty = "Fast visual reasoning & concise explanations",
-            freeTierEligible = false
-        ),
-        RequestedBrainModelSpec(
-            displayName = "GPT-6 Luna",
-            officialId = "gpt-6-luna",
-            provider = "OPENAI",
-            fallbackEquivalents = listOf("gpt-5-nano", "gpt-4o-mini", "gpt-4.1-mini"),
-            specialty = "Ultra-fast lightweight classification & responses",
-            freeTierEligible = false
-        )
-    )
+        }
 
     val REQUESTED_VOICE_MODELS: List<RequestedVoiceModelSpec> = listOf(
         RequestedVoiceModelSpec(
@@ -135,18 +102,7 @@ object ModelCatalogPolicy {
             endpoint = "BidiGenerateContent",
             fallbackIds = listOf("gemini-3.8-live"),
             verifiedRole = "Streaming live speech-to-text"
-        ),
-        RequestedVoiceModelSpec(
-            displayName = "GPT-Live 1.1",
-            officialId = "gpt-live-1.1",
-            provider = "OPENAI",
-            endpoint = "wss://api.openai.com/v1/realtime",
-            fallbackIds = listOf("gpt-realtime-2.1", "gpt-realtime"),
-            verifiedRole = "Full-duplex OpenAI voice conversation"
-        ),
-        RequestedVoiceModelSpec(displayName = "GPT-Realtime 2.1", officialId = "gpt-realtime-2.1", provider = "OPENAI", endpoint = "wss://api.openai.com/v1/realtime", fallbackIds = listOf("gpt-realtime-2.1-mini"), verifiedRole = "Realtime voice conversation"),
-        RequestedVoiceModelSpec(displayName = "GPT-Realtime 2.1 Mini", officialId = "gpt-realtime-2.1-mini", provider = "OPENAI", endpoint = "wss://api.openai.com/v1/realtime", fallbackIds = emptyList(), verifiedRole = "Lower-cost realtime conversation"),
-        RequestedVoiceModelSpec(displayName = "GPT-Live-Transcribe", officialId = "gpt-live-transcribe", provider = "OPENAI", endpoint = "wss://api.openai.com/v1/realtime?intent=transcription", fallbackIds = emptyList(), verifiedRole = "Streaming speech-to-text")
+        )
     )
 
     fun isSupportedProviderModel(id: String): Boolean {
@@ -161,11 +117,7 @@ object ModelCatalogPolicy {
                 canonical in GeminiModelSelectionPolicy.requestedTtsOrder ||
                 canonical == "gemini-3.5-transcribe-live"
         }
-        return low.startsWith("gpt-") ||
-            low.startsWith("o1") ||
-            low.startsWith("o3") ||
-            low.startsWith("o4") ||
-            low.contains("realtime")
+        return false
     }
 
     fun evaluateCatalog(
@@ -175,14 +127,8 @@ object ModelCatalogPolicy {
         hasOpenAiKey: Boolean
     ): List<ResolvedBrainModelStatus> {
         val cleanGem = discoveredGemini.map { it.removePrefix("models/").trim() }.toSet()
-        val cleanOai = discoveredOpenAi.map { it.trim() }.toSet()
-
         return REQUESTED_BRAIN_MODELS.map { spec ->
-            if (spec.provider == "GEMINI") {
-                resolveSingle(spec, cleanGem, hasGeminiKey, "gemini-2.5-flash")
-            } else {
-                resolveSingle(spec, cleanOai, hasOpenAiKey, "gpt-4o-mini")
-            }
+            resolveSingle(spec, cleanGem, hasGeminiKey, "gemini-2.5-flash-lite")
         }
     }
 
@@ -221,7 +167,7 @@ object ModelCatalogPolicy {
             )
         }
         val substitute = spec.fallbackEquivalents.firstOrNull { it in discovered && isSupportedProviderModel(it) }
-            ?: discovered.firstOrNull { isSupportedProviderModel(it) }
+            ?: discovered.firstOrNull { GeminiModelSelectionPolicy.isFreeTextModel(it) }
             ?: safeFallback.takeIf { it in discovered }
             ?: return ResolvedBrainModelStatus(spec, spec.officialId, CatalogVerificationState.UNVERIFIED_KEY_REQUIRED,
                 "No eligible model discovered for this account")

@@ -145,6 +145,27 @@ class SmartModelPolicyTest {
         assertFalse(com.example.ai.GeminiCompatibility.tryAnotherTextModel("Gemini response blocked by provider policy"))
     }
 
+    @Test fun documentedPreviewIdsUseOneQuotaAndRespectLiveSelection() {
+        val policy = com.example.ai.GeminiModelSelectionPolicy
+        assertEquals(listOf("gemini-3-flash-preview"), policy.orderedFreeQueue(listOf("gemini-3-flash", "models/gemini-3-flash-preview")))
+        assertEquals(listOf("gemini-3.1-flash-tts-preview"), policy.ttsQueue(listOf("gemini-3.1-flash-tts-preview")))
+        assertEquals(listOf("gemini-3.1-flash-live-preview", "gemini-3.8-live"),
+            policy.liveQueue(listOf("gemini-3.8-live", "gemini-3.1-flash-live-preview"), "gemini-3-flash-live"))
+        val budget = com.example.ai.GeminiModelSelectionPolicy.RequestBudget()
+        val now = System.currentTimeMillis()
+        repeat(5) { assertTrue(budget.reserve("gemini-3-flash-preview", 100, now)) }
+        assertFalse(budget.reserve("gemini-3-flash", 100, now))
+        var stored = ""
+        budget.attach({ stored }, { stored = it; true })
+        budget.markProviderCooldown("gemini-3.1-flash-tts-preview", now, 60_000L)
+        val restored = com.example.ai.GeminiModelSelectionPolicy.RequestBudget()
+        restored.attach({ stored }, { stored = it; true })
+        assertTrue(restored.providerBlocked("gemini-3.1-flash-tts", now))
+        assertFalse(restored.providerBlocked("gemini-3.8-flash-tts", now))
+        assertFalse(policy.runtimeEligible("gemini-2.5-flash", 1796083200000L))
+        assertTrue(policy.runtimeEligible("gemini-2.5-flash-lite", 1796083200000L))
+    }
+
     @Test fun retryOnlyKnownRecoverableStatuses() {
         assertTrue(P.mayTryAnother(429))
         assertTrue(P.mayTryAnother(404))

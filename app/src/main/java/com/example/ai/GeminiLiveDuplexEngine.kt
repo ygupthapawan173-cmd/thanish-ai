@@ -127,7 +127,8 @@ class GeminiLiveDuplexEngine(
         completedLiveTurns.joinToString("\n")
 
     private fun currentLiveModel(): String? = liveCatalog.firstOrNull {
-        !liveCooldown.blocked(liveScope, it, System.currentTimeMillis())
+        !liveCooldown.blocked(liveScope, GeminiModelSelectionPolicy.canonical(it), System.currentTimeMillis()) &&
+            !GeminiModelSelectionPolicy.requestBudget.providerBlocked(it)
     }
     private val _state = MutableStateFlow(LiveDuplexState())
     val state: StateFlow<LiveDuplexState> = _state.asStateFlow()
@@ -156,7 +157,7 @@ class GeminiLiveDuplexEngine(
             val discovered = ModelDiscoveryService().discoverGeminiModels(key).getOrNull()
             synchronized(this@GeminiLiveDuplexEngine) {
                 if (generation == connectionGeneration && wanted) {
-                    liveCatalog = GeminiModelSelectionPolicy.liveQueue(discovered?.liveVoiceModels.orEmpty())
+                    liveCatalog = GeminiModelSelectionPolicy.liveQueue(discovered?.liveVoiceModels.orEmpty(), liveModelProvider())
                     catalogKey = key
                     if (liveCatalog.isEmpty()) {
                         wanted = false
@@ -297,13 +298,16 @@ class GeminiLiveDuplexEngine(
             listOf("HTTP 404", "HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504").any { message.contains(it, true) }
         if (failedModel.isNotBlank() && (quota || unavailable)) {
             val now = System.currentTimeMillis()
-            liveCooldown.mark(liveScope, failedModel, now, if (quota) GeminiModelSelectionPolicy.quotaDelayMs(message, now) else 60_000L)
+            val delay = if (quota) GeminiModelSelectionPolicy.quotaDelayMs(message, now) else 60_000L
+            liveCooldown.mark(liveScope, GeminiModelSelectionPolicy.canonical(failedModel), now, delay)
+            if (quota) GeminiModelSelectionPolicy.requestBudget.markProviderCooldown(failedModel, now, delay)
             if (quota && GeminiModelSelectionPolicy.isProjectWideQuota(message)) {
-                liveCatalog.forEach { liveCooldown.mark(liveScope, it, now, GeminiModelSelectionPolicy.quotaDelayMs(message, now)) }
+                GeminiModelSelectionPolicy.requestBudget.markProviderCooldown("*", now, delay)
+                liveCatalog.forEach { liveCooldown.mark(liveScope, GeminiModelSelectionPolicy.canonical(it), now, delay) }
             }
         }
         if (!quota && !unavailable && failedModel.isNotBlank() && retryCount >= 1 && LiveRetryPolicy.mayRetry(message, 0, failedModel, failedModel)) {
-            liveCooldown.mark(liveScope, failedModel, System.currentTimeMillis(), 60_000L)
+            liveCooldown.mark(liveScope, GeminiModelSelectionPolicy.canonical(failedModel), System.currentTimeMillis(), 60_000L)
         }
         ++session
         closeSession()

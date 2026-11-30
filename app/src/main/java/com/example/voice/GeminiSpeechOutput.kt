@@ -48,12 +48,15 @@ internal object GeminiSpeechOutput {
             if (last is CancellationException) throw last
             if (last is GeminiVoiceRateLimitException) {
                 cooldowns.mark(scope, canonical, System.currentTimeMillis(), last.retryAfterMs)
+                policy.requestBudget.markProviderCooldown(canonical, System.currentTimeMillis(), last.retryAfterMs)
                 if (last.projectWide) {
                     cooldowns.mark(scope, "*", System.currentTimeMillis(), last.retryAfterMs)
+                    policy.requestBudget.markProviderCooldown("*", System.currentTimeMillis(), last.retryAfterMs)
                     break
                 }
                 continue
             }
+            if ("HTTP 404" in last.message.orEmpty()) catalog = null
             if (last.message.orEmpty().let { "HTTP 401" in it || "HTTP 403" in it }) break
             if (com.example.ai.GeminiCompatibility.tryAnotherModel(last.message.orEmpty())) {
                 cooldowns.mark(scope, canonical, System.currentTimeMillis(), 60_000L)
