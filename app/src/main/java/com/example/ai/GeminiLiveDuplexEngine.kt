@@ -99,6 +99,7 @@ class GeminiLiveDuplexEngine(
     @Volatile private var lastNonzeroAt = 0L
     @Volatile private var wanted = false
     private var retryCount = 0
+    private var micHandoffAttempts = 0
     private var diagnosticChain = ""
 
     private var liveCatalog: List<String> = emptyList()
@@ -155,6 +156,7 @@ class GeminiLiveDuplexEngine(
         }
         diagnosticChain = java.util.UUID.randomUUID().toString()
         retryCount = 0
+        micHandoffAttempts = 0
         val key = apiKeyProvider().trim()
         if (key.isBlank()) {
             wanted = false
@@ -229,11 +231,25 @@ class GeminiLiveDuplexEngine(
         }
         AgentHudBus.setMainMicBusy(true, this)
         if (!VoiceMic.lease.acquire(this)) {
-            AgentHudBus.setMainMicBusy(false, this)
-            wanted = false
-            _state.value = LiveDuplexState(error = "Microphone busy; retry after current capture finishes")
+            if (micHandoffAttempts < 10) {
+                micHandoffAttempts++
+                val generation = connectionGeneration
+                _state.value = LiveDuplexState(isConnecting = true, activeModel = rawModel, statusText = "Waiting for microphone handoff ($micHandoffAttempts/10)")
+                reconnectJob = scope.launch(Dispatchers.Main.immediate) {
+                    delay(150L)
+                    synchronized(this@GeminiLiveDuplexEngine) {
+                        if (generation == connectionGeneration && wanted) openSession()
+                    }
+                }
+            } else {
+                AgentHudBus.setMainMicBusy(false, this)
+                wanted = false
+                CrashRecoveryHandler.recordProviderFailure(diagnosticChain, "Gemini Live", "Microphone handoff timed out")
+                _state.value = LiveDuplexState(error = "Microphone busy after bounded handoff retry")
+            }
             return
         }
+        micHandoffAttempts = 0
         val token = ++session
         val modelPath = if (rawModel.startsWith("models/")) rawModel else "models/$rawModel"
         _state.value = LiveDuplexState(isConnecting = true, activeModel = rawModel, statusText = "Connecting $rawModel...")
@@ -407,7 +423,8 @@ class GeminiLiveDuplexEngine(
                         check(pcm.isNotEmpty() && pcm.size % 2 == 0) { "Invalid Gemini PCM16 frame" }
                         _state.value = _state.value.copy(isAiSpeaking = true, statusText = "Speaking...")
                         if (playbackQueue?.trySend(playbackEpoch to pcm)?.isSuccess != true) {
-                            interruptPlayback()
+                            fail(session, "Live playback queue overflow")
+                            return
                         }
                     }
                 }
@@ -430,25 +447,38 @@ class GeminiLiveDuplexEngine(
         }
     }
 
-    private fun initPlayback() {
+    private fun createPlaybackTrack(): AudioTrack {
         val rate = 24000
         val minimum = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         check(minimum > 0) { "Unsupported Gemini 24 kHz mono PCM16 output: AudioTrack.getMinBufferSize=$minimum" }
-        val minBuf = minimum.coerceAtLeast(4096)
-        audioTrack = AudioTrack.Builder()
+        val minBuf = minimum.coerceAtLeast(96_000)
+        val track = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
             .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
             .setBufferSizeInBytes(minBuf)
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
-        audioTrack?.play()
+        try {
+            check(track.state == AudioTrack.STATE_INITIALIZED) { "AudioTrack not initialized" }
+            track.play()
+            check(track.playState == AudioTrack.PLAYSTATE_PLAYING) { "AudioTrack failed to start" }
+            return track
+        } catch (error: Exception) {
+            runCatching { track.release() }
+            throw error
+        }
+    }
+
+    private fun initPlayback() {
+        var track = createPlaybackTrack()
+        audioTrack = track
         val queue = Channel<Pair<Long, ByteArray>>(32)
         playbackQueue = queue
-        val track = audioTrack ?: error("AudioTrack unavailable")
         val playbackSession = session
         playbackJob = scope.launch {
             var writtenFrames = 0L
             var countedEpoch = playbackEpoch
+            var recoveryAttempts = 0
             for ((epoch, pcm) in queue) {
                 if (epoch != playbackEpoch || playbackSession != session) continue
                 if (epoch != countedEpoch) {
@@ -479,16 +509,47 @@ class GeminiLiveDuplexEngine(
                     break
                 }
                 var offset = 0
-                while (isActive && epoch == playbackEpoch && offset < pcm.size) {
+                var lastWriteAt = SystemClock.elapsedRealtime()
+                while (isActive && playbackSession == session && epoch == playbackEpoch && offset < pcm.size) {
                     val n = try { track.write(pcm, offset, pcm.size - offset, AudioTrack.WRITE_NON_BLOCKING) } catch (e: Exception) {
                         if (epoch == playbackEpoch) com.example.security.CrashRecoveryHandler.reportEngineFailure("Gemini playback", e)
                         -1
                     }
-                    if (n < 0) {
-                        if (epoch == playbackEpoch) fail(playbackSession, "Gemini audio write failed ($n)")
-                        break
+                    if (n < 0 || (n == 0 && SystemClock.elapsedRealtime() - lastWriteAt > 4_000L)) {
+                        if (playbackSession != session || epoch != playbackEpoch) break
+                        if (recoveryAttempts >= 1) {
+                            fail(playbackSession, "Gemini audio write failed or stalled ($n)")
+                            break
+                        }
+                        recoveryAttempts++
+                        val recovered = synchronized(this@GeminiLiveDuplexEngine) {
+                            if (playbackSession != session || epoch != playbackEpoch || !isAllowed()) false
+                            else runCatching {
+                                runCatching { track.pause(); track.flush() }
+                                runCatching { track.release() }
+                                audioTrack = null
+                                track = createPlaybackTrack()
+                                audioTrack = track
+                                true
+                            }.getOrElse {
+                                fail(playbackSession, "Gemini audio recreation failed", it)
+                                false
+                            }
+                        }
+                        if (!recovered) break
+                        writtenFrames = 0L
+                        lastWriteAt = SystemClock.elapsedRealtime()
+                        synchronized(this@GeminiLiveDuplexEngine) {
+                            if (playbackSession == session && epoch == playbackEpoch) _state.value = _state.value.copy(statusText = "Audio playback recovered")
+                        }
+                        continue
                     }
-                    if (n == 0) delay(10) else { if (offset == 0) AudioSpectrumBus.feed(pcm, pcm.size, 24000, true); offset += n; writtenFrames += n / 2L }
+                    if (n == 0) delay(10) else {
+                        lastWriteAt = SystemClock.elapsedRealtime()
+                        if (offset == 0) AudioSpectrumBus.feed(pcm, pcm.size, 24000, true)
+                        offset += n
+                        writtenFrames += n / 2L
+                    }
                 }
             }
         }
@@ -502,7 +563,7 @@ class GeminiLiveDuplexEngine(
     }
 
     @SuppressLint("MissingPermission")
-    private fun startMicStream(ws: WebSocket, token: Long) {
+    private fun createMicRecorder(): AudioRecord {
         val rate = 16000
         val minimum = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         check(minimum > 0) { "Unsupported Gemini 16 kHz mono PCM16 input: AudioRecord.getMinBufferSize=$minimum" }
@@ -518,6 +579,19 @@ class GeminiLiveDuplexEngine(
 
         rec.startRecording()
         check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "AudioRecord failed to start" }
+        return rec
+    }
+
+    private fun releaseMicRecorder() {
+        runCatching { aec?.release() }; aec = null
+        runCatching { ns?.release() }; ns = null
+        runCatching { agc?.release() }; agc = null
+        runCatching { audioRecord?.stop() }; runCatching { audioRecord?.release() }; audioRecord = null
+    }
+
+    private fun startMicStream(ws: WebSocket, token: Long) {
+        val rate = 16000
+        var rec = createMicRecorder()
         val now = SystemClock.elapsedRealtime()
         lastFrameAt = now
         lastVoiceAt = now
@@ -545,10 +619,11 @@ class GeminiLiveDuplexEngine(
         captureJob = scope.launch {
             val buf = ByteArray(640)
             var emptyReads = 0
+            var recoveryAttempts = 0
             while (isActive && webSocket === ws && token == session) {
                 val read = try { rec.read(buf, 0, buf.size) } catch (e: Exception) {
-                    fail(token, "Gemini microphone read failed", e)
-                    break
+                    if (token == session) CrashRecoveryHandler.reportEngineFailure("Gemini microphone read", e)
+                    AudioRecord.ERROR_INVALID_OPERATION
                 }
                 if (token != session || singleTurnComplete) break
                 if (AudioCapturePolicy.validPcmRead(read, buf.size)) {
@@ -578,15 +653,35 @@ class GeminiLiveDuplexEngine(
                         )
                     )
                     if (!isAllowed() || ws.queueSize() > 256 * 1024L || !ws.send(frame.toString())) { fail(token, "Live audio stopped"); break }
-                } else if (read == 0) {
-                    if (AudioCapturePolicy.emptyReadLimit(++emptyReads)) {
-                        fail(token, "Microphone empty reads exceeded")
+                } else {
+                    if (read == 0 && !AudioCapturePolicy.emptyReadLimit(++emptyReads)) {
+                        delay(AudioCapturePolicy.EMPTY_READ_DELAY_MS)
+                        continue
+                    }
+                    if (recoveryAttempts >= 2) {
+                        fail(token, "Microphone recovery exhausted ($read)")
                         break
                     }
-                    delay(AudioCapturePolicy.EMPTY_READ_DELAY_MS)
-                } else {
-                    fail(token, "Invalid microphone read ($read)")
-                    break
+                    recoveryAttempts++
+                    synchronized(this@GeminiLiveDuplexEngine) {
+                        if (token == session && !singleTurnComplete) releaseMicRecorder()
+                    }
+                    delay(400L)
+                    val recovered = synchronized(this@GeminiLiveDuplexEngine) {
+                        if (token != session || singleTurnComplete || !isAllowed() || !VoiceMic.lease.owns(this@GeminiLiveDuplexEngine)) false
+                        else runCatching {
+                            rec = createMicRecorder()
+                            lastFrameAt = SystemClock.elapsedRealtime()
+                            lastNonzeroAt = lastFrameAt
+                            emptyReads = 0
+                            _state.value = _state.value.copy(statusText = "Microphone recovered")
+                            true
+                        }.getOrElse {
+                            fail(token, "Microphone recreation failed", it)
+                            false
+                        }
+                    }
+                    if (!recovered) break
                 }
             }
         }
@@ -601,10 +696,7 @@ class GeminiLiveDuplexEngine(
         captureJob?.cancel(); captureJob = null
         playbackJob?.cancel(); playbackJob = null
         playbackQueue?.close(); playbackQueue = null
-        runCatching { aec?.release() }; aec = null
-        runCatching { ns?.release() }; ns = null
-        runCatching { agc?.release() }; agc = null
-        runCatching { audioRecord?.stop() }; runCatching { audioRecord?.release() }; audioRecord = null
+        releaseMicRecorder()
         runCatching { audioTrack?.pause() }; runCatching { audioTrack?.flush() }; runCatching { audioTrack?.release() }; audioTrack = null
         runCatching { webSocket?.close(1000, "Done") }; webSocket = null
         VoiceMic.lease.release(this)
