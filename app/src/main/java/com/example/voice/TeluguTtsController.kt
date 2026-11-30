@@ -135,7 +135,7 @@ class TeluguTtsController(
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
 
-    private val _ttsStatus = MutableStateFlow("Sarvam / Gemini / Android offline voice")
+    private val _ttsStatus = MutableStateFlow("Gemini / Android command reply voice")
     val ttsStatus: StateFlow<String> = _ttsStatus.asStateFlow()
 
     fun setOnSpeechFinished(callback: (() -> Unit)?) {
@@ -179,9 +179,8 @@ class TeluguTtsController(
             return
         }
         val geminiKey = effectiveGeminiKey(s)
-        val sarvamKey = s.effectiveSarvamKey()
-        if (cloudPreview && geminiKey.isBlank() && sarvamKey.isBlank()) {
-            _ttsStatus.value = "Add a Gemini or Sarvam API key for premium voice preview"
+        if (cloudPreview && geminiKey.isBlank()) {
+            _ttsStatus.value = "Add a Gemini API key for voice preview"
             notifySpeechFinished()
             return
         }
@@ -190,7 +189,7 @@ class TeluguTtsController(
             val cm = appContext.getSystemService(android.net.ConnectivityManager::class.java)
             cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
         }.getOrDefault(false)
-        val useLocal = !cloudPreview && (s.offlineVoicePreferred || localOnly || offlinePreview || !online || !s.cloudAudioConsentGranted || (geminiKey.isBlank() && sarvamKey.isBlank()) || cooling)
+        val useLocal = !cloudPreview && (s.offlineVoicePreferred || localOnly || offlinePreview || !online || !s.cloudAudioConsentGranted || geminiKey.isBlank() || cooling)
         if (privacyBlocked(s, cloud = !useLocal)) {
             lastSpeechSucceeded = false
             _ttsStatus.value = "Speech paused for privacy / lock-screen policy"
@@ -213,8 +212,8 @@ class TeluguTtsController(
         if (!backgroundOwned) {
             com.example.omega.OnlineBackgroundVoiceService.yieldToForeground(appContext)
         }
-        var speaker = if (useLocal) "Android installed male voice" else if (sarvamKey.isNotBlank()) "shubh" else VoiceSpeechPolicy.geminiVoice(s.geminiTtsVoice)
-        var voiceProvider = if (useLocal) "Offline" else if (sarvamKey.isNotBlank()) "Sarvam" else "Gemini"
+        var speaker = if (useLocal) "Android installed male voice" else VoiceSpeechPolicy.geminiVoice(s.geminiTtsVoice)
+        var voiceProvider = if (useLocal) "Offline" else "Gemini"
         var cloudInUse = !useLocal
         _ttsStatus.value = "$voiceProvider ($speaker) synthesizing $langCode..."
 
@@ -247,14 +246,6 @@ class TeluguTtsController(
                 }
                 if (result.isFailure && !offlinePreview && !localOnly && online && SystemClock.elapsedRealtime() >= cooldownUntil && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s)) {
                     cloudInUse = true
-                    if (sarvamKey.isNotBlank()) {
-                        voiceProvider = "Sarvam"
-                        val model = if (s.sarvamModel == "bulbul:v3") "bulbul:v3" else "bulbul:v4-flash"
-                        speaker = if (model == "bulbul:v3") "shubh" else if (langCode == "te-IN") "mohan_te_conversational" else "shubh_enhi_ads"
-                        result = withTimeoutOrNull(38_000L) { SarvamVoiceClient.synthesize(sarvamKey, clean, langCode, speaker, model) }
-                            ?: Result.failure(java.io.IOException("Sarvam voice timed out"))
-                        result.exceptionOrNull()?.let { CrashRecoveryHandler.recordProviderFailure(diagnosticChain, "Sarvam TTS", it.message ?: "Sarvam voice failed", it) }
-                    }
                     if (result.isFailure && geminiKey.isNotBlank() && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s)) {
                         voiceProvider = "Gemini"
                         speaker = VoiceSpeechPolicy.geminiVoice(s.geminiTtsVoice)

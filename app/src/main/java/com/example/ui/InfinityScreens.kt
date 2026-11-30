@@ -476,9 +476,12 @@ fun VoiceTabScreen(
                     isActive = uiState.isListening || uiState.isSpeaking || uiState.liveDuplexState.isConnected || uiState.openAiLiveState.isConnected,
                     audioAmplitude = uiState.audioAmplitude, height = 56.dp
                 )
-                Text(uiState.voiceDiagNote, color = OmegaColors.MutedSlate, fontSize = 12.sp)
-                BrainToggleRow("Listen now", uiState.isListening) { checked ->
-                    if (checked != uiState.isListening) viewModel.toggleVoiceListening()
+                val live = uiState.liveDuplexState
+                val listening = uiState.isListening || live.isConnected || live.isConnecting
+                Text(if (live.isConnected || live.isConnecting || live.error != null) live.error ?: live.statusText else uiState.voiceDiagNote,
+                    color = OmegaColors.MutedSlate, fontSize = 12.sp)
+                BrainToggleRow("Listen now", listening) { checked ->
+                    if (checked != listening) viewModel.toggleVoiceListening()
                 }
             }
         }
@@ -532,7 +535,7 @@ fun VoiceTabScreen(
         }
         item {
             Column(Modifier.fillMaxWidth().omegaGlassCard(20.dp).padding(14.dp)) {
-                Text("HD Voice Studio", color = OmegaColors.IceWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("Command Reply Audio", color = OmegaColors.IceWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 BrainToggleRow("Prefer Android offline voice", s.offlineVoicePreferred) { checked -> viewModel.updateSettings { it.copy(offlineVoicePreferred = checked) } }
                 OutlinedButton(onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) { Text("Voice studio") }
 
@@ -565,7 +568,7 @@ fun VoiceTabScreen(
                 BrainToggleRow("Hey JARVIS Wake Service", s.wakeWordEnabled) { checked ->
                     viewModel.toggleBackgroundWake(checked)
                 }
-                Text("Online Gemini wake · cloud consent and internet required", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+                Text("Offline Vosk wake · Gemini Live conversation requires internet and cloud consent", color = OmegaColors.MutedSlate, fontSize = 11.sp)
                 OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.openSettingsPage(8) }, modifier = Modifier.fillMaxWidth()) { Text("Wake & Listening Settings") }
                 OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) { Text("Android Offline Voice") }
 
@@ -623,7 +626,7 @@ fun VoiceTabScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = if (uiState.liveDuplexState.isConnected) OmegaColors.CrimsonErr else OmegaColors.NeonBlue),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text(if (uiState.liveDuplexState.isConnected) "Stop Gemini Live" else "Start Gemini Live", fontSize = 12.sp)
+                        Text(if (uiState.liveDuplexState.isConnected || uiState.liveDuplexState.isConnecting) "Stop Gemini Live" else "Start Gemini Live", fontSize = 12.sp)
                     }
                 }
             }

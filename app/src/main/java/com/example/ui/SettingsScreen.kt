@@ -88,7 +88,7 @@ private val SETTINGS_SECTIONS = listOf(
     SettingsSectionMeta(6, "Self-Upgrade Center", "Verify signed GitHub releases, SHA-256 & install", "update upgrade release sha256 apk"),
     SettingsSectionMeta(7, "About", "Version · Developer · Licenses", "about guptha version developer license"),
     SettingsSectionMeta(8, "Wake & Listening", "Offline Hey JARVIS · screen lock", "wake yes boss listening online background"),
-    SettingsSectionMeta(9, "HD Voice Studio", "Android offline voice · Sarvam · Gemini · Preview", "offline packs english telugu voice download"),
+    SettingsSectionMeta(9, "Command Reply Audio", "Gemini · Android offline fallback · Preview", "offline english telugu voice download"),
     SettingsSectionMeta(10, "Orb Theme & Neon Accents", "Rendering quality · Cosmic palette", "appearance rendering orb colors animation theme"),
     SettingsSectionMeta(11, "Master Intelligence Core", "Live System & Voice Diagnostics", "diagnostic xray error crash logs engine readiness http"),
     SettingsSectionMeta(12, "Quick Backup & Export Config", "Export non-secret preferences", "backup export share config")
@@ -313,6 +313,8 @@ private fun LiveDiagnosticXRay(uiState: PanduUiState, viewModel: PanduViewModel)
         for (provider in listOf("Sarvam STT", "Sarvam TTS", "Gemini TTS", "Gemini Live")) {
             Text(provider + ": " + (httpStatuses[provider]?.let { "HTTP " + it } ?: "No HTTP response recorded"), color = OmegaColors.MutedSlate, fontSize = 12.sp)
         }
+        val live = uiState.liveDuplexState
+        Text("Gemini Live: " + DiagnosticRedaction.clean(live.statusText + " · model: " + live.activeModel.ifBlank { "none" } + (live.error?.let { " · $it" } ?: "")), color = OmegaColors.IceWhite, fontSize = 12.sp)
         Text("STT: " + DiagnosticRedaction.clean(uiState.voiceDiagNote), color = OmegaColors.IceWhite, fontSize = 12.sp)
         Text("TTS: " + DiagnosticRedaction.clean(uiState.ttsStatusNote), color = OmegaColors.IceWhite, fontSize = 12.sp)
         Text("Local wake consent: " + yes(s.onlineWakePriority) + " · Cloud command consent: " + yes(s.cloudAudioConsentGranted), color = OmegaColors.MutedSlate, fontSize = 12.sp)
@@ -343,6 +345,7 @@ private fun LiveDiagnosticXRay(uiState: PanduUiState, viewModel: PanduViewModel)
                 val report = buildString {
                     append("JARVIS " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")\n")
                     append("Wake: " + uiState.bgServiceStatus + "\nSTT: " + uiState.voiceDiagNote + "\nTTS: " + uiState.ttsStatusNote + "\n")
+                    append("Gemini Live: " + live.statusText + " · model: " + live.activeModel + " · connected: " + live.isConnected + " · connecting: " + live.isConnecting + " · error: " + live.error.orEmpty() + "\n")
                     val wakeMetrics = com.example.omega.OfflineWakeSession.metrics.value
                     append("Vosk final confidence: " + wakeMetrics.score + " · peak: " + wakeMetrics.peak + "\n")
                     append("PCM RMS: " + wakeMetrics.rms + " · inference ms: " + wakeMetrics.inferenceMs + " · hits: " + wakeMetrics.hits + " · model loads: " + wakeMetrics.loads + "\n")

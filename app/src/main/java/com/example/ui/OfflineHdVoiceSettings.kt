@@ -37,13 +37,8 @@ internal fun OfflineHdVoiceSettings(uiState: PanduUiState, viewModel: PanduViewM
         OutlinedButton(onClick = { viewModel.previewOfflineVoice(false) }, modifier = Modifier.fillMaxWidth()) { Text("Test offline English") }
     }
     Text("Cloud audio consent is required. Turn off offline preference for premium cloud speech.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-    com.example.voice.SarvamVoiceClient.MALE_SPEAKERS.forEach { profile ->
-        FilterChip(selected = s.sarvamSpeaker == profile.id, onClick = {
-            viewModel.updateSettings { it.copy(sarvamSpeaker = profile.id, sarvamModel = profile.model) }
-        }, label = { Text(profile.label, fontSize = 11.sp) })
-    }
     Text("Gemini cloud voice (API quota applies)", color = OmegaColors.IceWhite, fontSize = 13.sp)
-    listOf("Fenrir", "Charon", "Kore", "Aoede").chunked(2).forEach { pair ->
+    listOf("Fenrir", "Charon", "Puck", "Kore", "Aoede").chunked(2).forEach { pair ->
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             pair.forEach { voice ->
                 FilterChip(selected = s.geminiTtsVoice == voice, onClick = { viewModel.updateSettings { it.copy(geminiTtsVoice = voice) } }, label = { Text(voice) })
@@ -59,7 +54,7 @@ internal fun OfflineHdVoiceSettings(uiState: PanduUiState, viewModel: PanduViewM
 internal fun SarvamKeySettings(uiState: PanduUiState, viewModel: PanduViewModel) {
     val s = uiState.settings
     var note by remember { mutableStateOf("") }
-    Text("Optional Sarvam premium Telugu / English (API charges may apply)", color = OmegaColors.IceWhite, fontSize = 13.sp)
+    Text("Optional Sarvam command recognition (API charges may apply)", color = OmegaColors.IceWhite, fontSize = 13.sp)
     var sarvamDraft by remember(s.sarvamApiKey) { mutableStateOf(s.sarvamApiKey) }
     OutlinedTextField(value = sarvamDraft, onValueChange = { sarvamDraft = it },
         label = { Text("Sarvam API key") }, singleLine = true, modifier = Modifier.fillMaxWidth(),

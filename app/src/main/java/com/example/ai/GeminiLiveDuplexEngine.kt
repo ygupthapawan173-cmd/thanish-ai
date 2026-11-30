@@ -176,7 +176,8 @@ class GeminiLiveDuplexEngine(
                 verifiedCatalog?.takeIf { it.keyDigest == digest &&
                     SystemClock.elapsedRealtime() - it.verifiedAtMs in 0L..300_000L }
             }
-            val models = cached?.models ?: ModelDiscoveryService().discoverGeminiModels(key).getOrNull()?.liveVoiceModels.orEmpty()
+            val discovery = if (cached == null) ModelDiscoveryService().discoverGeminiModels(key) else null
+            val models = cached?.models ?: discovery?.getOrNull()?.liveVoiceModels.orEmpty()
             synchronized(this@GeminiLiveDuplexEngine) {
                 if (generation == connectionGeneration && wanted) {
                     if (!isAllowed()) {
@@ -192,7 +193,13 @@ class GeminiLiveDuplexEngine(
                     if (liveCatalog.isEmpty()) {
                         wanted = false
                         AgentHudBus.setMainMicBusy(false, this)
-                        _state.value = LiveDuplexState(error = "No requested Live model discovered for this key")
+                        val failure = discovery?.exceptionOrNull()
+                        val reason = if (failure != null) {
+                            val safe = com.example.security.DiagnosticRedaction.clean(failure.message ?: "Unknown discovery error").replace(key, "[REDACTED]")
+                            CrashRecoveryHandler.recordProviderFailure(diagnosticChain, "Gemini Live", "Model discovery failed: $safe")
+                            "Live model discovery failed: $safe"
+                        } else "No requested Live model discovered for this key"
+                        _state.value = LiveDuplexState(error = reason, statusText = "Live Disconnected")
                     } else openSession()
                 }
             }
@@ -499,7 +506,7 @@ class GeminiLiveDuplexEngine(
         val rate = 16000
         val minimum = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         check(minimum > 0) { "Unsupported Gemini 16 kHz mono PCM16 input: AudioRecord.getMinBufferSize=$minimum" }
-        val minBuf = minimum.coerceAtLeast(3200)
+        val minBuf = minimum.coerceAtLeast(32_000)
         val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf)
         audioRecord = rec
         check(rec.state == AudioRecord.STATE_INITIALIZED) { "Microphone busy or unavailable" }
@@ -536,7 +543,7 @@ class GeminiLiveDuplexEngine(
         }
 
         captureJob = scope.launch {
-            val buf = ByteArray(1024)
+            val buf = ByteArray(640)
             var emptyReads = 0
             while (isActive && webSocket === ws && token == session) {
                 val read = try { rec.read(buf, 0, buf.size) } catch (e: Exception) {
@@ -566,10 +573,8 @@ class GeminiLiveDuplexEngine(
                     val frame = JSONObject().put(
                         "realtimeInput",
                         JSONObject().put(
-                            "mediaChunks",
-                            JSONArray().put(
-                                JSONObject().put("mimeType", "audio/pcm;rate=16000").put("data", b64)
-                            )
+                            "audio",
+                            JSONObject().put("mimeType", "audio/pcm;rate=16000").put("data", b64)
                         )
                     )
                     if (!isAllowed() || ws.queueSize() > 256 * 1024L || !ws.send(frame.toString())) { fail(token, "Live audio stopped"); break }
