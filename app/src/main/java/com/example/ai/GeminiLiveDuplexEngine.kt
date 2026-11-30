@@ -97,6 +97,7 @@ class GeminiLiveDuplexEngine(
     @Volatile private var activeSingleTurn = singleTurn
     private var connectedAtMs = 0L
     private var renewAfterDrain = false
+    @Volatile private var micRecoveryRequested = false
     @Volatile private var lastFrameAt = 0L
     @Volatile private var lastVoiceAt = 0L
     @Volatile private var lastNonzeroAt = 0L
@@ -113,6 +114,27 @@ class GeminiLiveDuplexEngine(
     private var catalogKey = ""
     private data class VerifiedLiveCatalog(val keyDigest: String, val models: List<String>, val verifiedAtMs: Long)
     private var verifiedCatalog: VerifiedLiveCatalog? = null
+    private var prewarmJob: Job? = null
+    private var prewarmDigest = ""
+
+    // Only model metadata is requested while the offline acknowledgement plays.
+    @Synchronized
+    fun prewarmCatalog(key: String) {
+        if (key.isBlank()) return
+        val digest = keyDigest(key)
+        if (verifiedCatalog?.let { it.keyDigest == digest && SystemClock.elapsedRealtime() - it.verifiedAtMs in 0L..300_000L } == true) return
+        if (prewarmDigest == digest && prewarmJob?.isActive == true) return
+        prewarmJob?.cancel()
+        prewarmDigest = digest
+        prewarmJob = scope.launch {
+            val models = ModelDiscoveryService().discoverGeminiModels(key).getOrNull()?.liveVoiceModels.orEmpty()
+            synchronized(this@GeminiLiveDuplexEngine) {
+                if (prewarmDigest == digest && models.isNotEmpty()) {
+                    verifiedCatalog = VerifiedLiveCatalog(digest, models.toList(), SystemClock.elapsedRealtime())
+                }
+            }
+        }
+    }
     private fun keyDigest(key: String): String = java.security.MessageDigest.getInstance("SHA-256")
         .digest(key.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
     private val completedLiveTurns = java.util.ArrayDeque<String>()
@@ -177,6 +199,8 @@ class GeminiLiveDuplexEngine(
         _state.value = LiveDuplexState(isConnecting = true, statusText = "Checking verified Live models")
         discoveryJob = scope.launch {
             val digest = keyDigest(key)
+            val warming = synchronized(this@GeminiLiveDuplexEngine) { prewarmJob?.takeIf { prewarmDigest == digest } }
+            warming?.join()
             val cached = synchronized(this@GeminiLiveDuplexEngine) {
                 verifiedCatalog?.takeIf { it.keyDigest == digest &&
                     SystemClock.elapsedRealtime() - it.verifiedAtMs in 0L..300_000L }
@@ -296,6 +320,8 @@ class GeminiLiveDuplexEngine(
                     override fun onClosing(webSocket: WebSocket, code: Int, reason: String) = fail(token, "Live server closing ($code)")
                 }
             )
+            val captureSocket = checkNotNull(webSocket)
+            startMicStream(captureSocket, token)
             setupTimeout = scope.launch {
                 delay(12_000L)
                 synchronized(this@GeminiLiveDuplexEngine) {
@@ -338,7 +364,6 @@ class GeminiLiveDuplexEngine(
                                 initPlayback()
                                 connectedAtMs = SystemClock.elapsedRealtime()
                                 _state.value = _state.value.copy(isConnecting = false, isConnected = true, statusText = "Gemini Live Active")
-                                startMicStream(ws, token)
                             }.onFailure {
                                 fail(token, "Live audio initialization failed: ${it.message.orEmpty()}", it)
                             }
@@ -612,20 +637,20 @@ class GeminiLiveDuplexEngine(
     private fun startMicStream(ws: WebSocket, token: Long) {
         val rate = 16000
         var rec = createMicRecorder()
+        micRecoveryRequested = false
         val now = SystemClock.elapsedRealtime()
         lastFrameAt = now
         lastVoiceAt = now
         lastNonzeroAt = now
 
         watchdog = scope.launch {
-            while (isActive && token == session && _state.value.isConnected) {
+            while (isActive && token == session && wanted) {
                 delay(500L)
                 if (!isAllowed()) { fail(token, "Live session paused by privacy policy"); break }
-                if (singleTurnComplete) continue
+                if (singleTurnComplete || !_state.value.isConnected) continue
                 val cur = SystemClock.elapsedRealtime()
                 if (cur - lastFrameAt > 4_000L || cur - lastNonzeroAt > 10_000L) {
-                    fail(token, "Microphone stall detected")
-                    break
+                    micRecoveryRequested = true
                 }
                 if (_state.value.isAiSpeaking) {
                     lastVoiceAt = cur
@@ -647,8 +672,16 @@ class GeminiLiveDuplexEngine(
             val buf = ByteArray(640)
             var emptyReads = 0
             var recoveryAttempts = 0
+            val preconnect = com.example.voice.PreconnectPcmBuffer(rate * 2 * AudioCapturePolicy.PRECONNECT_SECONDS)
+            fun sendPcm(pcm: ByteArray): Boolean {
+                val b64 = Base64.encodeToString(pcm, Base64.NO_WRAP)
+                val frame = JSONObject().put("realtimeInput",
+                    JSONObject().put("audio", JSONObject().put("mimeType", "audio/pcm;rate=16000").put("data", b64)))
+                return token == session && isAllowed() && ws.queueSize() <= 256 * 1024L && ws.send(frame.toString())
+            }
             while (isActive && webSocket === ws && token == session) {
-                val read = try { rec.read(buf, 0, buf.size) } catch (e: Exception) {
+                if (!isAllowed()) { fail(token, "Live session paused by privacy policy"); break }
+                val read = if (micRecoveryRequested) AudioRecord.ERROR_INVALID_OPERATION else try { rec.read(buf, 0, buf.size, AudioRecord.READ_NON_BLOCKING) } catch (e: Exception) {
                     if (token == session) CrashRecoveryHandler.reportEngineFailure("Gemini microphone read", e)
                     AudioRecord.ERROR_INVALID_OPERATION
                 }
@@ -665,21 +698,18 @@ class GeminiLiveDuplexEngine(
                         i += 2
                     }
                     val rms = sqrt(sum / (read / 2.0)).toFloat()
-                    if (rms > 25f) lastNonzeroAt = sampleNow
+                    if (rms > 0f) lastNonzeroAt = sampleNow
                     if (rms > 150f) lastVoiceAt = sampleNow
                     val amp = (rms / 3000f).coerceIn(0f, 1f)
                     _state.value = _state.value.copy(amplitude = amp)
 
                     AudioSpectrumBus.feed(buf, read, rate, false)
-                    val b64 = Base64.encodeToString(buf.copyOf(read), Base64.NO_WRAP)
-                    val frame = JSONObject().put(
-                        "realtimeInput",
-                        JSONObject().put(
-                            "audio",
-                            JSONObject().put("mimeType", "audio/pcm;rate=16000").put("data", b64)
-                        )
-                    )
-                    if (!isAllowed() || ws.queueSize() > 256 * 1024L || !ws.send(frame.toString())) { fail(token, "Live audio stopped"); break }
+                    if (!_state.value.isConnected) {
+                        preconnect.offer(buf, read)
+                    } else if (!preconnect.drain(::sendPcm) || !sendPcm(buf.copyOf(read))) {
+                        fail(token, "Live audio stopped")
+                        break
+                    }
                 } else {
                     if (read == 0 && !AudioCapturePolicy.emptyReadLimit(++emptyReads)) {
                         delay(AudioCapturePolicy.EMPTY_READ_DELAY_MS)
@@ -690,6 +720,9 @@ class GeminiLiveDuplexEngine(
                         break
                     }
                     recoveryAttempts++
+                    micRecoveryRequested = false
+                    lastFrameAt = SystemClock.elapsedRealtime()
+                    lastNonzeroAt = lastFrameAt
                     synchronized(this@GeminiLiveDuplexEngine) {
                         if (token == session && !singleTurnComplete) releaseMicRecorder()
                     }
@@ -717,6 +750,7 @@ class GeminiLiveDuplexEngine(
     @Synchronized
     private fun closeSession() {
         singleTurnComplete = false
+        micRecoveryRequested = false
         renewAfterDrain = false
         connectedAtMs = 0L
         ++playbackEpoch

@@ -117,7 +117,7 @@ internal class OfflineWakeSession(private val bank: ModelBank) {
     companion object {
         private val _metrics = kotlinx.coroutines.flow.MutableStateFlow(Metrics())
         val metrics: kotlinx.coroutines.flow.StateFlow<Metrics> = _metrics
-        private val greetings = listOf("hey jarvis", "hi jarvis", "hello jarvis", "ok jarvis", "okay jarvis")
+        private val greetings = listOf("hey jarvis", "hi jarvis", "hello jarvis", "ok jarvis", "okay jarvis", "hey jervis", "hey jar vis", "hey jarvish")
         private val grammar = JSONArray(greetings + "[unk]").toString()
         private fun explicitWake(text: String): Boolean = text.trim().lowercase(Locale.ROOT) in greetings
     }
@@ -221,6 +221,8 @@ internal class OfflineWakeSession(private val bank: ModelBank) {
                     var lastMetric = 0L
                     var peak = 0f
                     var ready = false
+                    var lastPartial = ""
+                    var partialFrames = 0
                     while (!stopped && allowed()) {
                         currentCoroutineContext().ensureActive()
                         val n = synchronized(gate) {
@@ -238,6 +240,8 @@ internal class OfflineWakeSession(private val bank: ModelBank) {
                                 check(now - silencedAt < 15_000L) { "Android wake microphone silenced for 15 seconds" }
                             } else if (silencedAt != 0L) {
                                 recognizer.reset()
+                                lastPartial = ""
+                                partialFrames = 0
                                 filled = 0
                                 silencedAt = 0L
                                 lastRead = now
@@ -271,8 +275,18 @@ internal class OfflineWakeSession(private val bank: ModelBank) {
                                 }
                             }
                         }
-                        val hit = explicitWake(phrase) &&
-                            com.example.voice.AudioCapturePolicy.acceptsFinalJarvisWord(final, confidence.toDouble())
+                        if (final) {
+                            lastPartial = ""
+                            partialFrames = 0
+                        } else {
+                            partialFrames = if (explicitWake(phrase)) {
+                                if (phrase == lastPartial) partialFrames + 1 else 1
+                            } else 0
+                            lastPartial = phrase
+                        }
+                        val hit = explicitWake(phrase) && (
+                            (final && confidence >= 0.70f && confidence <= 1f) ||
+                                (!final && partialFrames >= 3))
                         if (!ready) { ready = true; onReady() }
                         val finishedAt = SystemClock.elapsedRealtime()
                         peak = maxOf(peak, confidence)

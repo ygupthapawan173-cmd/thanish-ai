@@ -410,11 +410,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         refreshSystemMetrics()
     }
 
-    private fun effectiveGeminiKey(): String {
-        val direct = preferences.settings.value.effectiveGeminiKey()
-        if (direct.isNotBlank()) return direct
-        return slotManager.slots.value.firstOrNull { it.provider == SlotProvider.GEMINI && it.enabled && it.apiKey.isNotBlank() }?.apiKey.orEmpty()
-    }
+    private fun effectiveGeminiKey(): String = preferences.settings.value.effectiveGeminiKey()
 
     private fun effectiveOpenAiKey(): String = ""
 
@@ -755,6 +751,10 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         wakeAckInProgress = true
         val ackGeneration = ++wakeAckGeneration
         _uiState.update { it.copy(aiActivityState = AiActivityState.SPEAKING, statusBanner = "Hey JARVIS detected") }
+        val settings = preferences.settings.value
+        if (settings.useLiveSessionAudio && settings.autoSpeak && settings.cloudAudioConsentGranted && !settings.micPrivacyMuted) {
+            geminiLiveEngine.prewarmCatalog(effectiveGeminiKey())
+        }
         PreloadedAckPlayer.playImmediateAck(appContext, preferences.settings.value.languageTag, ackAt) {
             if (ackGeneration != wakeAckGeneration) return@playImmediateAck
             _uiState.update {
@@ -1245,7 +1245,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             DashboardIndicator("2", "Brain Model", s.activeChatModel(), cur.lastModelUsed.ifBlank { "Click Discover to verify" }, true, JarvisTab.AI_BRAIN),
             DashboardIndicator("3", "Discovered Catalog", "${cur.discoveredGeminiModels.size} live", "${cur.discoveredGeminiModels.size} Gemini models", cur.discoveredGeminiModels.isNotEmpty(), JarvisTab.AI_BRAIN),
             DashboardIndicator("4", "Free Model Priority", if (s.freeModelPriority) "Free First" else "Balanced", if (s.allowPaidModels) "Paid tier authorized" else "Paid blocked without consent", true, JarvisTab.SETTINGS, 2),
-            DashboardIndicator("5", "API Multi-Slots", "$healthySlots/${enabledSlots.size} Ready", "Automatic 401/429 slot failover", healthySlots > 0, JarvisTab.SETTINGS, 0),
+            DashboardIndicator("5", "Gemini API", "$healthySlots/1 Ready", "One key • automatic model switching", healthySlots > 0, JarvisTab.SETTINGS, 0),
             DashboardIndicator("6", "Master Intelligence", "${s.intelligenceMode.label} Mode", cur.lastDomainLabel, true, JarvisTab.AI_BRAIN),
             DashboardIndicator("7", "Live Internet Search", if (s.webSearchGrounding) "Grounding ON" else "Grounding OFF", if (s.deepResearchEnabled) "Deep Research Ready" else "Standard Search", s.webSearchGrounding, JarvisTab.AI_BRAIN),
             DashboardIndicator("8", "Streaming Voice STT", voiceBench.selectedEngine.label, if (voiceBench.sarvamLatencyMs > 0L) "Saaras V4 ${voiceBench.sarvamLatencyMs}ms" else voiceBench.reason, voiceBench.selectedEngine != StreamingVoiceEngineKind.LOCAL_KEYWORD_WAKE || !cur.internetValidated, JarvisTab.VOICE),

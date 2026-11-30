@@ -135,7 +135,7 @@ class OnlineBackgroundVoiceService : Service() {
 
     private fun resumeAfterForeground() {
         if (!started || !wakeMode || phase != "Wake idle") return
-        if (offlineWake == null && wakeFailures == 0) {
+        if (offlineWake == null) {
             retryAt = minOf(retryAt, SystemClock.elapsedRealtime())
             if (offlineWakeAllowed()) armWake()
         }
@@ -192,9 +192,9 @@ class OnlineBackgroundVoiceService : Service() {
     }
 
     private fun yieldForeground() {
-        if (!started || !wakeMode || phase == "Wake loading") return
+        if (!started || !wakeMode) return
         returnToWake("Wake standby — foreground active")
-        retryAt = SystemClock.elapsedRealtime() + 1_000L
+        retryAt = SystemClock.elapsedRealtime() + 250L
     }
 
     // Passive capture does not request playback focus or change the global audio mode.
@@ -303,6 +303,9 @@ class OnlineBackgroundVoiceService : Service() {
         ackDeadline = SystemClock.elapsedRealtime() + 4_500L
         val token = wakeGeneration
         publish("Hey JARVIS detected — acknowledging")
+        if (s.useLiveSessionAudio && s.autoSpeak && allowedOnlineAction()) {
+            live.prewarmCatalog(s.effectiveGeminiKey())
+        }
         PreloadedAckPlayer.playImmediateAck(this, s.languageTag, wakeDetectedAtMs) {
             main.post {
                 if (closed || !started || token != wakeGeneration || phase != "Acknowledging") return@post
@@ -607,6 +610,7 @@ class OnlineBackgroundVoiceService : Service() {
             .setContentText(message)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .setContentIntent(open)
             .addAction(Notification.Action.Builder(null, "Stop", stop).build())
             .build()

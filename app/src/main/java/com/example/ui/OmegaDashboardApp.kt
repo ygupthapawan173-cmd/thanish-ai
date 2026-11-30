@@ -117,12 +117,6 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
         }
     }
 
-    LaunchedEffect(uiState.currentTab, uiState.statusBanner) {
-        if (uiState.currentTab == JarvisTab.HOME) {
-            uiState.statusBanner?.let { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_SHORT).show() }
-        }
-    }
-
     OmegaNavyBackdrop(cosmic = uiState.currentTab != JarvisTab.HOME) {
         Column(
             modifier = Modifier
@@ -183,7 +177,8 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                 }
             }
 
-            // Dismissible Status Toast Banner
+            }
+            // One dismissible in-app status banner on every destination
             uiState.statusBanner?.let { banner ->
                 Row(
                     modifier = Modifier
@@ -214,9 +209,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                 }
             }
 
-            }
-
-            // Main Content Area (Strictly 6 Primary Tabs — Section 14)
+            // Main Content Area
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -239,18 +232,14 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                 }
             }
 
-            // Three primary tabs; legacy tools remain accessible on demand from Settings.
-            val primaryTabs = listOf(JarvisTab.HOME, JarvisTab.AI_BRAIN, JarvisTab.SETTINGS)
-            val selectedTab = when (uiState.currentTab) {
-                JarvisTab.HOME -> JarvisTab.HOME
-                JarvisTab.AI_BRAIN -> JarvisTab.AI_BRAIN
-                else -> JarvisTab.SETTINGS
-            }
+            // Elite CAM inspired floating dock with direct access to existing destinations.
+            val primaryTabs = listOf(JarvisTab.HOME, JarvisTab.AI_BRAIN, JarvisTab.VOICE, JarvisTab.CONTROL, JarvisTab.SETTINGS)
+            val selectedTab = if (uiState.currentTab in primaryTabs) uiState.currentTab else JarvisTab.SETTINGS
             BoxWithConstraints(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
                     .clip(RoundedCornerShape(30.dp))
-                    .background(Brush.horizontalGradient(listOf(Color(0xE50A234D), Color(0xE5122459), Color(0xE52E1459))))
-                    .border(1.dp, Brush.horizontalGradient(listOf(Color(0x5565E9FF), Color(0x228C8AFF), Color(0x555D78FF))), RoundedCornerShape(30.dp))
+                    .background(Brush.horizontalGradient(listOf(Color(0xF5120407), Color(0xF522070E), Color(0xF5120407))))
+                    .border(1.dp, Brush.horizontalGradient(listOf(Color(0x77FF1744), Color(0x66FFB300), Color(0x77FF1744))), RoundedCornerShape(30.dp))
                     .padding(horizontal = 4.dp, vertical = 6.dp)
             ) {
                 val cellWidth = maxWidth / primaryTabs.size
@@ -291,7 +280,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                         Spacer(Modifier.height(3.dp))
                         Text(
                             text = when(tab) {
-                                JarvisTab.AI_BRAIN -> "Brain"
+                                JarvisTab.AI_BRAIN -> "Chat"
                                 JarvisTab.DASHBOARD -> "Core"
                                 else -> tab.label
                             },
@@ -313,6 +302,8 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
         AlertDialog(
             onDismissRequest = { viewModel.cancelPendingNotifReply() },
             containerColor = OmegaColors.SurfaceNavy,
+            shape = RoundedCornerShape(28.dp),
+            icon = { Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = OmegaColors.NeonCyan) },
             title = { Text("Confirm Notification Reply", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold) },
             text = {
                 Column {

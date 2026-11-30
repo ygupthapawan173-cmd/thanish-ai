@@ -29,7 +29,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Sarvam/Gemini primary speech, with verified local Android voice fallback. */
+/** Gemini command speech, with verified local Android voice fallback. */
 class TeluguTtsController(
     context: Context,
     private val backgroundOwned: Boolean = false,
@@ -148,9 +148,7 @@ class TeluguTtsController(
         cloudSettings?.invoke()?.let { PreloadedAckPlayer.warmLocalAckCache(appContext, it.englishVoicePack, it.offlineEnglishSpeaker) }
     }
 
-    private fun effectiveGeminiKey(s: OmegaSettings): String = s.effectiveGeminiKey().ifBlank {
-        slotManager?.slots?.value?.firstOrNull { it.provider == com.example.data.SlotProvider.GEMINI && it.enabled && it.apiKey.isNotBlank() }?.apiKey.orEmpty()
-    }
+    private fun effectiveGeminiKey(s: OmegaSettings): String = s.effectiveGeminiKey()
 
     private fun privacyBlocked(s: OmegaSettings, cloud: Boolean = true): Boolean {
         val locked = runCatching {
@@ -199,7 +197,7 @@ class TeluguTtsController(
         val now = SystemClock.elapsedRealtime()
         if (!useLocal && now < cooldownUntil) {
             lastSpeechSucceeded = false
-            _ttsStatus.value = "Cloud voice cooling down for ${(cooldownUntil - now) / 1000L + 1L}s. Install an offline voice pack for quota-independent replies."
+            _ttsStatus.value = "Cloud voice cooling down for ${(cooldownUntil - now) / 1000L + 1L}s. Android local speech is available when installed."
             notifySpeechFinished()
             return
         }

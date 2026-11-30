@@ -7,6 +7,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -46,7 +47,8 @@ fun MicFirstLaunchPermissions(viewModel: PanduViewModel) {
     if (show) AlertDialog(
         onDismissRequest = { if (!running) finish() },
         containerColor = OmegaColors.SurfaceNavy,
-        title = { Text("INITIALIZE JARVIS", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold) },
+        shape = RoundedCornerShape(28.dp),
+        title = { Text("System Authorizations", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold) },
         text = { Text("Allow microphone access for voice commands and notifications for background wake status. Android will ask for each permission. You can decline either and use text features. Mobile control and other optional access can be configured later.", color = OmegaColors.IceWhite) },
         confirmButton = { TextButton(enabled = !running, onClick = {
             running = true
@@ -69,7 +71,7 @@ fun MicPermissionCenter(state: PanduUiState, viewModel: PanduViewModel) {
         if (!granted(context, permission)) runtime.launch(permission)
     }
     Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("SECURE PERMISSION CENTER", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold)
+        Text("SYSTEM AUTHORIZATIONS", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold)
         Text("Optional access is only enabled at your request. Status updates when returning from Android Settings.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
         MicPermissionRow("Microphone", "Voice commands", state.micPermGranted) { request(Manifest.permission.RECORD_AUDIO) }
         if (Build.VERSION.SDK_INT >= 33) MicPermissionRow("Notifications", "Background service alerts", state.notifPermGranted) { request(Manifest.permission.POST_NOTIFICATIONS) }

@@ -120,14 +120,14 @@ fun HomeTabScreen(
             rawAmplitude = uiState.audioAmplitude,
             listeningState = uiState.aiActivityState,
             orbSize = orbSize,
-            pureOrb = true,
+            pureOrb = false,
             onOrbClick = {
                 haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                 viewModel.toggleVoiceListening()
             }
         )
-        ParticleRibbonWaveform(isActive = uiState.isListening || uiState.isSpeaking, audioAmplitude = uiState.audioAmplitude, height = 44.dp, modifier = Modifier.fillMaxWidth(0.84f))
-        Text(if (active) detail else "HEY JARVIS", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
+        ParticleRibbonWaveform(isActive = uiState.isListening || uiState.isSpeaking || uiState.liveDuplexState.isConnected, audioAmplitude = uiState.audioAmplitude, height = 44.dp, modifier = Modifier.fillMaxWidth(0.84f))
+        Text(if (active) uiState.liveDuplexState.statusText.takeIf { uiState.liveDuplexState.isConnected || uiState.liveDuplexState.isConnecting } ?: detail else "HEY JARVIS", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
         }
         androidx.compose.animation.AnimatedVisibility(
             visible = active,

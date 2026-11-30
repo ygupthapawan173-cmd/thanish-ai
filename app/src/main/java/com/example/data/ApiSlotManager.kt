@@ -128,17 +128,14 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
     val slots: StateFlow<List<ApiSlot>> = _slots.asStateFlow()
 
     init {
-        // Remove retired encrypted slots from persisted storage without rewriting active credentials.
-        val raw = prefs.getString(KEY_SLOTS_JSON, "").orEmpty()
-        if (raw.isNotBlank()) runCatching {
-            val old = JSONArray(raw)
-            val retained = JSONArray()
-            for (i in 0 until old.length()) {
-                val item = old.optJSONObject(i) ?: continue
-                if (!item.optString("provider").equals("OPENAI", ignoreCase = true)) retained.put(item)
-            }
-            if (retained.length() != old.length()) prefs.edit().putString(KEY_SLOTS_JSON, retained.toString()).apply()
+        val selected = preferences.settings.value.geminiApiKey.trim()
+        val legacy = _slots.value.filter { it.provider == SlotProvider.GEMINI && it.enabled && it.apiKey.isNotBlank() }
+            .sortedWith(compareBy<ApiSlot> { it.priority }.thenBy { it.isPaidTier })
+            .firstOrNull()
+        if (selected.isBlank() && legacy != null) {
+            preferences.update { it.copy(geminiApiKey = legacy.apiKey, geminiChatModel = legacy.preferredModel) }
         }
+        syncPrimarySettingsToSlots()
     }
 
     @Synchronized
@@ -151,59 +148,24 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
     @Synchronized
     fun syncPrimarySettingsToSlots() {
         val s = preferences.settings.value
-        val cur = _slots.value.toMutableList()
-        var changed = false
-
-        fun ensurePrimarySlot(id: String, label: String, prov: SlotProvider, key: String, model: String, url: String) {
-            if (key.isBlank()) return
-            val matching = cur.indexOfFirst { it.provider == prov && it.apiKey == key }
-            val idx = if (matching >= 0) matching else cur.indexOfFirst { it.id == id }
-            if (idx < 0) {
-                if (cur.size >= MAX_SLOTS) return
-                cur.add(ApiSlot(id = id, label = label, provider = prov, baseUrl = url, apiKey = key, preferredModel = model, isPaidTier = prov.defaultPaid, priority = 0))
-                changed = true
-            } else {
-                val old = cur[idx]
-                val updated = if (old.apiKey != key || old.preferredModel != model || old.baseUrl != url) {
-                    old.copy(apiKey = key, preferredModel = model, baseUrl = url, status = SlotStatus.UNVERIFIED,
-                        lastHttpCode = 0, lastLatencyMs = 0L, lastError = "", cooldownUntilMs = 0L, priority = 0)
-                } else old.copy(priority = 0)
-                if (updated != old) {
-                    cur[idx] = updated
-                    changed = true
-                }
-            }
-            val selectedIndex = if (idx < 0) cur.lastIndex else idx
-            cur.indices.forEach { i ->
-                if (i != selectedIndex && cur[i].provider == prov && cur[i].priority == 0) {
-                    cur[i] = cur[i].copy(priority = 10)
-                    changed = true
-                }
-            }
+        val key = s.effectiveGeminiKey()
+        val existing = loadSlots()
+        val next = if (key.isBlank()) emptyList() else {
+            val old = existing.firstOrNull { it.provider == SlotProvider.GEMINI && it.apiKey == key }
+            listOf((old ?: ApiSlot(id = "primary_gemini", label = "Gemini", provider = SlotProvider.GEMINI, apiKey = key))
+                .copy(id = "primary_gemini", label = "Gemini", provider = SlotProvider.GEMINI,
+                    baseUrl = SlotProvider.GEMINI.defaultBaseUrl, preferredModel = s.geminiChatModel,
+                    enabled = true, priority = 0))
         }
-
-        ensurePrimarySlot("primary_gemini", "Primary Gemini", SlotProvider.GEMINI, s.effectiveGeminiKey(), s.geminiChatModel, SlotProvider.GEMINI.defaultBaseUrl)
-        ensurePrimarySlot("primary_sarvam", "Primary Sarvam", SlotProvider.SARVAM, s.effectiveSarvamKey(), s.sarvamModel, SlotProvider.SARVAM.defaultBaseUrl)
-
-        if (changed) saveSlots(cur)
+        val count = runCatching { JSONArray(prefs.getString(KEY_SLOTS_JSON, "[]").orEmpty()).length() }.getOrDefault(-1)
+        if (next != existing || count != next.size) saveSlots(next) else _slots.value = next
     }
 
     @Synchronized
     fun upsertSlot(slot: ApiSlot) {
-        require(slot.provider != SlotProvider.OPENAI) { "OpenAI is no longer an active provider" }
-        val list = _slots.value.toMutableList()
-        val idx = list.indexOfFirst { it.id == slot.id }
-        require(idx >= 0 || list.size < MAX_SLOTS) { "Maximum five API slots" }
-        require(slot.apiKey.isNotBlank()) { "API key is required" }
-        require(list.none { it.id != slot.id && it.provider == slot.provider && it.apiKey == slot.apiKey.trim() }) { "Key already configured for this provider" }
-        val normalized = slot.copy(
-            apiKey = slot.apiKey.trim(),
-            label = slot.label.trim().ifEmpty { slot.provider.label },
-            baseUrl = slot.baseUrl.trim().trimEnd('/').ifEmpty { slot.provider.defaultBaseUrl },
-            preferredModel = slot.preferredModel.trim().ifEmpty { slot.provider.defaultModel }
-        )
-        if (idx >= 0) list[idx] = normalized else list.add(normalized)
-        saveSlots(list)
+        require(slot.provider == SlotProvider.GEMINI && slot.apiKey.isNotBlank()) { "Only one Gemini key is supported" }
+        preferences.update { it.copy(geminiApiKey = slot.apiKey.trim(), geminiChatModel = slot.preferredModel.ifBlank { it.geminiChatModel }) }
+        syncPrimarySettingsToSlots()
     }
 
     @Synchronized
@@ -214,13 +176,14 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
 
     @Synchronized
     fun deleteSlot(id: String) {
-        saveSlots(_slots.value.filterNot { it.id == id })
+        if (_slots.value.any { it.id == id }) preferences.update { it.copy(geminiApiKey = "") }
+        syncPrimarySettingsToSlots()
     }
 
     @Synchronized
     fun recordOutcome(id: String, httpCode: Int, latencyMs: Long, error: String? = null) {
         val now = System.currentTimeMillis()
-        val list = _slots.value.map { slot ->
+        val list = loadSlots().map { slot ->
             if (slot.id != id) slot
             else when {
                 httpCode in 200..299 && error == null -> slot.copy(
@@ -285,6 +248,7 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
         val arr = JSONArray()
         list.forEach { slot ->
             val encKey = if (slot.apiKey.isBlank()) "" else KeystoreCryptoManager.encrypt(slot.apiKey.trim())
+            check(slot.apiKey.isBlank() || encKey.startsWith("ENC1:")) { "Secure credential storage unavailable" }
             arr.put(
                 JSONObject().apply {
                     put("id", slot.id)
@@ -337,7 +301,7 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
     }
 
     companion object {
-        const val MAX_SLOTS = 5
+        const val MAX_SLOTS = 1
         private const val PREFS_NAME = "jarvis_v110_api_slots"
         private const val KEY_SLOTS_JSON = "slots_json"
     }
