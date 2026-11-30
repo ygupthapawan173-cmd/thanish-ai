@@ -71,11 +71,13 @@ assert 'createOnDeviceSpeechRecognizer' not in input_source + wake_source
 assert 'createSpeechRecognizer' not in input_source + wake_source
 assert 'continuousWake = true' not in wake_source and 'CloudTranscribeClient' not in wake_source
 assert 'OfflineWakeSession' in wake_source and 'offlineCaptureAllowed' in wake_source
-assert 'onnxruntime-android:1.32.0' in gradle and 'noCompress += "onnx"' in gradle
+assert 'vosk-android:0.3.75@aar' in gradle and 'jna:5.18.1@aar' in gradle
+assert 'onnxruntime-android' not in gradle
+assert 'org.vosk.Recognizer' in (root / 'java/com/example/omega/FastWakeDetector.kt').read_text()
 assert 'SoundPool' in (root / 'java/com/example/voice/PreloadedAckPlayer.kt').read_text()
 assert (root / 'res/raw/yes_boss.wav').is_file()
-for name in ('melspectrogram.onnx', 'embedding_model.onnx', 'hey_jarvis_v0.1.onnx', 'silero_vad_v5.onnx'):
-    assert (root / 'assets/neural-wake' / name).is_file()
+for name in ('am/final.mdl', 'graph/HCLr.fst', 'graph/Gr.fst', 'conf/model.conf'):
+    assert (root / 'assets/vosk-wake' / name).is_file()
 assert 'foregroundServiceType="microphone"' in manifest
 assert 'android:showWhenLocked="true"' in manifest and 'android:turnScreenOn="true"' in manifest
 assert 'armSherpaWake' not in (root / 'java/com/example/omega/OnlineBackgroundVoiceService.kt').read_text()

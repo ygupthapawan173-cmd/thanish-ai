@@ -1,40 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Non-commercial test only. Pinned upstream release and expected asset sizes.
-p=app/src/main/assets/neural-wake
+# Official Vosk mobile English model; APK binaries are not copied from Elite CAM.
+p=app/src/main/assets/vosk-wake
+model_tmp="$(mktemp -d)"
+trap 'rm -rf "$model_tmp"' EXIT
+curl --fail --location --proto '=https' --retry 2 --max-time 180 \
+  https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip -o "$model_tmp/model.zip"
+unzip -tq "$model_tmp/model.zip"
+unzip -q "$model_tmp/model.zip" -d "$model_tmp"
+model="$model_tmp/vosk-model-small-en-us-0.15"
+test -s "$model/am/final.mdl"
+test -s "$model/graph/HCLr.fst"
+test -s "$model/graph/Gr.fst"
+rm -rf "$p"
 mkdir -p "$p"
-base=https://github.com/dscripka/openWakeWord/releases/download/v0.5.1
-for name in melspectrogram.onnx embedding_model.onnx hey_jarvis_v0.1.onnx; do
-  curl --fail --location --proto '=https' --retry 2 --max-time 120 "$base/$name" -o "$p/$name"
-  case "$name" in
-    melspectrogram.onnx) expected=1087958 ;;
-    embedding_model.onnx) expected=1326578 ;;
-    hey_jarvis_v0.1.onnx) expected=1271370 ;;
-  esac
-  test "$(wc -c < "$p/$name")" -eq "$expected"
-  (cd "$p"; sha256sum "$name" | cut -d' ' -f1 > "$name.sha256")
-done
-# Silero VAD v5.1.2, immutable upstream commit (MIT).
-curl --fail --location --proto '=https' --retry 2 --max-time 120 \
-  https://raw.githubusercontent.com/snakers4/silero-vad/6478567951ae5c9979ad7b234185b5515f4be7a1/src/silero_vad/data/silero_vad.onnx \
-  -o "$p/silero_vad_v5.onnx"
-test "$(wc -c < "$p/silero_vad_v5.onnx")" -eq 2327524
-(cd "$p"; sha256sum silero_vad_v5.onnx | cut -d' ' -f1 > silero_vad_v5.onnx.sha256)
-curl --fail --location --proto '=https' --retry 2 --max-time 120 \
-  https://raw.githubusercontent.com/snakers4/silero-vad/6478567951ae5c9979ad7b234185b5515f4be7a1/LICENSE \
-  -o "$p/SILERO-LICENSE.txt"
-cat > "$p/MODEL-NOTICE.txt" <<'NOTICE'
-openWakeWord upstream v0.5.1 model files, unmodified.
-https://github.com/dscripka/openWakeWord
-Pretrained classifier license: CC BY-NC-SA 4.0 (non-commercial).
-https://creativecommons.org/licenses/by-nc-sa/4.0/
-Silero VAD v5.1.2: MIT, upstream https://github.com/snakers4/silero-vad (see SILERO-LICENSE.txt).
-No production or commercial rights are asserted. Verify all model licenses before redistribution.
-NOTICE
-
+cp -a "$model/." "$p/"
+printf '%s\n' 'Vosk mobile English model 0.15, Apache 2.0: https://alphacephei.com/vosk/models' > "$p/MODEL-NOTICE.txt"
 # Reuse the existing fixed local acknowledgement; no TTS or network audio.
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf "$model_tmp" "$tmp"' EXIT
 python3 - "$tmp/yes_boss.mp3" <<'PY'
 from pathlib import Path
 import base64, re, sys

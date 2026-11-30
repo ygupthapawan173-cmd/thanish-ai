@@ -53,7 +53,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * V110 Unified Native Microphone Foreground Service (Sections 6, 7, 8, 9, 11):
- * - Offline OpenWakeWord inference; online speech begins after wake
+ * - Offline Vosk inference; online speech begins after wake
  * - Preloaded instant "Yes Boss" response measuring actual device latency (`PreloadedAckPlayer`)
  * - Explicit local microphone consent and screen-lock opt-in; commands still require unlock
  * - Stops microphone capture immediately when listening is disabled or privacy muted
@@ -221,7 +221,7 @@ class OnlineBackgroundVoiceService : Service() {
         offlineWake = session
         wakeSessionDeadline = now + 310_000L
         holdWakeCpu(320_000L)
-        publish("Loading • Offline OpenWakeWord")
+        publish("Loading • Offline Vosk")
         wakeCollector = scope.launch(Dispatchers.IO) {
             try {
                 session.capture(
@@ -230,7 +230,7 @@ class OnlineBackgroundVoiceService : Service() {
                         main.post {
                             if (current()) {
                                 wakeFailures = 0
-                                publish("Listening • Offline local wake (OpenWakeWord)")
+                                publish("Listening • Offline local wake (Vosk)")
                             }
                         }
                     },
@@ -261,7 +261,7 @@ class OnlineBackgroundVoiceService : Service() {
                 main.post {
                     if (current()) {
                         com.example.security.CrashRecoveryHandler.reportEngineFailure("Offline wake runtime", error)
-                        finish("Wake library unavailable — ONNX runtime")
+                        finish("Wake library unavailable — Vosk runtime")
                     }
                 }
             }

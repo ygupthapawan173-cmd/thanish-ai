@@ -6,7 +6,8 @@
 -dontwarn okhttp3.**
 -dontwarn okio.**
 
--keep class ai.onnxruntime.** { *; }
+-keep class org.vosk.** { *; }
+-keep class com.sun.jna.** { *; }
 
 # WorkManager instantiates this worker by class name.
 -keep class com.example.omega.DailyRoutineWorker { public <init>(android.content.Context, androidx.work.WorkerParameters); }

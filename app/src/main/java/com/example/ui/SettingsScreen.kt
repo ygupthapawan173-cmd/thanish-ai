@@ -298,15 +298,15 @@ private fun LiveDiagnosticXRay(uiState: PanduUiState, viewModel: PanduViewModel)
             kotlinx.coroutines.delay(1000)
         }
     }
-    val wakeConfig = if (s.onlineWakePriority) "Offline OpenWakeWord configured; check live status" else "Local wake consent missing"
+    val wakeConfig = if (s.onlineWakePriority) "Offline Vosk configured; check live status" else "Local wake consent missing"
     fun yes(value: Boolean) = if (value) "Yes" else "No"
     Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Live System & Voice Diagnostics", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold, fontSize = 17.sp)
         val neural by com.example.omega.OfflineWakeSession.metrics.collectAsState()
-        Text("Wake score: ${(neural.score * 100).toInt()}% · peak: ${(neural.peak * 100).toInt()}% · VAD: ${(neural.vad * 100).toInt()}%", color = OmegaColors.IceWhite, fontSize = 12.sp)
+        Text("Vosk final confidence: ${(neural.score * 100).toInt()}% · peak: ${(neural.peak * 100).toInt()}%", color = OmegaColors.IceWhite, fontSize = 12.sp)
         Text("PCM RMS: ${neural.rms} · inference: ${neural.inferenceMs}ms · hits: ${neural.hits} · model loads: ${neural.loads}", color = OmegaColors.MutedSlate, fontSize = 12.sp)
         Text(DiagnosticRedaction.clean("Wake: " + wakeConfig + " · " + uiState.bgServiceStatus), color = OmegaColors.IceWhite, fontSize = 12.sp)
-        Text("Kotlin VAD: capture-session dependent; Sherpa disabled", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        Text("Vosk wake: local grammar recognition; no neural wake classifier", color = OmegaColors.MutedSlate, fontSize = 12.sp)
         Text("Mic lease: " + if (!uiState.micPermGranted || s.micPrivacyMuted) "Blocked" else if (micLeaseBusy || micBusy) "Busy" else "Free", color = OmegaColors.IceWhite, fontSize = 12.sp)
         Text("TTS activity: " + if (ttsBusy) "Busy" else "Idle", color = OmegaColors.IceWhite, fontSize = 12.sp)
         Text("TTS audio focus (last event): " + audioFocus, color = OmegaColors.IceWhite, fontSize = 12.sp)
@@ -344,7 +344,7 @@ private fun LiveDiagnosticXRay(uiState: PanduUiState, viewModel: PanduViewModel)
                     append("JARVIS " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")\n")
                     append("Wake: " + uiState.bgServiceStatus + "\nSTT: " + uiState.voiceDiagNote + "\nTTS: " + uiState.ttsStatusNote + "\n")
                     val wakeMetrics = com.example.omega.OfflineWakeSession.metrics.value
-                    append("Wake score: " + wakeMetrics.score + " · peak: " + wakeMetrics.peak + " · VAD: " + wakeMetrics.vad + "\n")
+                    append("Vosk final confidence: " + wakeMetrics.score + " · peak: " + wakeMetrics.peak + "\n")
                     append("PCM RMS: " + wakeMetrics.rms + " · inference ms: " + wakeMetrics.inferenceMs + " · hits: " + wakeMetrics.hits + " · model loads: " + wakeMetrics.loads + "\n")
                     append("Mic permission: " + uiState.micPermGranted + " · Battery unrestricted: " + uiState.batteryOptIgnored + " · Lock wake: " + s.screenLockWakeEnabled + "\n")
                     latest?.let { append("\nLAST EXCEPTION\n" + it.timestamp + "\n" + it.summary + "\n" + it.stackTrace + "\n") }
@@ -601,7 +601,7 @@ internal fun WakeSettingsSection(uiState: PanduUiState, viewModel: PanduViewMode
         BrainToggleRow("Screen-lock wake", s.screenLockWakeEnabled) { checked -> viewModel.updateSettings { it.copy(screenLockWakeEnabled = checked) } }
         Text(uiState.bgServiceStatus, color = OmegaColors.MutedSlate, fontSize = 11.sp)
         OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.testYesBossAck() }, modifier = Modifier.fillMaxWidth()) { Text("Test Yes Boss") }
-        Text("Wake requires microphone and notification permissions. Online commands need internet, a configured speech provider and cloud consent. Non-commercial OpenWakeWord test models.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        Text("Wake requires microphone and notification permissions. Online commands need internet, a configured speech provider and cloud consent. Vosk offline wake model.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
     }
 }
 
@@ -756,7 +756,7 @@ private fun AboutSection() {
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            "Offline wake is local; commands require internet and explicit cloud-audio consent. OpenWakeWord pretrained classifier: CC BY-NC-SA 4.0, non-commercial test only.",
+            "Offline wake is local; commands require internet and explicit cloud-audio consent. Vosk mobile English model: Apache 2.0.",
             color = OmegaColors.MutedSlate,
             fontSize = 11.sp
         )

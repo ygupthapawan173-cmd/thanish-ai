@@ -74,10 +74,6 @@ android {
         }
     }
 
-    androidResources {
-        noCompress += "onnx"
-    }
-
     buildFeatures {
         compose = true
         buildConfig = true
@@ -124,7 +120,8 @@ dependencies {
     implementation("androidx.savedstate:savedstate-ktx:1.2.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
+    implementation("com.alphacephei:vosk-android:0.3.75@aar")
+    implementation("net.java.dev.jna:jna:5.18.1@aar")
     implementation("org.apache.commons:commons-compress:1.27.1")
 
     androidTestImplementation("androidx.test:runner:1.6.2")

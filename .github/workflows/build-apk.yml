@@ -43,12 +43,10 @@ jobs:
       - name: Install Android SDK 36
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-36' 'build-tools;35.0.0' 'platform-tools'
-      - name: Provision non-commercial offline wake assets
+      - name: Provision Vosk offline wake assets
         run: |
           command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y ffmpeg; }
           bash ci/provision-neural-wake.sh
-          python3 -m pip install --disable-pip-version-check 'onnxruntime==1.32.0' 'numpy==2.2.6'
-          python3 ci/check-neural-wake.py
       - name: Run source guards
         run: |
           python3 ci/check-v113-master-source.py
@@ -82,7 +80,7 @@ jobs:
           apks=(out/*.apk)
           test "${#apks[@]}" -eq 1
           "$BT/apksigner" verify --verbose --print-certs "${apks[0]}"
-          python3 -c 'import sys, zipfile; z=zipfile.ZipFile(sys.argv[1]); assert not any("sherpa" in n.lower() or "porcupine" in n.lower() for n in z.namelist()), "Unexpected retired native runtime in APK"; assert all(n in z.namelist() and z.getinfo(n).compress_type == zipfile.ZIP_STORED for n in ("assets/neural-wake/melspectrogram.onnx", "assets/neural-wake/embedding_model.onnx", "assets/neural-wake/hey_jarvis_v0.1.onnx", "assets/neural-wake/silero_vad_v5.onnx")); assert "lib/arm64-v8a/libonnxruntime.so" in z.namelist()' "${apks[0]}"
+          python3 -c 'import sys, zipfile; z=zipfile.ZipFile(sys.argv[1]); names=z.namelist(); assert not any("sherpa" in n.lower() or "porcupine" in n.lower() or "libonnxruntime" in n.lower() for n in names); assert all(n in names and z.getinfo(n).file_size > 0 for n in ("assets/vosk-wake/am/final.mdl", "assets/vosk-wake/graph/HCLr.fst", "assets/vosk-wake/graph/Gr.fst", "lib/arm64-v8a/libvosk.so"))' "${apks[0]}"
           "$BT/aapt" dump badging "${apks[0]}" | grep -F "name='com.aistudio.pandubabu.omega.v19ultra'"
           "$BT/aapt" dump badging "${apks[0]}" | grep -F "versionCode='$((121+JARVIS_FINAL_RUN_NUMBER))'"
           (cd out && sha256sum *.apk > SHA256SUMS.txt)
@@ -114,7 +112,7 @@ jobs:
         with:
           name: JARVIS-V113-APK
           path: out
-      - name: Publish verified non-commercial test update
+      - name: Publish verified test update
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -140,4 +138,4 @@ jobs:
             echo "A newer release already exists; not publishing an older build."
             exit 0
           fi
-          gh release create "$tag" "out/$apk" out/SHA256SUMS.txt --target "$GITHUB_SHA" --title "JARVIS V113 Build #$JARVIS_FINAL_RUN_NUMBER" --notes "Non-commercial OpenWakeWord test only (CC BY-NC-SA 4.0; upstream https://github.com/dscripka/openWakeWord). Owner-signed APK, checksum included. Android installer approval required. Non-commercial personal testing only; real-device acoustic performance not verified." --latest
+          gh release create "$tag" "out/$apk" out/SHA256SUMS.txt --target "$GITHUB_SHA" --title "JARVIS V113 Build #$JARVIS_FINAL_RUN_NUMBER" --notes "Vosk offline grammar wake and Gemini Live native audio. Owner-signed APK, checksum included. Android installer approval required. Real-device acoustic performance not verified." --latest
