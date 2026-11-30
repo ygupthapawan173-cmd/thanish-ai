@@ -29,6 +29,9 @@ class V109WakeSpeedRegressionTest {
         assertTrue(HandsFreeWakePolicy.acceptsCalibratedWake(0.38f, true, true))
         assertFalse(HandsFreeWakePolicy.acceptsCalibratedWake(0.37f, true, true))
         assertTrue(HandsFreeWakePolicy.acceptsCalibratedWake(0.65f, false, false))
+        assertTrue(HandsFreeWakePolicy.acceptsCalibratedWake(0.5f, false, true))
+        assertFalse(HandsFreeWakePolicy.acceptsCalibratedWake(0.5f, false, false))
+        assertFalse(HandsFreeWakePolicy.acceptsCalibratedWake(0.49f, false, true))
         assertFalse(HandsFreeWakePolicy.acceptsCalibratedWake(Float.NaN, true, true))
     }
 

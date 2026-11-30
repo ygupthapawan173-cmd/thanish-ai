@@ -232,7 +232,9 @@ internal class OfflineWakeSession(private val bank: ModelBank) {
                     if (silencedAt != 0L) continue
                     val startedAt = SystemClock.elapsedRealtime()
                     val vad = models.speechProbability(frame)
-                    if (vad >= 0.45f) speechFrames = 7 else if (speechFrames > 0) speechFrames--
+                    // The wake classifier sees a longer rolling acoustic history than VAD.
+                    // Retain recent voiced evidence for 960 ms instead of 560 ms.
+                    if (vad >= 0.45f) speechFrames = 12 else if (speechFrames > 0) speechFrames--
                     // Always advance the acoustic history; skipping frames would corrupt the rolling window.
                     val score = models.predict(frame) ?: continue
                     if (!ready) { ready = true; onReady() }

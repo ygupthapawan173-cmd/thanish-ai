@@ -343,6 +343,9 @@ private fun LiveDiagnosticXRay(uiState: PanduUiState, viewModel: PanduViewModel)
                 val report = buildString {
                     append("JARVIS " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")\n")
                     append("Wake: " + uiState.bgServiceStatus + "\nSTT: " + uiState.voiceDiagNote + "\nTTS: " + uiState.ttsStatusNote + "\n")
+                    val wakeMetrics = com.example.omega.OfflineWakeSession.metrics.value
+                    append("Wake score: " + wakeMetrics.score + " · peak: " + wakeMetrics.peak + " · VAD: " + wakeMetrics.vad + "\n")
+                    append("PCM RMS: " + wakeMetrics.rms + " · inference ms: " + wakeMetrics.inferenceMs + " · hits: " + wakeMetrics.hits + " · model loads: " + wakeMetrics.loads + "\n")
                     append("Mic permission: " + uiState.micPermGranted + " · Battery unrestricted: " + uiState.batteryOptIgnored + " · Lock wake: " + s.screenLockWakeEnabled + "\n")
                     latest?.let { append("\nLAST EXCEPTION\n" + it.timestamp + "\n" + it.summary + "\n" + it.stackTrace + "\n") }
                     attempts.forEach { append("\n" + it.timestampMs + " " + it.chainId + " " + it.provider + " HTTP " + it.httpStatus + "\n" + it.message + "\n") }
@@ -562,8 +565,8 @@ internal fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduView
             }
         }
         BrainToggleRow("Speak replies", s.autoSpeak) { checked -> viewModel.updateSettings { it.copy(autoSpeak = checked) } }
-        BrainToggleRow("Gemini Live after background wake", s.useLiveSessionAudio) { checked -> viewModel.updateSettings { it.copy(useLiveSessionAudio = checked) } }
-        Text("Natural audio for general conversation. Turn off for phone commands and verified web research. Requires cloud consent and an unlocked device.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        BrainToggleRow("Gemini Live native voice (Orb & wake)", s.useLiveSessionAudio) { checked -> viewModel.updateSettings { it.copy(useLiveSessionAudio = checked) } }
+        Text("Orb and Hey JARVIS use direct audio for general conversation. Use Command Voice below for phone controls and verified web research. Requires cloud consent and an unlocked device.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
         Text("Gemini natural voice", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
         com.example.voice.VoiceSpeechPolicy.geminiNaturalVoices.chunked(2).forEach { voices ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -581,6 +584,7 @@ internal fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduView
         Text("Volume: " + volume.toInt() + "%", color = OmegaColors.MutedSlate)
         Slider(value = volume, onValueChange = { volume = it }, valueRange = 0f..100f, onValueChangeFinished = { viewModel.setMediaVolume(volume.toInt()) })
         OutlinedButton(onClick = { viewModel.toggleLiveSession(useOpenAi = false) }, modifier = Modifier.fillMaxWidth()) { Text(if (uiState.liveDuplexState.isConnected || uiState.liveDuplexState.isConnecting) "Stop Gemini Live" else "Start Gemini Live") }
+        OutlinedButton(onClick = { viewModel.startCommandVoiceListening() }, modifier = Modifier.fillMaxWidth()) { Text("Command Voice (phone / web search)") }
         OutlinedButton(onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) { Text("Voice previews & advanced") }
         Text("Voice engine selection and recovery use existing automatic policies.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
     }

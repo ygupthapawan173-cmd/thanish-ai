@@ -210,7 +210,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         liveModelProvider = { preferences.settings.value.geminiLiveVoiceModel },
         backgroundOwned = false,
         allowedProvider = { preferences.settings.value.cloudAudioConsentGranted && !preferences.settings.value.micPrivacyMuted && AgentHudBus.isAppInForeground.value },
-        voiceNameProvider = { preferences.settings.value.geminiTtsVoice }
+        voiceNameProvider = { preferences.settings.value.geminiTtsVoice },
+        onTurnFinished = { OnlineBackgroundVoiceService.foregroundReleased() }
     )
 
     private val _uiState = MutableStateFlow(PanduUiState())
@@ -348,9 +349,18 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                     val nextState = when {
                         live.isAiSpeaking -> AiActivityState.SPEAKING
                         live.isConnected -> AiActivityState.LISTENING
+                        live.isConnecting -> AiActivityState.LISTENING
+                        cur.liveDuplexState.isConnected || cur.liveDuplexState.isConnecting -> when {
+                            cur.isListening -> AiActivityState.LISTENING
+                            cur.isThinking -> cur.aiActivityState
+                            cur.isSpeaking -> AiActivityState.SPEAKING
+                            else -> AiActivityState.STANDBY
+                        }
                         else -> cur.aiActivityState
                     }
-                    cur.copy(liveDuplexState = live, aiActivityState = nextState, audioAmplitude = if (live.isConnected) live.amplitude else 0f)
+                    cur.copy(liveDuplexState = live, aiActivityState = nextState,
+                        audioAmplitude = if (live.isConnected) live.amplitude else 0f,
+                        statusBanner = live.error?.let { "Gemini Live: $it — use Voice & Natural Audio for command mode" } ?: cur.statusBanner)
                 }
                 refreshDerivedMetrics()
             }
@@ -679,7 +689,19 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startVoiceListening() = startVoiceListening(afterWake = false)
 
-    private fun startVoiceListening(afterWake: Boolean) {
+    private fun startVoiceListening(afterWake: Boolean, allowNativeAudio: Boolean = true) {
+        val s = preferences.settings.value
+        if (allowNativeAudio && s.useLiveSessionAudio && s.autoSpeak &&
+            s.cloudAudioConsentGranted && !s.micPrivacyMuted &&
+            AgentHudBus.isAppInForeground.value && effectiveGeminiKey().isNotBlank()) {
+            wakeCommandPending = false
+            ++querySpeechGeneration
+            clearFollowUp()
+            voiceInputController.stopListening()
+            ttsController.stop()
+            geminiLiveEngine.connect(singleTurnMode = true)
+            return
+        }
         wakeCommandPending = afterWake
         ++querySpeechGeneration
         clearFollowUp()
@@ -692,8 +714,20 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         voiceInputController.startListening(preferences.settings.value.languageTag, timeoutMs = if (afterWake) com.example.voice.HandsFreeWakePolicy.COMMAND_CAPTURE_MS else 45_000L)
     }
 
+    // Explicit command mode preserves local phone controls and verified web research.
+    fun startCommandVoiceListening() {
+        if (wakeAckInProgress) return
+        stopAllActivity()
+        startVoiceListening(afterWake = false, allowNativeAudio = false)
+    }
+
     fun toggleVoiceListening() {
         val current = _uiState.value
+        if (geminiLiveEngine.state.value.isConnected || geminiLiveEngine.state.value.isConnecting) {
+            geminiLiveEngine.disconnect()
+            OnlineBackgroundVoiceService.foregroundReleased()
+            return
+        }
         if (current.isListening) { wakeCommandPending = false; clearFollowUp(); voiceInputController.stopListening() }
         else {
             if (wakeAckInProgress) return

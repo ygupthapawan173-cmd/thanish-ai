@@ -89,7 +89,8 @@ internal object HandsFreeWakePolicy {
     const val CALIBRATED_WAKE_THRESHOLD = 0.38f
     fun acceptsCalibratedWake(score: Float, previousHit: Boolean, recentSpeech: Boolean): Boolean =
         score.isFinite() && score in 0f..1f &&
-            (score >= 0.65f || (recentSpeech && previousHit && score >= CALIBRATED_WAKE_THRESHOLD))
+            (score >= 0.65f || (recentSpeech && (score >= OFFLINE_WAKE_THRESHOLD ||
+                (previousHit && score >= CALIBRATED_WAKE_THRESHOLD))))
 
     fun foregroundBusy(inForeground: Boolean, micBusy: Boolean, ttsBusy: Boolean, thinking: Boolean): Boolean =
         micBusy || ttsBusy || (inForeground && thinking)

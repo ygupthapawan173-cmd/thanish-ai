@@ -93,6 +93,7 @@ class GeminiLiveDuplexEngine(
     private var playbackQueue: Channel<Pair<Long, ByteArray>>? = null
     @Volatile private var playbackEpoch = 0L
     @Volatile private var singleTurnComplete = false
+    @Volatile private var activeSingleTurn = singleTurn
     @Volatile private var lastFrameAt = 0L
     @Volatile private var lastVoiceAt = 0L
     @Volatile private var lastNonzeroAt = 0L
@@ -144,8 +145,9 @@ class GeminiLiveDuplexEngine(
     private fun isAllowed() = runCatching { allowedProvider() }.getOrDefault(false)
 
     @Synchronized
-    fun connect() {
+    fun connect(singleTurnMode: Boolean = singleTurn) {
         disconnect()
+        activeSingleTurn = singleTurnMode
         wanted = true
         if (!backgroundOwned && AgentHudBus.isAppInForeground.value &&
             Looper.myLooper() == Looper.getMainLooper()) {
@@ -164,6 +166,8 @@ class GeminiLiveDuplexEngine(
             _state.value = LiveDuplexState(error = "Live session not permitted right now")
             return
         }
+        // Prevent the offline wake collector from reacquiring the mic while discovery runs.
+        AgentHudBus.setMainMicBusy(true, this)
         val generation = ++connectionGeneration
         _state.value = LiveDuplexState(isConnecting = true, statusText = "Checking verified Live models")
         discoveryJob = scope.launch {
@@ -174,7 +178,12 @@ class GeminiLiveDuplexEngine(
             }
             val models = cached?.models ?: ModelDiscoveryService().discoverGeminiModels(key).getOrNull()?.liveVoiceModels.orEmpty()
             synchronized(this@GeminiLiveDuplexEngine) {
-                if (generation == connectionGeneration && wanted && isAllowed()) {
+                if (generation == connectionGeneration && wanted) {
+                    if (!isAllowed()) {
+                        disconnect()
+                        _state.value = LiveDuplexState(error = "Live session paused by privacy policy")
+                        return@synchronized
+                    }
                     if (cached == null && models.isNotEmpty()) {
                         verifiedCatalog = VerifiedLiveCatalog(digest, models.toList(), SystemClock.elapsedRealtime())
                     }
@@ -182,6 +191,7 @@ class GeminiLiveDuplexEngine(
                     catalogKey = key
                     if (liveCatalog.isEmpty()) {
                         wanted = false
+                        AgentHudBus.setMainMicBusy(false, this)
                         _state.value = LiveDuplexState(error = "No requested Live model discovered for this key")
                     } else openSession()
                 }
@@ -199,12 +209,14 @@ class GeminiLiveDuplexEngine(
         val apiKey = apiKeyProvider().trim()
         if (apiKey.isBlank()) {
             wanted = false
+            AgentHudBus.setMainMicBusy(false, this)
             _state.value = LiveDuplexState(error = "Configure your Gemini API key for Live Voice.")
             return
         }
         val rawModel = currentLiveModel()
         if (apiKey != catalogKey || rawModel == null) {
             wanted = false
+            AgentHudBus.setMainMicBusy(false, this)
             _state.value = LiveDuplexState(error = "Live models unavailable or cooling down")
             return
         }
@@ -346,6 +358,7 @@ class GeminiLiveDuplexEngine(
             else LiveRetryPolicy.mayRetry(message, retryCount, failedModel, next.orEmpty())
         if (!completed && wanted && isAllowed() && retryable && retryCount < maxOf(2, liveCatalog.size - 1)) {
             retryCount++
+            AgentHudBus.setMainMicBusy(true, this)
             val attempt = retryCount
             _state.value = LiveDuplexState(isConnecting = true, activeModel = next.orEmpty(), statusText = if (quota) "Shifting Live model — quota limit" else "Reconnecting Live ($attempt)...")
             reconnectJob = scope.launch(Dispatchers.Main.immediate) {
@@ -394,7 +407,7 @@ class GeminiLiveDuplexEngine(
             }
             if (sc.optBoolean("turnComplete", false)) {
                 rememberCompletedTurn()
-                if (singleTurn) {
+                if (activeSingleTurn) {
                     singleTurnComplete = true
                     captureJob?.cancel()
                     _state.value = _state.value.copy(statusText = "Finishing audio")
@@ -435,7 +448,7 @@ class GeminiLiveDuplexEngine(
                     countedEpoch = epoch
                     writtenFrames = 0L
                 }
-                if (singleTurn && pcm.isEmpty()) {
+                if (activeSingleTurn && pcm.isEmpty()) {
                     val deadline = SystemClock.elapsedRealtime() + 15_000L
                     while (isActive && playbackSession == session && epoch == playbackEpoch &&
                         (track.playbackHeadPosition.toLong() and 0xffffffffL) < writtenFrames &&
@@ -448,7 +461,10 @@ class GeminiLiveDuplexEngine(
                         } else {
                             main.post {
                                 synchronized(this@GeminiLiveDuplexEngine) {
-                                    if (playbackSession == session && singleTurnComplete && isAllowed()) onTurnFinished()
+                                    if (playbackSession == session && singleTurnComplete && isAllowed()) {
+                                        if (!backgroundOwned) disconnect()
+                                        onTurnFinished()
+                                    }
                                 }
                             }
                         }
