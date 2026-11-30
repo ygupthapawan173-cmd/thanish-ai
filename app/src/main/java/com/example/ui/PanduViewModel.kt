@@ -197,8 +197,11 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         val afterWake = wakeCommandPending
         wakeCommandPending = false
         if (command.isBlank()) {
-            if (afterWake) startVoiceListening(afterWake = true)
-            else handleInlineWakeCommand("")
+            if (afterWake) {
+                clearFollowUp()
+                _uiState.update { it.copy(statusBanner = "Wake-only transcript — ready for Hey JARVIS") }
+                OnlineBackgroundVoiceService.foregroundReleased()
+            } else handleInlineWakeCommand("")
         } else askAssistant(command, voiceTurn = true, acknowledge = false)
     }
 
@@ -296,7 +299,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch(engineHandler) {
             voiceInputController.state.collect { st ->
-                if (st.errorMessage != null) clearFollowUp()
+                if (st.errorMessage != null) { wakeCommandPending = false; clearFollowUp() }
                 _uiState.update { cur ->
                     val activity = when {
                         st.isListening -> AiActivityState.LISTENING
@@ -708,12 +711,12 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         ttsController.stop()
-        voiceInputController.startListening(preferences.settings.value.languageTag)
+        voiceInputController.startListening(preferences.settings.value.languageTag, timeoutMs = if (afterWake) com.example.voice.HandsFreeWakePolicy.COMMAND_CAPTURE_MS else 45_000L)
     }
 
     fun toggleVoiceListening() {
         val current = _uiState.value
-        if (current.isListening) { clearFollowUp(); voiceInputController.stopListening() }
+        if (current.isListening) { wakeCommandPending = false; clearFollowUp(); voiceInputController.stopListening() }
         else {
             if (wakeAckInProgress) return
             if (current.isThinking || current.isSpeaking || current.liveDuplexState.isConnected ||
@@ -724,12 +727,15 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private var wakeAckInProgress = false
+    private var wakeAckGeneration = 0L
 
     fun handleInlineWakeCommand(inlineCmd: String, ackAt: Long = android.os.SystemClock.elapsedRealtime()) {
         if (wakeAckInProgress || preferences.settings.value.micPrivacyMuted || !AgentHudBus.isAppInForeground.value) return
         wakeAckInProgress = true
+        val ackGeneration = ++wakeAckGeneration
         _uiState.update { it.copy(aiActivityState = AiActivityState.SPEAKING, statusBanner = "Hey JARVIS detected") }
         PreloadedAckPlayer.playImmediateAck(appContext, preferences.settings.value.languageTag, ackAt) {
+            if (ackGeneration != wakeAckGeneration) return@playImmediateAck
             _uiState.update {
                 it.copy(
                     measuredAckLatencyMs = PreloadedAckPlayer.lastMeasuredAckMs,
@@ -857,6 +863,9 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun releaseForegroundVoice() {
+        ++wakeAckGeneration
+        wakeAckInProgress = false
+        wakeCommandPending = false
         ++querySpeechGeneration
         clearFollowUp()
         voiceInputController.stopListening()

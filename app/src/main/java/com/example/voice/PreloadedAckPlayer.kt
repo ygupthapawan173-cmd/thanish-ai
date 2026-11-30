@@ -128,7 +128,11 @@ object PreloadedAckPlayer {
                     legacyListener = listener
                     audio.requestAudioFocus(listener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                 }
-                if (granted != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) { doneOnce(); return@post }
+                if (granted != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                    com.example.security.CrashRecoveryHandler.recordAudioFocus("Wake acknowledgement: audio focus denied")
+                    doneOnce(); return@post
+                }
+                com.example.security.CrashRecoveryHandler.recordAudioFocus("Wake acknowledgement: audio focus granted")
                 player.setAudioAttributes(attrs)
                 player.setDataSource(object : MediaDataSource() {
                     override fun getSize(): Long = bytes.size.toLong()

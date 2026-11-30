@@ -67,6 +67,15 @@ class V109WakeSpeedRegressionTest {
     }
 
     @Test
+    fun wakeCandidatePrefersFinalInlineCommandAndRejectsExtendingPartial() {
+        assertEquals("Hey JARVIS", HandsFreeWakePolicy.wakeCandidate("Hey JARVIS", ""))
+        assertEquals("Hey JARVIS open camera", HandsFreeWakePolicy.wakeCandidate("Hey JARVIS", "Hey JARVIS open camera"))
+        assertNull(HandsFreeWakePolicy.wakeCandidate("Hey JARVIS open", ""))
+        assertNull(HandsFreeWakePolicy.wakeCandidate("Hey JARVIS", "other speech"))
+        assertTrue(HandsFreeWakePolicy.COMMAND_CAPTURE_MS < HandsFreeWakePolicy.COMMAND_DEADLINE_MS)
+    }
+
+    @Test
     fun duplicateCleanupIsIdempotentAndReleasesMicLeaseExactlyOnce() {
         var cancelCalls = 0
         var shutdownCalls = 0

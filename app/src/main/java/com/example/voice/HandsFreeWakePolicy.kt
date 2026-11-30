@@ -81,6 +81,18 @@ internal object HandsFreeWakePolicy {
     fun foregroundBusy(inForeground: Boolean, micBusy: Boolean, ttsBusy: Boolean, thinking: Boolean): Boolean =
         micBusy || ttsBusy || (inForeground && thinking)
 
+    // A short interim grace preserves inline commands while keeping standalone wake responsive.
+    const val EARLY_WAKE_GRACE_MS = 250L
+    const val COMMAND_CAPTURE_MS = 15_000L
+    const val COMMAND_DEADLINE_MS = 17_000L
+    const val REPLY_DEADLINE_MS = 90_000L
+    fun wakeCandidate(interim: String, final: String): String? = when {
+        matchesOnlineWake(final) -> final.trim()
+        final.isNotBlank() -> null
+        matchesEarlyOnlineWake(interim) -> interim.trim()
+        else -> null
+    }
+
     fun retryDelay(failures: Int): Long = (1000L * failures.coerceIn(1, 10)).coerceAtMost(10000L)
 
     fun reconnectDelay(error: String, failures: Int, renewal: Boolean): Long = when {

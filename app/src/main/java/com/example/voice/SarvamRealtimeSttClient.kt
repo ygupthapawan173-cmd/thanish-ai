@@ -138,6 +138,13 @@ class SarvamRealtimeSttClient(
                     fail(token, "Invalid Sarvam response", e)
                     return@synchronized
                 }
+                val event = json.optString("event")
+                if (event == "error") {
+                    val code = json.optString("code").take(40)
+                    if (json.optBoolean("is_fatal", true)) fail(token, "Saaras V4 provider error: " + code)
+                    else CrashRecoveryHandler.recordProviderFailure(diagnosticChain, "Sarvam STT", "Nonfatal provider event: " + code)
+                    return@synchronized
+                }
                 val err = json.optString("error").ifBlank { json.optJSONObject("data")?.optString("error").orEmpty() }.ifBlank { if (json.optString("event") == "error") "Provider error" else "" }
                 if (err.isNotBlank()) {
                     fail(token, "Saaras V4 provider error")
@@ -154,9 +161,11 @@ class SarvamRealtimeSttClient(
                     data?.has("is_final") == true && !data.isNull("is_final") -> data.optBoolean("is_final", false)
                     else -> null
                 }
-                val isFinal = HandsFreeWakePolicy.finalCommandTranscript(explicitFinal,
-                    json.optString("type").equals("transcript", true) ||
-                        json.optString("event").equals("transcript.final", true))
+                val isFinal = when (event) {
+                    "transcript.partial" -> false
+                    "transcript.final" -> true
+                    else -> HandsFreeWakePolicy.finalCommandTranscript(explicitFinal, json.optString("type").equals("transcript", true))
+                }
 
                 if (transcript.isNotBlank()) {
                     lastSpeechAt = SystemClock.elapsedRealtime()
@@ -165,7 +174,7 @@ class SarvamRealtimeSttClient(
                         partialTranscript = transcript,
                         diagnosticsNote = "Saaras V4 ($lang): listening"
                     )
-                    if (wakeMode && HandsFreeWakePolicy.matchesPartialWake(transcript)) {
+                    if (wakeMode && isFinal && HandsFreeWakePolicy.matchesOnlineWake(transcript)) {
                         val inline = HandsFreeWakePolicy.stripWakePrefix(transcript)
                         deliver(token, inline, true)
                         return@synchronized

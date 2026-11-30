@@ -90,6 +90,7 @@ class OnlineBackgroundVoiceService : Service() {
     private var wakeDiagnosticChain = ""
     private var ackDeadline = 0L
     private var listenDeadline = 0L
+    private var replyDeadline = 0L
     @Volatile private var phase = "Idle"
     private var responseJob: Job? = null
     private var responseGeneration = 0L
@@ -177,6 +178,7 @@ class OnlineBackgroundVoiceService : Service() {
         phase = "Wake idle"
         ackDeadline = 0L
         listenDeadline = 0L
+        replyDeadline = 0L
         ++responseGeneration
         responseJob?.cancel()
         responseJob = null
@@ -291,18 +293,19 @@ class OnlineBackgroundVoiceService : Service() {
         }
 
         if (AgentHudBus.isAppInForeground.value) {
-            retryAt = SystemClock.elapsedRealtime() + 3_500L
+            retryAt = SystemClock.elapsedRealtime() + 750L
             publish("Hey JARVIS — handed to active app")
             AgentHudBus.emitWakeTrigger(inlineCommand, wakeDetectedAtMs)
             return
         }
 
         phase = "Acknowledging"
-        ackDeadline = SystemClock.elapsedRealtime() + 2_600L
+        ackDeadline = SystemClock.elapsedRealtime() + 4_500L
+        val token = wakeGeneration
         publish("Hey JARVIS detected — acknowledging")
         PreloadedAckPlayer.playImmediateAck(this, s.languageTag, wakeDetectedAtMs) {
             main.post {
-                if (closed || !started || phase != "Acknowledging") return@post
+                if (closed || !started || token != wakeGeneration || phase != "Acknowledging") return@post
                 ackDeadline = 0L
                 if (inlineCommand.isNotBlank()) accept(inlineCommand) else listen()
             }
@@ -356,6 +359,13 @@ class OnlineBackgroundVoiceService : Service() {
             input.state.collect { st ->
                 if (started && phase == "Listening" && st.errorMessage != null) {
                     returnToWake("Ready — ${st.errorMessage}")
+                }
+            }
+        }
+        scope.launch {
+            AgentHudBus.isAppInForeground.collect { foreground ->
+                if (foreground && started && wakeMode && phase in listOf("Listening", "Acknowledging")) {
+                    returnToWake("Foreground active — wake rearmed")
                 }
             }
         }
@@ -425,6 +435,7 @@ class OnlineBackgroundVoiceService : Service() {
                     returnToWake("Acknowledgement timed out — rearming wake")
                 }
                 if (phase == "Listening" && listenDeadline != 0L && now >= listenDeadline) returnToWake("Command timed out — rearming wake")
+                if (phase in listOf("Thinking", "Speaking") && replyDeadline != 0L && now >= replyDeadline) returnToWake("Reply timed out — rearming wake")
                 if (wakeMode) {
                     if (phase == "Wake idle") {
                         val hasActiveWake = onlineWake != null
@@ -476,9 +487,9 @@ class OnlineBackgroundVoiceService : Service() {
         }
         releaseWake(keepCpuAwake = true)
         phase = "Listening"
-        listenDeadline = SystemClock.elapsedRealtime() + 28_000L
+        listenDeadline = SystemClock.elapsedRealtime() + HandsFreeWakePolicy.COMMAND_DEADLINE_MS
         publish("Listening for command...")
-        input.startListening(prefs.settings.value.languageTag, preferOffline = false, timeoutMs = 25_000L)
+        input.startListening(prefs.settings.value.languageTag, preferOffline = false, timeoutMs = HandsFreeWakePolicy.COMMAND_CAPTURE_MS)
     }
 
     private fun accept(text: String) {
@@ -486,10 +497,12 @@ class OnlineBackgroundVoiceService : Service() {
             returnToWake("Screen locked")
             return
         }
+        if (phase != "Listening" && phase != "Acknowledging") return
         val command = HandsFreeWakePolicy.commandAfterWake(text)
-        if (command.isBlank()) { listen(); return }
+        if (command.isBlank()) { returnToWake("Wake-only transcript — ready for Hey JARVIS"); return }
         listenDeadline = 0L
         phase = "Thinking"
+        replyDeadline = SystemClock.elapsedRealtime() + HandsFreeWakePolicy.REPLY_DEADLINE_MS
         publish("Thinking...")
         val responseToken = ++responseGeneration
         responseJob = scope.launch {

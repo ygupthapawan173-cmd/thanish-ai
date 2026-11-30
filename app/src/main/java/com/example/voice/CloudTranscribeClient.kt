@@ -47,6 +47,8 @@ internal class CloudTranscribeClient(
     private val partial = StringBuilder()
     // receive() is synchronized; emit only one wake event per microphone session.
     private var wakeDelivered = false
+    private var earlyWakeJob: Job? = null
+    private var earlyWakeText = ""
     private var startMs = 0L
     private var lease = false
     @Volatile private var lastFrameAt = 0L
@@ -137,15 +139,25 @@ internal class CloudTranscribeClient(
                     speechWithoutTranscriptAt = 0L
                 }
                 if (wakeDelivered) return
-                // Prefer a complete final result (including an inline command) if present.
-                val wakeText = when {
-                    HandsFreeWakePolicy.matchesOnlineWake(final) -> final.trim()
-                    HandsFreeWakePolicy.matchesEarlyOnlineWake(interim) -> interim.trim()
-                    else -> ""
-                }
-                if (wakeText.isNotBlank()) {
-                    wakeDelivered = true
-                    onFinal(wakeText)
+                // Let a standalone interim settle briefly; an extending partial or a final
+                // supersedes it, so "Hey JARVIS open camera" is not cut at the wake prefix.
+                val candidate = HandsFreeWakePolicy.wakeCandidate(interim, final)
+                if (final.isNotBlank()) {
+                    earlyWakeJob?.cancel(); earlyWakeJob = null; earlyWakeText = ""
+                    if (candidate != null) emitWake(candidate)
+                } else if (interim.isNotBlank()) {
+                    if (candidate == null) {
+                        earlyWakeJob?.cancel(); earlyWakeJob = null; earlyWakeText = ""
+                    } else if (earlyWakeText != candidate) {
+                        earlyWakeJob?.cancel()
+                        earlyWakeText = candidate
+                        earlyWakeJob = scope.launch {
+                            delay(HandsFreeWakePolicy.EARLY_WAKE_GRACE_MS)
+                            synchronized(this@CloudTranscribeClient) {
+                                if (!finished && !wakeDelivered && allowed() && earlyWakeText == candidate) emitWake(candidate)
+                            }
+                        }
+                    }
                 }
             } else {
                 if (interim.isNotBlank()) _state.value = _state.value.copy(partialTranscript = interim)
@@ -160,6 +172,12 @@ internal class CloudTranscribeClient(
                 if (final.isBlank()) fail("No speech recognized") else complete(final)
             }
         }
+    }
+
+    @Synchronized private fun emitWake(text: String) {
+        if (finished || wakeDelivered || !allowed()) return
+        wakeDelivered = true
+        onFinal(text)
     }
 
     @SuppressLint("MissingPermission")
@@ -275,7 +293,8 @@ internal class CloudTranscribeClient(
     @Synchronized fun release() {
         if (finished) return
         finished = true
-        capture?.cancel(); watchdog?.cancel()
+        capture?.cancel(); watchdog?.cancel(); earlyWakeJob?.cancel()
+        earlyWakeJob = null; earlyWakeText = ""
         releaseRecorder()
         val old = socket; socket = null; old?.cancel()
         if (lease) { VoiceMic.lease.release(this); if (!continuousWake) AgentHudBus.setMainMicBusy(false, this); lease = false }
