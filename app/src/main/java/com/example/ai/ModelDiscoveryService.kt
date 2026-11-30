@@ -26,16 +26,25 @@ data class DiscoveredModelsResult(
  */
 class ModelDiscoveryService {
 
-    private val client = OkHttpClient.Builder()
+    private companion object {
+        data class CatalogCache(val keyHash: String, val created: Long, val result: DiscoveredModelsResult)
+        @Volatile var cached: CatalogCache? = null
+        val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .callTimeout(35, TimeUnit.SECONDS)
         .followRedirects(false)
         .followSslRedirects(false)
         .build()
+    }
 
     suspend fun discoverGeminiModels(apiKey: String): Result<DiscoveredModelsResult> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) return@withContext Result.failure(IllegalArgumentException("Enter Gemini API key first."))
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(apiKey.trim().toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        cached?.takeIf { it.keyHash == digest && System.nanoTime() - it.created in 0L..300_000_000_000L }
+            ?.let { return@withContext Result.success(it.result) }
         try {
             val chatList = mutableListOf<String>()
             val liveList = mutableListOf<String>()
@@ -72,9 +81,11 @@ class ModelDiscoveryService {
             } while (pageToken.isNotBlank())
             val sortedChat = chatList.distinct().sortedByDescending { scoreGeminiRecency(it) }
             val sortedLive = liveList.distinct().sortedByDescending { scoreGeminiRecency(it) }
-            Result.success(DiscoveredModelsResult(sortedChat, sortedLive,
+            val result = DiscoveredModelsResult(sortedChat, sortedLive,
                 GeminiModelSelectionPolicy.freeQueue(sortedChat).size,
-                "Discovered ${sortedChat.size} chat and ${sortedLive.size} live models. Free eligibility is not account billing verification.", GeminiModelSelectionPolicy.ttsQueue(ttsList)))
+                "Discovered ${sortedChat.size} chat and ${sortedLive.size} live models. Free eligibility is not account billing verification.", GeminiModelSelectionPolicy.ttsQueue(ttsList))
+            cached = CatalogCache(digest, System.nanoTime(), result)
+            Result.success(result)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Result.failure(e)

@@ -31,6 +31,7 @@ internal class CloudTranscribeClient(
         val sharedHttp: OkHttpClient = OkHttpClient.Builder().readTimeout(0, TimeUnit.MILLISECONDS).pingInterval(20, TimeUnit.SECONDS).build()
     }
     private val rate = 16000
+    private val transcriptBuffer = StringBuilder()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO +
         com.example.security.CrashRecoveryHandler.engineExceptionHandler("Cloud STT") { error -> fail("Capture coroutine failed") })
     private val http = sharedHttp
@@ -65,15 +66,32 @@ internal class CloudTranscribeClient(
         if (!continuousWake) AgentHudBus.setMainMicBusy(true, this)
         startMs = SystemClock.elapsedRealtime()
         _state.value = StreamSttState(isListening = true, engineName = engine.label, diagnosticsNote = "Connecting")
+        scope.launch {
+            val discovery = withTimeoutOrNull(minOf(captureBudget, 8_000L)) {
+                com.example.ai.ModelDiscoveryService().discoverGeminiModels(key)
+            }
+            val model = com.example.ai.GeminiModelSelectionPolicy.liveQueue(discovery?.getOrNull()?.liveVoiceModels.orEmpty())
+                .firstOrNull { !com.example.ai.GeminiModelSelectionPolicy.requestBudget.providerBlocked(it) }
+            synchronized(this@CloudTranscribeClient) {
+                if (finished) return@synchronized
+                if (!allowed()) fail("Cloud audio stopped for privacy")
+                else if (model == null) fail("No verified Gemini Live transcription model available")
+                else connect(model, captureBudget)
+            }
+        }
+    }
+
+    private fun connect(model: String, captureBudget: Long) {
         val req = Request.Builder().url("wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=" + key).build()
         socket = http.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
                 if (finished || !allowed()) { fail("Cloud consent changed"); return }
                 val setup = JSONObject().put("setup", JSONObject()
-                    .put("model", "models/gemini-3.5-transcribe-live")
-                    .put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("TEXT")))
-                    .put("inputAudioTranscription", JSONObject().put("languageCodes",
-                        if (languageTag == "auto") JSONArray() else JSONArray().put(languageTag))))
+                    .put("model", "models/" + model.removePrefix("models/"))
+                    .put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("AUDIO")))
+                    .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject()
+                        .put("text", "Transcribe user speech accurately. Keep any spoken response brief."))))
+                    .put("inputAudioTranscription", JSONObject()))
                 if (!ws.send(setup.toString())) fail("Transcription setup failed")
             }
             override fun onMessage(ws: WebSocket, text: String) = receive(ws, text)
@@ -153,8 +171,20 @@ internal class CloudTranscribeClient(
                     }
                 }
             } else {
-                if (interim.isNotBlank()) _state.value = _state.value.copy(partialTranscript = interim)
-                if (final.isNotBlank()) complete(final)
+                val input = content.optJSONObject("inputTranscription")
+                if (final.isNotBlank()) {
+                    if (final.startsWith(transcriptBuffer.toString())) transcriptBuffer.clear()
+                    val remaining = 2_000 - transcriptBuffer.length
+                    if (remaining > 0) transcriptBuffer.append(final.take(remaining))
+                }
+                val textSoFar = transcriptBuffer.toString()
+                if (textSoFar.isNotBlank() || interim.isNotBlank()) {
+                    _state.value = _state.value.copy(partialTranscript = textSoFar.ifBlank { interim })
+                }
+                // Wait for a completed utterance before routing a device command.
+                if ((input?.optBoolean("finished", false) == true || content.optBoolean("turnComplete", false)) && textSoFar.isNotBlank()) {
+                    complete(textSoFar)
+                }
             }
         }
     }
@@ -173,7 +203,7 @@ internal class CloudTranscribeClient(
                 val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
                 check(min > 0)
                 val source = MediaRecorder.AudioSource.VOICE_RECOGNITION
-                val r = AudioRecord(source, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, rate / 5))
+                val r = AudioRecord(source, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 32_768))
                 record = r
                 check(r.state == AudioRecord.STATE_INITIALIZED)
                 ns = runCatching { if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(r.audioSessionId)?.apply { enabled = true } else null }.getOrNull()
@@ -184,7 +214,7 @@ internal class CloudTranscribeClient(
                 _state.value = _state.value.copy(diagnosticsNote = if (captureStarted) "Listening" else "Capturing • connecting")
                 r
             }
-            val pcm = ByteArray(rate / 25 * 2)
+            val pcm = ByteArray(640)
             val start = SystemClock.elapsedRealtime()
             var lastSpeech = start
             var voiced = 0

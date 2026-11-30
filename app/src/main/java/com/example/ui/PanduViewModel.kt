@@ -280,6 +280,10 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch(engineHandler) {
             preferences.settings.collect { s ->
+                val previous = _uiState.value.settings
+                if ((previous.geminiApiKey != s.geminiApiKey && previous.geminiApiKey.isNotBlank()) ||
+                    (!previous.micPrivacyMuted && s.micPrivacyMuted) ||
+                    (previous.cloudAudioConsentGranted && !s.cloudAudioConsentGranted)) releaseForegroundVoice()
                 _uiState.update { it.copy(settings = s) }
                 refreshDerivedMetrics()
             }
@@ -301,6 +305,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch(engineHandler) {
             voiceInputController.state.collect { st ->
+                val previous = _uiState.value
                 if (st.errorMessage != null) { wakeCommandPending = false; clearFollowUp() }
                 _uiState.update { cur ->
                     val activity = when {
@@ -318,7 +323,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                         aiActivityState = activity
                     )
                 }
-                refreshDerivedMetrics()
+                if (previous.isListening != st.isListening || previous.voiceDiagNote != st.diagnosticsNote || st.errorMessage != null) refreshDerivedMetrics()
             }
         }
         viewModelScope.launch(engineHandler) {
@@ -352,7 +357,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch(engineHandler) {
             geminiLiveEngine.state.collect { live ->
-                val wasActive = _uiState.value.liveDuplexState.let { it.isConnected || it.isConnecting }
+                val previousLive = _uiState.value.liveDuplexState
+                val wasActive = previousLive.isConnected || previousLive.isConnecting
                 _uiState.update { cur ->
                     val nextState = when {
                         live.isAiSpeaking -> AiActivityState.SPEAKING
@@ -367,11 +373,11 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                         else -> cur.aiActivityState
                     }
                     cur.copy(liveDuplexState = live, aiActivityState = nextState,
-                        audioAmplitude = if (live.isConnected) live.amplitude else 0f,
+                        audioAmplitude = if (live.isConnected || live.isConnecting) live.amplitude else 0f,
                         statusBanner = live.error?.let { "Gemini Live: $it — use Voice & Natural Audio for command mode" } ?: cur.statusBanner)
                 }
                 if (wasActive && !live.isConnected && !live.isConnecting) OnlineBackgroundVoiceService.foregroundReleased()
-                refreshDerivedMetrics()
+                if (previousLive.copy(amplitude = live.amplitude) != live) refreshDerivedMetrics()
             }
         }
         viewModelScope.launch(engineHandler) {

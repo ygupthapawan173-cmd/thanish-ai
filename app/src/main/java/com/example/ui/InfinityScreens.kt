@@ -324,7 +324,7 @@ fun DashboardTabScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("Live Telemetry Dashboard", color = OmegaColors.IceWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text("SYSTEM TELEMETRY", color = OmegaColors.IceWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     Text("${uiState.indicators.size} indicators • Tap a tile to configure", color = OmegaColors.MutedSlate, fontSize = 12.sp)
                 }
                 OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.refreshSystemMetrics() }) {
@@ -381,7 +381,7 @@ fun DashboardTabScreen(
 }
 
 // ---------------------------------------------------------------------------
-// 3. AI BRAIN SCREEN (Gemini Direct + OpenAI GPT + 8 Models + 20 Domains)
+// 3. GEMINI CHAT & INTELLIGENCE
 // ---------------------------------------------------------------------------
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -413,14 +413,14 @@ fun AiBrainTabScreen(
         conversationItems(uiState, viewModel, onOpenCamera, context, promptDraft) { promptDraft = it }
         item {
             Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Automatic Intelligence", color = OmegaColors.IceWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("MASTER INTELLIGENCE", color = OmegaColors.IceWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Text("Task routing • Model fallback • Quota protection", color = OmegaColors.MutedSlate, fontSize = 12.sp)
                 Text(if (s.allowPaidModels) "Paid models explicitly authorized" else "Free-model protection active", color = OmegaColors.NeonCyan, fontSize = 12.sp)
                 BrainToggleRow("Live Internet Search", s.webSearchGrounding) { checked ->
                     viewModel.updateSettings { it.copy(webSearchGrounding = checked) }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { viewModel.openSettingsPage(0) }, modifier = Modifier.weight(1f)) { Text("API Vault") }
+                    OutlinedButton(onClick = { viewModel.openSettingsPage(0) }, modifier = Modifier.weight(1f)) { Text("Gemini API") }
                     OutlinedButton(onClick = { viewModel.openSettingsPage(2) }, modifier = Modifier.weight(1f)) { Text("AI Health") }
                 }
             }
@@ -430,7 +430,7 @@ fun AiBrainTabScreen(
 }
 
 // ---------------------------------------------------------------------------
-// 4. VOICE SCREEN (Sarvam Telugu Voice + Online/Offline Wake + Live Audio)
+// 4. HANDS-FREE VOICE & LOCAL WAKE
 // ---------------------------------------------------------------------------
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -467,7 +467,7 @@ fun VoiceTabScreen(
     ) {
         item {
             Column(Modifier.fillMaxWidth().omegaGlassCard(22.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Live voice & audio", color = OmegaColors.IceWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("HANDS-FREE COMMAND CENTER", color = OmegaColors.IceWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     SapphireMicOrb(rawAmplitude = uiState.audioAmplitude, listeningState = uiState.aiActivityState,
                         orbSize = 112.dp, pureOrb = true, onOrbClick = { viewModel.toggleVoiceListening() })
@@ -641,7 +641,7 @@ fun ControlTabScreen(
         // Flashlight & Volume Control
         item {
             Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp)) {
-                Text("Hardware & Volume Control", color = OmegaColors.IceWhite, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text("DEVICE CONTROL", color = OmegaColors.IceWhite, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     Button(
@@ -656,7 +656,7 @@ fun ControlTabScreen(
                     OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = onOpenCamera, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Rounded.CameraAlt, contentDescription = null, tint = OmegaColors.NeonCyan, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Vision Camera", color = OmegaColors.NeonCyan)
+                        Text("Camera", color = OmegaColors.NeonCyan)
                     }
                 }
                 Spacer(Modifier.height(10.dp))
@@ -753,7 +753,7 @@ fun ControlTabScreen(
         item {
             Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(18.dp, highlighted = uiState.accessibilityConnected).padding(14.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Accessibility & Screen Vision", color = OmegaColors.IceWhite, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text("VISION & AUTOMATION", color = OmegaColors.IceWhite, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     Text(
                         if (uiState.accessibilityConnected) "ACTIVE" else "OFF",
                         color = if (uiState.accessibilityConnected) OmegaColors.EmeraldLive else OmegaColors.AmberWarn,

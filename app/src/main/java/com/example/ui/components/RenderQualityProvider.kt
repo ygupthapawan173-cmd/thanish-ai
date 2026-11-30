@@ -12,11 +12,14 @@ import com.example.data.RenderQuality
 
 val LocalReducedRendering = staticCompositionLocalOf { false }
 val LocalParticleScale = staticCompositionLocalOf { 1.0f }
+val LocalScreenInteractive = staticCompositionLocalOf { true }
+val LocalRenderFrameMs = staticCompositionLocalOf { 16L }
 
 @Composable
 fun InfinityRenderQuality(quality: RenderQuality, content: @Composable () -> Unit) {
     val context = LocalContext.current.applicationContext
     val power = remember(context) { context.getSystemService(PowerManager::class.java) }
+    var interactive by remember { mutableStateOf(power?.isInteractive != false) }
     var saver by remember { mutableStateOf(power?.isPowerSaveMode == true) }
     var low by remember { mutableStateOf(false) }
     var thermal by remember { mutableStateOf(false) }
@@ -38,10 +41,17 @@ fun InfinityRenderQuality(quality: RenderQuality, content: @Composable () -> Uni
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context?, intent: Intent?) {
                 if (intent?.action == Intent.ACTION_BATTERY_CHANGED) readBattery(intent)
-                else saver = power?.isPowerSaveMode == true
+                else {
+                    saver = power?.isPowerSaveMode == true
+                    interactive = power?.isInteractive != false
+                }
             }
         }
-        val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED).apply { addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) }
+        val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED).apply {
+            addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
         val registration = runCatching { ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED) }
         readBattery(registration.getOrNull())
         onDispose { if (registration.isSuccess) runCatching { context.unregisterReceiver(receiver) } }
@@ -50,6 +60,8 @@ fun InfinityRenderQuality(quality: RenderQuality, content: @Composable () -> Uni
     CompositionLocalProvider(
         LocalReducedRendering provides quality.reduced(saver, low, thermal),
         LocalParticleScale provides particleScale,
+        LocalScreenInteractive provides interactive,
+        LocalRenderFrameMs provides quality.targetFrameIntervalMs(),
         content = content
     )
 }

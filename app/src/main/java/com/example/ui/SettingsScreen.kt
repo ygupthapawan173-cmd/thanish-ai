@@ -64,8 +64,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.ai.CreatorIdentity
-import com.example.data.ApiSlot
-import com.example.data.ApiSlotManager
 import com.example.data.SlotProvider
 import com.example.data.SlotStatus
 import com.example.ui.theme.OmegaColors
@@ -145,7 +143,7 @@ fun SettingsTabScreen(
             item {
                 Column {
                     Text("Settings", color = OmegaColors.IceWhite, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                    Text("System, intelligence, connectivity & device security", color = OmegaColors.MutedSlate, fontSize = 13.sp)
+                    Text("Changes apply automatically • credentials require confirmation", color = OmegaColors.MutedSlate, fontSize = 13.sp)
                     Spacer(Modifier.height(8.dp))
                     Row(Modifier.fillMaxWidth().omegaGlassCard(16.dp, highlighted = true).cosmicClickable { viewModel.openSettingsPage(11) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Memory, contentDescription = null, tint = OmegaColors.NeonCyan, modifier = Modifier.size(36.dp))
@@ -155,7 +153,7 @@ fun SettingsTabScreen(
                     }
                     Spacer(Modifier.height(6.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { viewModel.navigateTo(JarvisTab.VOICE) }, modifier = Modifier.weight(1f)) { Text("Voice Studio") }
+                        OutlinedButton(onClick = { viewModel.navigateTo(JarvisTab.VOICE) }, modifier = Modifier.weight(1f)) { Text("Hands-free") }
                         OutlinedButton(onClick = { viewModel.navigateTo(JarvisTab.DASHBOARD) }, modifier = Modifier.weight(1f)) { Text("Engine Core") }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -254,7 +252,7 @@ fun SettingsTabScreen(
             3 -> item { BackgroundBatterySection(uiState, viewModel) }
             4 -> item { MicPermissionCenter(uiState, viewModel) }
             5 -> item { PrivacySecuritySection(uiState, viewModel) }
-            6 -> item { SelfUpgradeSection(uiState, viewModel) }
+            6 -> item { VerifiedReleaseSection(uiState, viewModel) }
             7 -> item { AboutSection() }
             8 -> item { WakeSettingsSection(uiState, viewModel) }
             9 -> item { Column(Modifier.fillMaxWidth().omegaGlassCard(20.dp).padding(14.dp)) { OfflineHdVoiceSettings(uiState, viewModel) } }
@@ -406,6 +404,7 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
             if (keyError.isNotBlank()) Text(keyError, color = OmegaColors.CrimsonErr, fontSize = 12.sp)
         }
         if (confirmRemove) androidx.compose.material3.AlertDialog(onDismissRequest = { confirmRemove = false },
+            containerColor = OmegaColors.SurfaceNavy, shape = RoundedCornerShape(28.dp),
             title = { Text("Remove Gemini key?") },
             text = { Text("Cloud AI and voice will stop until a new key is configured. Offline wake remains available.") },
             confirmButton = { Button(onClick = {
@@ -581,13 +580,13 @@ private fun PrivacySecuritySection(uiState: PanduUiState, viewModel: PanduViewMo
 }
 
 @Composable
-private fun SelfUpgradeSection(uiState: PanduUiState, viewModel: PanduViewModel) {
+private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewModel) {
     val s = uiState.settings
     var slug by remember(s.releaseRepoSlug) { mutableStateOf(s.releaseRepoSlug) }
     var tok by remember(s.releaseAuthToken) { mutableStateOf(s.releaseAuthToken) }
 
     Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp)) {
-        Text("Secure Automatic Self-Upgrade", color = OmegaColors.IceWhite, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        Text("Verified releases", color = OmegaColors.IceWhite, fontSize = 14.sp, fontWeight = FontWeight.Bold)
         Text("Verifies SHA-256 & matches APK signing certificate before launching OS installer.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
         BrainToggleRow("Automatically check verified updates", s.autoCheckVerifiedUpdates) { checked ->
             viewModel.updateSettings { it.copy(autoCheckVerifiedUpdates = checked) }

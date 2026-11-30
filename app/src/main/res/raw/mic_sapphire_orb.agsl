@@ -1,110 +1,44 @@
 uniform float2 iResolution;
 uniform float iTime;
 uniform float iAmplitude;
-uniform float iQuality; // 0.35 = Eco, 0.7 = Balanced, 1.0 = Ultra
-uniform float iActive;  // 0.0 = Standby, 1.0 = Listening
-uniform float iPure;    // Flagship Home: sphere only
+uniform float iQuality;
+uniform float iActive;
+uniform float iPure;
 
-float hash21(float2 p) {
-    p = fract(p * float2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
-}
-
-float noise(float2 p) {
-    float2 i = floor(p);
-    float2 f = fract(p);
-    float2 u = f * f * (3.0 - 2.0 * f);
-    float a = hash21(i);
-    float b = hash21(i + float2(1.0, 0.0));
-    float c = hash21(i + float2(0.0, 1.0));
-    float d = hash21(i + float2(1.0, 1.0));
-    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
-
-float fbm(float2 p, float quality) {
-    float value = 0.0;
-    float amp = 0.5;
-    float2x2 rot = float2x2(0.8, 0.6, -0.6, 0.8);
-    // Octave 1 & 2 always run
-    value += amp * noise(p); p = rot * p * 2.02; amp *= 0.5;
-    value += amp * noise(p); p = rot * p * 2.03; amp *= 0.5;
-    if (quality > 0.5) {
-        value += amp * noise(p); p = rot * p * 2.01; amp *= 0.5;
-    }
-    if (quality > 0.85) {
-        value += amp * noise(p);
-    }
-    return value;
+// Native projected plasma: wave displacement and Fresnel shading, adapted
+// from the recovered Elite CAM orb's sine-product noise and rim lighting.
+float plasma(float3 p, float t) {
+    return sin(p.x * 2.1 + t) * cos(p.y * 2.3 - t * 0.8) * sin(p.z * 2.2 + t * 0.6)
+        + 0.5 * sin(p.x * 4.5 - t * 1.4) * cos(p.y * 4.2 + t * 1.1) * sin(p.z * 4.8);
 }
 
 half4 main(float2 fragCoord) {
-    float2 uv = (fragCoord - float2(0.5, mix(0.46, 0.5, iPure)) * iResolution) / min(iResolution.x, iResolution.y);
+    float2 uv = (fragCoord - float2(0.5, mix(0.46, 0.5, iPure)) * iResolution)
+        / max(1.0, min(iResolution.x, iResolution.y));
+    float t = iTime * (0.65 + iActive * 0.4);
+    float angle = atan(uv.y, uv.x + 0.00001);
+    float radius = mix(0.32, 0.39, iPure);
+    float wave = plasma(float3(cos(angle), sin(angle), 0.3) * 1.4, t);
+    float edge = radius * (1.0 + wave * (0.045 + iAmplitude * 0.08));
     float r = length(uv);
-
-    float pulse = 1.0 + iAmplitude * 0.065 + sin(iTime * 2.4) * 0.012;
-    float sphereRadius = mix(0.34, 0.40, iPure) * pulse;
-
-    float3 col = float3(0.0);
-    float alpha = 0.0;
-
-    // Outer sapphire aura & atmospheric glow
-    float outerGlow = exp(-max(r - sphereRadius, 0.0) * mix(6.5, 18.0, iPure));
-    float3 auraColor = mix(float3(0.06, 0.52, 1.0), float3(0.56, 0.24, 1.0), 0.35 + 0.25 * sin(iTime + uv.x * 3.0));
-    col += auraColor * outerGlow * (0.48 + iAmplitude * 0.42 + iActive * 0.14);
-    alpha = max(alpha, outerGlow * 0.65);
-
-    // 3D Spherical volumetric projection
-    if (r < sphereRadius) {
-        float2 local = uv / sphereRadius;
-        float z = sqrt(max(0.0001, 1.0 - dot(local, local)));
-        float3 normal = normalize(float3(local, z));
-
-        // Spherical UV wrapping for rotating neural filaments
-        float theta = atan(normal.x, normal.z) + iTime * (0.32 + iAmplitude * 0.35);
-        float phi = asin(clamp(normal.y, -1.0, 1.0));
-        float2 sphereUv = float2(theta * 1.4, phi * 2.0);
-
-        float n1 = fbm(sphereUv * 2.1 + float2(iTime * 0.18, -iTime * 0.12), iQuality);
-        float n2 = fbm(sphereUv * 3.6 - float2(iTime * 0.24, iTime * 0.16) + n1 * 1.4, iQuality);
-
-        // Electric neural filaments (sharp ridges)
-        float ridge = pow(1.0 - abs(n2 * 2.0 - 1.0), 3.6);
-        float coreNebula = smoothstep(0.18, 0.85, n1);
-
-        // Fresnel sapphire glass rim
-        float fresnel = pow(1.0 - z, 2.6);
-        float specular = pow(max(0.0, dot(normal, normalize(float3(-0.38, 0.55, 0.74)))), 18.0);
-        float bottomCaustic = pow(max(0.0, dot(normal, normalize(float3(0.0, -0.82, 0.56)))), 4.0);
-
-        float3 deepSapphire = float3(0.015, 0.09, 0.34);
-        float3 electricCyan = float3(0.08, 0.88, 1.0);
-        float3 royalBlue = float3(0.14, 0.42, 1.0);
-        float3 neonViolet = float3(0.62, 0.26, 1.0);
-
-        float3 sphereCol = mix(deepSapphire, royalBlue, coreNebula);
-        float liquid = pow(0.5 + 0.5 * sin(phi * 5.5 + sin(theta * 2.6 + iTime * 0.35) * 2.2 + n1 * 2.6), 9.0);
-        sphereCol = mix(sphereCol, mix(float3(0.018, 0.05, 0.17), float3(0.06, 0.24, 0.49), coreNebula), iPure);
-        sphereCol += float3(0.10, 0.62, 0.95) * liquid * iPure * (0.32 + iAmplitude * 0.45);
-        sphereCol += electricCyan * ridge * (0.95 + iAmplitude * 0.85) * mix(1.0, 0.25, iPure);
-        sphereCol += mix(electricCyan, neonViolet, (0.45 + 0.35 * sin(theta)) * (1.0 - iPure * 0.85)) * fresnel * 1.35;
-        sphereCol += float3(0.55, 0.96, 1.0) * specular * 0.65;
-        sphereCol += float3(0.12, 0.84, 1.0) * bottomCaustic * 0.45;
-
-        // Subtle inner core radial darkening so "MIC" typography stays crystal legible
-        float centerContrast = smoothstep(0.0, 0.55, length(local));
-        sphereCol *= mix(mix(0.62, 1.08, centerContrast), 1.0, iPure);
-
-        // Smooth edge antialiasing
-        float edgeMask = (1.0 - smoothstep(sphereRadius - 0.008, sphereRadius, r));
-        col = mix(col, sphereCol, edgeMask);
-        alpha = max(alpha, edgeMask);
-    }
-
-    // Subtle energy specular bloom ring on sphere boundary
-    float rimLine = exp(-abs(r - sphereRadius) * 85.0);
-    col += float3(0.32, 0.92, 1.0) * rimLine * (0.75 + iAmplitude * 0.5);
-    alpha = max(alpha, rimLine * 0.85);
-
-    return half4(clamp(col, 0.0, 1.0), clamp(alpha, 0.0, 1.0));
+    float2 local = uv / max(edge, 0.01);
+    float z = sqrt(max(0.0, 1.0 - dot(local, local)));
+    float3 n = normalize(float3(local, z + 0.0001));
+    float3 turned = float3(n.x*cos(t*0.3)+n.z*sin(t*0.3), n.y, n.z*cos(t*0.3)-n.x*sin(t*0.3));
+    float noise = plasma(turned * 1.4, t);
+    if (iQuality > 0.5) noise += plasma(turned * 3.5, t*1.3)*0.35;
+    float fresnel = pow(clamp(1.0 - abs(n.z), 0.0, 1.0), 2.4);
+    float3 colorA = float3(0.055,0.647,0.914);
+    float3 colorB = float3(0.545,0.361,0.965);
+    float3 core = float3(0.035,0.051,0.086);
+    float3 energy = mix(colorA, colorB, smoothstep(-0.6,0.8,noise));
+    float3 surface = mix(core, energy, clamp(fresnel*(1.25+iAmplitude),0.0,1.0));
+    surface += energy * pow(fresnel,4.0) * (0.9+iAmplitude*1.5);
+    float filament = pow(clamp(1.0-abs(noise),0.0,1.0),9.0);
+    surface += energy * filament * (0.08 + 0.35*iAmplitude);
+    float mask = 1.0-smoothstep(edge-0.005,edge+0.003,r);
+    float glow = exp(-max(r-edge,0.0)*35.0)*0.19;
+    float alpha = max(mask, glow);
+    float3 col = mix(energy*0.3,surface,mask);
+    return half4(clamp(col,0.0,1.0)*alpha,alpha);
 }

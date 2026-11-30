@@ -97,7 +97,8 @@ fun SapphireMicOrb(
     val reduced = LocalReducedRendering.current
     val foreground by AgentHudBus.isAppInForeground.collectAsState()
     val core by MasterIntelligenceCore.snapshot.collectAsState()
-    val frameMs = if (reduced) 100L else core.budget.targetFrameMs.coerceIn(16L, 100L)
+    val screenInteractive = LocalScreenInteractive.current
+    val frameMs = if (reduced) 66L else maxOf(LocalRenderFrameMs.current, core.budget.targetFrameMs).coerceIn(16L, 100L)
     val particleScale = minOf(LocalParticleScale.current, if (reduced) 0.15f else core.budget.particleScale.coerceIn(0f, 1f))
     val shaderQuality = if (reduced) 0.35f else particleScale
     val isActive = listeningState != AiActivityState.STANDBY
@@ -116,6 +117,7 @@ fun SapphireMicOrb(
     }
 
     // Deterministic orbital particles (zero allocation during draw)
+    val shaderBrush = remember(orbShader) { orbShader?.let { ShaderBrush(it) } }
     val particles = remember {
         List(36) { idx ->
             EnergyParticle(
@@ -131,8 +133,8 @@ fun SapphireMicOrb(
 
     // Adaptive FPS animation clock: pauses completely when backgrounded to save battery & GPU
     var timeSeconds by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(frameMs, foreground, isActive, pureOrb, reduced) {
-        if (!foreground || (pureOrb && !isActive && reduced)) return@LaunchedEffect
+    LaunchedEffect(frameMs, foreground, screenInteractive, isActive, reduced) {
+        if (!foreground || !screenInteractive || (!isActive && reduced)) return@LaunchedEffect
         val minFrameNanos = (if (isActive) frameMs else maxOf(frameMs, 66L)) * 1_000_000L
         var lastTick = 0L
         var lastEmit = 0L
@@ -148,6 +150,7 @@ fun SapphireMicOrb(
                     lastEmit = frameNanos
                 }
             }
+            if (minFrameNanos >= 33_000_000L) kotlinx.coroutines.delay((minFrameNanos / 1_000_000L - 16L).coerceAtLeast(1L))
         }
     }
 
@@ -181,7 +184,7 @@ fun SapphireMicOrb(
                 orbShader.setFloatUniform("iQuality", shaderQuality)
                 orbShader.setFloatUniform("iActive", if (isActive) 1.0f else 0.25f)
                 orbShader.setFloatUniform("iPure", if (pureOrb) 1f else 0f)
-                drawRect(brush = ShaderBrush(orbShader))
+                shaderBrush?.let { drawRect(brush = it) }
             } else {
                 drawCanvasFallbackSapphireOrb(center, minDim * (if (pureOrb) 0.40f else 0.33f), timeSeconds, amplitude)
             }
@@ -234,7 +237,7 @@ fun SapphireMicOrb(
             modifier = Modifier.offset(y = (-6).dp)
         ) {
             Text(
-                text = "MIC",
+                text = "JARVIS",
                 style = TextStyle(
                     brush = Brush.verticalGradient(
                         listOf(Color.White, JarvisColors.BrightCyan, JarvisColors.ElectricCyan)
@@ -245,7 +248,7 @@ fun SapphireMicOrb(
                 )
             )
             Text(
-                text = "MASTER\nINTELLIGENCE\nCORE",
+                text = "ARC CORE",
                 color = JarvisColors.BrightCyan.copy(alpha = 0.92f),
                 fontSize = 7.5.sp,
                 lineHeight = 9.sp,

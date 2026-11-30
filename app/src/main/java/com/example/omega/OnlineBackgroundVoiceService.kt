@@ -10,6 +10,8 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
@@ -67,6 +69,16 @@ class OnlineBackgroundVoiceService : Service() {
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + exceptionHandler)
     private val main = Handler(Looper.getMainLooper())
+    private var screenReceiverRegistered = false
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (!started || closed || !wakeMode) return
+            if (intent?.action == Intent.ACTION_SCREEN_OFF && phase !in setOf("Wake idle", "Locked acknowledgement")) {
+                returnToWake("Screen off — restoring offline wake")
+            }
+            if (phase == "Wake idle" && offlineWake == null) resumeAfterForeground()
+        }
+    }
 
     private lateinit var prefs: OmegaPreferences
     private lateinit var slotManager: ApiSlotManager
@@ -320,6 +332,12 @@ class OnlineBackgroundVoiceService : Service() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        screenReceiverRegistered = runCatching {
+            ContextCompat.registerReceiver(this, screenReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_USER_PRESENT)
+            }, ContextCompat.RECEIVER_NOT_EXPORTED)
+        }.isSuccess
         runCatching { getSystemService(NotificationManager::class.java).cancel(WAKE_ALERT_ID) }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             getSystemService(NotificationManager::class.java).createNotificationChannel(
@@ -393,6 +411,8 @@ class OnlineBackgroundVoiceService : Service() {
             AgentHudBus.isAppInForeground.collect { foreground ->
                 if (foreground && started && wakeMode && phase in listOf("Listening", "Acknowledging", "Live")) {
                     returnToWake("Foreground active — wake rearmed")
+                } else if (!foreground && started && wakeMode) {
+                    resumeAfterForeground()
                 }
             }
         }
@@ -445,7 +465,7 @@ class OnlineBackgroundVoiceService : Service() {
 
         scope.launch {
             while (started) {
-                delay(150L)
+                delay(if (phase == "Wake idle" && offlineWake != null) 300L else 150L)
                 if (!wakeAllowed()) {
                     finish("Stopped by privacy / permission setting")
                     break
@@ -608,6 +628,8 @@ class OnlineBackgroundVoiceService : Service() {
             .setSmallIcon(com.example.R.drawable.mic_ic_jarvis_helmet)
             .setContentTitle("JARVIS INFINITY ${com.example.BuildConfig.VERSION_NAME.substringBefore(' ')}")
             .setContentText(message)
+            .setStyle(Notification.BigTextStyle().bigText(message))
+            .setCategory(Notification.CATEGORY_SERVICE)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -618,8 +640,10 @@ class OnlineBackgroundVoiceService : Service() {
 
     private fun publish(message: String) {
         if (message.startsWith("Listening •") || message.startsWith("Offline wake paused")) {
-            getSharedPreferences("wake_recovery_guard", MODE_PRIVATE).edit().putBoolean("pending", false).apply()
+            val guard = getSharedPreferences("wake_recovery_guard", MODE_PRIVATE)
+            if (guard.getBoolean("pending", false)) guard.edit().putBoolean("pending", false).apply()
         }
+        if (_status.value == message) return
         _status.value = message
         runCatching { getSystemService(NotificationManager::class.java).notify(ID, notification(message)) }
     }
@@ -644,6 +668,10 @@ class OnlineBackgroundVoiceService : Service() {
     override fun onDestroy() {
         started = false
         closed = true
+        if (screenReceiverRegistered) {
+            runCatching { unregisterReceiver(screenReceiver) }
+            screenReceiverRegistered = false
+        }
         releaseWake()
         if (instance === this) instance = null
         scope.cancel()

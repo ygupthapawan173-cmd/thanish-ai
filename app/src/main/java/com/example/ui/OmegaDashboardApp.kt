@@ -31,6 +31,9 @@ import com.example.ui.theme.CosmicSecondaryStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -89,7 +92,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
     val haptic = LocalHapticFeedback.current
     BackHandler(enabled = uiState.currentTab != JarvisTab.HOME) {
         if (uiState.currentTab == JarvisTab.SETTINGS && uiState.settingsCategoryPage >= 0) viewModel.openSettingsPage(-1)
-        else if (uiState.currentTab in setOf(JarvisTab.VOICE, JarvisTab.CONTROL, JarvisTab.DASHBOARD)) viewModel.openSettingsPage(-1)
+        else if (uiState.currentTab == JarvisTab.VOICE && uiState.settingsCategoryPage >= 0) viewModel.navigateTo(JarvisTab.VOICE)
         else viewModel.navigateTo(JarvisTab.HOME)
     }
     MicFirstLaunchPermissions(viewModel)
@@ -198,7 +201,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "OK",
+                        text = "Dismiss",
                         color = OmegaColors.NeonCyan,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
@@ -236,19 +239,36 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
             val primaryTabs = listOf(JarvisTab.HOME, JarvisTab.AI_BRAIN, JarvisTab.VOICE, JarvisTab.CONTROL, JarvisTab.SETTINGS)
             val selectedTab = if (uiState.currentTab in primaryTabs) uiState.currentTab else JarvisTab.SETTINGS
             BoxWithConstraints(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
-                    .clip(RoundedCornerShape(30.dp))
-                    .background(Brush.horizontalGradient(listOf(Color(0xF5120407), Color(0xF522070E), Color(0xF5120407))))
-                    .border(1.dp, Brush.horizontalGradient(listOf(Color(0x77FF1744), Color(0x66FFB300), Color(0x77FF1744))), RoundedCornerShape(30.dp))
-                    .padding(horizontal = 4.dp, vertical = 6.dp)
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).height(78.dp)
             ) {
                 val cellWidth = maxWidth / primaryTabs.size
                 val pillOffset by animateDpAsState(cellWidth * primaryTabs.indexOf(selectedTab),
-                    animationSpec = tween(if (reduced) 0 else 260, easing = FastOutSlowInEasing), label = "Dock active pill")
-                Box(Modifier.offset(x = pillOffset).width(cellWidth).height(52.dp)
-                    .clip(RoundedCornerShape(22.dp)).background(OmegaColors.NeonCyan.copy(alpha = 0.15f))
-                    .border(1.dp, OmegaColors.NeonCyan.copy(alpha = 0.24f), RoundedCornerShape(22.dp)))
-                Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.SpaceEvenly,
+                    animationSpec = tween(if (reduced) 0 else 230, easing = FastOutSlowInEasing), label = "Dock selection")
+                Canvas(Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    val y = h * 0.22f
+                    val path = Path().apply {
+                        moveTo(0f, y + 14.dp.toPx())
+                        quadraticBezierTo(0f, y, 16.dp.toPx(), y)
+                        lineTo(w * 0.34f, y)
+                        cubicTo(w * 0.41f, y, w * 0.40f, 2.dp.toPx(), w * 0.50f, 2.dp.toPx())
+                        cubicTo(w * 0.60f, 2.dp.toPx(), w * 0.59f, y, w * 0.66f, y)
+                        lineTo(w - 16.dp.toPx(), y)
+                        quadraticBezierTo(w, y, w, y + 14.dp.toPx())
+                        lineTo(w, h - 14.dp.toPx())
+                        quadraticBezierTo(w, h, w - 14.dp.toPx(), h)
+                        lineTo(14.dp.toPx(), h)
+                        quadraticBezierTo(0f, h, 0f, h - 14.dp.toPx())
+                        close()
+                    }
+                    drawPath(path, brush = Brush.verticalGradient(listOf(Color(0xFF2B0A12), Color(0xFF080205))))
+                    drawPath(path, brush = Brush.horizontalGradient(listOf(Color(0x88FF1744), Color(0xFFFFB300), Color(0x88FF1744))), style = Stroke(width = 1.dp.toPx()))
+                }
+                Box(Modifier.offset(x = pillOffset, y = 20.dp).width(cellWidth).height(54.dp)
+                    .padding(horizontal = 3.dp).clip(RoundedCornerShape(19.dp))
+                    .background(OmegaColors.NeonCyan.copy(alpha = 0.12f)))
+                Row(Modifier.fillMaxWidth().padding(top = 18.dp).selectableGroup(), horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically) {
                 primaryTabs.forEach { tab ->
                     val selected = selectedTab == tab
@@ -263,6 +283,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                     Column(
                         modifier = Modifier
                             .weight(1f)
+                            .offset(y = if (tab == JarvisTab.VOICE) (-12).dp else 0.dp)
                             .heightIn(min = 52.dp)
                             .clip(RoundedCornerShape(22.dp))
                             .selectable(selected = selected, role = Role.Tab, onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); viewModel.navigateTo(tab) })
@@ -275,7 +296,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                             painter = painterResource(icon),
                             contentDescription = null,
                             tint = if (selected) OmegaColors.NeonCyan else OmegaColors.MutedSlate,
-                            modifier = Modifier.size(25.dp)
+                            modifier = Modifier.size(if (tab == JarvisTab.VOICE) 32.dp else 23.dp)
                         )
                         Spacer(Modifier.height(3.dp))
                         Text(

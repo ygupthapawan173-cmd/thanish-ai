@@ -612,7 +612,7 @@ class GeminiLiveDuplexEngine(
         val rate = 16000
         val minimum = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         check(minimum > 0) { "Unsupported Gemini 16 kHz mono PCM16 input: AudioRecord.getMinBufferSize=$minimum" }
-        val minBuf = minimum.coerceAtLeast(32_000)
+        val minBuf = minimum.coerceAtLeast(32_768)
         val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf)
         audioRecord = rec
         check(rec.state == AudioRecord.STATE_INITIALIZED) { "Microphone busy or unavailable" }
@@ -649,7 +649,7 @@ class GeminiLiveDuplexEngine(
                 if (!isAllowed()) { fail(token, "Live session paused by privacy policy"); break }
                 if (singleTurnComplete || !_state.value.isConnected) continue
                 val cur = SystemClock.elapsedRealtime()
-                if (cur - lastFrameAt > 4_000L || cur - lastNonzeroAt > 10_000L) {
+                if (cur - lastFrameAt > 4_000L) {
                     micRecoveryRequested = true
                 }
                 if (_state.value.isAiSpeaking) {
@@ -672,6 +672,9 @@ class GeminiLiveDuplexEngine(
             val buf = ByteArray(640)
             var emptyReads = 0
             var recoveryAttempts = 0
+            var lastAmplitudeAt = 0L
+            var lastSilenceCheck = 0L
+            var silencedSince = 0L
             val preconnect = com.example.voice.PreconnectPcmBuffer(rate * 2 * AudioCapturePolicy.PRECONNECT_SECONDS)
             fun sendPcm(pcm: ByteArray): Boolean {
                 val b64 = Base64.encodeToString(pcm, Base64.NO_WRAP)
@@ -700,10 +703,20 @@ class GeminiLiveDuplexEngine(
                     val rms = sqrt(sum / (read / 2.0)).toFloat()
                     if (rms > 0f) lastNonzeroAt = sampleNow
                     if (rms > 150f) lastVoiceAt = sampleNow
-                    val amp = (rms / 3000f).coerceIn(0f, 1f)
-                    _state.value = _state.value.copy(amplitude = amp)
-
-                    AudioSpectrumBus.feed(buf, read, rate, false)
+                    if (android.os.Build.VERSION.SDK_INT >= 29 && sampleNow - lastSilenceCheck >= 500L) {
+                        lastSilenceCheck = sampleNow
+                        val silenced = runCatching { rec.activeRecordingConfiguration?.isClientSilenced == true }.getOrDefault(false)
+                        silencedSince = if (!silenced) 0L else if (silencedSince == 0L) sampleNow else silencedSince
+                        if (silencedSince != 0L && sampleNow - silencedSince >= 1_500L) {
+                            micRecoveryRequested = true
+                            continue
+                        }
+                    }
+                    if (!backgroundOwned && AgentHudBus.isAppInForeground.value && sampleNow - lastAmplitudeAt >= 40L) {
+                        lastAmplitudeAt = sampleNow
+                        _state.value = _state.value.copy(amplitude = (rms / 3000f).coerceIn(0f, 1f))
+                        AudioSpectrumBus.feed(buf, read, rate, false)
+                    }
                     if (!_state.value.isConnected) {
                         preconnect.offer(buf, read)
                     } else if (!preconnect.drain(::sendPcm) || !sendPcm(buf.copyOf(read))) {
@@ -734,6 +747,8 @@ class GeminiLiveDuplexEngine(
                             lastFrameAt = SystemClock.elapsedRealtime()
                             lastNonzeroAt = lastFrameAt
                             emptyReads = 0
+                            silencedSince = 0L
+                            lastSilenceCheck = 0L
                             _state.value = _state.value.copy(statusText = "Microphone recovered")
                             true
                         }.getOrElse {

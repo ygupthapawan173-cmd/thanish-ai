@@ -35,14 +35,7 @@ data class VoiceInputState(
     val diagnosticsNote: String = "Ready"
 )
 
-/**
- * V110 Streaming + Fallback Speech Input Controller (Sections 6, 7, 8):
- * - Selects best streaming engine via `VoiceEngineSelector`:
- *   1. `Sarvam Saaras V4` (`wss://api.sarvam.ai/speech-to-text-realtime/ws`) with Telugu+English codemix,
- *      Kotlin acoustic VAD, AEC, Noise Suppression, AGC & mic stall recovery when Sarvam key + consent + network exist.
- *   2. Online-only failover between configured cloud providers; no Android speech recognizer fallback.
- * - Guarantees exclusive single-mic ownership via `VoiceMic.lease`.
- */
+/** Gemini command capture and exclusive microphone ownership. */
 class VoiceInputController(
     private val context: Context,
     private val owner: String = "manual",
@@ -58,10 +51,9 @@ class VoiceInputController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate +
         com.example.security.CrashRecoveryHandler.engineExceptionHandler("Voice recognition") { error -> main.post { if (!released) finishError(8, "Voice engine failed — see Diagnostics") } })
 
-    private var sarvamClient: SarvamRealtimeSttClient? = null
     private var cloudClient: CloudTranscribeClient? = null
     private val tried = mutableSetOf<StreamingVoiceEngineKind>()
-    private var sarvamCollectorJob: Job? = null
+    private var cloudCollectorJob: Job? = null
 
     @Volatile
     private var released = false
@@ -126,21 +118,20 @@ class VoiceInputController(
             return
         }
         val engine = VoiceEngineSelector.selectBest(true, false, true,
-            sarvamKeyProvider().isNotBlank() && StreamingVoiceEngineKind.SARVAM_SAARAS_V4 !in tried,
+            false,
             geminiKeyProvider().isNotBlank() && StreamingVoiceEngineKind.GEMINI_TRANSCRIBE_LIVE !in tried,
-            openAiKeyProvider().isNotBlank() && StreamingVoiceEngineKind.OPENAI_LIVE_TRANSCRIBE !in tried).selectedEngine
+            false).selectedEngine
         if (engine == StreamingVoiceEngineKind.LOCAL_KEYWORD_WAKE) {
             finishError(12, if (tried.isEmpty()) "No configured online speech engine available" else "Configured speech engines exhausted — see diagnostics"); return
         }
         tried += engine
         startedAtMs = SystemClock.elapsedRealtime()
-        if (engine == StreamingVoiceEngineKind.SARVAM_SAARAS_V4) startSarvamStreaming(language)
-        else startCloudStreaming(engine)
+        startCloudStreaming(engine)
     }
 
     private fun startCloudStreaming(engine: StreamingVoiceEngineKind) {
         val token = ++generation
-        val key = if (engine == StreamingVoiceEngineKind.GEMINI_TRANSCRIBE_LIVE) geminiKeyProvider() else openAiKeyProvider()
+        val key = geminiKeyProvider()
         val client = CloudTranscribeClient(engine, key, ::cloudAllowed) { transcript ->
             main.post {
                 if (token != generation || !cloudAllowed()) return@post
@@ -160,13 +151,13 @@ class VoiceInputController(
             }
         }
         cloudClient = client
-        sarvamCollectorJob = scope.launch {
+        cloudCollectorJob = scope.launch {
             client.state.collect { st ->
                 if (token != generation || released) return@collect
                 if (st.error != null) {
                     CrashRecoveryHandler.recordProviderFailure(diagnosticChain, engine.label, st.error)
                     cloudClient?.release(); cloudClient = null
-                    sarvamCollectorJob?.cancel(); sarvamCollectorJob = null
+                    cloudCollectorJob?.cancel(); cloudCollectorJob = null
                     val blocked = cloudBlockReason()
                     if (blocked != null || st.error.startsWith("Cloud audio stopped") || st.error.startsWith("Cloud audio not permitted")) finishError(8, blocked ?: st.error)
                     else if (st.error.startsWith("No speech detected") || st.error.contains("microphone capture silenced")) finishError(7, st.error)
@@ -179,65 +170,6 @@ class VoiceInputController(
             }
         }
         client.start(language, remainingSessionMs())
-    }
-
-    private fun startSarvamStreaming(languageTag: String) {
-        val token = ++generation
-        val stt = SarvamRealtimeSttClient(
-            context = appContext,
-            apiKeyProvider = sarvamKeyProvider,
-            wakeMode = false,
-            captureAllowed = ::cloudAllowed,
-            captureBlockReason = ::cloudBlockReason,
-            diagnosticChainId = { diagnosticChain },
-            onFinalTranscript = { transcript ->
-                if (token != generation || released || !cloudAllowed()) return@SarvamRealtimeSttClient
-                val elapsed = (SystemClock.elapsedRealtime() - startedAtMs).coerceAtLeast(1L)
-                com.example.ai.MasterIntelligenceCore.recordVerified(com.example.ai.EngineId.SPEECH_RECOGNITION)
-                val resolvedLocale = AutoLanguageSession.recordRecognizedText(transcript)
-                lastLocale = resolvedLocale
-                stopInternal()
-                _state.value = VoiceInputState(
-                    isListening = false,
-                    partialTranscript = transcript,
-                    activeLocale = resolvedLocale,
-                    activeEngine = "Sarvam Saaras V4",
-                    diagnosticsNote = "Saaras V4 captured (${elapsed}ms)"
-                )
-                if (lastSpeechEndedAtMs == 0L) lastSpeechEndedAtMs = SystemClock.elapsedRealtime()
-                onFinalTranscript(transcript)
-            }
-        )
-        sarvamClient = stt
-        sarvamCollectorJob = scope.launch {
-            stt.state.collect { s ->
-                if (token != generation || released) return@collect
-                if (s.measuredConnectLatencyMs > 0L) {
-                    VoiceEngineSelector.recordLatency(StreamingVoiceEngineKind.SARVAM_SAARAS_V4, s.measuredConnectLatencyMs)
-                }
-                if (s.error != null) {
-                    CrashRecoveryHandler.recordProviderFailure(diagnosticChain, "Sarvam STT", s.error)
-                    Log.w("OmegaVoice", "Saaras V4 fallback -> next online engine (${s.error})")
-                    sarvamClient?.release()
-                    sarvamClient = null
-                    sarvamCollectorJob?.cancel(); sarvamCollectorJob = null
-                    val blocked = cloudBlockReason()
-                    if (blocked != null || s.error.startsWith("Cloud audio stopped") || s.error.startsWith("Cloud audio not permitted")) finishError(8, blocked ?: s.error)
-                    else if (s.error.startsWith("No speech detected") || s.error.contains("microphone capture silenced")) finishError(7, s.error)
-                    else tryNextCloudEngine()
-                } else {
-                    _state.value = VoiceInputState(
-                        isListening = s.isListening,
-                        partialTranscript = s.partialTranscript,
-                        audioAmplitude = s.amplitude,
-                        activeLocale = AutoLanguageSession.resolveEffectiveLocale(languageTag, lastLocale),
-                        activeEngine = s.engineName,
-                        diagnosticsNote = s.diagnosticsNote
-                    )
-                }
-            }
-        }
-        stt.start(languageTag)
     }
 
     private fun hasValidatedInternet(): Boolean {
@@ -278,10 +210,8 @@ class VoiceInputController(
     private fun stopInternal() {
         ++generation
         main.removeCallbacksAndMessages(null)
-        sarvamCollectorJob?.cancel()
-        sarvamCollectorJob = null
-        sarvamClient?.release()
-        sarvamClient = null
+        cloudCollectorJob?.cancel()
+        cloudCollectorJob = null
         cloudClient?.release()
         cloudClient = null
         VoiceMic.lease.release(this)

@@ -7,9 +7,13 @@ import kotlin.math.*
 /** 256-point Hann-window radix-2 FFT, 16 frequency bands; never opens another microphone. */
 object AudioSpectrumBus {
     data class Frame(val bands: List<Float> = List(16) { 0f }, val playback: Boolean = false, val time: Long = 0L)
+    private val fftWindow = DoubleArray(256) { 0.5 - 0.5 * cos(2.0 * PI * it / 255) }
+    private val fftCos = DoubleArray(256) { cos(-2.0 * PI * it / 256) }
+    private val fftSin = DoubleArray(256) { sin(-2.0 * PI * it / 256) }
     private val _frame = MutableStateFlow(Frame())
     val frame = _frame.asStateFlow()
     @Synchronized fun feed(pcm: ByteArray, size: Int, rate: Int, playback: Boolean) {
+        if (!com.example.control.AgentHudBus.isAppInForeground.value) return
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - _frame.value.time < 40L && _frame.value.playback == playback) return
         if (!playback && _frame.value.playback && now - _frame.value.time < 180L) return
@@ -17,6 +21,7 @@ object AudioSpectrumBus {
         _frame.value = Frame(bands, playback, now)
     }
     @Synchronized fun feedVisualizer(fft: ByteArray) {
+        if (!com.example.control.AgentHudBus.isAppInForeground.value) return
         val now = android.os.SystemClock.elapsedRealtime()
         if (fft.size < 32 || now - _frame.value.time < 40L) return
         val bins = fft.size / 2
@@ -38,14 +43,14 @@ object AudioSpectrumBus {
             val offset = (available - n + i) * 2
             val v = ((pcm[offset+1].toInt() shl 8) or (pcm[offset].toInt() and 255)).toShort() / 32768.0
             val k = Integer.reverse(i) ushr 24
-            re[k] = v * (0.5 - 0.5 * cos(2.0 * PI * i / (n-1)))
+            re[k] = v * fftWindow[i]
         }
         var len = 2
         while (len <= n) {
             val half = len / 2
             for (i in 0 until n step len) for (j in 0 until half) {
-                val a = -2.0 * PI * j / len
-                val c = cos(a); val s = sin(a)
+                val twiddle = j * n / len
+                val c = fftCos[twiddle]; val s = fftSin[twiddle]
                 val k = i+j; val l=k+half
                 val x=re[l]*c-im[l]*s; val y=re[l]*s+im[l]*c
                 re[l]=re[k]-x; im[l]=im[k]-y; re[k]+=x; im[k]+=y

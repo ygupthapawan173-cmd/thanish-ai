@@ -15,8 +15,8 @@ internal fun OfflineHdVoiceSettings(uiState: PanduUiState, viewModel: PanduViewM
     var note by remember { mutableStateOf("") }
     val s = uiState.settings
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Offline Telugu Engine", color = OmegaColors.IceWhite, fontSize = 16.sp)
-        Text("System-integrated + cloud hybrid", color = OmegaColors.EmeraldLive, fontSize = 13.sp)
+        Text("Command Reply Audio", color = OmegaColors.IceWhite, fontSize = 16.sp)
+        Text("Gemini voice · installed Android fallback", color = OmegaColors.EmeraldLive, fontSize = 13.sp)
         Text("External neural pack downloads are disabled. Offline Telugu availability depends on the installed Android speech engine and local voice data.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
         Text(uiState.ttsStatusNote, color = OmegaColors.NeonCyan, fontSize = 12.sp)
         OutlinedButton(onClick = {
@@ -48,24 +48,3 @@ internal fun OfflineHdVoiceSettings(uiState: PanduUiState, viewModel: PanduViewM
     Text("Voice quality and language availability depend on your installed Android speech engine.", color = OmegaColors.MutedSlate, fontSize = 10.sp)
 }
 
-@Composable
-internal fun SarvamKeySettings(uiState: PanduUiState, viewModel: PanduViewModel) {
-    val s = uiState.settings
-    var note by remember { mutableStateOf("") }
-    Text("Optional Sarvam command recognition (API charges may apply)", color = OmegaColors.IceWhite, fontSize = 13.sp)
-    var sarvamDraft by remember(s.sarvamApiKey) { mutableStateOf(s.sarvamApiKey) }
-    OutlinedTextField(value = sarvamDraft, onValueChange = { sarvamDraft = it },
-        label = { Text("Sarvam API key") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = {
-            note = runCatching { viewModel.updateSettings { it.copy(sarvamApiKey = sarvamDraft.trim()) } }
-                .fold({ "Sarvam key saved securely" }, { "Key could not be saved" })
-        }) { Text("Save key") }
-        OutlinedButton(onClick = {
-            note = runCatching { viewModel.updateSettings { it.copy(sarvamApiKey = "") } }
-                .fold({ sarvamDraft = ""; "Sarvam disabled" }, { "Key could not be removed" })
-        }) { Text("Remove") }
-    }
-    if (note.isNotBlank()) Text(note, color = OmegaColors.NeonCyan, fontSize = 12.sp)
-}
