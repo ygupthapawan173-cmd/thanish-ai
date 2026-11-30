@@ -52,6 +52,21 @@ class V109WakeSpeedRegressionTest {
     }
 
     @Test
+    fun preconnectPcmKeepsBoundedChronologicalAudioAndQuietSpeechIsDetected() {
+        val buffer = com.example.voice.PreconnectPcmBuffer(4)
+        buffer.offer(byteArrayOf(1, 2), 2)
+        buffer.offer(byteArrayOf(3, 4), 2)
+        buffer.offer(byteArrayOf(5, 6), 2)
+        val sent = mutableListOf<Byte>()
+        assertTrue(buffer.drain { sent.addAll(it.toList()); true })
+        assertEquals(listOf<Byte>(3, 4, 5, 6), sent)
+        assertTrue(buffer.drain { error("Buffer should be empty") })
+        assertTrue(com.example.voice.AudioCapturePolicy.speechEnergy(120.0, 60.0))
+        assertFalse(com.example.voice.AudioCapturePolicy.speechEnergy(0.0, 60.0))
+        assertFalse(com.example.voice.AudioCapturePolicy.speechEnergy(100.0, 120.0))
+    }
+
+    @Test
     fun duplicateCleanupIsIdempotentAndReleasesMicLeaseExactlyOnce() {
         var cancelCalls = 0
         var shutdownCalls = 0

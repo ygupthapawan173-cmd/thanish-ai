@@ -5,7 +5,6 @@ import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import android.os.Handler
@@ -74,7 +73,6 @@ class SarvamRealtimeSttClient(
     private var captureJob: Job? = null
     private var watchdogJob: Job? = null
     private var audioRecord: AudioRecord? = null
-    private var aec: AcousticEchoCanceler? = null
     private var ns: NoiseSuppressor? = null
     private var agc: AutomaticGainControl? = null
     private var vad: SileroLiveVad? = null
@@ -83,6 +81,8 @@ class SarvamRealtimeSttClient(
     @Volatile private var lastFrameAt = 0L
     @Volatile private var latestPartial = ""
     @Volatile private var startedAtMs = 0L
+    @Volatile private var socketReady = false
+    @Volatile private var peakPcmRms = 0.0
 
     private val _state = MutableStateFlow(StreamSttState())
     val state: StateFlow<StreamSttState> = _state.asStateFlow()
@@ -106,6 +106,8 @@ class SarvamRealtimeSttClient(
 
         val token = ++sessionToken
         latestPartial = ""
+        peakPcmRms = 0.0
+        socketReady = false
         startedAtMs = SystemClock.elapsedRealtime()
         val lang = when (languageTag) { "en-IN" -> "en-IN"; "te-IN" -> "te-IN"; else -> "auto" }
         val mode = if (wakeMode) "transcribe" else "codemix"
@@ -125,12 +127,8 @@ class SarvamRealtimeSttClient(
                 connectTimeoutJob?.cancel(); connectTimeoutJob = null
                 if (!captureAllowed()) { fail(token, "Cloud audio not permitted"); return }
                 val connectMs = (SystemClock.elapsedRealtime() - startedAtMs).coerceAtLeast(1L)
-                runCatching {
-                    vad = SileroLiveVad.open(appContext)
-                    startMicCapture(webSocket, token, connectMs)
-                }.onFailure { err ->
-                    fail(token, err.message ?: "Saaras V4 mic start failed", err)
-                }
+                socketReady = true
+                _state.value = _state.value.copy(measuredConnectLatencyMs = connectMs, diagnosticsNote = if (audioRecord?.recordingState == AudioRecord.RECORDSTATE_RECORDING) "Listening (Saaras V4 • ${connectMs}ms)" else "Starting microphone")
                 }
             }
 
@@ -192,7 +190,17 @@ class SarvamRealtimeSttClient(
                 }
             }
         })
-        connectTimeoutJob = scope.launch { delay(12_000L); fail(token, "Sarvam connection timed out") }
+        connectTimeoutJob = scope.launch { delay(8_000L); if (!socketReady) fail(token, "Sarvam connection timed out") }
+        val ws = webSocket ?: return
+        scope.launch {
+            synchronized(this@SarvamRealtimeSttClient) {
+                if (token != sessionToken || webSocket !== ws || !captureAllowed()) return@synchronized
+                runCatching {
+                    vad = SileroLiveVad.open(appContext)
+                    startMicCapture(ws, token)
+                }.onFailure { err -> fail(token, err.message ?: "Saaras V4 mic start failed", err) }
+            }
+        }
     }
 
     @Synchronized
@@ -208,17 +216,16 @@ class SarvamRealtimeSttClient(
     }
 
     @SuppressLint("MissingPermission")
-    private fun startMicCapture(ws: WebSocket, token: Long, connectMs: Long) {
+    private fun startMicCapture(ws: WebSocket, token: Long) {
         val rate = 16000
         val minimum = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         check(minimum > 0) { "Unsupported Sarvam 16 kHz mono PCM16 input: AudioRecord.getMinBufferSize=$minimum" }
         val min = minimum.coerceAtLeast(3200)
-        val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, min)
+        val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, min)
         audioRecord = rec
         check(rec.state == AudioRecord.STATE_INITIALIZED) { "AudioRecord failed to initialize" }
 
         val sid = rec.audioSessionId
-        aec = runCatching { if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(sid)?.apply { enabled = true } else null }.getOrNull()
         ns = runCatching { if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(sid)?.apply { enabled = true } else null }.getOrNull()
         agc = runCatching { if (AutomaticGainControl.isAvailable()) AutomaticGainControl.create(sid)?.apply { enabled = true } else null }.getOrNull()
 
@@ -229,8 +236,7 @@ class SarvamRealtimeSttClient(
         lastFrameAt = now
         lastSpeechAt = now
         _state.value = _state.value.copy(
-            measuredConnectLatencyMs = connectMs,
-            diagnosticsNote = if (wakeMode) "Online wake active (Saaras V4)" else "Listening (Saaras V4 • ${connectMs}ms)"
+            diagnosticsNote = if (socketReady) "Listening (Saaras V4)" else "Capturing • connecting"
         )
 
         watchdogJob = scope.launch {
@@ -246,8 +252,8 @@ class SarvamRealtimeSttClient(
                     fail(token, "No final command transcript — retry recognition")
                     break
                 }
-                if (!wakeMode && cur - lastSpeechAt > 12_000L && latestPartial.isBlank()) {
-                    fail(token, "No speech detected")
+                if (!wakeMode && socketReady && cur - lastSpeechAt > 12_000L && latestPartial.isBlank()) {
+                    fail(token, "No speech detected (peak PCM RMS " + peakPcmRms.toInt() + ")")
                     break
                 }
             }
@@ -256,6 +262,15 @@ class SarvamRealtimeSttClient(
         captureJob = scope.launch {
             val buf = ByteArray(1024)
             var empty = 0
+            var floor = 60.0
+            var silencedSince = 0L
+            var lastSilenceCheck = 0L
+            val pending = PreconnectPcmBuffer(rate * 2 * AudioCapturePolicy.PRECONNECT_SECONDS)
+            fun sendPcm(pcm: ByteArray, count: Int): Boolean {
+                if (token != sessionToken || !captureAllowed()) return false
+                val chunkMsg = JSONObject().put("event", "audio_input").put("audio", Base64.encodeToString(pcm, 0, count, Base64.NO_WRAP))
+                return ws.queueSize() <= 256 * 1024L && ws.send(chunkMsg.toString())
+            }
             while (isActive && token == sessionToken && webSocket === ws) {
                 val read = try { rec.read(buf, 0, buf.size) } catch (e: Exception) {
                     fail(token, "Sarvam microphone read failed", e)
@@ -273,21 +288,28 @@ class SarvamRealtimeSttClient(
                         i += 2
                     }
                     val rms = sqrt(sum / (read / 2.0)).toFloat()
+                    peakPcmRms = maxOf(peakPcmRms, rms.toDouble())
+                    if (android.os.Build.VERSION.SDK_INT >= 29 && lastFrameAt - lastSilenceCheck >= 500L) {
+                        lastSilenceCheck = lastFrameAt
+                        val silenced = runCatching { rec.activeRecordingConfiguration?.isClientSilenced == true }.getOrDefault(false)
+                        if (silenced) {
+                            if (silencedSince == 0L) silencedSince = lastFrameAt
+                            if (lastFrameAt - silencedSince >= 1_500L) { fail(token, "Android microphone capture silenced"); break }
+                        } else silencedSince = 0L
+                    }
                     val speechVad = synchronized(this@SarvamRealtimeSttClient) {
                         if (token != sessionToken) return@launch
-                        vad?.update(buf, read) ?: (rms > 180f)
+                        vad?.update(buf, read) == true || AudioCapturePolicy.speechEnergy(rms.toDouble(), floor)
                     }
-                    if (speechVad) lastSpeechAt = SystemClock.elapsedRealtime()
+                    if (speechVad) lastSpeechAt = SystemClock.elapsedRealtime() else floor = AudioCapturePolicy.nextNoiseFloor(rms.toDouble(), floor)
                     _state.value = _state.value.copy(amplitude = (rms / 2800f).coerceIn(0f, 1f))
 
                     // Preserve the PCM timeline: server-side VAD needs silence as well as speech.
                     // Cloud capture is enabled only by the caller after explicit consent.
                     if (!captureAllowed()) { fail(token, "Cloud audio stopped for privacy"); break }
                     if (!wakeMode) AudioSpectrumBus.feed(buf, read, rate, false)
-                    val chunkMsg = JSONObject()
-                        .put("event", "audio_input")
-                        .put("audio", Base64.encodeToString(buf.copyOf(read), Base64.NO_WRAP))
-                    if (ws.queueSize() > 256 * 1024L || !ws.send(chunkMsg.toString())) {
+                    if (!socketReady) { pending.offer(buf, read); continue }
+                    if (!pending.drain { sendPcm(it, it.size) } || !sendPcm(buf, read)) {
                         fail(token, "Audio streaming connection stalled")
                         break
                     }
@@ -316,11 +338,11 @@ class SarvamRealtimeSttClient(
     @Synchronized
     private fun stopInternal() {
         ++sessionToken
+        socketReady = false
         connectTimeoutJob?.cancel(); connectTimeoutJob = null
         watchdogJob?.cancel(); watchdogJob = null
         captureJob?.cancel(); captureJob = null
         runCatching { vad?.close() }; vad = null
-        runCatching { aec?.release() }; aec = null
         runCatching { ns?.release() }; ns = null
         runCatching { agc?.release() }; agc = null
         runCatching { audioRecord?.stop() }; runCatching { audioRecord?.release() }; audioRecord = null

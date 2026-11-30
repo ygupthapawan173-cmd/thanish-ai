@@ -87,6 +87,7 @@ class OnlineBackgroundVoiceService : Service() {
     @Volatile private var wakeGeneration = 0L
     private var retryAt = 0L
     private var wakeFailures = 0
+    private var wakeDiagnosticChain = ""
     private var ackDeadline = 0L
     private var listenDeadline = 0L
     @Volatile private var phase = "Idle"
@@ -219,6 +220,7 @@ class OnlineBackgroundVoiceService : Service() {
             return
         }
         val token = ++wakeGeneration
+        wakeDiagnosticChain = java.util.UUID.randomUUID().toString()
         fun current() = started && !closed && wakeMode && token == wakeGeneration && phase == "Wake idle"
         val client = CloudTranscribeClient(
             StreamingVoiceEngineKind.GEMINI_TRANSCRIBE_LIVE, key,
@@ -244,6 +246,7 @@ class OnlineBackgroundVoiceService : Service() {
                 if (!current()) return@collect
                 if (st.error != null) {
                     val renewal = st.error == "Online wake session renewal"
+                    if (!renewal) com.example.security.CrashRecoveryHandler.recordProviderFailure(wakeDiagnosticChain, "Gemini background wake", com.example.security.DiagnosticRedaction.clean(st.error).replace(key, "[REDACTED]"))
                     wakeFailures = if (renewal) 0 else (wakeFailures + 1).coerceAtMost(10)
                     val wait = HandsFreeWakePolicy.reconnectDelay(st.error, wakeFailures, renewal)
                     retryOnlineWake(wait, if (renewal) "Renewing online wake session" else "Online wake retry — ${com.example.security.DiagnosticRedaction.clean(st.error).replace(key, "[REDACTED]")}")
@@ -427,9 +430,18 @@ class OnlineBackgroundVoiceService : Service() {
                         val hasActiveWake = onlineWake != null
                         val busy = wakeAudioBusy()
                         if ((!onlineWakeAllowed() || busy) && hasActiveWake) {
-                            releaseWake()
+                            // Retain the bounded lock across our own transient mic/TTS handoff.
+                            val appAudioHandoff = AgentHudBus.isMainMicBusy.value || AgentHudBus.isTtsBusy.value
+                            releaseWake(keepCpuAwake = appAudioHandoff)
                             retryAt = now + 250L
-                            publish("Online wake paused — network, screen or microphone unavailable")
+                            val reason = when {
+                                !hasValidatedInternet() -> "network unavailable"
+                                !screenReady() && !prefs.settings.value.screenLockWakeEnabled -> "lock wake disabled"
+                                AgentHudBus.isMainMicBusy.value -> "command microphone busy"
+                                AgentHudBus.isTtsBusy.value -> "voice playback busy"
+                                else -> "audio mode or privacy restriction"
+                            }
+                            publish("Online wake paused — " + reason)
                         } else if (hasActiveWake && wakeSessionDeadline != 0L && now >= wakeSessionDeadline) {
                             wakeFailures = (wakeFailures + 1).coerceAtMost(10)
                             retryOnlineWake(HandsFreeWakePolicy.retryDelay(wakeFailures), "Online wake session restarting")

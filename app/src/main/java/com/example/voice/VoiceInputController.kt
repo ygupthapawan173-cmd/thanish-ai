@@ -121,7 +121,7 @@ class VoiceInputController(
             geminiKeyProvider().isNotBlank() && StreamingVoiceEngineKind.GEMINI_TRANSCRIBE_LIVE !in tried,
             openAiKeyProvider().isNotBlank() && StreamingVoiceEngineKind.OPENAI_LIVE_TRANSCRIBE !in tried).selectedEngine
         if (engine == StreamingVoiceEngineKind.LOCAL_KEYWORD_WAKE) {
-            finishError(12, "No configured online speech engine available"); return
+            finishError(12, if (tried.isEmpty()) "No configured online speech engine available" else "Configured speech engines exhausted — see diagnostics"); return
         }
         tried += engine
         startedAtMs = SystemClock.elapsedRealtime()
@@ -158,7 +158,8 @@ class VoiceInputController(
                     CrashRecoveryHandler.recordProviderFailure(diagnosticChain, engine.label, st.error)
                     cloudClient?.release(); cloudClient = null
                     sarvamCollectorJob?.cancel(); sarvamCollectorJob = null
-                    tryNextCloudEngine()
+                    if (st.error.startsWith("No speech detected") || st.error.contains("microphone capture silenced")) finishError(7, st.error)
+                    else tryNextCloudEngine()
                 } else {
                     if (st.measuredConnectLatencyMs > 0L) VoiceEngineSelector.recordLatency(engine, st.measuredConnectLatencyMs)
                     _state.value = VoiceInputState(isListening = st.isListening, partialTranscript = st.partialTranscript,
@@ -208,7 +209,8 @@ class VoiceInputController(
                     sarvamClient?.release()
                     sarvamClient = null
                     sarvamCollectorJob?.cancel(); sarvamCollectorJob = null
-                    tryNextCloudEngine()
+                    if (s.error.startsWith("No speech detected") || s.error.contains("microphone capture silenced")) finishError(7, s.error)
+                    else tryNextCloudEngine()
                 } else {
                     _state.value = VoiceInputState(
                         isListening = s.isListening,

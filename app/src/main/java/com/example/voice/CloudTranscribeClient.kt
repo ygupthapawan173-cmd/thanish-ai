@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
 import android.os.SystemClock
 import android.util.Base64
@@ -40,10 +39,10 @@ internal class CloudTranscribeClient(
     @Volatile private var socket: WebSocket? = null
     @Volatile private var finished = false
     @Volatile private var captureStarted = false
+    @Volatile private var micRecording = false
     @Volatile private var record: AudioRecord? = null
     private var capture: Job? = null
     private var watchdog: Job? = null
-    private var aec: AcousticEchoCanceler? = null
     private var ns: NoiseSuppressor? = null
     private val partial = StringBuilder()
     // receive() is synchronized; emit only one wake event per microphone session.
@@ -87,6 +86,9 @@ internal class CloudTranscribeClient(
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) { if (!finished && socket === ws) { com.example.security.CrashRecoveryHandler.reportEngineFailure(engine.label, t); fail("Transcription connection failed" + (response?.let { " HTTP " + it.code } ?: "")) } }
             override fun onClosed(ws: WebSocket, code: Int, reason: String) { if (!finished) fail("Transcription closed ($code)") }
         })
+        // Start PCM capture immediately; setup acknowledgement gates network transmission.
+        val activeSocket = socket ?: run { fail("Transcription socket unavailable"); return }
+        capture = scope.launch { recordAudio(activeSocket) }
         watchdog = scope.launch {
             while (isActive && !finished) {
                 delay(200)
@@ -97,7 +99,7 @@ internal class CloudTranscribeClient(
                         fail(if (captureStarted) "Online wake session renewal" else "Transcription connection timed out"); break
                     }
                     val now = SystemClock.elapsedRealtime()
-                    if (captureStarted && now - lastFrameAt > 3_500L) { fail("Online wake microphone stalled"); break }
+                    if (micRecording && now - lastFrameAt > 3_500L) { fail("Online wake microphone stalled"); break }
                     if (HandsFreeWakePolicy.transcriptStalled(speechWithoutTranscriptAt, lastTranscriptAt, now)) {
                         fail("Online wake transcription stalled"); break
                     }
@@ -120,10 +122,8 @@ internal class CloudTranscribeClient(
         if (j.has("error") || type == "error" || type.endsWith("transcription.failed")) { val code = j.optJSONObject("error")?.optInt("code", 0) ?: 0; fail("Transcription provider rejected session (code $code)"); return }
         if ((gemini && j.has("setupComplete")) || (!gemini && type == "session.updated")) {
             if (!captureStarted) {
-                lastFrameAt = SystemClock.elapsedRealtime()
                 captureStarted = true
-                _state.value = _state.value.copy(measuredConnectLatencyMs = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(1L), diagnosticsNote = "Starting microphone")
-                capture = scope.launch { recordAudio(ws) }
+                _state.value = _state.value.copy(measuredConnectLatencyMs = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(1L), diagnosticsNote = if (micRecording) "Listening" else "Starting microphone")
             }
             return
         }
@@ -169,16 +169,16 @@ internal class CloudTranscribeClient(
                 if (finished || !allowed()) return
                 val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
                 check(min > 0)
-                val source = if (continuousWake) MediaRecorder.AudioSource.VOICE_RECOGNITION else MediaRecorder.AudioSource.VOICE_COMMUNICATION
+                val source = MediaRecorder.AudioSource.VOICE_RECOGNITION
                 val r = AudioRecord(source, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, rate / 5))
                 record = r
                 check(r.state == AudioRecord.STATE_INITIALIZED)
-                aec = runCatching { if (!continuousWake && AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(r.audioSessionId)?.apply { enabled = true } else null }.getOrNull()
                 ns = runCatching { if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(r.audioSessionId)?.apply { enabled = true } else null }.getOrNull()
                 r.startRecording()
                 check(r.recordingState == AudioRecord.RECORDSTATE_RECORDING)
                 lastFrameAt = SystemClock.elapsedRealtime()
-                _state.value = _state.value.copy(diagnosticsNote = "Listening")
+                micRecording = true
+                _state.value = _state.value.copy(diagnosticsNote = if (captureStarted) "Listening" else "Capturing • connecting")
                 r
             }
             val pcm = ByteArray(rate / 25 * 2)
@@ -186,7 +186,18 @@ internal class CloudTranscribeClient(
             var lastSpeech = start
             var voiced = 0
             var empty = 0
-            var floor = 120.0
+            var floor = 60.0
+            var peakRms = 0.0
+            var silencedSince = 0L
+            var lastSilenceCheck = 0L
+            val pending = PreconnectPcmBuffer(rate * 2 * AudioCapturePolicy.PRECONNECT_SECONDS)
+            fun sendPcm(data: ByteArray, count: Int): Boolean {
+                if (finished || !allowed()) return false
+                val b64 = Base64.encodeToString(data, 0, count, Base64.NO_WRAP)
+                val event = if (gemini) JSONObject().put("realtimeInput", JSONObject().put("audio", JSONObject().put("mimeType", "audio/pcm;rate=16000").put("data", b64)))
+                    else JSONObject().put("type", "input_audio_buffer.append").put("audio", b64)
+                return ws.queueSize() <= 256 * 1024L && ws.send(event.toString())
+            }
             var consecutiveSpeechFrames = 0
             while (!finished && allowed()) {
                 val n = rec.read(pcm, 0, pcm.size)
@@ -205,8 +216,17 @@ internal class CloudTranscribeClient(
                 val rms = sqrt(sum / (n / 2.0))
                 val now = SystemClock.elapsedRealtime()
                 lastFrameAt = now
-                val speech = rms > maxOf(180.0, floor * 2.6)
-                if (speech) { voiced++; lastSpeech = now } else if (voiced < 3) floor = (floor * 0.95 + rms * 0.05).coerceIn(40.0, 900.0)
+                peakRms = maxOf(peakRms, rms)
+                if (android.os.Build.VERSION.SDK_INT >= 29 && now - lastSilenceCheck >= 500L) {
+                    lastSilenceCheck = now
+                    val silenced = runCatching { rec.activeRecordingConfiguration?.isClientSilenced == true }.getOrDefault(false)
+                    if (silenced) {
+                        if (silencedSince == 0L) silencedSince = now
+                        if (now - silencedSince >= 1_500L) error("Android microphone capture silenced")
+                    } else silencedSince = 0L
+                }
+                val speech = AudioCapturePolicy.speechEnergy(rms, floor)
+                if (speech) { voiced = (voiced + 1).coerceAtMost(100); lastSpeech = now } else floor = AudioCapturePolicy.nextNoiseFloor(rms, floor)
                 if (continuousWake) {
                     // Only monitor speech activity here. No hidden UI waveform or per-frame state churn.
                     consecutiveSpeechFrames = if (speech) (consecutiveSpeechFrames + 1).coerceAtMost(10) else 0
@@ -218,11 +238,9 @@ internal class CloudTranscribeClient(
                     _state.value = _state.value.copy(amplitude = (rms / 3000.0).toFloat().coerceIn(0f, 1f))
                     AudioSpectrumBus.feed(pcm, n, rate, false)
                 }
-                val b64 = Base64.encodeToString(pcm, 0, n, Base64.NO_WRAP)
-                val event = if (gemini) JSONObject().put("realtimeInput", JSONObject().put("audio", JSONObject().put("mimeType", "audio/pcm;rate=16000").put("data", b64)))
-                    else JSONObject().put("type", "input_audio_buffer.append").put("audio", b64)
                 if (!allowed() || finished) { fail("Cloud audio stopped"); return }
-                if (ws.queueSize() > 256 * 1024L || !ws.send(event.toString())) error("Transcription socket stalled")
+                if (!captureStarted) { pending.offer(pcm, n); continue }
+                if (!pending.drain { sendPcm(it, it.size) } || !sendPcm(pcm, n)) error("Transcription socket stalled")
                 if (!continuousWake && voiced >= 3 && (now - lastSpeech > 850L || now - start > 22000L)) {
                     val end = if (gemini) JSONObject().put("realtimeInput", JSONObject().put("audioStreamEnd", true))
                         else JSONObject().put("type", "input_audio_buffer.commit")
@@ -231,7 +249,7 @@ internal class CloudTranscribeClient(
                     _state.value = _state.value.copy(amplitude = 0f, diagnosticsNote = "Finalizing transcript")
                     return
                 }
-                if (!continuousWake && voiced < 3 && now - start > 10000L) error("No speech detected")
+                if (!continuousWake && voiced < 3 && now - start > 10000L && _state.value.partialTranscript.isBlank()) error("No speech detected (peak PCM RMS " + peakRms.toInt() + ")")
             }
             if (!finished) fail("Cloud audio stopped")
         } catch (e: CancellationException) { throw e }
@@ -250,7 +268,7 @@ internal class CloudTranscribeClient(
         _state.value = StreamSttState(engineName = engine.label, error = message, diagnosticsNote = message)
     }
     private fun releaseRecorder() {
-        runCatching { aec?.release() }; aec = null
+        micRecording = false
         runCatching { ns?.release() }; ns = null
         runCatching { record?.stop() }; runCatching { record?.release() }; record = null
     }
