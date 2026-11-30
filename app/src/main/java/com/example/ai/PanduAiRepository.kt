@@ -197,16 +197,11 @@ class PanduAiRepository(
             val geminiKey = s.effectiveGeminiKey().ifBlank {
                 slotManager.slots.value.firstOrNull { it.provider == SlotProvider.GEMINI && it.enabled }?.apiKey.orEmpty()
             }
-            val openAiSlot = slotManager.slots.value.firstOrNull { it.provider == SlotProvider.OPENAI && it.enabled && it.apiKey.isNotBlank() }
-            val openAiKey = s.effectiveOpenAiKey().ifBlank { openAiSlot?.apiKey.orEmpty() }
-            val openAiBase = openAiSlot?.baseUrl ?: s.openAiBaseUrl
-
-            if (geminiKey.isBlank() && openAiKey.isBlank()) {
-                return@withContext Result.failure(IllegalArgumentException("Add at least one Gemini or OpenAI API key to discover models."))
+            if (geminiKey.isBlank()) {
+                return@withContext Result.failure(IllegalArgumentException("Add a Gemini API key to discover models."))
             }
 
             var gemRes: DiscoveredModelsResult? = null
-            var oaiRes: DiscoveredModelsResult? = null
             var firstError: Throwable? = null
 
             if (geminiKey.isNotBlank()) {
@@ -217,18 +212,10 @@ class PanduAiRepository(
                     }
                     .onFailure { firstError = it }
             }
-            if (openAiKey.isNotBlank()) {
-                discoveryService.discoverOpenAiModels(openAiKey, openAiBase)
-                    .onSuccess {
-                        cachedOpenAiModels = it.chatModels
-                        oaiRes = it
-                    }
-                    .onFailure { if (firstError == null) firstError = it }
-            }
-            if (gemRes == null && oaiRes == null) {
+            if (gemRes == null) {
                 Result.failure(firstError ?: IOException("Model discovery failed"))
             } else {
-                Result.success(gemRes to oaiRes)
+                Result.success(gemRes to null)
             }
         }
 
@@ -270,28 +257,7 @@ class PanduAiRepository(
                     ConnectionDiagnosticResult(false, slot.provider.label, slot.preferredModel, latency, e.message ?: "Gemini test failed", code)
                 }
             }
-            SlotProvider.OPENAI -> {
-                try {
-                    val reply = openAiClient.answerOpenAi(
-                        baseUrl = slot.baseUrl,
-                        apiKey = slot.apiKey,
-                        preferredModel = slot.preferredModel,
-                        intelligenceMode = IntelligenceMode.FAST,
-                        freePriority = false,
-                        question = "Reply OK.",
-                        system = "Be concise."
-                    )
-                    val latency = (System.currentTimeMillis() - started).coerceAtLeast(1L)
-                    slotManager.recordOutcome(slot.id, 200, latency, null)
-                    ConnectionDiagnosticResult(true, slot.provider.label, reply.model, latency, "CONNECTED (${latency}ms) • ${reply.model} • ${reply.text}", 200)
-                } catch (e: Exception) {
-                    if (e is CancellationException) throw e
-                    val code = parseHttpCode(e.message)
-                    val latency = (System.currentTimeMillis() - started).coerceAtLeast(1L)
-                    slotManager.recordOutcome(slot.id, code, latency, e.message)
-                    ConnectionDiagnosticResult(false, slot.provider.label, slot.preferredModel, latency, e.message ?: "OpenAI test failed", code)
-                }
-            }
+            SlotProvider.OPENAI -> ConnectionDiagnosticResult(false, slot.provider.label, slot.preferredModel, 0L, "OpenAI is disabled. Configure Gemini.", 0)
             SlotProvider.SARVAM -> {
                 try {
                     val res = com.example.voice.SarvamVoiceClient.testConnection(slot.apiKey)
@@ -330,7 +296,7 @@ class PanduAiRepository(
         )
         val slots = slotManager.getOrderedChatSlots()
         val first = slots.firstOrNull()
-            ?: return@withContext Result.failure(IllegalStateException("Configure a Gemini or OpenAI API key first."))
+            ?: return@withContext Result.failure(IllegalStateException("Configure a Gemini API key first."))
 
         val bgInstruction = "${plan.workflowInstruction} No mobile control tools or private actions run during background Q&A."
         return@withContext runCatching {
@@ -391,7 +357,7 @@ class PanduAiRepository(
             plan = plan,
             activeProvider = s.activeProvider,
             hasGeminiKey = s.effectiveGeminiKey().isNotBlank() || slotManager.getOrderedChatSlots().any { it.provider == SlotProvider.GEMINI },
-            hasOpenAiKey = s.effectiveOpenAiKey().isNotBlank() || slotManager.slots.value.any { it.provider == SlotProvider.OPENAI && it.enabled && it.apiKey.isNotBlank() },
+            hasOpenAiKey = false,
             freePriority = s.freeModelPriority,
             allowPaidModels = s.allowPaidModels,
             preferredGeminiModel = s.geminiChatModel,
@@ -469,12 +435,7 @@ class PanduAiRepository(
 
         val orderedSlots = slotManager.getOrderedChatSlots()
         if (orderedSlots.isEmpty()) {
-            val paidLockedHint = if (!s.allowPaidModels && s.effectiveOpenAiKey().isNotBlank() && s.effectiveGeminiKey().isBlank()) {
-                "Paid OpenAI models require explicit Paid Models authorization in Settings."
-            } else {
-                "Configure a Gemini or OpenAI API key in Settings to use AI features."
-            }
-            return@withContext Result.failure(IllegalStateException(paidLockedHint))
+            return@withContext Result.failure(IllegalStateException("Configure an eligible Gemini API key in Settings. Check key status and quota."))
         }
 
         // 5. Website Extraction (Untrusted content fenced cleanly)

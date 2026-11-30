@@ -591,20 +591,19 @@ fun VoiceTabScreen(
             }
         }
 
-        // Live Duplex Models (Gemini 3.8 Live / GPT-Live 1.1)
+        // Gemini Live duplex models
         item {
             Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp)) {
                 Text("Live Voice Conversation Engines", color = OmegaColors.IceWhite, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(6.dp))
-                ModelCatalogPolicy.REQUESTED_VOICE_MODELS.filter { it.officialId !in setOf("saaras:v4", "gemini-3.5-transcribe-live", "gpt-live-transcribe") }.forEach { vm ->
+                ModelCatalogPolicy.REQUESTED_VOICE_MODELS.filter { it.provider == "GEMINI" && it.officialId != "gemini-3.5-transcribe-live" }.forEach { vm ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (s.geminiLiveVoiceModel == vm.officialId || s.openAiLiveVoiceModel == vm.officialId) OmegaColors.NeonBlue.copy(alpha = 0.2f) else OmegaColors.ElevatedNavy)
+                            .background(if (s.geminiLiveVoiceModel == vm.officialId) OmegaColors.NeonBlue.copy(alpha = 0.2f) else OmegaColors.ElevatedNavy)
                             .clickable {
-                                if (vm.provider == "GEMINI") viewModel.updateSettings { it.copy(geminiLiveVoiceModel = vm.officialId) }
-                                else if (vm.provider == "OPENAI") viewModel.updateSettings { it.copy(openAiLiveVoiceModel = vm.officialId) }
+                                viewModel.updateSettings { it.copy(geminiLiveVoiceModel = vm.officialId) }
                             }
                             .padding(10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -625,12 +624,6 @@ fun VoiceTabScreen(
                         modifier = Modifier.weight(1f)
                     ) {
                         Text(if (uiState.liveDuplexState.isConnected) "Stop Gemini Live" else "Start Gemini Live", fontSize = 12.sp)
-                    }
-                    OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), 
-                        onClick = { viewModel.toggleLiveSession(useOpenAi = true) },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(if (uiState.openAiLiveState.isConnected) "Stop OpenAI Live" else "Start OpenAI Live", color = OmegaColors.NeonCyan, fontSize = 12.sp)
                     }
                 }
             }

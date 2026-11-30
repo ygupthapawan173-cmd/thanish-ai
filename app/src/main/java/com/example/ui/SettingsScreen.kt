@@ -79,7 +79,7 @@ import androidx.compose.foundation.layout.Box
 private data class SettingsSectionMeta(val index: Int, val title: String, val subtitle: String, val aliases: String)
 
 private val SETTINGS_SECTIONS = listOf(
-    SettingsSectionMeta(0, "API Keys & Multi-Slot Manager", "Gemini, OpenAI & Sarvam key slots", "api key slot gemini openai sarvam"),
+    SettingsSectionMeta(0, "API Keys & Multi-Slot Manager", "Gemini & Sarvam key slots", "api key slot gemini sarvam"),
     SettingsSectionMeta(1, "Voice Engine Preferences", "Telugu/English recognition & offline HD voices", "voice offline wake lock telugu"),
     SettingsSectionMeta(2, "Model Discovery & Health", "Free priority, paid authorization & catalog discovery", "models discover health free paid"),
     SettingsSectionMeta(3, "Background Wake Service", "Foreground microphone service & battery optimization", "battery background service ram"),
@@ -393,7 +393,7 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
         Column(Modifier.fillMaxWidth().omegaGlassCard(20.dp).padding(14.dp)) {
             Text("COSMIC API VAULT", color = OmegaColors.NeonCyan, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             Text("Multi-Slot Manager • ${uiState.slots.size}/${ApiSlotManager.MAX_SLOTS}", color = OmegaColors.IceWhite, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-            Text("Five encrypted slots shared by Gemini, OpenAI and Sarvam. ACTIVE means selected for its provider; network availability and paid-tier policy still apply.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+            Text("Five encrypted slots shared by Gemini and Sarvam. ACTIVE means selected for its provider; network availability and paid-tier policy still apply.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
             Text("Gemini quota reminder: limits are applied per Google Cloud project, not per API key. Extra keys in the same project do not increase quota.", color = OmegaColors.AmberWarn, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
             if (uiState.slots.size > ApiSlotManager.MAX_SLOTS) {
                 Text("Existing extra slots preserved. Delete unused entries before adding more.", color = OmegaColors.AmberWarn, fontSize = 12.sp)
@@ -494,7 +494,7 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
             Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(if (editingId == null) "Add API Slot" else "Edit API Slot", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SlotProvider.entries.forEach { provider ->
+                    SlotProvider.entries.filter { it != SlotProvider.OPENAI }.forEach { provider ->
                         FilterChip(selected = newProvider == provider, enabled = editingId == null,
                             onClick = {
                                 newProvider = provider
@@ -600,11 +600,10 @@ private fun ModelDiscoverySection(uiState: PanduUiState, viewModel: PanduViewMod
             onClick = { viewModel.discoverAllModels() },
             colors = ButtonDefaults.buttonColors(containerColor = OmegaColors.NeonBlue),
             modifier = Modifier.fillMaxWidth()
-        ) { Text("Discover Gemini & OpenAI Models Now") }
+        ) { Text("Discover Gemini Models Now") }
         Spacer(Modifier.height(8.dp))
         Text("Discovered Gemini (${uiState.discoveredGeminiModels.size}): ${uiState.discoveredGeminiModels.take(6).joinToString()}", color = OmegaColors.MutedSlate, fontSize = 11.sp)
         Spacer(Modifier.height(4.dp))
-        Text("Discovered OpenAI (${uiState.discoveredOpenAiModels.size}): ${uiState.discoveredOpenAiModels.take(6).joinToString()}", color = OmegaColors.MutedSlate, fontSize = 11.sp)
         Spacer(Modifier.height(8.dp))
         Text(uiState.telemetry.diagnosticSummary(), color = OmegaColors.NeonCyan, fontSize = 11.sp)
         Text(budgetDiagnostics, color = OmegaColors.MutedSlate, fontSize = 11.sp)
@@ -728,7 +727,7 @@ private fun AboutSection() {
         Text("Package: ${BuildConfig.APPLICATION_ID}", color = OmegaColors.MutedSlate, fontSize = 11.sp)
         Spacer(Modifier.height(8.dp))
         Text(
-            "Creator Attribution: Developed by ${CreatorIdentity.CREATOR}. Underlying AI & voice models are provided by Google (Gemini), OpenAI (GPT), and offline neural voice packs.",
+            "Creator Attribution: Developed by ${CreatorIdentity.CREATOR}. Underlying AI & voice models are provided by Google (Gemini), Sarvam voice, and offline neural voice packs.",
             color = OmegaColors.IceWhite.copy(alpha = 0.9f),
             fontSize = 12.sp
         )

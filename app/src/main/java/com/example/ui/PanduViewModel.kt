@@ -410,18 +410,9 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         return slotManager.slots.value.firstOrNull { it.provider == SlotProvider.GEMINI && it.enabled && it.apiKey.isNotBlank() }?.apiKey.orEmpty()
     }
 
-    private fun effectiveOpenAiKey(): String {
-        val direct = preferences.settings.value.effectiveOpenAiKey()
-        if (direct.isNotBlank()) return direct
-        return slotManager.slots.value.firstOrNull { it.provider == SlotProvider.OPENAI && it.enabled && it.apiKey.isNotBlank() }?.apiKey.orEmpty()
-    }
+    private fun effectiveOpenAiKey(): String = ""
 
-    private fun directOpenAiVoiceKey(): String {
-        val s = preferences.settings.value
-        if (s.openAiBaseUrl.trim().trimEnd('/') == "https://api.openai.com/v1" && s.effectiveOpenAiKey().isNotBlank()) return s.effectiveOpenAiKey()
-        return slotManager.slots.value.firstOrNull { it.provider == SlotProvider.OPENAI && it.enabled &&
-            it.baseUrl.trim().trimEnd('/') == "https://api.openai.com/v1" && it.apiKey.isNotBlank() }?.apiKey.orEmpty()
-    }
+    private fun directOpenAiVoiceKey(): String = ""
 
     private fun effectiveSarvamKey(): String = preferences.settings.value.effectiveSarvamKey()
 
@@ -539,8 +530,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                     discoveredGeminiLiveModels = repository.cachedGeminiLiveModels,
                     discoveredOpenAiModels = repository.cachedOpenAiModels,
                     statusBanner = res.fold(
-                        onSuccess = { (g, o) ->
-                            "Discovered ${g?.chatModels?.size ?: 0} Gemini & ${o?.chatModels?.size ?: 0} OpenAI models"
+                        onSuccess = { (g, _) ->
+                            "Discovered ${g?.chatModels?.size ?: 0} Gemini models"
                         },
                         onFailure = { err -> err.message ?: "Model discovery failed" }
                     )
@@ -790,25 +781,17 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleLiveSession(useOpenAi: Boolean = false) {
         clearFollowUp()
         if (useOpenAi) {
-            if (_uiState.value.openAiLiveState.isConnected || _uiState.value.openAiLiveState.isConnecting) {
-                openAiRealtime.disconnect()
-            } else {
-                geminiLiveEngine.disconnect()
-                voiceInputController.stopListening()
-                ttsController.stop()
-                OnlineBackgroundVoiceService.yieldToForeground(appContext)
-                openAiRealtime.connect()
-            }
+            _uiState.update { it.copy(statusBanner = "OpenAI is disabled. Use Gemini Live.") }
+            return
+        }
+        if (_uiState.value.liveDuplexState.isConnected || _uiState.value.liveDuplexState.isConnecting) {
+            geminiLiveEngine.disconnect()
         } else {
-            if (_uiState.value.liveDuplexState.isConnected || _uiState.value.liveDuplexState.isConnecting) {
-                geminiLiveEngine.disconnect()
-            } else {
-                openAiRealtime.disconnect()
-                voiceInputController.stopListening()
-                ttsController.stop()
-                OnlineBackgroundVoiceService.yieldToForeground(appContext)
-                geminiLiveEngine.connect()
-            }
+            openAiRealtime.disconnect()
+            voiceInputController.stopListening()
+            ttsController.stop()
+            OnlineBackgroundVoiceService.yieldToForeground(appContext)
+            geminiLiveEngine.connect()
         }
     }
 
@@ -1211,7 +1194,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             discoveredOpenAi = cur.discoveredOpenAiModels,
             hasGeminiKey = hasGem,
             hasOpenAiKey = hasOai
-        )
+        ).filter { it.spec.provider == "GEMINI" }
 
         val locked = runCatching { appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked }.getOrDefault(false)
         val voiceBench = VoiceEngineSelector.selectBest(
@@ -1232,7 +1215,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         val indicators = listOf(
             DashboardIndicator("1", "Active Provider", s.activeProvider.displayName, if (healthySlots > 0) "Verified slot available" else if (hasGem || hasOai) "Configured — unverified" else "Add key in Settings", healthySlots > 0, JarvisTab.AI_BRAIN),
             DashboardIndicator("2", "Brain Model", s.activeChatModel(), cur.lastModelUsed.ifBlank { "Click Discover to verify" }, true, JarvisTab.AI_BRAIN),
-            DashboardIndicator("3", "Discovered Catalog", "${cur.discoveredGeminiModels.size + cur.discoveredOpenAiModels.size} live", "${cur.discoveredGeminiModels.size} Gemini • ${cur.discoveredOpenAiModels.size} OpenAI", cur.discoveredGeminiModels.isNotEmpty() || cur.discoveredOpenAiModels.isNotEmpty(), JarvisTab.AI_BRAIN),
+            DashboardIndicator("3", "Discovered Catalog", "${cur.discoveredGeminiModels.size} live", "${cur.discoveredGeminiModels.size} Gemini models", cur.discoveredGeminiModels.isNotEmpty(), JarvisTab.AI_BRAIN),
             DashboardIndicator("4", "Free Model Priority", if (s.freeModelPriority) "Free First" else "Balanced", if (s.allowPaidModels) "Paid tier authorized" else "Paid blocked without consent", true, JarvisTab.SETTINGS, 2),
             DashboardIndicator("5", "API Multi-Slots", "$healthySlots/${enabledSlots.size} Ready", "Automatic 401/429 slot failover", healthySlots > 0, JarvisTab.SETTINGS, 0),
             DashboardIndicator("6", "Master Intelligence", "${s.intelligenceMode.label} Mode", cur.lastDomainLabel, true, JarvisTab.AI_BRAIN),

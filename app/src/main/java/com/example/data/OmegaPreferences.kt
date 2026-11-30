@@ -68,9 +68,8 @@ data class OmegaSettings(
     val exaSearchKey: String = ""
 ) {
     fun effectiveGeminiKey(): String = geminiApiKey.trim().ifEmpty { BuildConfig.GEMINI_API_KEY.trim() }
-    fun effectiveOpenAiKey(): String = openAiApiKey.trim().ifEmpty {
-        if (openAiBaseUrl.trim().trimEnd('/') == "https://api.openai.com/v1") "" else BuildConfig.OPENROUTER_API_KEY.trim()
-    }
+    // Legacy field retained for compatibility; OpenAI is not an active provider.
+    fun effectiveOpenAiKey(): String = ""
     fun effectiveSarvamKey(): String = sarvamApiKey.trim()
 
     fun activeChatModel(): String = when (activeProvider) {
@@ -98,11 +97,7 @@ class OmegaPreferences(context: Context) {
     }
 
     private fun load(): OmegaSettings {
-        val rawProvider = prefs.getString(KEY_PROVIDER, AiProvider.GEMINI.name).orEmpty()
-        val provider = when {
-            rawProvider.equals("OPENAI", true) || rawProvider.equals("OPENROUTER", true) -> AiProvider.OPENAI
-            else -> AiProvider.GEMINI
-        }
+        val provider = AiProvider.GEMINI
         val legacyGatewayUrl = prefs.getString("gateway_base_url", "")?.trim()?.trimEnd('/').orEmpty()
         val storedOpenAiUrl = prefs.getString(KEY_OPENAI_BASE_URL, "").orEmpty().ifBlank {
             if (legacyGatewayUrl.contains("openai.com")) legacyGatewayUrl else "https://api.openai.com/v1"
@@ -171,7 +166,7 @@ class OmegaPreferences(context: Context) {
     @Synchronized
     fun update(transform: (OmegaSettings) -> OmegaSettings) {
         val old = _settings.value
-        val u = transform(old).copy(assistantName = "JARVIS INFINITY")
+        val u = transform(old).copy(assistantName = "JARVIS INFINITY", activeProvider = AiProvider.GEMINI)
         val geminiEnc = keepOrProtect(u.geminiApiKey, old.geminiApiKey, KEY_GEMINI_KEY)
         val openAiEnc = keepOrProtect(u.openAiApiKey, old.openAiApiKey, KEY_OPENAI_KEY)
         val sarvamEnc = keepOrProtect(u.sarvamApiKey, old.sarvamApiKey, KEY_SARVAM_KEY)

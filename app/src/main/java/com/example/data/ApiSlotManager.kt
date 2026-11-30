@@ -169,7 +169,6 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
         }
 
         ensurePrimarySlot("primary_gemini", "Primary Gemini", SlotProvider.GEMINI, s.effectiveGeminiKey(), s.geminiChatModel, SlotProvider.GEMINI.defaultBaseUrl)
-        ensurePrimarySlot("primary_openai", "Primary OpenAI GPT", SlotProvider.OPENAI, s.effectiveOpenAiKey(), s.openAiModel, s.openAiBaseUrl)
         ensurePrimarySlot("primary_sarvam", "Primary Sarvam", SlotProvider.SARVAM, s.effectiveSarvamKey(), s.sarvamModel, SlotProvider.SARVAM.defaultBaseUrl)
 
         if (changed) saveSlots(cur)
@@ -177,6 +176,7 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
 
     @Synchronized
     fun upsertSlot(slot: ApiSlot) {
+        require(slot.provider != SlotProvider.OPENAI) { "OpenAI is no longer an active provider" }
         val list = _slots.value.toMutableList()
         val idx = list.indexOfFirst { it.id == slot.id }
         require(idx >= 0 || list.size < MAX_SLOTS) { "Maximum five API slots" }
@@ -253,11 +253,8 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
         if (baseList.none { it.provider == SlotProvider.GEMINI } && s.effectiveGeminiKey().isNotBlank()) {
             baseList.add(ApiSlot("primary_gemini", "Primary Gemini", SlotProvider.GEMINI, apiKey = s.effectiveGeminiKey(), preferredModel = s.geminiChatModel, isPaidTier = false, priority = 0))
         }
-        if (baseList.none { it.provider == SlotProvider.OPENAI } && s.effectiveOpenAiKey().isNotBlank()) {
-            baseList.add(ApiSlot("primary_openai", "Primary OpenAI GPT", SlotProvider.OPENAI, baseUrl = s.openAiBaseUrl, apiKey = s.effectiveOpenAiKey(), preferredModel = s.openAiModel, isPaidTier = true, priority = 1))
-        }
         return ApiSlotSelectionPolicy.selectChatSlots(
-            slots = baseList,
+            slots = baseList.filter { it.provider == SlotProvider.GEMINI },
             preferredProvider = s.activeProvider,
             freePriority = s.freeModelPriority,
             allowPaidModels = s.allowPaidModels
@@ -304,6 +301,7 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
             val arr = JSONArray(raw)
             (0 until arr.length()).mapNotNull { i ->
                 val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                if (SlotProvider.fromStored(o.optString("provider")) == SlotProvider.OPENAI) return@mapNotNull null
                 ApiSlot(
                     id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
                     label = o.optString("label"),
