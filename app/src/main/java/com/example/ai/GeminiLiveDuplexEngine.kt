@@ -106,6 +106,10 @@ class GeminiLiveDuplexEngine(
     private var discoveryJob: Job? = null
     private var connectionGeneration = 0L
     private var catalogKey = ""
+    private data class VerifiedLiveCatalog(val keyDigest: String, val models: List<String>, val verifiedAtMs: Long)
+    private var verifiedCatalog: VerifiedLiveCatalog? = null
+    private fun keyDigest(key: String): String = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(key.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
     private val completedLiveTurns = java.util.ArrayDeque<String>()
     private val inputTranscript = StringBuilder()
     private val outputTranscript = StringBuilder()
@@ -155,13 +159,26 @@ class GeminiLiveDuplexEngine(
             _state.value = LiveDuplexState(error = "Configure your Gemini API key for Live Voice.")
             return
         }
+        if (!isAllowed()) {
+            wanted = false
+            _state.value = LiveDuplexState(error = "Live session not permitted right now")
+            return
+        }
         val generation = ++connectionGeneration
-        _state.value = LiveDuplexState(isConnecting = true, statusText = "Discovering available Live models")
+        _state.value = LiveDuplexState(isConnecting = true, statusText = "Checking verified Live models")
         discoveryJob = scope.launch {
-            val discovered = ModelDiscoveryService().discoverGeminiModels(key).getOrNull()
+            val digest = keyDigest(key)
+            val cached = synchronized(this@GeminiLiveDuplexEngine) {
+                verifiedCatalog?.takeIf { it.keyDigest == digest &&
+                    SystemClock.elapsedRealtime() - it.verifiedAtMs in 0L..300_000L }
+            }
+            val models = cached?.models ?: ModelDiscoveryService().discoverGeminiModels(key).getOrNull()?.liveVoiceModels.orEmpty()
             synchronized(this@GeminiLiveDuplexEngine) {
-                if (generation == connectionGeneration && wanted) {
-                    liveCatalog = GeminiModelSelectionPolicy.liveQueue(discovered?.liveVoiceModels.orEmpty(), liveModelProvider())
+                if (generation == connectionGeneration && wanted && isAllowed()) {
+                    if (cached == null && models.isNotEmpty()) {
+                        verifiedCatalog = VerifiedLiveCatalog(digest, models.toList(), SystemClock.elapsedRealtime())
+                    }
+                    liveCatalog = GeminiModelSelectionPolicy.liveQueue(models, liveModelProvider())
                     catalogKey = key
                     if (liveCatalog.isEmpty()) {
                         wanted = false
@@ -213,7 +230,7 @@ class GeminiLiveDuplexEngine(
                             CrashRecoveryHandler.recordHttpStatus("Gemini Live", response.code)
                         if (!isAllowed()) { fail(token, "Live session paused"); return }
                             val generation = JSONObject().put("responseModalities", JSONArray().put("AUDIO"))
-                                .put("speechConfig", JSONObject().put("voiceConfig", JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", voiceNameProvider().takeIf { it in setOf("Charon", "Fenrir", "Kore", "Aoede") } ?: "Charon"))))
+                                .put("speechConfig", JSONObject().put("voiceConfig", JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", com.example.voice.VoiceSpeechPolicy.geminiVoice(voiceNameProvider())))))
                             val setup = JSONObject().put(
                                 "setup",
                                 JSONObject()
@@ -297,6 +314,10 @@ class GeminiLiveDuplexEngine(
     private fun fail(token: Long, message: String, cause: Throwable? = null, httpCode: Int? = null) {
         if (token != session) return
         CrashRecoveryHandler.recordProviderFailure(diagnosticChain, "Gemini Live", message, cause, httpCode)
+        if (httpCode in listOf(401, 403, 404) ||
+            listOf("HTTP 401", "HTTP 403", "HTTP 404").any { message.contains(it, true) }) {
+            verifiedCatalog = null
+        }
         val failedModel = _state.value.activeModel
         val quota = GeminiModelSelectionPolicy.isQuota(message) || httpCode == 429
         val unavailable = httpCode in listOf(404, 500, 502, 503, 504) ||

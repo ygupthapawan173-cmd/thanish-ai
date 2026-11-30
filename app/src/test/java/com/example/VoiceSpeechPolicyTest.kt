@@ -5,6 +5,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VoiceSpeechPolicyTest {
+    @Test fun naturalVoiceSelectionUsesOneSharedAllowlist() {
+        assertEquals(listOf("Charon", "Fenrir", "Puck", "Kore", "Aoede"), VoiceSpeechPolicy.geminiNaturalVoices)
+        VoiceSpeechPolicy.geminiNaturalVoices.forEach { assertEquals(it, VoiceSpeechPolicy.geminiVoice(it)) }
+        assertEquals("Charon", VoiceSpeechPolicy.geminiVoice(""))
+        assertEquals("Charon", VoiceSpeechPolicy.geminiVoice("unknown"))
+    }
+
     @org.junit.Test
     fun maleVoiceSelectionAndRequestedQueues() {
         check(com.example.voice.VoiceSpeechPolicy.isMaleVoiceName("te-in-x-teb-local"))

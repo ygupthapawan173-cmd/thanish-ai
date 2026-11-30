@@ -87,7 +87,7 @@ private val SETTINGS_SECTIONS = listOf(
     SettingsSectionMeta(5, "App Security", "Confirm actions, biometric gate, keystore & lock-screen guard", "privacy security biometric keystore"),
     SettingsSectionMeta(6, "Self-Upgrade Center", "Verify signed GitHub releases, SHA-256 & install", "update upgrade release sha256 apk"),
     SettingsSectionMeta(7, "About", "Version · Developer · Licenses", "about guptha version developer license"),
-    SettingsSectionMeta(8, "Wake & Listening", "Online Hey JARVIS · screen lock", "wake yes boss listening online background"),
+    SettingsSectionMeta(8, "Wake & Listening", "Offline Hey JARVIS · screen lock", "wake yes boss listening online background"),
     SettingsSectionMeta(9, "HD Voice Studio", "Android offline voice · Sarvam · Gemini · Preview", "offline packs english telugu voice download"),
     SettingsSectionMeta(10, "Orb Theme & Neon Accents", "Rendering quality · Cosmic palette", "appearance rendering orb colors animation theme"),
     SettingsSectionMeta(11, "Master Intelligence Core", "Live System & Voice Diagnostics", "diagnostic xray error crash logs engine readiness http"),
@@ -158,6 +158,10 @@ fun SettingsTabScreen(
                         OutlinedButton(onClick = { viewModel.navigateTo(JarvisTab.VOICE) }, modifier = Modifier.weight(1f)) { Text("Voice Studio") }
                         OutlinedButton(onClick = { viewModel.navigateTo(JarvisTab.DASHBOARD) }, modifier = Modifier.weight(1f)) { Text("Engine Core") }
                     }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { viewModel.openSettingsPage(8) }, modifier = Modifier.weight(1f)) { Text("Wake & Mic") }
+                        OutlinedButton(onClick = { viewModel.openSettingsPage(4) }, modifier = Modifier.weight(1f)) { Text("Permissions") }
+                    }
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
@@ -169,7 +173,7 @@ fun SettingsTabScreen(
                     )
                 }
             }
-            val visible = (if (showAdvanced || searchQuery.isNotBlank()) listOf(0, 1, 8, 4, 5, 6, 2, 9, 3, 10, 11, 12, 7) else listOf(0, 1, 8, 4, 5, 6)).map { SETTINGS_SECTIONS[it] }.filter { sec ->
+            val visible = (if (showAdvanced || searchQuery.isNotBlank()) listOf(0, 2, 1, 8, 9, 3, 10, 4, 5, 6, 11, 12, 7) else listOf(0, 1, 8, 3, 4, 5, 6)).map { SETTINGS_SECTIONS[it] }.filter { sec ->
                 SettingsSearchPolicy.matches(searchQuery, sec.title, sec.subtitle, sec.aliases)
             }
             if (visible.isEmpty()) item { Text("No matching settings. Try another search.", color = OmegaColors.IceWhite, modifier = Modifier.fillMaxWidth().omegaGlassCard().padding(16.dp)) }
@@ -561,7 +565,7 @@ internal fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduView
         BrainToggleRow("Gemini Live after background wake", s.useLiveSessionAudio) { checked -> viewModel.updateSettings { it.copy(useLiveSessionAudio = checked) } }
         Text("Natural audio for general conversation. Turn off for phone commands and verified web research. Requires cloud consent and an unlocked device.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
         Text("Gemini natural voice", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
-        listOf(listOf("Charon", "Fenrir"), listOf("Kore", "Aoede")).forEach { voices ->
+        com.example.voice.VoiceSpeechPolicy.geminiNaturalVoices.chunked(2).forEach { voices ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 voices.forEach { voice ->
                     FilterChip(selected = s.geminiTtsVoice == voice, onClick = { viewModel.updateSettings { it.copy(geminiTtsVoice = voice) } }, label = { Text(voice) }, modifier = Modifier.weight(1f))

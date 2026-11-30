@@ -1,6 +1,10 @@
 package com.example.voice
 
 internal object VoiceSpeechPolicy {
+    // Shared selection for Live, persisted preferences and Gemini speech synthesis.
+    val geminiNaturalVoices = listOf("Charon", "Fenrir", "Puck", "Kore", "Aoede")
+    fun geminiVoice(name: String): String = name.takeIf { it in geminiNaturalVoices } ?: "Charon"
+
     // Android Voice has no gender field. Never infer male from a substring of "female".
     fun isMaleVoiceName(name: String): Boolean {
         val id = name.lowercase(java.util.Locale.ROOT)

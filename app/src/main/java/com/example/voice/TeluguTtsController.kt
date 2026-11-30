@@ -213,7 +213,7 @@ class TeluguTtsController(
         if (!backgroundOwned) {
             com.example.omega.OnlineBackgroundVoiceService.yieldToForeground(appContext)
         }
-        var speaker = if (useLocal) "Android installed male voice" else if (sarvamKey.isNotBlank()) "shubh" else "Charon"
+        var speaker = if (useLocal) "Android installed male voice" else if (sarvamKey.isNotBlank()) "shubh" else VoiceSpeechPolicy.geminiVoice(s.geminiTtsVoice)
         var voiceProvider = if (useLocal) "Offline" else if (sarvamKey.isNotBlank()) "Sarvam" else "Gemini"
         var cloudInUse = !useLocal
         _ttsStatus.value = "$voiceProvider ($speaker) synthesizing $langCode..."
@@ -257,7 +257,7 @@ class TeluguTtsController(
                     }
                     if (result.isFailure && geminiKey.isNotBlank() && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s)) {
                         voiceProvider = "Gemini"
-                        speaker = "Charon"
+                        speaker = VoiceSpeechPolicy.geminiVoice(s.geminiTtsVoice)
                         result = withTimeoutOrNull(timeoutMs) { GeminiSpeechOutput.synthesize(geminiKey, clean, speaker, langCode) }
                             ?: Result.failure(java.io.IOException("Gemini voice timed out"))
                         result.exceptionOrNull()?.let { CrashRecoveryHandler.recordProviderFailure(diagnosticChain, "Gemini TTS", it.message ?: "Gemini voice failed", it) }

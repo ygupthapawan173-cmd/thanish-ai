@@ -121,7 +121,7 @@ class OmegaPreferences(context: Context) {
             autoSpeak = prefs.getBoolean(KEY_AUTO_SPEAK, true),
             voicePlaybackSpeed = prefs.getFloat("voice_playback_speed", 1f).takeIf { it.isFinite() }?.coerceIn(0.8f, 1.2f) ?: 1f,
             continuousConversation = prefs.getBoolean("v113_continuous_conversation", false),
-            geminiTtsVoice = prefs.getString("gemini_tts_voice", "Charon").orEmpty().takeIf { it in setOf("Fenrir", "Charon", "Kore", "Aoede") } ?: "Charon",
+            geminiTtsVoice = com.example.voice.VoiceSpeechPolicy.geminiVoice(prefs.getString("gemini_tts_voice", "Charon").orEmpty()),
             offlineVoicePreferred = prefs.getBoolean("offline_voice_preferred", false),
             englishVoicePack = prefs.getString("english_voice_pack", "kitten").orEmpty().takeIf { it in setOf("kitten", "kokoro") } ?: "kitten",
             offlineEnglishSpeaker = prefs.getInt("offline_english_speaker", 0).coerceIn(0, 7),

@@ -70,7 +70,7 @@ internal object GeminiSpeechOutput {
                 JSONArray().put(JSONObject().put("text", VoiceSpeechPolicy.geminiPrompt(text, language))))))
                 .put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("AUDIO"))
                     .put("speechConfig", JSONObject().put("voiceConfig", JSONObject()
-                        .put("prebuiltVoiceConfig", JSONObject().put("voiceName", voice.takeIf { it in setOf("Fenrir", "Charon", "Kore", "Aoede") } ?: "Charon")))))
+                        .put("prebuiltVoiceConfig", JSONObject().put("voiceName", VoiceSpeechPolicy.geminiVoice(voice))))))
             val req = Request.Builder()
                 .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
                 .header("x-goog-api-key", key)
