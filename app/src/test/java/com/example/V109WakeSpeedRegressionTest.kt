@@ -37,6 +37,21 @@ class V109WakeSpeedRegressionTest {
     }
 
     @Test
+    fun backgroundWakeRecoveryRespectsQuotaAndDetectsSilentStalls() {
+        assertEquals(150L, HandsFreeWakePolicy.reconnectDelay("Online wake session renewal", 0, true))
+        assertEquals(500L, HandsFreeWakePolicy.reconnectDelay("Microphone busy", 1, false))
+        assertEquals(60_000L, HandsFreeWakePolicy.reconnectDelay("HTTP 429", 1, false))
+        assertEquals(60_000L, HandsFreeWakePolicy.reconnectDelay("Transcription closed (1008)", 1, false))
+        assertFalse(HandsFreeWakePolicy.transcriptStalled(0L, 0L, 90_000L))
+        assertFalse(HandsFreeWakePolicy.transcriptStalled(1_000L, 0L, 8_999L))
+        assertTrue(HandsFreeWakePolicy.transcriptStalled(1_000L, 0L, 9_000L))
+        assertFalse(HandsFreeWakePolicy.transcriptStalled(1_000L, 2_000L, 9_000L))
+        assertFalse(HandsFreeWakePolicy.finalCommandTranscript(false, true))
+        assertTrue(HandsFreeWakePolicy.finalCommandTranscript(true, false))
+        assertTrue(HandsFreeWakePolicy.finalCommandTranscript(null, true))
+    }
+
+    @Test
     fun duplicateCleanupIsIdempotentAndReleasesMicLeaseExactlyOnce() {
         var cancelCalls = 0
         var shutdownCalls = 0

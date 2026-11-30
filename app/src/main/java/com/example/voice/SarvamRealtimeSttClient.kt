@@ -150,9 +150,15 @@ class SarvamRealtimeSttClient(
                 }.ifBlank {
                     json.optString("text").ifBlank { json.optJSONObject("data")?.optString("text").orEmpty() }
                 }.trim()
-                val isFinal = json.optBoolean("is_final", false) ||
+                val data = json.optJSONObject("data")
+                val explicitFinal = when {
+                    json.has("is_final") && !json.isNull("is_final") -> json.optBoolean("is_final", false)
+                    data?.has("is_final") == true && !data.isNull("is_final") -> data.optBoolean("is_final", false)
+                    else -> null
+                }
+                val isFinal = HandsFreeWakePolicy.finalCommandTranscript(explicitFinal,
                     json.optString("type").equals("transcript", true) ||
-                    json.optString("event").equals("transcript.final", true)
+                        json.optString("event").equals("transcript.final", true))
 
                 if (transcript.isNotBlank()) {
                     lastSpeechAt = SystemClock.elapsedRealtime()
@@ -181,9 +187,8 @@ class SarvamRealtimeSttClient(
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 synchronized(this@SarvamRealtimeSttClient) {
                     if (token != sessionToken) return
-                    val tail = latestPartial
-                    if (!wakeMode && tail.isNotBlank()) deliver(token, tail, false)
-                    else fail(token, "Sarvam connection closed ($code)")
+                    // A partial transcript is never a confirmed command after a lost connection.
+                    fail(token, "Sarvam connection closed ($code)")
                 }
             }
         })
@@ -238,8 +243,7 @@ class SarvamRealtimeSttClient(
                     break
                 }
                 if (!wakeMode && cur - lastSpeechAt > 3_200L && latestPartial.isNotBlank()) {
-                    val spoken = latestPartial
-                    deliver(token, spoken, false)
+                    fail(token, "No final command transcript — retry recognition")
                     break
                 }
                 if (!wakeMode && cur - lastSpeechAt > 12_000L && latestPartial.isBlank()) {

@@ -82,4 +82,18 @@ internal object HandsFreeWakePolicy {
         micBusy || ttsBusy || (inForeground && thinking)
 
     fun retryDelay(failures: Int): Long = (1000L * failures.coerceIn(1, 10)).coerceAtMost(10000L)
+
+    fun reconnectDelay(error: String, failures: Int, renewal: Boolean): Long = when {
+        renewal -> 150L
+        error.contains("429") || error.contains("1008") || error.contains("code 8") -> 60_000L
+        else -> (500L * failures.coerceIn(1, 10)).coerceAtMost(5_000L)
+    }
+
+    /** Distinguish silence from a socket that no longer delivers transcripts after speech. */
+    fun transcriptStalled(speechAt: Long, transcriptAt: Long, now: Long): Boolean =
+        speechAt > 0L && transcriptAt < speechAt && now - speechAt >= 8_000L
+
+    /** Explicit provider partial marker overrides an ambiguous transcript event type. */
+    fun finalCommandTranscript(explicitFinal: Boolean?, finalEvent: Boolean): Boolean =
+        explicitFinal ?: finalEvent
 }

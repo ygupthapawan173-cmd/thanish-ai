@@ -51,6 +51,8 @@ internal class CloudTranscribeClient(
     private var startMs = 0L
     private var lease = false
     @Volatile private var lastFrameAt = 0L
+    @Volatile private var speechWithoutTranscriptAt = 0L
+    @Volatile private var lastTranscriptAt = 0L
 
     @Synchronized
     fun start(languageTag: String, remainingMs: Long = 35_000L) {
@@ -91,10 +93,14 @@ internal class CloudTranscribeClient(
                 if (!allowed()) { fail("Cloud audio stopped for privacy"); break }
                 val elapsed = SystemClock.elapsedRealtime() - startMs
                 if (continuousWake) {
-                    if (elapsed >= captureBudget || (!captureStarted && elapsed >= 15_000L)) {
+                    if (elapsed >= captureBudget || (!captureStarted && elapsed >= 8_000L)) {
                         fail(if (captureStarted) "Online wake session renewal" else "Transcription connection timed out"); break
                     }
-                    if (captureStarted && SystemClock.elapsedRealtime() - lastFrameAt > 5_000L) { fail("Online wake microphone stalled"); break }
+                    val now = SystemClock.elapsedRealtime()
+                    if (captureStarted && now - lastFrameAt > 3_500L) { fail("Online wake microphone stalled"); break }
+                    if (HandsFreeWakePolicy.transcriptStalled(speechWithoutTranscriptAt, lastTranscriptAt, now)) {
+                        fail("Online wake transcription stalled"); break
+                    }
                 } else if (VoiceSessionDeadlinePolicy.cloudExpired(elapsed, captureBudget, captureStarted)) { fail(if (captureStarted) "Transcription timed out" else "Transcription connection timed out"); break }
             }
         }
@@ -126,6 +132,10 @@ internal class CloudTranscribeClient(
             val interim = content.optJSONObject("interimInputTranscription")?.optString("text").orEmpty()
             val final = content.optJSONObject("inputTranscription")?.optString("text").orEmpty()
             if (continuousWake) {
+                if (interim.isNotBlank() || final.isNotBlank()) {
+                    lastTranscriptAt = SystemClock.elapsedRealtime()
+                    speechWithoutTranscriptAt = 0L
+                }
                 if (wakeDelivered) return
                 // Prefer a complete final result (including an inline command) if present.
                 val wakeText = when {
@@ -159,10 +169,11 @@ internal class CloudTranscribeClient(
                 if (finished || !allowed()) return
                 val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
                 check(min > 0)
-                val r = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, rate / 5))
+                val source = if (continuousWake) MediaRecorder.AudioSource.VOICE_RECOGNITION else MediaRecorder.AudioSource.VOICE_COMMUNICATION
+                val r = AudioRecord(source, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, rate / 5))
                 record = r
                 check(r.state == AudioRecord.STATE_INITIALIZED)
-                aec = runCatching { if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(r.audioSessionId)?.apply { enabled = true } else null }.getOrNull()
+                aec = runCatching { if (!continuousWake && AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(r.audioSessionId)?.apply { enabled = true } else null }.getOrNull()
                 ns = runCatching { if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(r.audioSessionId)?.apply { enabled = true } else null }.getOrNull()
                 r.startRecording()
                 check(r.recordingState == AudioRecord.RECORDSTATE_RECORDING)
@@ -176,6 +187,7 @@ internal class CloudTranscribeClient(
             var voiced = 0
             var empty = 0
             var floor = 120.0
+            var consecutiveSpeechFrames = 0
             while (!finished && allowed()) {
                 val n = rec.read(pcm, 0, pcm.size)
                 if (finished) return
@@ -195,8 +207,17 @@ internal class CloudTranscribeClient(
                 lastFrameAt = now
                 val speech = rms > maxOf(180.0, floor * 2.6)
                 if (speech) { voiced++; lastSpeech = now } else if (voiced < 3) floor = (floor * 0.95 + rms * 0.05).coerceIn(40.0, 900.0)
-                _state.value = _state.value.copy(amplitude = (rms / 3000.0).toFloat().coerceIn(0f, 1f))
-                AudioSpectrumBus.feed(pcm, n, rate, false)
+                if (continuousWake) {
+                    // Only monitor speech activity here. No hidden UI waveform or per-frame state churn.
+                    consecutiveSpeechFrames = if (speech) (consecutiveSpeechFrames + 1).coerceAtMost(10) else 0
+                    if (consecutiveSpeechFrames >= 5 && speechWithoutTranscriptAt == 0L && now - lastTranscriptAt > 1_000L) {
+                        speechWithoutTranscriptAt = now
+                    }
+                    if (speechWithoutTranscriptAt != 0L && lastTranscriptAt >= speechWithoutTranscriptAt) speechWithoutTranscriptAt = 0L
+                } else {
+                    _state.value = _state.value.copy(amplitude = (rms / 3000.0).toFloat().coerceIn(0f, 1f))
+                    AudioSpectrumBus.feed(pcm, n, rate, false)
+                }
                 val b64 = Base64.encodeToString(pcm, 0, n, Base64.NO_WRAP)
                 val event = if (gemini) JSONObject().put("realtimeInput", JSONObject().put("audio", JSONObject().put("mimeType", "audio/pcm;rate=16000").put("data", b64)))
                     else JSONObject().put("type", "input_audio_buffer.append").put("audio", b64)
