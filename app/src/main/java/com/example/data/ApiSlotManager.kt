@@ -127,6 +127,20 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
     private val _slots = MutableStateFlow(loadSlots())
     val slots: StateFlow<List<ApiSlot>> = _slots.asStateFlow()
 
+    init {
+        // Remove retired encrypted slots from persisted storage without rewriting active credentials.
+        val raw = prefs.getString(KEY_SLOTS_JSON, "").orEmpty()
+        if (raw.isNotBlank()) runCatching {
+            val old = JSONArray(raw)
+            val retained = JSONArray()
+            for (i in 0 until old.length()) {
+                val item = old.optJSONObject(i) ?: continue
+                if (!item.optString("provider").equals("OPENAI", ignoreCase = true)) retained.put(item)
+            }
+            if (retained.length() != old.length()) prefs.edit().putString(KEY_SLOTS_JSON, retained.toString()).apply()
+        }
+    }
+
     @Synchronized
     fun reloadFromSettingsIfNeeded() {
         if (_slots.value.isEmpty()) {

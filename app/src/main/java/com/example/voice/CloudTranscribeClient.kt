@@ -30,7 +30,7 @@ internal class CloudTranscribeClient(
     private companion object {
         val sharedHttp: OkHttpClient = OkHttpClient.Builder().readTimeout(0, TimeUnit.MILLISECONDS).pingInterval(20, TimeUnit.SECONDS).build()
     }
-    private val rate = if (gemini) 16000 else 24000
+    private val rate = 16000
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO +
         com.example.security.CrashRecoveryHandler.engineExceptionHandler("Cloud STT") { error -> fail("Capture coroutine failed") })
     private val http = sharedHttp
@@ -44,7 +44,6 @@ internal class CloudTranscribeClient(
     private var capture: Job? = null
     private var watchdog: Job? = null
     private var ns: NoiseSuppressor? = null
-    private val partial = StringBuilder()
     // receive() is synchronized; emit only one wake event per microphone session.
     private var wakeDelivered = false
     private var earlyWakeJob: Job? = null
@@ -60,27 +59,21 @@ internal class CloudTranscribeClient(
         if (finished) return
         if (remainingMs <= 0L) { fail("Speech session timed out"); return }
         val captureBudget = if (continuousWake) remainingMs.coerceIn(15_000L, 300_000L) else remainingMs.coerceAtMost(35_000L)
-        if ((continuousWake && !gemini) || key.isBlank() || !allowed()) { fail("Cloud transcription unavailable"); return }
+        if (!gemini || key.isBlank() || !allowed()) { fail("Cloud transcription unavailable"); return }
         if (!VoiceMic.lease.acquire(this)) { fail("Microphone busy"); return }
         lease = true
         if (!continuousWake) AgentHudBus.setMainMicBusy(true, this)
         startMs = SystemClock.elapsedRealtime()
         _state.value = StreamSttState(isListening = true, engineName = engine.label, diagnosticsNote = "Connecting")
-        val req = if (gemini) Request.Builder().url("wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=" + key).build()
-            else Request.Builder().url("wss://api.openai.com/v1/realtime?intent=transcription").header("Authorization", "Bearer " + key).build()
+        val req = Request.Builder().url("wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=" + key).build()
         socket = http.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
                 if (finished || !allowed()) { fail("Cloud consent changed"); return }
-                val setup = if (gemini) JSONObject().put("setup", JSONObject()
+                val setup = JSONObject().put("setup", JSONObject()
                     .put("model", "models/gemini-3.5-transcribe-live")
                     .put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("TEXT")))
                     .put("inputAudioTranscription", JSONObject().put("languageCodes",
                         if (languageTag == "auto") JSONArray() else JSONArray().put(languageTag))))
-                else JSONObject().put("type", "session.update").put("session", JSONObject().put("type", "transcription")
-                    .put("audio", JSONObject().put("input", JSONObject()
-                        .put("format", JSONObject().put("type", "audio/pcm").put("rate", 24000))
-                        .put("transcription", JSONObject().put("model", "gpt-live-transcribe").put("delay", "low"))
-                        .put("turn_detection", JSONObject.NULL))))
                 if (!ws.send(setup.toString())) fail("Transcription setup failed")
             }
             override fun onMessage(ws: WebSocket, text: String) = receive(ws, text)
@@ -122,7 +115,7 @@ internal class CloudTranscribeClient(
         val type = j.optString("type")
         if (continuousWake && j.has("goAway")) { fail("Online wake session renewal"); return }
         if (j.has("error") || type == "error" || type.endsWith("transcription.failed")) { val code = j.optJSONObject("error")?.optInt("code", 0) ?: 0; fail("Transcription provider rejected session (code $code)"); return }
-        if ((gemini && j.has("setupComplete")) || (!gemini && type == "session.updated")) {
+        if (j.has("setupComplete")) {
             if (!captureStarted) {
                 captureStarted = true
                 _state.value = _state.value.copy(measuredConnectLatencyMs = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(1L), diagnosticsNote = if (micRecording) "Listening" else "Starting microphone")
@@ -162,14 +155,6 @@ internal class CloudTranscribeClient(
             } else {
                 if (interim.isNotBlank()) _state.value = _state.value.copy(partialTranscript = interim)
                 if (final.isNotBlank()) complete(final)
-            }
-        } else {
-            if (type == "conversation.item.input_audio_transcription.delta") {
-                partial.append(j.optString("delta"))
-                _state.value = _state.value.copy(partialTranscript = partial.toString())
-            } else if (type == "conversation.item.input_audio_transcription.completed") {
-                val final = j.optString("transcript")
-                if (final.isBlank()) fail("No speech recognized") else complete(final)
             }
         }
     }
@@ -212,8 +197,7 @@ internal class CloudTranscribeClient(
             fun sendPcm(data: ByteArray, count: Int): Boolean {
                 if (finished || !allowed()) return false
                 val b64 = Base64.encodeToString(data, 0, count, Base64.NO_WRAP)
-                val event = if (gemini) JSONObject().put("realtimeInput", JSONObject().put("audio", JSONObject().put("mimeType", "audio/pcm;rate=16000").put("data", b64)))
-                    else JSONObject().put("type", "input_audio_buffer.append").put("audio", b64)
+                val event = JSONObject().put("realtimeInput", JSONObject().put("audio", JSONObject().put("mimeType", "audio/pcm;rate=16000").put("data", b64)))
                 return ws.queueSize() <= 256 * 1024L && ws.send(event.toString())
             }
             var consecutiveSpeechFrames = 0
@@ -260,8 +244,7 @@ internal class CloudTranscribeClient(
                 if (!captureStarted) { pending.offer(pcm, n); continue }
                 if (!pending.drain { sendPcm(it, it.size) } || !sendPcm(pcm, n)) error("Transcription socket stalled")
                 if (!continuousWake && voiced >= 3 && (now - lastSpeech > 850L || now - start > 22000L)) {
-                    val end = if (gemini) JSONObject().put("realtimeInput", JSONObject().put("audioStreamEnd", true))
-                        else JSONObject().put("type", "input_audio_buffer.commit")
+                    val end = JSONObject().put("realtimeInput", JSONObject().put("audioStreamEnd", true))
                     if (!allowed() || finished || !ws.send(end.toString())) error("Transcription commit failed")
                     synchronized(this) { releaseRecorder() }
                     _state.value = _state.value.copy(amplitude = 0f, diagnosticsNote = "Finalizing transcript")

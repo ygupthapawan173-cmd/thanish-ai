@@ -37,7 +37,6 @@ data class WebResearchResult(
  * Real Live Internet Search & Website Content Extraction (Section 5):
  * - Gemini Google Search Grounding (`tools: [{"google_search": {}}]`)
  * - Gemini Deep Research (`POST /v1beta/interactions` background workflow + polling)
- * - OpenAI Responses API Web Search (`tools: [{"type": "web_search"}]`)
  * - SSRF-protected public HTTPS website extraction with explicit untrusted-data fencing
  */
 internal class WebResearchClient {
@@ -274,55 +273,6 @@ internal class WebResearchClient {
     @Suppress("UNUSED_PARAMETER")
     suspend fun runGeminiDeepResearch(apiKey: String, query: String): Result<WebResearchResult> =
         Result.failure(IOException("Paid Deep Research is disabled; use Gemini grounded search"))
-
-    suspend fun searchOpenAiWeb(
-        apiKey: String,
-        baseUrl: String,
-        model: String,
-        query: String,
-        systemInstruction: String,
-        requireGrounding: Boolean = false
-    ): Result<WebResearchResult> = withContext(Dispatchers.IO) {
-        runCatching {
-            require(apiKey.isNotBlank()) { "OpenAI API key missing" }
-            val cleanBase = baseUrl.trim().trimEnd('/').ifEmpty { "https://api.openai.com/v1" }
-            val parsedBase = cleanBase.toHttpUrlOrNull() ?: throw IOException("Invalid API URL")
-            require(parsedBase.isHttps && parsedBase.username.isEmpty() && parsedBase.password.isEmpty()) { "HTTPS API URL required" }
-            val cleanModel = model.trim().ifBlank { "gpt-6.2-sol" }
-            val payload = JSONObject()
-                .put("model", cleanModel)
-                .put("instructions", systemInstruction)
-                .put("input", query)
-                .put("tools", JSONArray().put(JSONObject().put("type", "web_search")))
-            if (requireGrounding) payload.put("max_output_tokens", 4096)
-
-            val req = Request.Builder()
-                .url("$cleanBase/responses")
-                .addHeader("Authorization", "Bearer ${apiKey.trim()}")
-                .addHeader("Content-Type", "application/json")
-                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-                .build()
-
-            providerClient.newCall(req).awaitParsed { resp ->
-                val raw = resp.boundedJsonText(2L * 1024L * 1024L)
-                if (!resp.isSuccessful) {
-                    // Never expose provider bodies or credential-bearing URLs in search diagnostics.
-                    throw IOException("OpenAI Web Search HTTP ${resp.code}")
-                }
-                val json = JSONObject(raw)
-                val (text, rawRefs) = parseOpenAiResponsesOutput(json, allowTextUrls = !requireGrounding)
-                val refs = rankAndVerifySources(rawRefs)
-                if (requireGrounding && refs.isEmpty()) throw IOException("Search returned no citation annotations")
-                if (text.isBlank()) throw IOException("OpenAI Responses returned empty text")
-                WebResearchResult(
-                    answerText = text,
-                    sources = refs,
-                    engineUsed = "OpenAI Web Search ($cleanModel)",
-                    usedDeepResearch = false
-                )
-            }
-        }.onFailure { if (it is CancellationException) throw it }
-    }
 
     companion object {
         internal fun parseExaSearch(json: JSONObject): WebResearchResult {

@@ -25,7 +25,6 @@ import com.example.ai.GeminiLiveDuplexEngine
 import com.example.ai.KnowledgeDomain
 import com.example.ai.LiveDuplexState
 import com.example.ai.ModelCatalogPolicy
-import com.example.ai.OpenAiRealtimeClient
 import com.example.ai.PanduAiRepository
 import com.example.ai.ResolvedBrainModelStatus
 import com.example.ai.SmartActionPolicy
@@ -213,12 +212,6 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         allowedProvider = { preferences.settings.value.cloudAudioConsentGranted && !preferences.settings.value.micPrivacyMuted && AgentHudBus.isAppInForeground.value }
     )
 
-    private val openAiRealtime = OpenAiRealtimeClient(
-        apiKeyProvider = { directOpenAiVoiceKey() },
-        modelProvider = { preferences.settings.value.openAiLiveVoiceModel },
-        allowedProvider = { preferences.settings.value.cloudAudioConsentGranted && !preferences.settings.value.micPrivacyMuted && AgentHudBus.isAppInForeground.value }
-    )
-
     private val _uiState = MutableStateFlow(PanduUiState())
     val uiState: StateFlow<PanduUiState> = _uiState.asStateFlow()
 
@@ -358,13 +351,6 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     cur.copy(liveDuplexState = live, aiActivityState = nextState, audioAmplitude = if (live.isConnected) live.amplitude else 0f)
                 }
-                refreshDerivedMetrics()
-            }
-        }
-        viewModelScope.launch(engineHandler) {
-            openAiRealtime.state.collect { oai ->
-                _uiState.update { cur -> cur.copy(openAiLiveState = oai, audioAmplitude = if (oai.isConnected) oai.amplitude else cur.audioAmplitude,
-                    aiActivityState = when { oai.isAiSpeaking -> AiActivityState.SPEAKING; oai.isConnected -> AiActivityState.LISTENING; else -> cur.aiActivityState }) }
                 refreshDerivedMetrics()
             }
         }
@@ -787,7 +773,6 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         if (_uiState.value.liveDuplexState.isConnected || _uiState.value.liveDuplexState.isConnecting) {
             geminiLiveEngine.disconnect()
         } else {
-            openAiRealtime.disconnect()
             voiceInputController.stopListening()
             ttsController.stop()
             OnlineBackgroundVoiceService.yieldToForeground(appContext)
@@ -853,7 +838,6 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         clearFollowUp()
         voiceInputController.stopListening()
         geminiLiveEngine.disconnect()
-        openAiRealtime.disconnect()
         ttsController.stop()
     }
 
@@ -1250,7 +1234,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         activeQueryJob?.cancel()
         metricsJob?.cancel()
         listOf<() -> Unit>({ voiceInputController.release() }, { ttsController.release() },
-            { geminiLiveEngine.release() }, { openAiRealtime.release() }, { preferences.close() }, { database.close() })
+            { geminiLiveEngine.release() }, { preferences.close() }, { database.close() })
             .forEach { cleanup ->
                 runCatching { cleanup() }.onFailure { com.example.security.CrashRecoveryHandler.reportEngineFailure("Lifecycle cleanup", it) }
             }

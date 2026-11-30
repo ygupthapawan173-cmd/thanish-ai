@@ -89,6 +89,9 @@ class OmegaPreferences(context: Context) {
     }
 
     init {
+        prefs.edit().remove(KEY_OPENAI_KEY).remove(KEY_LEGACY_OPENROUTER_KEY)
+            .remove(KEY_OPENAI_MODEL).remove(KEY_OPENAI_BASE_URL).remove("openai_live_model")
+            .remove("gateway_base_url").apply()
         prefs.registerOnSharedPreferenceChangeListener(changeListener)
     }
 
@@ -98,20 +101,11 @@ class OmegaPreferences(context: Context) {
 
     private fun load(): OmegaSettings {
         val provider = AiProvider.GEMINI
-        val legacyGatewayUrl = prefs.getString("gateway_base_url", "")?.trim()?.trimEnd('/').orEmpty()
-        val storedOpenAiUrl = prefs.getString(KEY_OPENAI_BASE_URL, "").orEmpty().ifBlank {
-            if (legacyGatewayUrl.contains("openai.com")) legacyGatewayUrl else "https://api.openai.com/v1"
-        }
-        val storedOpenAiKey = prefs.getString(KEY_OPENAI_KEY, "").orEmpty().ifBlank {
-            if (legacyGatewayUrl.contains("openai.com")) prefs.getString(KEY_LEGACY_OPENROUTER_KEY, "").orEmpty() else ""
-        }
-
         return OmegaSettings(
             userName = prefs.getString(KEY_USER_NAME, "Boss") ?: "Boss",
             assistantName = "JARVIS INFINITY",
             activeProvider = provider,
             geminiApiKey = KeystoreCryptoManager.decrypt(prefs.getString(KEY_GEMINI_KEY, "").orEmpty()),
-            openAiApiKey = KeystoreCryptoManager.decrypt(storedOpenAiKey),
             sarvamApiKey = KeystoreCryptoManager.decrypt(prefs.getString(KEY_SARVAM_KEY, "").orEmpty()),
             tavilySearchKey = KeystoreCryptoManager.decrypt(prefs.getString(KEY_TAVILY_SEARCH_KEY, "").orEmpty()),
             exaSearchKey = KeystoreCryptoManager.decrypt(prefs.getString(KEY_EXA_SEARCH_KEY, "").orEmpty()),
@@ -119,9 +113,6 @@ class OmegaPreferences(context: Context) {
             sarvamModel = prefs.getString(KEY_SARVAM_MODEL, "bulbul:v4-flash")?.ifBlank { "bulbul:v4-flash" } ?: "bulbul:v4-flash",
             geminiChatModel = prefs.getString(KEY_GEMINI_CHAT_MODEL, "gemini-3.5-flash-lite")?.ifBlank { "gemini-3.5-flash-lite" } ?: "gemini-3.5-flash-lite",
             geminiLiveVoiceModel = prefs.getString(KEY_GEMINI_LIVE_MODEL, "gemini-3.8-live")?.ifBlank { "gemini-3.8-live" } ?: "gemini-3.8-live",
-            openAiLiveVoiceModel = prefs.getString("openai_live_model", "gpt-live-1.1").orEmpty().takeIf { it in setOf("gpt-live-1.1", "gpt-realtime-2.1", "gpt-realtime-2.1-mini") } ?: "gpt-live-1.1",
-            openAiModel = prefs.getString(KEY_OPENAI_MODEL, "gpt-6.2-sol")?.ifBlank { "gpt-6.2-sol" } ?: "gpt-6.2-sol",
-            openAiBaseUrl = storedOpenAiUrl,
             intelligenceMode = IntelligenceMode.fromStored(prefs.getString(KEY_INTEL_MODE, null)),
             freeModelPriority = prefs.getBoolean(KEY_FREE_PRIORITY, true),
             allowPaidModels = prefs.getBoolean(KEY_ALLOW_PAID, false),
@@ -166,9 +157,8 @@ class OmegaPreferences(context: Context) {
     @Synchronized
     fun update(transform: (OmegaSettings) -> OmegaSettings) {
         val old = _settings.value
-        val u = transform(old).copy(assistantName = "JARVIS INFINITY", activeProvider = AiProvider.GEMINI)
+        val u = transform(old).copy(assistantName = "JARVIS INFINITY", activeProvider = AiProvider.GEMINI, openAiApiKey = "")
         val geminiEnc = keepOrProtect(u.geminiApiKey, old.geminiApiKey, KEY_GEMINI_KEY)
-        val openAiEnc = keepOrProtect(u.openAiApiKey, old.openAiApiKey, KEY_OPENAI_KEY)
         val sarvamEnc = keepOrProtect(u.sarvamApiKey, old.sarvamApiKey, KEY_SARVAM_KEY)
         val searchEnc = keepOrProtect(u.tavilySearchKey, old.tavilySearchKey, KEY_TAVILY_SEARCH_KEY)
         val exaEnc = keepOrProtect(u.exaSearchKey, old.exaSearchKey, KEY_EXA_SEARCH_KEY)
@@ -178,7 +168,6 @@ class OmegaPreferences(context: Context) {
             .putString(KEY_USER_NAME, u.userName.trim().ifEmpty { "Boss" })
             .putString(KEY_PROVIDER, u.activeProvider.name)
             .putString(KEY_GEMINI_KEY, geminiEnc)
-            .putString(KEY_OPENAI_KEY, openAiEnc)
             .putString(KEY_SARVAM_KEY, sarvamEnc)
             .putString(KEY_TAVILY_SEARCH_KEY, searchEnc)
             .putString(KEY_EXA_SEARCH_KEY, exaEnc)
@@ -186,9 +175,6 @@ class OmegaPreferences(context: Context) {
             .putString(KEY_SARVAM_MODEL, u.sarvamModel.trim().ifEmpty { "bulbul:v4-flash" })
             .putString(KEY_GEMINI_CHAT_MODEL, u.geminiChatModel.trim().ifEmpty { "gemini-3.5-flash-lite" })
             .putString(KEY_GEMINI_LIVE_MODEL, u.geminiLiveVoiceModel.trim().ifEmpty { "gemini-3.8-live" })
-            .putString("openai_live_model", u.openAiLiveVoiceModel)
-            .putString(KEY_OPENAI_MODEL, u.openAiModel.trim().ifEmpty { "gpt-6.2-sol" })
-            .putString(KEY_OPENAI_BASE_URL, u.openAiBaseUrl.trim().trimEnd('/').ifEmpty { "https://api.openai.com/v1" })
             .putString(KEY_INTEL_MODE, u.intelligenceMode.name)
             .putBoolean(KEY_FREE_PRIORITY, u.freeModelPriority)
             .putBoolean(KEY_ALLOW_PAID, u.allowPaidModels)
@@ -242,8 +228,6 @@ class OmegaPreferences(context: Context) {
             put("activeProvider", s.activeProvider.name)
             put("geminiChatModel", s.geminiChatModel)
             put("geminiLiveVoiceModel", s.geminiLiveVoiceModel)
-            put("openAiLiveVoiceModel", s.openAiLiveVoiceModel)
-            put("openAiModel", s.openAiModel)
             put("sarvamSpeaker", s.sarvamSpeaker)
             put("sarvamModel", s.sarvamModel)
             put("intelligenceMode", s.intelligenceMode.name)

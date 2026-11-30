@@ -54,9 +54,9 @@ data class ConnectionDiagnosticResult(
 
 /**
  * V110 Master AI Repository (Sections 3, 4, 5, 10, 11, 15, 16, 17):
- * - Supports ONLY Google Gemini Direct & OpenAI GPT (plus Sarvam Voice slots)
+ * - Supports Google Gemini Direct (plus Sarvam Voice slots)
  * - Uses temporary in-memory live-session context ONLY (no persistent Personal Memory/Chat DB bloat)
- * - Real live Internet Search (Gemini Google Search Grounding, Deep Research, OpenAI Web Search)
+ * - Real live Internet Search with Gemini grounding and configured search fallback
  * - Safe website extraction with untrusted-content prompt boundaries
  * - Automatic provider switching with strict Free Priority & Paid Authorization enforcement
  */
@@ -67,7 +67,7 @@ class PanduAiRepository(
 ) {
     private val localRouter = LocalCommandRouter(actionExecutor)
     private val discoveryService = ModelDiscoveryService()
-    private val openAiClient = SmartGatewayClient()
+    private data class StreamReply(val text: String, val model: String)
     private val webResearch = WebResearchClient()
 
     private val httpClient = ConnectionRecoveryManager.providerBuilder()
@@ -306,22 +306,12 @@ class PanduAiRepository(
             } else if (SmartAiTaskRouter.isFastVoiceQuestion(prompt, plan)) {
                 // Background replies remain a single text result; the service itself is unchanged.
                 fastVoiceReply(slots, prompt, plan, s, {}, onSpeechPartial).getOrThrow().replyText
-            } else if (first.provider == SlotProvider.GEMINI) {
+            } else {
                 val payload = JSONObject()
                     .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", bgInstruction))))
                     .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
                 val (json, _) = postGeminiWithFallback(first, GeminiModelSelectionPolicy.buildCandidates(s.geminiChatModel, modelsFor(first.apiKey)), payload, s.freeModelPriority)
                 extractGeminiText(json).ifBlank { throw IOException("Empty reply") }
-            } else {
-                openAiClient.answerOpenAi(
-                    baseUrl = first.baseUrl,
-                    apiKey = first.apiKey,
-                    preferredModel = first.preferredModel.ifBlank { s.openAiModel },
-                    intelligenceMode = plan.intelligenceMode,
-                    freePriority = s.freeModelPriority,
-                    question = prompt,
-                    system = bgInstruction
-                ).text
             }
         }.onFailure { if (it is CancellationException) throw it }
     }
@@ -506,32 +496,7 @@ class PanduAiRepository(
                             imageBase64 = attachedImageBase64,
                             onActivityChange = onActivityChange
                         )
-                        SlotProvider.OPENAI -> {
-                            onActivityChange(AiActivityState.THINKING, "Thinking (${slot.preferredModel})...")
-                            val historyCopy = synchronized(liveSessionHistory) { liveSessionHistory.toList() }
-                            val sys = "${plan.workflowInstruction}\nDevice Context: ${actionExecutor.getDeviceContextLine()}"
-                            val reply = openAiClient.answerOpenAi(
-                                baseUrl = slot.baseUrl,
-                                apiKey = slot.apiKey,
-                                preferredModel = slot.preferredModel.ifBlank { s.openAiModel },
-                                intelligenceMode = plan.intelligenceMode,
-                                freePriority = s.freeModelPriority,
-                                question = effectivePrompt,
-                                system = sys,
-                                previous = historyCopy,
-                                imageBase64 = attachedImageBase64,
-                                onPartial = onPartialReply
-                            )
-                            AgentReplyResult(
-                                replyText = reply.text,
-                                sources = extractedSources,
-                                latencyMs = System.currentTimeMillis() - started,
-                                usedModel = reply.model,
-                                providerUsed = "OpenAI GPT (${reply.model})",
-                                domain = plan.domain,
-                                intelligenceMode = plan.intelligenceMode
-                            )
-                        }
+                        SlotProvider.OPENAI -> throw IOException("Retired AI provider")
                         SlotProvider.SARVAM -> throw IOException("Sarvam slot is dedicated to Voice engine")
                     }
                 }
@@ -572,7 +537,7 @@ class PanduAiRepository(
         val started = System.currentTimeMillis()
         val history = synchronized(liveSessionHistory) { liveSessionHistory.toList() }
         val instruction = plan.workflowInstruction + " Speak naturally. Default to two or three short sentences; expand when the user explicitly requests detail. Start with the direct answer. No markdown or tool calls."
-        val eligible = slots.filter { it.provider == SlotProvider.GEMINI || it.provider == SlotProvider.OPENAI }
+        val eligible = slots.filter { it.provider == SlotProvider.GEMINI }
         for ((index, slot) in eligible.withIndex()) {
             coroutineContext.ensureActive()
             val emitted = AtomicBoolean(false)
@@ -584,12 +549,6 @@ class PanduAiRepository(
             }) { partial ->
                 val reply = when (slot.provider) {
                     SlotProvider.GEMINI -> streamGeminiVoice(slot, query, instruction, history, s, partial)
-                    SlotProvider.OPENAI -> openAiClient.answerOpenAi(
-                        baseUrl = slot.baseUrl, apiKey = slot.apiKey,
-                        preferredModel = slot.preferredModel.ifBlank { s.openAiModel },
-                        intelligenceMode = IntelligenceMode.FAST, freePriority = s.freeModelPriority,
-                        question = query, system = instruction, previous = history, onPartial = partial, fastStart = true
-                    )
                     else -> throw IOException("Voice-only slot")
                 }
                 AgentReplyResult(replyText = reply.text, usedModel = reply.model,
@@ -617,7 +576,7 @@ class PanduAiRepository(
     private suspend fun streamGeminiVoice(
         slot: ApiSlot, query: String, instruction: String, history: List<Pair<String, String>>,
         s: OmegaSettings, onPartial: (String) -> Unit
-    ): SmartGatewayClient.Reply {
+    ): StreamReply {
         val chain = geminiQueue(slot, s.geminiChatModel.ifBlank { slot.preferredModel }, s.freeModelPriority)
         val contents = JSONArray()
         history.takeLast(8).forEach { (role, value) ->
@@ -686,7 +645,7 @@ class PanduAiRepository(
                     answer.toString().trim()
                 }
                 activateModel(model, quotaShift)
-                return SmartGatewayClient.Reply(text, model)
+                return StreamReply(text, model)
             } catch (e: IOException) {
                 ApiQuotaTracker.recordFailure(model)
                 last = e
@@ -782,20 +741,6 @@ class PanduAiRepository(
             if (s.tavilySearchKey.isBlank() && s.exaSearchKey.isBlank() && error != null && (!error.message.orEmpty().startsWith("No eligible") || failure.message.orEmpty().startsWith("No eligible"))) failure = error
             // Unknown project identity: never rotate keys to bypass project quota.
             if (GeminiModelSelectionPolicy.isProjectWideQuota(error?.message.orEmpty())) break
-        }
-        // A paid key alone is not authorization. Use only an explicitly paid slot with global opt-in.
-        if (s.allowPaidModels) {
-            val slot = orderedSlots.firstOrNull { it.provider == SlotProvider.OPENAI && it.isPaidTier }
-            if (slot != null) {
-                coroutineContext.ensureActive()
-                onActivityChange(AiActivityState.SEARCHING, "Searching via authorized OpenAI...")
-                val result = webResearch.searchOpenAiWeb(slot.apiKey, slot.baseUrl, slot.preferredModel,
-                    query, instruction, requireGrounding = true)
-                if (result.isSuccess) return result
-                val error = result.exceptionOrNull()
-                if (error is CancellationException) throw error
-                if (error != null) failure = error
-            }
         }
         if (!s.allowPaidModels && s.tavilySearchKey.isBlank() && s.exaSearchKey.isBlank() &&
             (parseHttpCode(failure.message) in setOf(400, 403, 404, 429) || failure.message.orEmpty().startsWith("No eligible"))) {
