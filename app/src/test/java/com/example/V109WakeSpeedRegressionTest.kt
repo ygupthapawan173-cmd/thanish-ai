@@ -23,6 +23,20 @@ class V109WakeSpeedRegressionTest {
     }
 
     @Test
+    fun offlineWakePolicyDoesNotDependOnCloudOrNetwork() {
+        assertTrue(HandsFreeWakePolicy.offlineCaptureAllowed(true, true, false, false))
+        assertTrue(HandsFreeWakePolicy.offlineCaptureAllowed(true, false, true, false))
+        assertFalse(HandsFreeWakePolicy.offlineCaptureAllowed(false, true, true, false))
+        assertFalse(HandsFreeWakePolicy.offlineCaptureAllowed(true, false, false, false))
+        assertFalse(HandsFreeWakePolicy.offlineCaptureAllowed(true, true, true, true))
+        assertTrue(HandsFreeWakePolicy.acceptsOfflineScore(0.5f))
+        assertTrue(HandsFreeWakePolicy.acceptsOfflineScore(0.99f))
+        assertFalse(HandsFreeWakePolicy.acceptsOfflineScore(0.49f))
+        assertFalse(HandsFreeWakePolicy.acceptsOfflineScore(Float.NaN))
+        assertFalse(HandsFreeWakePolicy.acceptsOfflineScore(1.01f))
+    }
+
+    @Test
     fun earlyWakeRequiresCompleteStandaloneGreeting() {
         assertTrue(HandsFreeWakePolicy.matchesEarlyOnlineWake("Hey JARVIS"))
         assertTrue(HandsFreeWakePolicy.matchesEarlyOnlineWake("హే జార్విస్"))

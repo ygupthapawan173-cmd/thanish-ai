@@ -78,6 +78,12 @@ internal object HandsFreeWakePolicy {
         unlocked: Boolean, lockEnabled: Boolean, audioBusy: Boolean): Boolean =
         cloudConsent && ambientConsent && internet && (unlocked || lockEnabled) && !audioBusy
 
+    fun offlineCaptureAllowed(ambientConsent: Boolean, unlocked: Boolean, lockEnabled: Boolean, audioBusy: Boolean): Boolean =
+        ambientConsent && (unlocked || lockEnabled) && !audioBusy
+
+    const val OFFLINE_WAKE_THRESHOLD = 0.5f
+    fun acceptsOfflineScore(score: Float): Boolean = score.isFinite() && score in OFFLINE_WAKE_THRESHOLD..1f
+
     fun foregroundBusy(inForeground: Boolean, micBusy: Boolean, ttsBusy: Boolean, thinking: Boolean): Boolean =
         micBusy || ttsBusy || (inForeground && thinking)
 

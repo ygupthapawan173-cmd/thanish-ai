@@ -9,6 +9,7 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import android.media.MediaDataSource
 import android.media.MediaPlayer
+import android.media.SoundPool
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -19,6 +20,99 @@ import kotlin.math.sin
 object PreloadedAckPlayer {
 
     private val main = Handler(Looper.getMainLooper())
+    private var soundPool: SoundPool? = null
+    private var soundId = 0
+    private var soundReady = false
+    private val ackAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+
+    // A single app-scoped predecoded clip; no network or TTS on wake.
+    private fun prepareSoundPool(context: Context) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { prepareSoundPool(context.applicationContext) }
+            return
+        }
+        if (soundPool != null) return
+        runCatching {
+            val pool = SoundPool.Builder().setMaxStreams(1).setAudioAttributes(ackAttributes).build()
+            soundPool = pool
+            pool.setOnLoadCompleteListener { loadedPool, id, status ->
+                if (loadedPool === soundPool && id == soundId) soundReady = status == 0
+            }
+            soundId = pool.load(context.applicationContext, com.example.R.raw.yes_boss, 1)
+        }.onFailure {
+            runCatching { soundPool?.release() }
+            soundPool = null
+            soundReady = false
+        }
+    }
+
+    // SoundPool has no completion callback. CI verifies the clip is <=800ms.
+    // The 900ms handoff includes a short tail before the command mic starts.
+    @Suppress("DEPRECATION")
+    private fun playPreloaded(context: Context, detectedAt: Long, onDone: () -> Unit): Boolean {
+        val pool = soundPool ?: return false
+        if (!soundReady) return false
+        val audio = context.applicationContext.getSystemService(AudioManager::class.java) ?: return false
+        val owner = Any()
+        var stream = 0
+        var done = false
+        var request: AudioFocusRequest? = null
+        var completion: Runnable? = null
+        lateinit var listener: AudioManager.OnAudioFocusChangeListener
+        fun clear() {
+            completion?.let { main.removeCallbacks(it) }
+            if (stream != 0) runCatching { pool.stop(stream) }
+            if (Build.VERSION.SDK_INT >= 26) request?.let { runCatching { audio.abandonAudioFocusRequest(it) } }
+            else runCatching { audio.abandonAudioFocus(listener) }
+            com.example.control.AgentHudBus.setTtsBusy(owner, false)
+        }
+        fun finish() {
+            if (done) return
+            done = true
+            clear()
+            onDone()
+        }
+        listener = AudioManager.OnAudioFocusChangeListener { change ->
+            if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) main.post { finish() }
+        }
+        return try {
+            val granted = if (Build.VERSION.SDK_INT >= 26) {
+                val r = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(ackAttributes).setOnAudioFocusChangeListener(listener, main).build()
+                request = r
+                audio.requestAudioFocus(r)
+            } else audio.requestAudioFocus(listener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            if (granted != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                com.example.security.CrashRecoveryHandler.recordAudioFocus("Wake acknowledgement: audio focus denied")
+                finish()
+                true
+            } else {
+                com.example.control.AgentHudBus.setTtsBusy(owner, true)
+                stream = pool.play(soundId, 1f, 1f, 1, 0, 1f)
+                if (stream == 0) {
+                    done = true
+                    clear()
+                    false
+                } else {
+                    usingCachedSarvamAudio = true
+                    lastMeasuredAckMs = (SystemClock.elapsedRealtime() - detectedAt).coerceAtLeast(1L)
+                    com.example.security.CrashRecoveryHandler.recordAudioFocus("Wake acknowledgement: SoundPool audio focus granted")
+                    com.example.ai.MasterIntelligenceCore.recordSuccess(com.example.ai.EngineId.VOICE,
+                        lastMeasuredAckMs, "Preloaded Yes Boss scheduled (${lastMeasuredAckMs}ms)")
+                    completion = Runnable { finish() }.also { main.postDelayed(it, 900L) }
+                    true
+                }
+            }
+        } catch (error: Exception) {
+            if (done) true else {
+                done = true
+                clear()
+                false
+            }
+        }
+    }
 
     @Volatile var lastMeasuredAckMs: Long = 0L
         private set
@@ -53,6 +147,7 @@ object PreloadedAckPlayer {
 
     fun preparePredictiveReadiness(context: Context) {
         warmChimePcm.size
+        prepareSoundPool(context)
         predictiveReady = runCatching { ramAckCache.size == 1368 }.getOrDefault(false)
     }
 
@@ -66,13 +161,14 @@ object PreloadedAckPlayer {
         wakeDetectedAtElapsedMs: Long = SystemClock.elapsedRealtime(),
         onDone: () -> Unit
     ) {
-        lastMeasuredAckMs = 0L
-        preparePredictiveReadiness(context)
-        usingCachedSarvamAudio = predictiveReady
-        if (predictiveReady) {
-            playCachedMp3(context, ramAckCache, wakeDetectedAtElapsedMs, onDone)
-        } else {
-            playInstantChime(context, wakeDetectedAtElapsedMs, onDone)
+        main.post {
+            lastMeasuredAckMs = 0L
+            preparePredictiveReadiness(context)
+            usingCachedSarvamAudio = predictiveReady
+            if (playPreloaded(context, wakeDetectedAtElapsedMs, onDone)) return@post
+            // Fixed local audio fallback if SoundPool is still loading.
+            if (predictiveReady) playCachedMp3(context, ramAckCache, wakeDetectedAtElapsedMs, onDone)
+            else playInstantChime(context, wakeDetectedAtElapsedMs, onDone)
         }
     }
 

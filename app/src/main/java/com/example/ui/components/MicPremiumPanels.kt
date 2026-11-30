@@ -85,11 +85,7 @@ fun MicEngineCommandCenter(viewModel: PanduViewModel, detailed: Boolean = false)
     val core by MasterIntelligenceCore.snapshot.collectAsState()
     val state by viewModel.uiState.collectAsState()
     val context = LocalContext.current
-    val wakeConfigured by androidx.compose.runtime.produceState(false, context, state.bgServiceStatus) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching { android.os.Build.VERSION.SDK_INT >= 31 && android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrDefault(false)
-        }
-    }
+    val wakeConfigured = state.settings.onlineWakePriority
     val readiness = EngineId.entries.associateWith { engineReadiness(it, core.engines[it], state, wakeConfigured) }
     val observed = core.engines.values.count { it.updatedAtMs > 0L && it.successCount + it.failureCount > 0L }
     Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp, highlighted = true).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -102,8 +102,7 @@ fun SettingsTabScreen(
     val page = uiState.settingsCategoryPage
     val core by com.example.ai.MasterIntelligenceCore.snapshot.collectAsState()
     val context = LocalContext.current
-    val wakeConfigured = uiState.settings.onlineWakePriority && uiState.settings.cloudAudioConsentGranted &&
-        (uiState.settings.effectiveGeminiKey().isNotBlank() || uiState.slots.any { it.provider == SlotProvider.GEMINI && it.enabled && it.apiKey.isNotBlank() })
+    val wakeConfigured = uiState.settings.onlineWakePriority
     val readyCount = com.example.ai.EngineId.entries.count { id ->
         com.example.ui.components.engineReadiness(id, core.engines[id], uiState, wakeConfigured) == com.example.ai.EngineReadiness.READY
     }
@@ -291,7 +290,7 @@ private fun LiveDiagnosticXRay(uiState: PanduUiState, viewModel: PanduViewModel)
             kotlinx.coroutines.delay(1000)
         }
     }
-    val wakeConfig = if (s.onlineWakePriority && s.cloudAudioConsentGranted && (s.effectiveGeminiKey().isNotBlank() || uiState.slots.any { it.provider == SlotProvider.GEMINI && it.enabled && it.apiKey.isNotBlank() })) "Online Gemini configured; check live status" else "Online wake consent or Gemini key missing"
+    val wakeConfig = if (s.onlineWakePriority) "Offline OpenWakeWord configured; check live status" else "Local wake consent missing"
     fun yes(value: Boolean) = if (value) "Yes" else "No"
     Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Live System & Voice Diagnostics", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold, fontSize = 17.sp)
@@ -305,7 +304,7 @@ private fun LiveDiagnosticXRay(uiState: PanduUiState, viewModel: PanduViewModel)
         }
         Text("STT: " + DiagnosticRedaction.clean(uiState.voiceDiagNote), color = OmegaColors.IceWhite, fontSize = 12.sp)
         Text("TTS: " + DiagnosticRedaction.clean(uiState.ttsStatusNote), color = OmegaColors.IceWhite, fontSize = 12.sp)
-        Text("Cloud wake consent: " + yes(s.onlineWakePriority && s.cloudAudioConsentGranted) + " · No offline speech fallback", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        Text("Local wake consent: " + yes(s.onlineWakePriority) + " · Cloud command consent: " + yes(s.cloudAudioConsentGranted), color = OmegaColors.MutedSlate, fontSize = 12.sp)
         Text("Mic: " + yes(uiState.micPermGranted) + " · Notifications: " + yes(uiState.notifPermGranted) +
             " · Accessibility: " + yes(uiState.accessibilityConnected) + " · Battery unrestricted: " + yes(uiState.batteryOptIgnored) +
             " · Lock wake: " + yes(s.screenLockWakeEnabled), color = OmegaColors.IceWhite, fontSize = 12.sp)
@@ -569,14 +568,14 @@ internal fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduView
 internal fun WakeSettingsSection(uiState: PanduUiState, viewModel: PanduViewModel) {
     val s = uiState.settings
     Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Always-online mode continuously sends microphone audio to Google while enabled, including while minimized and (if allowed below) locked. This can use quota and mobile data. Stop or mute any time.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        Text("Offline Hey JARVIS uses local audio inference while enabled, including while minimized and (if allowed below) locked. Audio is not sent to a provider until online command recognition starts. Stop or mute any time.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
         BrainToggleRow("Allow cloud audio", s.cloudAudioConsentGranted) { checked -> viewModel.updateSettings { it.copy(cloudAudioConsentGranted = checked) } }
-        BrainToggleRow("Consent to always-online microphone", s.onlineWakePriority) { checked -> viewModel.updateSettings { it.copy(onlineWakePriority = checked) } }
-        BrainToggleRow("Hey JARVIS online listening", s.wakeWordEnabled) { viewModel.toggleBackgroundWake(it) }
-        BrainToggleRow("Screen-lock online wake", s.screenLockWakeEnabled) { checked -> viewModel.updateSettings { it.copy(screenLockWakeEnabled = checked) } }
+        BrainToggleRow("Consent to local wake microphone", s.onlineWakePriority) { checked -> viewModel.updateSettings { it.copy(onlineWakePriority = checked) } }
+        BrainToggleRow("Hey JARVIS offline listening", s.wakeWordEnabled) { viewModel.toggleBackgroundWake(it) }
+        BrainToggleRow("Screen-lock wake", s.screenLockWakeEnabled) { checked -> viewModel.updateSettings { it.copy(screenLockWakeEnabled = checked) } }
         Text(uiState.bgServiceStatus, color = OmegaColors.MutedSlate, fontSize = 11.sp)
         OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.testYesBossAck() }, modifier = Modifier.fillMaxWidth()) { Text("Test Yes Boss") }
-        Text("Requires Gemini API key, validated internet, microphone and notification permissions. No offline wake engine.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        Text("Wake requires microphone and notification permissions. Online commands need internet, a configured speech provider and cloud consent. Non-commercial OpenWakeWord test models.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
     }
 }
 
@@ -635,7 +634,7 @@ private fun PrivacySecuritySection(uiState: PanduUiState, viewModel: PanduViewMo
         BrainToggleRow("Confirm Sensitive Phone Actions", s.confirmSensitiveActions) { checked -> viewModel.updateSettings { it.copy(confirmSensitiveActions = checked) } }
         BrainToggleRow("Biometric Safety Lock (Replies/Routines)", s.biometricSafetyLock) { checked -> viewModel.updateSettings { it.copy(biometricSafetyLock = checked) } }
         Spacer(Modifier.height(8.dp))
-        Text("All API keys and tokens are encrypted with Android Keystore AES-256-GCM. Screen-lock online wake requires explicit cloud-audio consent and lock-screen wake permission.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+        Text("All API keys and tokens are encrypted with Android Keystore AES-256-GCM. Screen-lock wake requires local microphone consent and lock-screen wake permission.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
         Spacer(Modifier.height(8.dp))
         OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.clearSessionContext() }, modifier = Modifier.fillMaxWidth()) {
             Text("Clear Temporary Live Session Context", color = OmegaColors.NeonCyan)
@@ -732,7 +731,7 @@ private fun AboutSection() {
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            "Online wake requires internet, a configured Gemini API key, and explicit cloud-audio consent.",
+            "Offline wake is local; commands require internet and explicit cloud-audio consent. OpenWakeWord pretrained classifier: CC BY-NC-SA 4.0, non-commercial test only.",
             color = OmegaColors.MutedSlate,
             fontSize = 11.sp
         )

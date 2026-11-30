@@ -69,7 +69,13 @@ input_source = (root / 'java/com/example/voice/VoiceInputController.kt').read_te
 wake_source = (root / 'java/com/example/omega/OnlineBackgroundVoiceService.kt').read_text()
 assert 'createOnDeviceSpeechRecognizer' not in input_source + wake_source
 assert 'createSpeechRecognizer' not in input_source + wake_source
-assert 'continuousWake = true' in wake_source and 's.cloudAudioConsentGranted && s.onlineWakePriority' in wake_source
+assert 'continuousWake = true' not in wake_source and 'CloudTranscribeClient' not in wake_source
+assert 'OfflineWakeSession' in wake_source and 'offlineCaptureAllowed' in wake_source
+assert 'onnxruntime-android:1.24.3' in gradle and 'noCompress += "onnx"' in gradle
+assert 'SoundPool' in (root / 'java/com/example/voice/PreloadedAckPlayer.kt').read_text()
+assert (root / 'res/raw/yes_boss.ogg').is_file()
+for name in ('melspectrogram.onnx', 'embedding_model.onnx', 'hey_jarvis_v0.1.onnx'):
+    assert (root / 'assets/neural-wake' / name).is_file()
 assert 'foregroundServiceType="microphone"' in manifest
 assert 'android:showWhenLocked="true"' in manifest and 'android:turnScreenOn="true"' in manifest
 assert 'armSherpaWake' not in (root / 'java/com/example/omega/OnlineBackgroundVoiceService.kt').read_text()

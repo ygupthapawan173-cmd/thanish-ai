@@ -1,5 +1,20 @@
 package com.example.omega
 
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
+import android.annotation.SuppressLint
+import android.content.Context
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.os.Build
+import android.os.SystemClock
+import com.example.voice.VoiceMic
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import java.nio.FloatBuffer
 import com.example.voice.AudioCapturePolicy
 import com.example.voice.HandsFreeWakePolicy
 import com.example.voice.MicLease
@@ -87,5 +102,153 @@ internal class FastWakeDetector(
             confidence = confidence,
             threshold = threshold
         )
+    }
+}
+
+/** OpenWakeWord v0.5.1 CPU inference. Persistent sessions per listening period,
+ * raw 16-bit PCM, 80ms hops, no cloud audio before wake.
+ */
+internal class OfflineWakeSession(private val context: Context) {
+    private val gate = Any()
+    @Volatile private var stopped = false
+    private var recorder: AudioRecord? = null
+
+    @SuppressLint("MissingPermission")
+    private fun openMic(): Boolean = synchronized(gate) {
+        if (stopped) return@synchronized false
+        check(VoiceMic.lease.acquire(this)) { "Microphone busy" }
+        val minimum = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        check(minimum > 0) { "Invalid wake microphone buffer" }
+        val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000,
+            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum, 1280 * 4))
+        recorder = rec
+        check(rec.state == AudioRecord.STATE_INITIALIZED) { "Wake microphone initialization failed" }
+        rec.startRecording()
+        check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Wake microphone not recording" }
+        true
+    }
+
+    // Non-blocking reads and synchronous stop share the same lock, so handoff
+    // releases AudioRecord before returning ownership to the command listener.
+    fun stop() = synchronized(gate) {
+        stopped = true
+        val rec = recorder
+        recorder = null
+        runCatching { rec?.stop() }
+        runCatching { rec?.release() }
+        VoiceMic.lease.release(this)
+    }
+
+    suspend fun capture(allowed: () -> Boolean, onReady: () -> Unit, onWake: (Long) -> Unit) {
+        try {
+            if (stopped || !allowed()) return
+            Models(context).use { models ->
+                currentCoroutineContext().ensureActive()
+                if (!allowed() || !openMic()) return
+                val frame = ShortArray(1280)
+                var filled = 0
+                var ready = false
+                var lastRead = SystemClock.elapsedRealtime()
+                var lastSilenceCheck = 0L
+                var silencedAt = 0L
+                while (!stopped && allowed()) {
+                    currentCoroutineContext().ensureActive()
+                    val n = synchronized(gate) {
+                        recorder?.read(frame, filled, frame.size - filled, AudioRecord.READ_NON_BLOCKING) ?: 0
+                    }
+                    if (stopped) return
+                    val now = SystemClock.elapsedRealtime()
+                    if (Build.VERSION.SDK_INT >= 29 && now - lastSilenceCheck >= 500L) {
+                        lastSilenceCheck = now
+                        val silenced = synchronized(gate) {
+                            runCatching { recorder?.activeRecordingConfiguration?.isClientSilenced == true }.getOrDefault(false)
+                        }
+                        if (silenced) {
+                            if (silencedAt == 0L) silencedAt = now
+                            check(now - silencedAt < 1500L) { "Android wake microphone silenced" }
+                        } else silencedAt = 0L
+                    }
+                    check(n >= 0 && n <= frame.size - filled) { "Wake microphone read failed ($n)" }
+                    if (n == 0) {
+                        check(now - lastRead < 3500L) { "Wake microphone stalled" }
+                        delay(8)
+                        continue
+                    }
+                    lastRead = now
+                    filled += n
+                    if (filled < frame.size) continue
+                    filled = 0
+                    val score = models.predict(frame) ?: continue
+                    if (!ready) { ready = true; onReady() }
+                    if (HandsFreeWakePolicy.acceptsOfflineScore(score) && !stopped && allowed()) {
+                        val detectedAt = SystemClock.elapsedRealtime()
+                        stop()
+                        onWake(detectedAt)
+                        return
+                    }
+                }
+            }
+        } finally {
+            stop()
+        }
+    }
+
+    private class Models(context: Context) : AutoCloseable {
+        private val env = OrtEnvironment.getEnvironment()
+        private val sessions = ArrayList<OrtSession>(3)
+        private val pcm = FloatArray(1760)
+        private val mel = FloatArray(76 * 32) { 1f }
+        private val features = FloatArray(16 * 96)
+        private var frames = 0
+
+        init {
+            try {
+                for (name in listOf("melspectrogram.onnx", "embedding_model.onnx", "hey_jarvis_v0.1.onnx")) {
+                    val bytes = context.assets.open("neural-wake/$name").use { it.readBytes() }
+                    OrtSession.SessionOptions().use { options ->
+                        options.setIntraOpNumThreads(1)
+                        options.setInterOpNumThreads(1)
+                        sessions.add(env.createSession(bytes, options))
+                    }
+                }
+            } catch (error: Throwable) {
+                close()
+                throw error
+            }
+        }
+
+        private fun infer(index: Int, input: FloatArray, shape: LongArray): FloatArray {
+            val session = sessions[index]
+            return OnnxTensor.createTensor(env, FloatBuffer.wrap(input), shape).use { tensor ->
+                session.run(mapOf(session.inputNames.first() to tensor)).use { result ->
+                    val buffer = requireNotNull((result[0] as OnnxTensor).floatBuffer)
+                    FloatArray(buffer.remaining()).also { buffer.get(it) }
+                }
+            }
+        }
+
+        fun predict(frame: ShortArray): Float? {
+            // Use raw PCM magnitude as in upstream AudioFeatures, not +/-1.
+            pcm.copyInto(pcm, 0, 1280, 1760)
+            for (i in frame.indices) pcm[480 + i] = frame[i].toFloat()
+            val spec = infer(0, pcm, longArrayOf(1, 1760))
+            check(spec.size >= 8 * 32 && spec.size % 32 == 0) { "Unexpected mel model shape" }
+            mel.copyInto(mel, 0, 8 * 32, mel.size)
+            for (i in 0 until 8 * 32) mel[mel.size - 8 * 32 + i] = spec[spec.size - 8 * 32 + i] / 10f + 2f
+            val embedding = infer(1, mel, longArrayOf(1, 76, 32, 1))
+            check(embedding.size == 96 && embedding.all { it.isFinite() }) { "Unexpected embedding model output" }
+            features.copyInto(features, 0, 96, features.size)
+            embedding.copyInto(features, features.size - 96)
+            frames = (frames + 1).coerceAtMost(16)
+            if (frames < 16) return null
+            val score = infer(2, features, longArrayOf(1, 16, 96))
+            check(score.size == 1 && score[0].isFinite()) { "Unexpected wake model output" }
+            return score[0]
+        }
+
+        override fun close() {
+            sessions.asReversed().forEach { runCatching { it.close() } }
+            sessions.clear()
+        }
     }
 }

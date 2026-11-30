@@ -43,6 +43,12 @@ jobs:
       - name: Install Android SDK 36
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-36' 'build-tools;35.0.0' 'platform-tools'
+      - name: Provision non-commercial offline wake assets
+        run: |
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y ffmpeg; }
+          bash ci/provision-neural-wake.sh
+          python3 -m pip install --disable-pip-version-check 'onnxruntime==1.24.3' 'numpy==2.2.6'
+          python3 ci/check-neural-wake.py
       - name: Run source guards
         run: |
           python3 ci/check-v113-master-source.py
@@ -76,7 +82,7 @@ jobs:
           apks=(out/*.apk)
           test "${#apks[@]}" -eq 1
           "$BT/apksigner" verify --verbose --print-certs "${apks[0]}"
-          python3 -c 'import sys, zipfile; z=zipfile.ZipFile(sys.argv[1]); assert not any("sherpa" in n.lower() or "onnxruntime" in n.lower() or "porcupine" in n.lower() for n in z.namelist()), "Unexpected retired native runtime in APK"' "${apks[0]}"
+          python3 -c 'import sys, zipfile; z=zipfile.ZipFile(sys.argv[1]); assert not any("sherpa" in n.lower() or "porcupine" in n.lower() for n in z.namelist()), "Unexpected retired native runtime in APK"; assert all(n in z.namelist() and z.getinfo(n).compress_type == zipfile.ZIP_STORED for n in ("assets/neural-wake/melspectrogram.onnx", "assets/neural-wake/embedding_model.onnx", "assets/neural-wake/hey_jarvis_v0.1.onnx")); assert "lib/arm64-v8a/libonnxruntime.so" in z.namelist()' "${apks[0]}"
           "$BT/aapt" dump badging "${apks[0]}" | grep -F "name='com.aistudio.pandubabu.omega.v19ultra'"
           "$BT/aapt" dump badging "${apks[0]}" | grep -F "versionCode='$((121+JARVIS_FINAL_RUN_NUMBER))'"
           (cd out && sha256sum *.apk > SHA256SUMS.txt)
@@ -108,7 +114,7 @@ jobs:
         with:
           name: JARVIS-V113-APK
           path: out
-      - name: Publish stable verified update
+      - name: Publish non-commercial offline wake test prerelease
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -119,8 +125,8 @@ jobs:
           tag="v113-build-$((121+JARVIS_FINAL_RUN_NUMBER))"
           test -s "out/$apk"
           (cd out && sha256sum --check SHA256SUMS.txt)
-          # Never replace an already published version, or mark an old rerun as latest.
-          if gh release view "$tag" --json isDraft,isPrerelease --jq '(.isDraft or .isPrerelease)' > "$RUNNER_TEMP/release-status" 2>/dev/null; then
+          # Never replace a published version. This non-commercial test is not a stable auto-update.
+          if gh release view "$tag" --json isDraft,isPrerelease --jq '(.isDraft or (.isPrerelease | not))' > "$RUNNER_TEMP/release-status" 2>/dev/null; then
             test "$(cat "$RUNNER_TEMP/release-status")" = false
             test "$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
             mkdir -p "$RUNNER_TEMP/existing-release"
@@ -134,4 +140,4 @@ jobs:
             echo "A newer release already exists; not publishing an older build."
             exit 0
           fi
-          gh release create "$tag" "out/$apk" out/SHA256SUMS.txt --target "$GITHUB_SHA" --title "JARVIS V113 Build #$JARVIS_FINAL_RUN_NUMBER" --notes "Owner-signed APK from successful CI build. SHA-256 included. Android installer approval required." --latest
+          gh release create "$tag" "out/$apk" out/SHA256SUMS.txt --target "$GITHUB_SHA" --title "JARVIS V113 Build #$JARVIS_FINAL_RUN_NUMBER" --notes "Non-commercial OpenWakeWord test only (CC BY-NC-SA 4.0; upstream https://github.com/dscripka/openWakeWord). Owner-signed APK, checksum included. Android installer approval required. Not a production or automatic stable update." --prerelease --latest=false
