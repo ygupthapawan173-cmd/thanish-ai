@@ -29,7 +29,11 @@ class SmartModelPolicyTest {
         assertEquals("gemini-4-hydrogen", P.rank(catalog, P.Task.CHAT, IntelligenceMode.FAST, "").first().id)
         assertEquals("gemini-4-hydrogen", P.rank(catalog, P.Task.REASONING, IntelligenceMode.DEEP, "").first().id)
         assertFalse(P.eligible(catalog[1], P.Task.REASONING))
-        assertEquals("gpt-6.2-astra", P.rank(catalog, P.Task.REASONING, IntelligenceMode.DEEP, "gpt-6.2-astra", freePriority = false).first().id)
+        // Retired providers remain excluded even when the legacy paid preference is set.
+        assertFalse(P.eligible(catalog[2], P.Task.REASONING))
+        val ranked = P.rank(catalog, P.Task.REASONING, IntelligenceMode.DEEP, "gpt-6.2-astra", freePriority = false)
+        assertEquals(listOf("gemini-4-hydrogen"), ranked.map { it.id })
+        assertTrue(P.rank(listOf(catalog[2]), P.Task.CHAT, IntelligenceMode.SMART, "gpt-6.2-astra", freePriority = false).isEmpty())
     }
 
     @Test fun discoveredFreeModelsAreNotTruncatedOrMixedWithVoice() {
