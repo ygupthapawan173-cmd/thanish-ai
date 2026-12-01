@@ -8,7 +8,7 @@ internal object SettingsSearchPolicy {
     fun dockIndex(tab: JarvisTab, page: Int): Int = when (tab) {
         JarvisTab.HOME -> 0
         JarvisTab.AI_BRAIN -> 1
-        JarvisTab.SETTINGS -> if (page == UPDATE_PAGE) 4 else 3
+        JarvisTab.SETTINGS -> 4
         else -> 3
     }
     fun matches(query: String, title: String, description: String, aliases: String): Boolean {

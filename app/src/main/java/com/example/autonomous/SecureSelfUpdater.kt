@@ -113,14 +113,7 @@ class SecureSelfUpdater(
             // 3. Download APK to isolated cache directory
             onProgress("Downloading ${release.tagName} APK...")
             val updateDir = File(context.cacheDir, "updates").apply { mkdirs() }
-            // Keep recently handed-off APKs available to the system installer. Only prune
-            // our own old downloads; never clear general app data, audio or model files.
-            val now = System.currentTimeMillis()
-            updateDir.listFiles()?.forEach { old ->
-                if (old.isFile && UpdateTransferPolicy.staleUpdateFile(old.name, old.lastModified(), now)) {
-                    runCatching { if (old.canonicalFile.parentFile == updateDir.canonicalFile) old.delete() }
-                }
-            }
+            runCatching { UpdateTransferPolicy.pruneStaleUpdates(context.cacheDir) }
             val apkFile = File.createTempFile("infinity-update-", ".apk", updateDir)
             var handedOff = false
             try {

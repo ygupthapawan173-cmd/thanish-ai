@@ -19,7 +19,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -128,6 +127,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
         }
     }
 
+    MicFirstLaunchPermissions(viewModel)
     OmegaNavyBackdrop(cosmic = uiState.currentTab != JarvisTab.HOME) {
         Column(
             modifier = Modifier
@@ -272,7 +272,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                     .border(1.2.dp, Color(0x4D5B8CFF), RoundedCornerShape(24.dp)))
                 Row(Modifier.fillMaxWidth().padding(vertical = 3.dp).selectableGroup(),
                     horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                    listOf("Home", "Chat", "Mic", "Settings", "Updates").forEachIndexed { index, label ->
+                    listOf("Home", "Chat", "Mic", "Dashboard", "Settings").forEachIndexed { index, label ->
                         if (index == 2) {
                             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                                 Box(Modifier.offset(y = (-8).dp).size(56.dp).clip(RoundedCornerShape(28.dp))
@@ -304,14 +304,14 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                                     when (index) {
                                         0 -> viewModel.navigateTo(JarvisTab.HOME)
                                         1 -> viewModel.navigateTo(JarvisTab.AI_BRAIN)
-                                        3 -> viewModel.navigateTo(JarvisTab.SETTINGS)
-                                        4 -> viewModel.navigateTo(JarvisTab.SETTINGS, SettingsSearchPolicy.UPDATE_PAGE)
+                                        3 -> viewModel.navigateTo(JarvisTab.DASHBOARD)
+                                        4 -> viewModel.navigateTo(JarvisTab.SETTINGS)
                                         else -> Unit
                                     }
                                 }).semantics { contentDescription = label }.padding(vertical = 6.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                                if (index == 4) {
-                                    Icon(Icons.Rounded.Refresh, contentDescription = null,
+                                if (index == 3) {
+                                    Icon(Icons.Rounded.Dashboard, contentDescription = null,
                                         tint = if (selected) OmegaColors.NeonCyan else OmegaColors.MutedSlate.copy(alpha = 0.75f),
                                         modifier = Modifier.size(22.dp).graphicsLayer { scaleX = scale; scaleY = scale })
                                 } else {

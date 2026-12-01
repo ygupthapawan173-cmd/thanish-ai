@@ -32,6 +32,21 @@ internal object AudioCapturePolicy {
         return acceptsFinalJarvisWord(true, jarvis) &&
             words.map { it.second }.average() >= if (words.size == 1) 0.75 else 0.65
     }
+    // The installed English grammar recognizer is vocabulary dependent. No arbitrary
+    // Telugu acoustic model or speaker-training capability is implied by this setting.
+    fun normalizeCustomWake(raw: String): String {
+        val normalized = raw.trim().lowercase(java.util.Locale.ROOT).replace(Regex("\\s+"), " ")
+        if (normalized.length !in 5..48) return ""
+        return normalized.takeIf { Regex("[a-z]{2,16}(?: [a-z]{2,16}){1,3}").matches(it) }.orEmpty()
+    }
+    fun acceptsConfiguredWake(final: Boolean, phrase: String, words: List<Pair<String, Double>>, custom: String): Boolean {
+        if (acceptsEliteWake(final, phrase, words)) return true
+        val selected = normalizeCustomWake(custom)
+        val normalized = phrase.trim().lowercase(java.util.Locale.ROOT)
+        if (!final || selected.isBlank() || normalized != selected || words.size !in 2..4) return false
+        if (words.joinToString(" ") { it.first.lowercase(java.util.Locale.ROOT) } != selected) return false
+        return words.all { confidenceAccepted(it.second, 0.70) } && words.map { it.second }.average() >= 0.80
+    }
     fun ownerWakeAllowed(filterEnabled: Boolean, verified: Boolean) = !filterEnabled || verified
 }
 

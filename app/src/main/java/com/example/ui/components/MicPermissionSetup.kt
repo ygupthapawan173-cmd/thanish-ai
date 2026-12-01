@@ -29,7 +29,7 @@ private fun granted(context: Context, permission: String) = ContextCompat.checkS
 fun MicFirstLaunchPermissions(viewModel: PanduViewModel) {
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("mic_ui_onboarding", Context.MODE_PRIVATE) }
-    var show by rememberSaveable { mutableStateOf(false) }
+    var show by rememberSaveable { mutableStateOf(!prefs.getBoolean("seen", false) && (!granted(context, Manifest.permission.RECORD_AUDIO) || (Build.VERSION.SDK_INT >= 33 && !granted(context, Manifest.permission.POST_NOTIFICATIONS)))) }
     var running by rememberSaveable { mutableStateOf(false) }
     var pendingNotifications by rememberSaveable { mutableStateOf(false) }
     fun finish() { running = false; pendingNotifications = false; show = false; prefs.edit().putBoolean("seen", true).apply(); viewModel.refreshSystemMetrics() }
@@ -48,7 +48,7 @@ fun MicFirstLaunchPermissions(viewModel: PanduViewModel) {
         onDismissRequest = { if (!running) finish() },
         containerColor = OmegaColors.SurfaceNavy,
         shape = RoundedCornerShape(28.dp),
-        title = { Text("System Authorizations", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold) },
+        title = { Text("Activate JARVIS", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold) },
         text = { Text("Allow microphone access for voice commands and notifications for background wake status. Android will ask for each permission. You can decline either and use text features. Mobile control and other optional access can be configured later.", color = OmegaColors.IceWhite) },
         confirmButton = { TextButton(enabled = !running, onClick = {
             running = true
@@ -57,7 +57,7 @@ fun MicFirstLaunchPermissions(viewModel: PanduViewModel) {
                 Build.VERSION.SDK_INT >= 33 && !granted(context, Manifest.permission.POST_NOTIFICATIONS) -> pendingNotifications = true
                 else -> finish()
             }
-        }) { Text("Start setup") } },
+        }) { Text("Activate JARVIS") } },
         dismissButton = { TextButton(enabled = !running, onClick = { finish() }) { Text("Skip for now") } }
     )
 }

@@ -54,9 +54,13 @@ data class OmegaSettings(
     val releaseRepoSlug: String = "ygupthapawan173-cmd/thanish-ai",
     val releaseAuthToken: String = "",
     val renderQuality: RenderQuality = RenderQuality.ADAPTIVE,
-    val voicePlaybackSpeed: Float = 1f
+    val voicePlaybackSpeed: Float = 1f,
+    val geminiEnabled: Boolean = true,
+    val customWakePhrase: String = "",
+    val automaticDiagnostics: Boolean = true,
+    val smartOptimization: Boolean = true
 ) {
-    fun effectiveGeminiKey(): String = geminiApiKey.trim()
+    fun effectiveGeminiKey(): String = if (geminiEnabled) geminiApiKey.trim() else ""
 
     fun activeChatModel(): String = geminiChatModel.trim().ifEmpty { AiProvider.GEMINI.defaultChatModel }
 }
@@ -110,6 +114,10 @@ class OmegaPreferences(context: Context) {
             offlineVoicePreferred = prefs.getBoolean("offline_voice_preferred", false),
 
             languageTag = prefs.getString(KEY_LANGUAGE, "auto") ?: "auto",
+            geminiEnabled = prefs.getBoolean("gemini_master_enabled", true),
+            customWakePhrase = com.example.voice.AudioCapturePolicy.normalizeCustomWake(prefs.getString("custom_wake_phrase_v113", "").orEmpty()),
+            automaticDiagnostics = prefs.getBoolean("automatic_diagnostics_v113", true),
+            smartOptimization = prefs.getBoolean("smart_optimization_v113", true),
             wakeWordEnabled = prefs.getBoolean(KEY_WAKE_ENABLED, false),
             screenLockWakeEnabled = prefs.getBoolean(KEY_LOCK_WAKE_ENABLED, true),
             lockedVoiceConversationEnabled = prefs.getBoolean(KEY_LOCK_VOICE_CONSENT, false),
@@ -142,8 +150,10 @@ class OmegaPreferences(context: Context) {
     @Synchronized
     fun update(transform: (OmegaSettings) -> OmegaSettings) {
         val old = _settings.value
-        val u = transform(old).copy(assistantName = "JARVIS INFINITY", activeProvider = AiProvider.GEMINI,
-            freeModelPriority = true, allowPaidModels = false)
+        val requested = transform(old)
+        val u = requested.copy(assistantName = "JARVIS INFINITY", activeProvider = AiProvider.GEMINI,
+            freeModelPriority = true, allowPaidModels = false,
+            customWakePhrase = com.example.voice.AudioCapturePolicy.normalizeCustomWake(requested.customWakePhrase))
         val geminiEnc = keepOrProtect(u.geminiApiKey, old.geminiApiKey, KEY_GEMINI_KEY)
         val releaseTokEnc = keepOrProtect(u.releaseAuthToken, old.releaseAuthToken, KEY_RELEASE_TOKEN)
 
@@ -171,6 +181,10 @@ class OmegaPreferences(context: Context) {
             .remove("english_voice_pack")
             .remove("offline_english_speaker")
             .putString(KEY_LANGUAGE, u.languageTag)
+            .putBoolean("gemini_master_enabled", u.geminiEnabled)
+            .putString("custom_wake_phrase_v113", u.customWakePhrase)
+            .putBoolean("automatic_diagnostics_v113", u.automaticDiagnostics)
+            .putBoolean("smart_optimization_v113", u.smartOptimization)
             .putBoolean(KEY_WAKE_ENABLED, u.wakeWordEnabled)
             .putBoolean(KEY_LOCK_WAKE_ENABLED, u.screenLockWakeEnabled)
             .putBoolean(KEY_LOCK_VOICE_CONSENT, u.lockedVoiceConversationEnabled)
@@ -221,6 +235,10 @@ class OmegaPreferences(context: Context) {
     }
 
     companion object {
+        fun smartOptimizationEnabled(context: android.content.Context): Boolean =
+            context.applicationContext.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+                .getBoolean("smart_optimization_v113", true)
+
         private const val PREFS_NAME = "omega_pandu_v19_auto_prefs"
         private const val KEY_USER_NAME = "user_name"
         private const val KEY_PROVIDER = "active_provider"

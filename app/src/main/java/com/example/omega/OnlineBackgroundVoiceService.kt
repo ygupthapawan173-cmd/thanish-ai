@@ -164,7 +164,7 @@ class OnlineBackgroundVoiceService : Service() {
 
     private fun allowedOnlineAction(): Boolean = wakeAllowed() &&
         HandsFreeWakePolicy.onlineConversationAllowed(screenReady(), lockedVoiceSession, lockedConversationAllowed()) &&
-        prefs.settings.value.cloudAudioConsentGranted && hasValidatedInternet()
+        prefs.settings.value.geminiEnabled && prefs.settings.value.cloudAudioConsentGranted && hasValidatedInternet()
 
     private fun offlineWakeAllowed(): Boolean {
         val s = prefs.settings.value
@@ -292,7 +292,7 @@ class OnlineBackgroundVoiceService : Service() {
         }
         val token = ++wakeGeneration
         fun current() = started && !closed && wakeMode && token == wakeGeneration && phase == "Wake idle"
-        val session = OfflineWakeSession(wakeModelBank)
+        val session = OfflineWakeSession(wakeModelBank, prefs.settings.value.customWakePhrase)
         offlineWake = session
         wakeSessionDeadline = now + WAKE_CPU_RENEW_MS
         holdWakeCpu()
@@ -315,6 +315,10 @@ class OnlineBackgroundVoiceService : Service() {
                             // activity event that can be lost during minimize/lock.
                             if (!current() || !wakeAllowed() ||
                                 (!screenReady() && !prefs.settings.value.screenLockWakeEnabled)) return@post
+                            if (session.customPhrase != prefs.settings.value.customWakePhrase) {
+                                retryOfflineWake(250L, "Wake phrase changed — rearming")
+                                return@post
+                            }
                             if (wakeAudioBusy()) {
                                 retryOfflineWake(250L, "Wake deferred — another audio session owns the microphone")
                                 return@post
@@ -594,12 +598,17 @@ class OnlineBackgroundVoiceService : Service() {
                 if (phase == "Live" && (!allowedOnlineAction() || !prefs.settings.value.useLiveSessionAudio || !prefs.settings.value.autoSpeak ||
                     prefs.settings.value.languageTag != liveLanguageAtStart || prefs.settings.value.geminiTtsVoice != liveVoiceAtStart ||
                     (replyDeadline == 0L && !prefs.settings.value.continuousConversation))) returnToWake("Live audio paused")
+                if (!prefs.settings.value.geminiEnabled && phase in listOf("Listening", "Thinking", "Speaking", "Live")) returnToWake("Gemini disabled — offline wake standby")
                 if (phase in listOf("Thinking", "Speaking", "Live") && replyDeadline != 0L && now >= replyDeadline) returnToWake("Reply timed out — rearming wake")
                 if (wakeMode) {
                     if (phase == "Wake idle") {
                         val hasActiveWake = offlineWake != null
                         val busy = wakeAudioBusy()
-                        if ((!offlineWakeAllowed() || busy) && hasActiveWake) {
+                        if (hasActiveWake && offlineWake?.customPhrase != prefs.settings.value.customWakePhrase) {
+                            releaseWake(keepCpuAwake = true)
+                            retryAt = now + 250L
+                            publish("Wake phrase updated — rearming")
+                        } else if ((!offlineWakeAllowed() || busy) && hasActiveWake) {
                             // Retain the bounded lock across our own transient mic/TTS handoff.
                             val appAudioHandoff = AgentHudBus.isMainMicBusy.value || AgentHudBus.isTtsBusy.value
                             releaseWake(keepCpuAwake = appAudioHandoff)
@@ -642,7 +651,13 @@ class OnlineBackgroundVoiceService : Service() {
         super.onTaskRemoved(rootIntent)
         if (started && wakeMode && !closed && wakeAllowed()) {
             holdWakeCpu()
-            runCatching { getSystemService(NotificationManager::class.java).notify(ID, notification(_status.value)) }
+            runCatching {
+                val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
+                // Reassert only this already-running, permitted foreground service. Never resurrect a stopped process.
+                ServiceCompat.startForeground(this, ID, notification(_status.value), fgsType)
+            }.onFailure { error ->
+                com.example.security.CrashRecoveryHandler.reportEngineFailure("Foreground notification refresh", error)
+            }
             // Existing watchdog handles delayed recovery; task removal must not shorten error backoff.
             if (phase == "Wake idle" && offlineWake == null && SystemClock.elapsedRealtime() >= retryAt && offlineWakeAllowed()) armWake()
         }

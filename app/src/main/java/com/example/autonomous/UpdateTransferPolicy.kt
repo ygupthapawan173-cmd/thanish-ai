@@ -6,6 +6,17 @@ internal object UpdateTransferPolicy {
     fun staleUpdateFile(name: String, modifiedMs: Long, nowMs: Long): Boolean =
         name.startsWith("infinity-update-") && name.endsWith(".apk") &&
             modifiedMs > 0L && nowMs >= modifiedMs && nowMs - modifiedMs >= STALE_UPDATE_AGE_MS
+    // Only own stale APKs are eligible, never arbitrary files, active downloads or models.
+    fun pruneStaleUpdates(cacheDir: java.io.File, nowMs: Long = System.currentTimeMillis()): Int {
+        val dir = java.io.File(cacheDir, "updates")
+        if (!dir.isDirectory || dir.canonicalFile.parentFile != cacheDir.canonicalFile) return 0
+        return dir.listFiles().orEmpty().count { file ->
+            runCatching {
+                file.isFile && file.canonicalFile.parentFile == dir.canonicalFile &&
+                    staleUpdateFile(file.name, file.lastModified(), nowMs) && file.delete()
+            }.getOrDefault(false)
+        }
+    }
     fun validRepo(repo: String): Boolean = Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").matches(repo.trim())
     fun validHash(hash: String?) = hash != null && Regex("[0-9a-fA-F]{64}").matches(hash)
     fun allowedAsset(url: String): Boolean = runCatching {

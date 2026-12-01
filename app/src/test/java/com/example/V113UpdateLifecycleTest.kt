@@ -23,6 +23,23 @@ class V113UpdateLifecycleTest {
         assertFalse(policy.staleUpdateFile("infinity-update-old.apk", now + 1L, now))
         assertFalse(policy.staleUpdateFile("infinity-update-old.apk", 0L, now))
     }
+    @Test fun startupCleanupPreservesRecentAndUnrelatedFiles() {
+        val cache = java.nio.file.Files.createTempDirectory("jarvis-cache-test").toFile()
+        try {
+            val dir = java.io.File(cache, "updates").apply { mkdirs() }
+            val now = System.currentTimeMillis()
+            val stale = java.io.File(dir, "infinity-update-stale.apk").apply {
+                writeText("stale")
+                check(setLastModified(now - 8L * 24L * 60L * 60L * 1000L))
+            }
+            val active = java.io.File(dir, "infinity-update-recent.apk").apply { writeText("recent") }
+            val unrelated = java.io.File(dir, "other.apk").apply { writeText("keep") }
+            assertEquals(1, com.example.autonomous.UpdateTransferPolicy.pruneStaleUpdates(cache, now))
+            assertFalse(stale.exists())
+            assertTrue(active.exists())
+            assertTrue(unrelated.exists())
+        } finally { cache.deleteRecursively() }
+    }
     @Test fun optedInOnlineIdleChecksAreBounded() {
         assertTrue(P.shouldCheck(true,true,false,null,100L))
         assertFalse(P.shouldCheck(false,true,false,null,100L))

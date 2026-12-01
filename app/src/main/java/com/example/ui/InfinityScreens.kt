@@ -314,26 +314,21 @@ private fun androidx.compose.foundation.lazy.LazyListScope.conversationItems(
 @Composable
 fun DashboardTabScreen(uiState: PanduUiState, viewModel: PanduViewModel) {
     val s = uiState.settings
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { Text("Dashboard", color = OmegaColors.IceWhite, fontSize = 22.sp, fontWeight = FontWeight.Bold) }
         item {
-            Text("Core Intelligence", color = OmegaColors.IceWhite, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            Text("Automatic model selection and engine recovery", color = OmegaColors.MutedSlate, fontSize = 12.sp)
-        }
-        item {
-            Column(Modifier.fillMaxWidth().omegaGlassCard(22.dp).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                BrainToggleRow("Live Internet Search", s.webSearchGrounding) { checked ->
-                    viewModel.updateSettings { it.copy(webSearchGrounding = checked) }
-                }
-                Text("DuckDuckGo · Google fallback · No separate search key. Queries are sent to public search providers.",
-                    color = OmegaColors.MutedSlate, fontSize = 11.sp)
-                Text("Models shift automatically within authorized quotas.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+            Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                BrainToggleRow("AI Bug Detector", s.automaticDiagnostics) { viewModel.setAutomaticDiagnostics(it) }
+                Text("Engine telemetry and recovery diagnostics", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+                BrainToggleRow("AI Optimization", s.smartOptimization) { viewModel.setSmartOptimization(it) }
+                Text("Bounded storage maintenance", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+                BrainToggleRow("Verified App Updates", s.autoCheckVerifiedUpdates) { viewModel.setAutomaticVerifiedUpdates(it) }
+                Text("Checks for signed releases; installation needs approval", color = OmegaColors.MutedSlate, fontSize = 11.sp)
             }
         }
-        item { CoreDirectoryRow("AI model management", "Free priority and model discovery") { viewModel.openSettingsPage(2) } }
-        item { CoreDirectoryRow("Gemini connections", "Primary and backup credentials") { viewModel.openSettingsPage(0) } }
-        item { CoreDirectoryRow("Device controls", "Apps, camera and supported phone commands") { viewModel.navigateTo(JarvisTab.CONTROL) } }
         item { CoreDirectoryRow("Engine diagnostics", "Live error log and voice status") { viewModel.openSettingsPage(11) } }
-        item { Spacer(Modifier.height(10.dp)) }
+        item { CoreDirectoryRow("Model status", "Free-only discovery") { viewModel.openSettingsPage(2) } }
+        item { CoreDirectoryRow("App Update", "Verified APK") { viewModel.openSettingsPage(SettingsSearchPolicy.UPDATE_PAGE) } }
     }
 }
 

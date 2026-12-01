@@ -138,7 +138,7 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
         val s = preferences.settings.value
         val existing = loadSlots()
         // Keep the selected credential during the irreversible two-slot migration.
-        val selectedKey = s.effectiveGeminiKey()
+        val selectedKey = s.geminiApiKey.trim()
         val next = existing.filter { it.provider == SlotProvider.GEMINI && it.apiKey.isNotBlank() }
             .sortedWith(compareBy<ApiSlot> { if (it.apiKey == selectedKey) 0 else 1 }
                 .thenBy { if (it.enabled && it.status != SlotStatus.INVALID_AUTH) 0 else 1 }
@@ -180,7 +180,7 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
     fun toggleSlot(id: String, enabled: Boolean): Unit = synchronized(SLOT_LOCK) {
         val next = loadSlots().map { if (it.id == id) it.copy(enabled = enabled) else it }
         saveSlots(next)
-        val selected = preferences.settings.value.effectiveGeminiKey()
+        val selected = preferences.settings.value.geminiApiKey.trim()
         if (selected.isBlank() || next.none { it.enabled && it.apiKey == selected }) {
             val replacement = next.firstOrNull { it.enabled && it.status != SlotStatus.INVALID_AUTH && !it.isCoolingDown() }
             preferences.update { it.copy(geminiApiKey = replacement?.apiKey.orEmpty(),
@@ -194,7 +194,7 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
         val next = current.filterNot { it.id == id }
         saveSlots(next)
         val s = preferences.settings.value
-        val selected = s.effectiveGeminiKey()
+        val selected = s.geminiApiKey.trim()
         if (selected.isBlank() || next.none { it.apiKey == selected }) {
             val replacement = next.firstOrNull { it.enabled && it.status != SlotStatus.INVALID_AUTH && !it.isCoolingDown() }
             preferences.update {
@@ -251,6 +251,7 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
     fun getOrderedChatSlots(): List<ApiSlot> {
         val s = preferences.settings.value
         val baseList = loadSlots().also { _slots.value = it }
+        if (!s.geminiEnabled) return emptyList()
         return ApiSlotSelectionPolicy.selectChatSlots(
             slots = baseList.filter { it.provider == SlotProvider.GEMINI },
             preferredProvider = s.activeProvider,

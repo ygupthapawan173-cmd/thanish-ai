@@ -36,6 +36,16 @@ import org.junit.Test
 class V110MasterIntelligenceTest {
 
     @Test
+    fun geminiMasterSwitchPreservesStoredCredential() {
+        val on = com.example.data.OmegaSettings(geminiApiKey = "sample-key")
+        val off = on.copy(geminiEnabled = false)
+        assertEquals("sample-key", on.effectiveGeminiKey())
+        assertEquals("", off.effectiveGeminiKey())
+        assertEquals("sample-key", off.geminiApiKey)
+        assertEquals("sample-key", off.copy(geminiEnabled = true).effectiveGeminiKey())
+    }
+
+    @Test
     fun restoredGeminiSlotsExcludeInvalidDisabledAndCoolingCredentials() {
         val now = 10_000L
         val slots = listOf(

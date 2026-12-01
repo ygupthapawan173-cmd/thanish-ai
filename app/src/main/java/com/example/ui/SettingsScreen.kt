@@ -83,7 +83,7 @@ private data class SettingsSectionMeta(val index: Int, val title: String, val su
 private val SETTINGS_SECTIONS = listOf(
     SettingsSectionMeta(0, "API Connections", "Two Gemini keys · built-in internet search", "api key gemini"),
     SettingsSectionMeta(1, "Voice & Language", "Telugu priority · natural voice", "voice offline wake lock telugu live audio"),
-    SettingsSectionMeta(2, "AI Model Management", "Free priority, paid authorization & catalog discovery", "models discover health free paid"),
+    SettingsSectionMeta(2, "AI Model Management", "Free-only catalog discovery", "models discover health free paid"),
     SettingsSectionMeta(3, "Background Service", "Foreground microphone service & battery optimization", "battery background service ram"),
     SettingsSectionMeta(4, "System Permissions", "Microphone, Notifications, Camera, Contacts, Accessibility", "permissions mic notification camera accessibility"),
     SettingsSectionMeta(5, "Privacy & Data Shield", "Confirm actions, biometric gate, keystore & lock-screen guard", "privacy security biometric keystore"),
@@ -110,7 +110,6 @@ fun SettingsTabScreen(
         }
         return
     }
-    var searchQuery by rememberSaveable { mutableStateOf("") }
     val dashboardScroll = androidx.compose.foundation.lazy.rememberLazyListState()
     val pageScroll = androidx.compose.runtime.key(page) { androidx.compose.foundation.lazy.rememberLazyListState() }
 
@@ -144,107 +143,83 @@ fun SettingsTabScreen(
             }
         } else {
             item {
-                Column {
-                    Text("Settings & Intelligence", color = OmegaColors.IceWhite, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                    Text("System preferences & neural configuration", color = OmegaColors.MutedSlate, fontSize = 12.sp)
-                    Spacer(Modifier.height(16.dp))
-                    Row(Modifier.fillMaxWidth().omegaGlassCard(22.dp, highlighted = true).padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Memory, contentDescription = null, tint = OmegaColors.NeonBlue,
-                            modifier = Modifier.size(50.dp).clip(RoundedCornerShape(16.dp)).background(Color(0x4D1B2654)).padding(10.dp))
-                        Spacer(Modifier.width(14.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("Boss", color = OmegaColors.IceWhite, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                            Text("JARVIS OPERATOR • PRIMARY USER", color = OmegaColors.MutedSlate, fontSize = 11.sp, letterSpacing = 0.6.sp)
-                            Text(if (uiState.internetValidated) "ONLINE" else "OFFLINE", color = if (uiState.internetValidated) OmegaColors.EmeraldLive else OmegaColors.MutedSlate, fontSize = 10.sp)
-                        }
+                Text("Settings", color = OmegaColors.IceWhite, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            }
+            item {
+                val s = uiState.settings
+                Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(horizontal = 14.dp, vertical = 6.dp)) {
+                    BrainToggleRow("Gemini API", s.geminiEnabled) { enabled -> viewModel.setGeminiEnabled(enabled) }
+                    BrainToggleRow("Smart AI Intelligence", s.webSearchGrounding && s.deepResearchEnabled) { enabled ->
+                        viewModel.updateSettings { it.copy(webSearchGrounding = enabled, deepResearchEnabled = enabled) }
                     }
-                    Spacer(Modifier.height(22.dp))
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        label = { Text("Search settings") },
-                        placeholder = { Text("API, system, permissions…", color = OmegaColors.MutedSlate) },
-                        colors = omegaTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
+                    BrainToggleRow("Premium Voice", s.autoSpeak && s.useLiveSessionAudio) { enabled ->
+                        viewModel.updateSettings { it.copy(autoSpeak = enabled, useLiveSessionAudio = enabled) }
+                    }
+                    var wakeConsent by rememberSaveable { mutableStateOf(false) }
+                    BrainToggleRow("Hey JARVIS", s.wakeWordEnabled) { enabled ->
+                        if (enabled && !s.onlineWakePriority) wakeConsent = true
+                        else viewModel.toggleBackgroundWake(enabled)
+                    }
+                    if (wakeConsent) androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { wakeConsent = false },
+                        title = { Text("Enable offline wake?") },
+                        text = { Text("Allow JARVIS to listen for its wake phrase using your microphone while minimized. You can stop listening at any time.") },
+                        confirmButton = { Button(onClick = {
+                            wakeConsent = false
+                            viewModel.updateSettings { it.copy(onlineWakePriority = true) }
+                            viewModel.toggleBackgroundWake(true)
+                        }) { Text("Allow") } },
+                        dismissButton = { androidx.compose.material3.TextButton(onClick = { wakeConsent = false }) { Text("Cancel") } }
+                    )
+                    var customWakeDialog by rememberSaveable { mutableStateOf(false) }
+                    var wakeDraft by rememberSaveable { mutableStateOf(s.customWakePhrase) }
+                    BrainToggleRow("Custom Wake Word", s.customWakePhrase.isNotBlank()) { enabled ->
+                        if (enabled) { wakeDraft = s.customWakePhrase; customWakeDialog = true }
+                        else viewModel.updateSettings { it.copy(customWakePhrase = "") }
+                    }
+                    if (s.customWakePhrase.isNotBlank()) androidx.compose.material3.TextButton(onClick = { wakeDraft = s.customWakePhrase; customWakeDialog = true }) { Text(s.customWakePhrase) }
+                    if (customWakeDialog) {
+                        val phrase = com.example.voice.AudioCapturePolicy.normalizeCustomWake(wakeDraft)
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { customWakeDialog = false },
+                            title = { Text("Custom Wake Word") },
+                            text = {
+                                Column {
+                                    OutlinedTextField(value = wakeDraft, onValueChange = { wakeDraft = it.take(48) }, singleLine = true, label = { Text("English wake phrase") })
+                                    Text("Two to four English words. Recognition depends on the installed model vocabulary. Hey JARVIS remains available.", fontSize = 12.sp)
+                                }
+                            },
+                            confirmButton = { Button(enabled = phrase.isNotBlank(), onClick = {
+                                viewModel.updateSettings { it.copy(customWakePhrase = phrase) }; customWakeDialog = false
+                            }) { Text("Use phrase") } },
+                            dismissButton = { androidx.compose.material3.TextButton(onClick = { customWakeDialog = false }) { Text("Cancel") } }
+                        )
+                    }
+                    var lockedConsent by rememberSaveable { mutableStateOf(false) }
+                    BrainToggleRow("Background & Lock-Screen Voice", s.lockedVoiceConversationEnabled && s.screenLockWakeEnabled) { enabled ->
+                        if (enabled) lockedConsent = true
+                        else viewModel.updateSettings { it.copy(lockedVoiceConversationEnabled = false, screenLockWakeEnabled = false) }
+                    }
+                    if (lockedConsent) androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { lockedConsent = false },
+                        title = { Text("Allow voice while locked?") },
+                        text = { Text("After a local wake, command audio may be sent to Gemini and replies may be heard aloud. Anyone nearby can trigger the wake phrase. The phone stays locked and device actions still require unlock.") },
+                        confirmButton = { Button(onClick = {
+                            lockedConsent = false
+                            viewModel.updateSettings { it.copy(lockedVoiceConversationEnabled = true, screenLockWakeEnabled = true, cloudAudioConsentGranted = true, onlineWakePriority = true) }
+                            viewModel.toggleBackgroundWake(true)
+                        }) { Text("Allow") } },
+                        dismissButton = { androidx.compose.material3.TextButton(onClick = { lockedConsent = false }) { Text("Cancel") } }
                     )
                 }
             }
-            val visible = listOf(1, 8, 0, 4, 5, 10, 7).map { SETTINGS_SECTIONS[it] }.filter { sec ->
-                SettingsSearchPolicy.matches(searchQuery, sec.title, sec.subtitle, sec.aliases)
-            }
-            val showCore = SettingsSearchPolicy.matches(searchQuery, "Core intelligence", "Automatic models, search, diagnostics", "core AI dashboard")
-            val showDevice = SettingsSearchPolicy.matches(searchQuery, "Device controls", "Apps and phone automation", "control camera commands")
-            if (visible.isEmpty() && !showCore && !showDevice) item {
-                Text("No matching settings. Try another search.", color = OmegaColors.IceWhite, modifier = Modifier.fillMaxWidth().omegaGlassCard().padding(16.dp))
-            }
-            items(visible.size) { idx ->
-                val sec = visible[idx]
-                val group = when (sec.index) { 1, 8, 9 -> "VOICE & NEURAL INTELLIGENCE"; 0, 2, 3, 4 -> "SYSTEM & DATA ENGINE"; else -> "APPEARANCE & SECURITY" }
-                val previousGroup = visible.getOrNull(idx - 1)?.let { prev -> when (prev.index) { 1, 8, 9 -> "VOICE & NEURAL INTELLIGENCE"; 0, 2, 3, 4 -> "SYSTEM & DATA ENGINE"; else -> "APPEARANCE & SECURITY" } }
-                if (group != previousGroup) Text(group, color = OmegaColors.NeonCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 4.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .omegaGlassCard(16.dp)
-                        .heightIn(min = 60.dp)
-                        .cosmicClickable { viewModel.openSettingsPage(sec.index) }
-                        .padding(horizontal = 14.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val sectionIcon = when (sec.index) {
-                        0 -> Icons.Rounded.Memory
-                        1 -> Icons.Rounded.GraphicEq
-                        2 -> Icons.Rounded.AutoAwesome
-                        3 -> Icons.Rounded.Dashboard
-                        4 -> Icons.Rounded.Notifications
-                        5 -> Icons.Rounded.Tune
-                        6 -> Icons.Rounded.Settings
-                        8 -> Icons.Rounded.Notifications
-                        9 -> Icons.Rounded.GraphicEq
-                        10 -> Icons.Rounded.AutoAwesome
-                        else -> Icons.Rounded.Home
-                    }
-                    val accent = when (sec.index) {
-                        0, 2 -> OmegaColors.VioletAccent
-                        3, 4 -> OmegaColors.EmeraldLive
-                        5 -> OmegaColors.AmberWarn
-                        else -> OmegaColors.NeonCyan
-                    }
-                    Icon(sectionIcon, contentDescription = null, tint = accent,
-                        modifier = Modifier.size(40.dp).clip(RoundedCornerShape(16.dp)).background(Color(0x4D1B2654)).padding(9.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(sec.title, color = OmegaColors.IceWhite, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text(sec.subtitle, color = OmegaColors.MutedSlate, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Text("›", color = OmegaColors.NeonBlue, fontSize = 23.sp, modifier = Modifier.padding(start = 6.dp))
-                }
-            }
-            if (showCore) item {
-                Row(Modifier.fillMaxWidth().omegaGlassCard(16.dp).cosmicClickable { viewModel.openCorePage(-1) }
-                    .padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Dashboard, contentDescription = null, tint = OmegaColors.NeonBlue, modifier = Modifier.size(40.dp).padding(9.dp))
-                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                        Text("Core intelligence", color = OmegaColors.IceWhite, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Search, model settings and diagnostics", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-                    }
-                    Text("›", color = OmegaColors.NeonBlue, fontSize = 23.sp)
-                }
-            }
-            if (showDevice) item {
-                Row(Modifier.fillMaxWidth().omegaGlassCard(16.dp).cosmicClickable { viewModel.navigateTo(JarvisTab.CONTROL) }
-                    .padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Tune, contentDescription = null, tint = OmegaColors.VioletAccent, modifier = Modifier.size(40.dp).padding(9.dp))
-                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                        Text("Device controls", color = OmegaColors.IceWhite, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Apps, camera and phone actions", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-                    }
-                    Text("›", color = OmegaColors.NeonBlue, fontSize = 23.sp)
-                }
-            }
-            item { Spacer(Modifier.height(10.dp)) }
+            item { CompactSettingsRow("Gemini API Slots", Icons.Rounded.Memory) { viewModel.openSettingsPage(0) } }
+            item { CompactSettingsRow("Device Control", Icons.Rounded.Tune) { viewModel.navigateTo(JarvisTab.CONTROL) } }
+            item { CompactSettingsRow("Accessibility & Permissions", Icons.Rounded.Notifications) { viewModel.openSettingsPage(4) } }
+            item { CompactSettingsRow("Voice & Language", Icons.Rounded.GraphicEq) { viewModel.openSettingsPage(1) } }
+            item { CompactSettingsRow("App Update", Icons.Rounded.Settings) { viewModel.openSettingsPage(SettingsSearchPolicy.UPDATE_PAGE) } }
+            item { CompactSettingsRow("Privacy & Security", Icons.Rounded.Tune) { viewModel.openSettingsPage(5) } }
+            item { CompactSettingsRow("About", Icons.Rounded.Home) { viewModel.openSettingsPage(7) } }
             return@LazyColumn
         }
 
@@ -276,6 +251,17 @@ fun SettingsTabScreen(
             }
         }
         item { Spacer(Modifier.height(10.dp)) }
+    }
+}
+
+@Composable
+private fun CompactSettingsRow(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).omegaGlassCard(14.dp).cosmicClickable(onClick)
+        .padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, contentDescription = null, tint = OmegaColors.NeonCyan, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(label, color = OmegaColors.IceWhite, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Text("›", color = OmegaColors.NeonBlue, fontSize = 18.sp)
     }
 }
 
@@ -376,12 +362,13 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
     var removeId by remember { mutableStateOf<String?>(null) }
     val slotProvider = SlotProvider.GEMINI
     val geminiSlots = uiState.slots.filter { it.provider == SlotProvider.GEMINI }
-    val selectedKey = s.effectiveGeminiKey()
+    val selectedKey = s.geminiApiKey.trim()
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(Modifier.fillMaxWidth().omegaGlassCard(20.dp, highlighted = true).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("SECURE API SLOTS", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Text("Gemini · Primary + Backup", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
+            BrainToggleRow("Gemini API", s.geminiEnabled) { viewModel.setGeminiEnabled(it) }
             Text("${geminiSlots.size}/${com.example.data.ApiSlotManager.MAX_SLOTS} configured", color = OmegaColors.IceWhite, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             geminiSlots.forEach { slot ->
                 Column(Modifier.fillMaxWidth().omegaGlassCard(14.dp).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -389,7 +376,6 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
                     Text(slot.maskedKey() + " • " + slot.status.label, color = OmegaColors.MutedSlate, fontSize = 12.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         OutlinedButton(onClick = { viewModel.selectSlot(slot.id) }, enabled = !slot.isCoolingDown() && slot.status != SlotStatus.INVALID_AUTH, modifier = Modifier.weight(1f)) { Text("Use") }
-                        OutlinedButton(onClick = { viewModel.testSlotConnection(slot) }, enabled = !uiState.isTestingConnection, modifier = Modifier.weight(1f)) { Text("Test") }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         OutlinedButton(onClick = { editingId = slot.id; labelDraft = slot.label; keyDraft = ""; keyError = "" }, modifier = Modifier.weight(1f)) { Text("Edit") }
@@ -436,7 +422,7 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
         }
         Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Built-in Web Search", color = OmegaColors.NeonCyan, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Text("DuckDuckGo · Google fallback · No separate search API key",
+            Text("Six keyless public sources · No separate search API key",
                 color = OmegaColors.MutedSlate, fontSize = 12.sp)
             Text(if (s.webSearchGrounding) "Search enabled" else "Search disabled", color = OmegaColors.MutedSlate, fontSize = 12.sp)
             Text("Search sends the query to public search providers. Availability and snippet accuracy depend on the provider.",

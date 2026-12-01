@@ -230,6 +230,9 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
 
     private val engineHandler = com.example.security.CrashRecoveryHandler.engineExceptionHandler("App engine")
     private var metricsJob: Job? = null
+    private var connectionJob: Job? = null
+    private var catalogJob: Job? = null
+    private var maintenanceJob: Job? = null
     private var activeQueryJob: Job? = null
     private var querySpeechGeneration = 0L
     private var followUpTurns = 0
@@ -249,9 +252,12 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             AgentHudBus.isAppInForeground.collectLatest { active ->
                 if (active) while (AgentHudBus.isAppInForeground.value) {
                     val cm = appContext.getSystemService(ConnectivityManager::class.java)
-                    if (cm?.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true) {
+                    val options = preferences.settings.value
+                    if (options.geminiEnabled && cm?.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true) {
                         repository.warmConnections()
                     }
+                    if (options.automaticDiagnostics) inspectCoreHealth()
+                    maybeCheckVerifiedUpdates()
                     delay(120_000L)
                 }
             }
@@ -284,6 +290,12 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(engineHandler) {
             preferences.settings.collect { s ->
                 val previous = _uiState.value.settings
+                if (previous.geminiEnabled && !s.geminiEnabled) {
+                    connectionJob?.cancel()
+                    catalogJob?.cancel()
+                    stopAllActivity()
+                    _uiState.update { it.copy(isTestingConnection = false, isDiscoveringModels = false) }
+                }
                 if ((previous.geminiApiKey != s.geminiApiKey && previous.geminiApiKey.isNotBlank()) ||
                     (!previous.micPrivacyMuted && s.micPrivacyMuted) ||
                     (previous.cloudAudioConsentGranted && !s.cloudAudioConsentGranted) ||
@@ -481,7 +493,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     private fun selectedSlotKey(provider: SlotProvider): String {
         val s = preferences.settings.value
         return when (provider) {
-            SlotProvider.GEMINI -> s.effectiveGeminiKey()
+            SlotProvider.GEMINI -> s.geminiApiKey.trim()
         }
     }
 
@@ -504,6 +516,32 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setGeminiEnabled(enabled: Boolean) {
+        updateSettings { it.copy(geminiEnabled = enabled) }
+        if (enabled) {
+            val selected = slotManager.getOrderedChatSlots().firstOrNull()
+            if (selected == null) openSettingsPage(0) else testSlotConnection(selected)
+        }
+    }
+
+    fun setAutomaticDiagnostics(enabled: Boolean) {
+        updateSettings { it.copy(automaticDiagnostics = enabled) }
+        if (enabled) inspectCoreHealth()
+    }
+
+    fun setSmartOptimization(enabled: Boolean) {
+        updateSettings { it.copy(smartOptimization = enabled) }
+        if (!enabled) { maintenanceJob?.cancel(); return }
+        if (maintenanceJob?.isActive == true) return
+        maintenanceJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO + engineHandler) {
+            val removed = runCatching { com.example.autonomous.UpdateTransferPolicy.pruneStaleUpdates(appContext.cacheDir) }.getOrDefault(0)
+            if (preferences.settings.value.smartOptimization) {
+                _uiState.update { it.copy(statusBanner = "Storage maintenance: $removed stale update files removed") }
+                refreshSystemMetrics()
+            }
+        }
+    }
+
     fun upsertSlot(slot: ApiSlot): Boolean = performSlotAction {
         val old = slotManager.slots.value.firstOrNull { it.id == slot.id }
         val selected = selectedSlotKey(slot.provider)
@@ -517,6 +555,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             setSelectedSlot(updated.provider, updated)
             slotManager.syncPrimarySettingsToSlots()
         }
+        if (preferences.settings.value.geminiEnabled && updated.enabled && !updated.isPaidTier && updated.status == SlotStatus.UNVERIFIED) testSlotConnection(updated)
     }
 
     fun selectSlot(id: String): Boolean = performSlotAction {
@@ -541,7 +580,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun testSlotConnection(slot: ApiSlot) {
-        viewModelScope.launch(engineHandler) {
+        if (!preferences.settings.value.geminiEnabled || connectionJob?.isActive == true) return
+        connectionJob = viewModelScope.launch(engineHandler) {
             _uiState.update { it.copy(isTestingConnection = true, diagnosticResult = null) }
             val result = repository.testSlotConnection(slot)
             _uiState.update {
@@ -554,11 +594,13 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             refreshDerivedMetrics()
+            if (result.isSuccess && preferences.settings.value.geminiEnabled) testYesBossAck(playAfter = false)
         }
     }
 
     fun discoverAllModels() {
-        viewModelScope.launch(engineHandler) {
+        if (!preferences.settings.value.geminiEnabled || catalogJob?.isActive == true) return
+        catalogJob = viewModelScope.launch(engineHandler) {
             _uiState.update { it.copy(isDiscoveringModels = true) }
             val res = repository.discoverAllConfiguredModels()
             _uiState.update {
@@ -817,7 +859,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun mayPrepareAck(): Boolean {
         val settings = preferences.settings.value
-        return settings.cloudAudioConsentGranted && !settings.micPrivacyMuted &&
+        return settings.geminiEnabled && settings.cloudAudioConsentGranted && !settings.micPrivacyMuted &&
             AgentHudBus.isAppInForeground.value && runCatching {
                 appContext.getSystemService(PowerManager::class.java).isInteractive &&
                     !appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked &&
@@ -827,7 +869,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             }.getOrDefault(false)
     }
 
-    fun testYesBossAck() {
+    fun testYesBossAck(playAfter: Boolean = true) {
         if (wakeAckInProgress || ackPrepareJob?.isActive == true || AgentHudBus.isMainMicBusy.value || AgentHudBus.isTtsBusy.value) return
         PreloadedAckPlayer.warmLocalAckCache(appContext)
         val key = slotManager.getOrderedChatSlots().firstOrNull { !it.isPaidTier }?.apiKey.orEmpty()
@@ -847,13 +889,13 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                             if (bytes != null) PreloadedAckPlayer.installPremiumAck(appContext, bytes)
                         }
                     }
-                    if (mayPrepareAck() && !wakeAckInProgress && !AgentHudBus.isMainMicBusy.value && !AgentHudBus.isTtsBusy.value) playAckTest()
+                    if (playAfter && mayPrepareAck() && !wakeAckInProgress && !AgentHudBus.isMainMicBusy.value && !AgentHudBus.isTtsBusy.value) playAckTest()
                 } finally {
                     _uiState.update { it.copy(isPreparingAck = false, voiceTestStatus = if (PreloadedAckPlayer.premiumAckReady)
                         "Premium acknowledgement cached for offline wake" else "Premium clip unavailable; local fallback retained") }
                 }
             }
-        } else playAckTest()
+        } else if (playAfter) playAckTest()
     }
 
     private fun playAckTest() {
@@ -1142,12 +1184,28 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     private var lastAutomaticUpdateCheck: Long? = null
     private var updateDownloadRunning = false
 
+    fun setAutomaticVerifiedUpdates(enabled: Boolean) {
+        updateSettings { it.copy(autoCheckVerifiedUpdates = enabled) }
+        if (enabled) maybeCheckVerifiedUpdates()
+    }
+
     fun maybeCheckVerifiedUpdates() {
-        // Updates are explicitly initiated from the single Update action.
+        if (!AgentHudBus.isAppInForeground.value) return
+        val state = _uiState.value
+        val online = runCatching {
+            val cm = appContext.getSystemService(ConnectivityManager::class.java)
+            cm?.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        }.getOrDefault(false)
+        val busy = state.isCheckingUpdate || updateDownloadRunning || state.isListening || state.isSpeaking || state.isThinking ||
+            state.liveDuplexState.isConnected || state.liveDuplexState.isConnecting || AgentHudBus.isMainMicBusy.value || AgentHudBus.isTtsBusy.value
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!com.example.autonomous.AutoUpdateCheckPolicy.shouldCheck(preferences.settings.value.autoCheckVerifiedUpdates, online, busy, lastAutomaticUpdateCheck, now)) return
+        lastAutomaticUpdateCheck = now
+        checkSignedUpdates(automatic = true)
     }
 
     fun checkSignedUpdates(autoInstallIfNewer: Boolean = false, automatic: Boolean = false) {
-        if (automatic || _uiState.value.isCheckingUpdate || updateDownloadRunning) return
+        if ((automatic && !preferences.settings.value.autoCheckVerifiedUpdates) || _uiState.value.isCheckingUpdate || updateDownloadRunning) return
         _uiState.update { it.copy(isCheckingUpdate = true, availableRelease = null, updateStatusMessage = "Checking verified release...") }
         viewModelScope.launch(engineHandler) {
             val res = updater.checkLatestRelease("ygupthapawan173-cmd/thanish-ai", "")
@@ -1319,10 +1377,10 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             DashboardIndicator("1", "Active Provider", s.activeProvider.displayName, if (healthySlots > 0) "Verified slot available" else if (hasGem) "Configured — unverified" else "Add key in Settings", healthySlots > 0, JarvisTab.AI_BRAIN),
             DashboardIndicator("2", "Brain Model", s.activeChatModel(), cur.lastModelUsed.ifBlank { "Click Discover to verify" }, true, JarvisTab.AI_BRAIN),
             DashboardIndicator("3", "Discovered Catalog", "${cur.discoveredGeminiModels.size} live", "${cur.discoveredGeminiModels.size} Gemini models", cur.discoveredGeminiModels.isNotEmpty(), JarvisTab.AI_BRAIN),
-            DashboardIndicator("4", "Free Model Priority", if (s.freeModelPriority) "Free First" else "Balanced", if (s.allowPaidModels) "Paid tier authorized" else "Paid blocked without consent", true, JarvisTab.SETTINGS, 2),
+            DashboardIndicator("4", "Free Model Priority", "Always ON", "Paid models blocked", true, JarvisTab.SETTINGS, 2),
             DashboardIndicator("5", "Gemini API", "$healthySlots/${enabledSlots.size} Ready", "Encrypted slots • automatic model switching", healthySlots > 0, JarvisTab.SETTINGS, 0),
             DashboardIndicator("6", "Master Intelligence", "${s.intelligenceMode.label} Mode", cur.lastDomainLabel, true, JarvisTab.AI_BRAIN),
-            DashboardIndicator("7", "Live Internet Search", if (s.webSearchGrounding) "Grounding ON" else "Grounding OFF", if (s.deepResearchEnabled) "Deep Research Ready" else "Standard Search", s.webSearchGrounding, JarvisTab.AI_BRAIN),
+            DashboardIndicator("7", "Live Internet Search", if (s.webSearchGrounding) "Keyless search ON" else "Keyless search OFF", if (s.deepResearchEnabled) "Deep Research Ready" else "Standard Search", s.webSearchGrounding, JarvisTab.AI_BRAIN),
             DashboardIndicator("8", "Streaming Voice STT", voiceBench.selectedEngine.label, if (voiceBench.geminiLatencyMs > 0L) "Gemini ${voiceBench.geminiLatencyMs}ms" else voiceBench.reason, voiceBench.selectedEngine != StreamingVoiceEngineKind.LOCAL_KEYWORD_WAKE || !cur.internetValidated, JarvisTab.VOICE),
             DashboardIndicator("9", "Wake Engine (FGS)", if (s.wakeWordEnabled) "Enabled" else "Off", cur.bgServiceStatus, cur.bgServiceStatus.startsWith("Listening • Offline local wake"), JarvisTab.VOICE),
             DashboardIndicator("10", "Yes Boss Ack Latency", if (PreloadedAckPlayer.lastMeasuredAckMs > 0L) "${PreloadedAckPlayer.lastMeasuredAckMs}ms" else "Tap Test Ack", if (PreloadedAckPlayer.usingCachedLocalAudio) "Preloaded offline voice" else "Instant local tone", PreloadedAckPlayer.lastMeasuredAckMs in 1L..500L, JarvisTab.VOICE),

@@ -15,7 +15,7 @@ class V113ExpandedPolicyTest {
         assertEquals(3, policy.dockIndex(com.example.ui.JarvisTab.VOICE, -1))
         assertEquals(3, policy.dockIndex(com.example.ui.JarvisTab.DASHBOARD, -1))
         assertEquals(3, policy.dockIndex(com.example.ui.JarvisTab.CONTROL, -1))
-        assertEquals(3, policy.dockIndex(com.example.ui.JarvisTab.SETTINGS, -1))
+        assertEquals(4, policy.dockIndex(com.example.ui.JarvisTab.SETTINGS, -1))
         assertEquals(4, policy.dockIndex(com.example.ui.JarvisTab.SETTINGS, policy.UPDATE_PAGE))
         assertTrue(policy.matches("core diagnostics", "Core intelligence", "Automatic models, search, diagnostics", "core AI dashboard"))
         assertFalse(policy.matches("Sarvam", "API Connections", "Two Gemini keys", "Gemini"))

@@ -111,13 +111,14 @@ internal class FastWakeDetector(
 /** Local Vosk grammar recognition, with the same exclusive microphone/service contract.
  * Only explicit greetings can wake the assistant; no speaker identification or cloud wake.
  */
-internal class OfflineWakeSession(private val bank: ModelBank) {
+internal class OfflineWakeSession(private val bank: ModelBank, requestedPhrase: String = "") {
+    val customPhrase = AudioCapturePolicy.normalizeCustomWake(requestedPhrase)
+    private val grammar = JSONArray((AudioCapturePolicy.eliteWakePhrases + listOf(customPhrase).filter { it.isNotBlank() } + "[unk]").distinct()).toString()
     data class Metrics(val score: Float = 0f, val peak: Float = 0f, val vad: Float = 0f,
         val rms: Int = 0, val inferenceMs: Long = 0, val hits: Long = 0, val loads: Int = 0)
     companion object {
         private val _metrics = kotlinx.coroutines.flow.MutableStateFlow(Metrics())
         val metrics: kotlinx.coroutines.flow.StateFlow<Metrics> = _metrics
-        private val grammar = JSONArray(AudioCapturePolicy.eliteWakePhrases + "[unk]").toString()
     }
 
     internal class ModelBank(private val context: Context) {
@@ -265,9 +266,9 @@ internal class OfflineWakeSession(private val bank: ModelBank) {
                             val word = words.optJSONObject(i)
                             (word?.optString("word").orEmpty()) to (word?.optDouble("conf", Double.NaN) ?: Double.NaN)
                         } else emptyList()
-                        val confidence = scored.filter { it.first.equals("jarvis", true) }
+                        val confidence = scored.filter { it.first.equals("jarvis", true) || (customPhrase.isNotBlank() && phrase.equals(customPhrase, true)) }
                             .maxOfOrNull { it.second }?.takeIf { it.isFinite() && it in 0.0..1.0 }?.toFloat() ?: 0f
-                        val hit = AudioCapturePolicy.acceptsEliteWake(final, phrase, scored)
+                        val hit = AudioCapturePolicy.acceptsConfiguredWake(final, phrase, scored, customPhrase)
                         if (!ready) { ready = true; onReady() }
                         val finishedAt = SystemClock.elapsedRealtime()
                         if (final && phrase.isNotBlank()) {
