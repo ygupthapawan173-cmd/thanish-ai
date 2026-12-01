@@ -113,6 +113,42 @@ class V113UpdateLifecycleTest {
             } finally { policy.releaseVoiceScratch(active) }
         } finally { cache.deleteRecursively() }
     }
+    @Test fun deltaRoundTripAndBounds() {
+        val dir = java.nio.file.Files.createTempDirectory("jarvis-delta-test").toFile()
+        val policy = com.example.autonomous.UpdateTransferPolicy
+        try {
+            val base = java.io.File(dir, "old.apk").apply { writeBytes(ByteArray(65536) { (it % 251).toByte() }) }
+            val patch = java.io.File(dir, "patch.jdp.gz")
+            val result = java.io.File(dir, "new.apk")
+            fun generate(offset: Long, count: Long) {
+                java.io.DataOutputStream(java.util.zip.GZIPOutputStream(patch.outputStream())).use { out ->
+                    out.write("JARDLT01".toByteArray(Charsets.US_ASCII))
+                    out.writeLong(65539L)
+                    out.writeByte(1)
+                    out.writeLong(offset)
+                    out.writeLong(count)
+                    out.writeByte(2)
+                    out.writeLong(3L)
+                    out.write(byteArrayOf(7, 8, 9))
+                    out.writeByte(0)
+                }
+            }
+            generate(0L, 65536L)
+            policy.applyDelta(base, patch, result)
+            assertArrayEquals(base.readBytes() + byteArrayOf(7, 8, 9), result.readBytes())
+            generate(1L, 65536L)
+            try {
+                policy.applyDelta(base, patch, result)
+                fail("Out-of-bounds delta must be rejected")
+            } catch (_: IllegalArgumentException) { }
+            generate(0L, Long.MAX_VALUE)
+            try {
+                policy.applyDelta(base, patch, result)
+                fail("Oversized delta must be rejected")
+            } catch (_: IllegalArgumentException) { }
+            assertEquals("delta-373-" + "a".repeat(64) + ".jdp.gz", policy.deltaName(373L, "A".repeat(64)))
+        } finally { dir.deleteRecursively() }
+    }
     @Test fun optedInOnlineIdleChecksAreBounded() {
         assertTrue(P.shouldCheck(true,true,false,null,100L))
         assertFalse(P.shouldCheck(false,true,false,null,100L))

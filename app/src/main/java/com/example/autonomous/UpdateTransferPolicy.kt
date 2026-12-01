@@ -4,7 +4,7 @@ internal object UpdateTransferPolicy {
     const val MAX_APK_BYTES = 512L * 1024 * 1024
     private const val STALE_UPDATE_AGE_MS = 7L * 24L * 60L * 60L * 1000L
     fun staleUpdateFile(name: String, modifiedMs: Long, nowMs: Long): Boolean =
-        name.startsWith("infinity-update-") && name.endsWith(".apk") &&
+        name.startsWith("infinity-update-") && (name.endsWith(".apk") || name.endsWith(".jdp.gz")) &&
             modifiedMs > 0L && nowMs >= modifiedMs && nowMs - modifiedMs >= STALE_UPDATE_AGE_MS
     // Only own stale APKs are eligible, never arbitrary files, active downloads or models.
     fun pruneStaleUpdates(cacheDir: java.io.File, nowMs: Long = System.currentTimeMillis()): Int {
@@ -77,7 +77,7 @@ internal object UpdateTransferPolicy {
                     if (isAudio && file !in activeVoiceScratch && modified > 0L && nowMs >= modified &&
                         nowMs - modified >= PRESSURE_AUDIO_GRACE_MS) reclaimable.add(file to modified)
                     val update = dir.parentFile == root && dir.name == "updates" &&
-                        file.name.startsWith("infinity-update-") && file.name.endsWith(".apk")
+                        file.name.startsWith("infinity-update-") && (file.name.endsWith(".apk") || file.name.endsWith(".jdp.gz"))
                     if (update) protectedBytes = (protectedBytes + length).coerceAtLeast(protectedBytes)
                     else normal = (normal + length).coerceAtLeast(normal)
                 } catch (_: Exception) { complete = false }
@@ -101,6 +101,61 @@ internal object UpdateTransferPolicy {
             }
         }
         return CacheMaintenance(normal, protectedBytes, removed, complete)
+    }
+
+    // JARDLT01: gzip of magic, target length (big endian), then COPY/LITERAL/END.
+    // The caller verifies the exact installed-base hash, downloaded patch hash and
+    // reconstructed APK hash/signing identity; never execute or install patch bytes.
+    fun deltaName(version: Long, baseSha256: String): String {
+        require(version > 0 && validHash(baseSha256))
+        return "delta-" + version + "-" + baseSha256.lowercase(java.util.Locale.ROOT) + ".jdp.gz"
+    }
+
+    fun applyDelta(base: java.io.File, patch: java.io.File, target: java.io.File, checkActive: () -> Unit = {}) {
+        require(base.isFile && base.length() in 1L..MAX_APK_BYTES)
+        require(patch.isFile && patch.length() in 1L..MAX_APK_BYTES)
+        require(base.canonicalFile != target.canonicalFile && patch.canonicalFile != target.canonicalFile)
+        java.io.DataInputStream(java.util.zip.GZIPInputStream(patch.inputStream().buffered())).use { input ->
+            val magic = ByteArray(8)
+            input.readFully(magic)
+            require(magic.contentEquals("JARDLT01".toByteArray(Charsets.US_ASCII))) { "Invalid delta format" }
+            val size = input.readLong()
+            require(size in 1L..MAX_APK_BYTES) { "Invalid reconstructed APK size" }
+            // A delta must actually save network bytes.
+            require(patch.length() < size) { "Delta is not smaller than the APK" }
+            java.io.RandomAccessFile(base, "r").use { old ->
+                target.outputStream().buffered().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var written = 0L
+                    var commands = 0
+                    while (true) {
+                        checkActive()
+                        val op = input.readUnsignedByte()
+                        if (op == 0) {
+                            require(written == size && input.read() == -1) { "Truncated or trailing delta data" }
+                            break
+                        }
+                        require(++commands <= 1_000_000 && op in 1..2) { "Invalid delta command" }
+                        val offset = if (op == 1) input.readLong() else 0L
+                        val count = input.readLong()
+                        require(count > 0L && count <= size - written) { "Delta output exceeds bound" }
+                        if (op == 1) {
+                            require(offset >= 0L && offset <= old.length() && count <= old.length() - offset) { "Delta copy outside base APK" }
+                            old.seek(offset)
+                        }
+                        var remaining = count
+                        while (remaining > 0L) {
+                            checkActive()
+                            val n = minOf(remaining, buffer.size.toLong()).toInt()
+                            if (op == 1) old.readFully(buffer, 0, n) else input.readFully(buffer, 0, n)
+                            output.write(buffer, 0, n)
+                            remaining -= n
+                        }
+                        written += count
+                    }
+                }
+            }
+        }
     }
 
     fun validRepo(repo: String): Boolean = Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").matches(repo.trim())

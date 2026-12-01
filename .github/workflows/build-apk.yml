@@ -104,10 +104,14 @@ jobs:
     needs: build
     if: needs.build.outputs.signed == 'true' && github.ref == 'refs/heads/v113-final-master-single-phase'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
+      - name: Checkout delta generator
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Download verified signed APK
         uses: actions/download-artifact@v4
         with:
@@ -139,4 +143,26 @@ jobs:
             echo "A newer release already exists; not publishing an older build."
             exit 0
           fi
-          gh release create "$tag" "out/$apk" out/SHA256SUMS.txt --target "$GITHUB_SHA" --title "JARVIS V113 Build #$JARVIS_FINAL_RUN_NUMBER" --notes "Vosk offline grammar wake and Gemini Live native audio. Owner-signed APK, checksum included. Android installer approval required. Real-device acoustic performance not verified." --latest
+          # Build a verified delta from each of the three most recent earlier signed releases.
+          # Never publish a patch that does not save bytes or reconstruct the exact target.
+          files=("out/$apk" out/SHA256SUMS.txt)
+          mapfile -t bases < <(gh api "repos/$GH_REPO/releases?per_page=10" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' | grep -E '^v113-build-[1-9][0-9]{0,9}$' | head -n 3 || true)
+          for previous in "${bases[@]}"; do
+            version=${previous#v113-build-}
+            if (( version >= 121+JARVIS_FINAL_RUN_NUMBER )); then continue; fi
+            dir="$RUNNER_TEMP/delta-$version"
+            mkdir -p "$dir"
+            if ! gh release download "$previous" --dir "$dir" --pattern "$apk" --pattern SHA256SUMS.txt; then
+              echo "::warning::No delta base for $previous"
+              continue
+            fi
+            (cd "$dir" && sha256sum --check SHA256SUMS.txt)
+            hash=$(sha256sum "$dir/$apk" | cut -d ' ' -f 1)
+            patch="delta-$version-$hash.jdp.gz"
+            bash ci/sign-release.sh --delta "$dir/$apk" "out/$apk" "out/$patch"
+            if [[ -s "out/$patch" ]]; then
+              (cd out && sha256sum "$patch" > "$patch.sha256")
+              files+=("out/$patch" "out/$patch.sha256")
+            fi
+          done
+          gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" --title "JARVIS V113 Build #$JARVIS_FINAL_RUN_NUMBER" --notes "Vosk offline grammar wake and Gemini Live native audio. Owner-signed APK, checksum included. Android installer approval required. Real-device acoustic performance not verified." --latest

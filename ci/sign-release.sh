@@ -1,5 +1,90 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# This mode runs only on public, already-signed APKs. No signing keys required.
+if [[ "${1:-}" == "--delta" ]]; then
+  python3 - "${2:?base APK}" "${3:?target APK}" "${4:?output patch}" <<'PY'
+import gzip, hashlib, mmap, os, pathlib, struct, sys, zipfile
+base, target, patch = map(pathlib.Path, sys.argv[1:])
+limit = 512 * 1024 * 1024
+assert 0 < base.stat().st_size <= limit and 0 < target.stat().st_size <= limit
+def ranges(path, data):
+    with zipfile.ZipFile(path) as z:
+        result = {}
+        for entry in z.infolist():
+            at = entry.header_offset
+            assert data[at:at+4] == b"PK\x03\x04"
+            name_len, extra_len = struct.unpack_from("<HH", data, at + 26)
+            start = at + 30 + name_len + extra_len
+            end = start + entry.compress_size
+            assert 0 <= start <= end <= len(data)
+            assert entry.filename not in result
+            result[entry.filename] = (start, end)
+        return result
+def chunks(a, start, end):
+    while start < end:
+        next_at = min(end, start + 65536)
+        yield a[start:next_at]
+        start = next_at
+with base.open("rb") as bf, target.open("rb") as tf:
+    with mmap.mmap(bf.fileno(), 0, access=mmap.ACCESS_READ) as old, mmap.mmap(tf.fileno(), 0, access=mmap.ACCESS_READ) as new:
+        old_entries, new_entries = ranges(base, old), ranges(target, new)
+        copies = []
+        for name, (start, end) in new_entries.items():
+            if name not in old_entries or start == end:
+                continue
+            a, b = old_entries[name]
+            if end-start == b-a and all(x == y for x,y in zip(chunks(old,a,b),chunks(new,start,end))):
+                copies.append((start, end, a))
+        with gzip.open(patch, "wb", compresslevel=6) as out:
+            out.write(b"JARDLT01" + struct.pack(">Q", len(new)))
+            cursor = 0
+            def literal(start, end):
+                if start < end:
+                    out.write(b"\x02" + struct.pack(">Q", end-start))
+                    for block in chunks(new,start,end):
+                        out.write(block)
+            for start, end, offset in sorted(copies):
+                assert cursor <= start < end
+                literal(cursor,start)
+                out.write(b"\x01" + struct.pack(">QQ", offset,end-start))
+                cursor = end
+            literal(cursor,len(new))
+            out.write(b"\x00")
+        # Independently decode the generated patch and compare every reconstructed byte.
+        def exact(stream,n):
+            value = stream.read(n)
+            assert len(value) == n
+            return value
+        with gzip.open(patch,"rb") as delta:
+            assert exact(delta,8) == b"JARDLT01"
+            assert struct.unpack(">Q",exact(delta,8))[0] == len(new)
+            cursor = 0
+            while True:
+                op = exact(delta,1)
+                if op == b"\x00":
+                    assert cursor == len(new) and not delta.read(1)
+                    break
+                assert op in (b"\x01",b"\x02")
+                offset = struct.unpack(">Q",exact(delta,8))[0] if op == b"\x01" else 0
+                count = struct.unpack(">Q",exact(delta,8))[0]
+                assert 0 < count <= len(new)-cursor
+                if op == b"\x01":
+                    assert offset+count <= len(old)
+                while count:
+                    n = min(count,65536)
+                    data = old[offset:offset+n] if op == b"\x01" else exact(delta,n)
+                    assert data == new[cursor:cursor+n]
+                    offset += n
+                    cursor += n
+                    count -= n
+if patch.stat().st_size >= target.stat().st_size:
+    patch.unlink()
+    print("Delta omitted: no download saving")
+else:
+    print("Verified exact delta:", patch.stat().st_size, "of", target.stat().st_size, "bytes")
+PY
+  exit 0
+fi
 # Owner-controlled signing, never print or store secrets in source/artifacts.
 : "${RELEASE_KEYSTORE_BASE64:?Missing owner keystore}"
 : "${RELEASE_KEYSTORE_PASSWORD:?Missing keystore password}"

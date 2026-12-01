@@ -1246,14 +1246,15 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(engineHandler) {
             val res = updater.checkLatestRelease("ygupthapawan173-cmd/thanish-ai", "")
             res.onSuccess { info ->
-                val ready = info.isNewerThanInstalled && !info.expectedSha256.isNullOrBlank()
+                val ready = info.isNewerThanInstalled && !info.expectedSha256.isNullOrBlank() &&
+                    info.deltaDownloadUrl != null && !info.deltaSha256.isNullOrBlank() && info.deltaBytes > 0L
                 _uiState.update {
                     it.copy(
                         isCheckingUpdate = false,
                         availableRelease = info.takeIf { ready },
-                        statusBanner = if (automatic && ready) "Update metadata available: ${info.tagName}. Open System Updates to download and approve." else it.statusBanner,
+                        statusBanner = if (automatic && ready) "Update metadata available: ${info.tagName}. Open System Updates to download delta and approve." else it.statusBanner,
                         updateStatusMessage = if (info.isNewerThanInstalled) {
-                            if (ready) "Update ${info.tagName} available; APK verification required" else "Update blocked: missing checksum"
+                            if (ready) "Delta ${info.tagName} available (${info.deltaBytes / 1024} KiB); verification required" else "Update blocked: no compatible verified delta; full APK download disabled"
                         } else {
                             "Already up to date (${BuildConfig.VERSION_NAME})"
                         }
