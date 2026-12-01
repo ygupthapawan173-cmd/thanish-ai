@@ -240,6 +240,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     private var maintenanceJob: Job? = null
     private var lastCacheMaintenanceMs = Long.MIN_VALUE
     private var activeQueryJob: Job? = null
+    private var ackPrepareJob: Job? = null
+    private val ackAutoAttempts = mutableMapOf<String, Long>()
     private var querySpeechGeneration = 0L
     private var followUpTurns = 0
     private var followUpAfterReply = false
@@ -266,6 +268,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                         repository.warmConnections()
                     }
                     if (!busy) {
+                        testYesBossAck(playAfter = false)
                         if (options.automaticDiagnostics) inspectCoreHealth()
                         if (options.smartOptimization) maintainCacheIfIdle()
                         maybeCheckVerifiedUpdates()
@@ -317,8 +320,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                 if (previous.geminiTtsVoice != s.geminiTtsVoice) {
                     ackPrepareJob?.cancel()
                     ackPrepareJob = null
-                    if (mayPrepareAck()) testYesBossAck(playAfter = false)
                 }
+                if (mayPrepareAck()) testYesBossAck(playAfter = false)
                 refreshDerivedMetrics()
             }
         }
@@ -334,6 +337,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(engineHandler) {
             slotManager.slots.collect { list ->
                 _uiState.update { it.copy(slots = list) }
+                if (mayPrepareAck()) testYesBossAck(playAfter = false)
                 refreshDerivedMetrics()
             }
         }
@@ -894,8 +898,6 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private var ackPrepareJob: Job? = null
-
     private fun mayPrepareAck(): Boolean {
         val settings = preferences.settings.value
         return settings.geminiEnabled && settings.cloudAudioConsentGranted && !settings.micPrivacyMuted &&
@@ -915,6 +917,9 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         val key = slotManager.getOrderedChatSlots().firstOrNull { !it.isPaidTier }?.apiKey.orEmpty()
         if (!PreloadedAckPlayer.premiumAckReady && mayPrepareAck() && key.isNotBlank()) {
             val voice = com.example.voice.VoiceSpeechPolicy.geminiVoice(preferences.settings.value.geminiTtsVoice)
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (!playAfter && !com.example.voice.AckCachePolicy.canAutoPrepare(ackAutoAttempts[voice], now)) return
+            ackAutoAttempts[voice] = now
             _uiState.update { it.copy(isPreparingAck = true, voiceTestStatus = "Preparing local premium Yes Boss audio…") }
             ackPrepareJob = viewModelScope.launch(engineHandler) {
                 try {
@@ -924,9 +929,14 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                         val result = withTimeoutOrNull(24_000L) {
                             com.example.voice.GeminiSpeechOutput.synthesize(key, "Yes Boss.", voice, "en-IN")
                         }
-                        if (mayPrepareAck() && preferences.settings.value.geminiTtsVoice == voice) {
+                        if (mayPrepareAck() && com.example.voice.VoiceSpeechPolicy.geminiVoice(preferences.settings.value.geminiTtsVoice) == voice &&
+                            slotManager.getOrderedChatSlots().any { !it.isPaidTier && it.apiKey == key }) {
                             val bytes = result?.getOrNull()
-                            if (bytes != null) PreloadedAckPlayer.installPremiumAck(appContext, bytes, voice)
+                            if (bytes != null && !PreloadedAckPlayer.installPremiumAck(appContext, bytes, voice)) {
+                                com.example.security.CrashRecoveryHandler.recordProviderFailure("premium-ack", "Gemini acknowledgement", "Premium clip rejected or preload deferred; local fallback retained")
+                            } else if (bytes == null) {
+                                com.example.security.CrashRecoveryHandler.recordProviderFailure("premium-ack", "Gemini acknowledgement", result?.exceptionOrNull()?.message ?: "Premium audio preparation timed out")
+                            }
                         }
                     }
                     if (playAfter && mayPrepareAck() && !wakeAckInProgress && !AgentHudBus.isMainMicBusy.value && !AgentHudBus.isTtsBusy.value) playAckTest()
@@ -947,7 +957,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                     ackUsingLocalCache = PreloadedAckPlayer.usingCachedLocalAudio,
                     voiceTestStatus = when {
                         PreloadedAckPlayer.lastMeasuredAckMs <= 0L -> "Acknowledgement playback not verified"
-                        PreloadedAckPlayer.usingCachedLocalAudio -> "Spoken ack started in ${PreloadedAckPlayer.lastMeasuredAckMs}ms"
+                        PreloadedAckPlayer.usingCachedLocalAudio && PreloadedAckPlayer.lastUsedPremiumAck -> "Premium spoken ack scheduled in ${PreloadedAckPlayer.lastMeasuredAckMs}ms"
+                        PreloadedAckPlayer.usingCachedLocalAudio -> "Bundled spoken fallback scheduled in ${PreloadedAckPlayer.lastMeasuredAckMs}ms"
                         else -> "Local spoken acknowledgement unavailable — chime fallback"
                     }
                 )

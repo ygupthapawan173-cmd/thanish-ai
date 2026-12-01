@@ -89,6 +89,9 @@ internal object VoiceSpeechPolicy {
     }
 
     fun geminiPrompt(text: String, language: String): String {
+        if (text.trim().equals("Yes Boss.", ignoreCase = true)) {
+            return "Speak exactly: Yes Boss. Use a warm, natural, crisp assistant voice, normal pace, no leading or trailing long silence, no extra words. Keep the phrase under two seconds."
+        }
         val style = if (language == "te-IN")
             "Speak naturally in conversational Andhra Telugu, with relaxed normal speaking pace and brief natural pauses. Pronounce Telugu words clearly and preserve English words with natural English pronunciation. Avoid rushed or robotic syllable timing. Use natural phrase boundaries and pronounce numbers and units clearly without changing the text."
         else "Speak in natural conversational Indian English, with clear pronunciation and relaxed pacing."

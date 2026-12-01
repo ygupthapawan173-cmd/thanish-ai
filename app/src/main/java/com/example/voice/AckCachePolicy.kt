@@ -5,6 +5,13 @@ import java.nio.ByteOrder
 
 /** Validate the canonical PCM WAV emitted by the local neural voice engine before caching. */
 internal object AckCachePolicy {
+    // Version the generated phrase so the old pronunciation is not reused after upgrading.
+    fun premiumFileName(voice: String): String = "premium_yes_boss_v2_" + VoiceSpeechPolicy.geminiVoice(voice) + ".wav"
+    const val MAX_PREMIUM_BYTES = 192_044L
+    const val AUTO_RETRY_MS = 300_000L
+    fun canAutoPrepare(lastAttemptMs: Long?, nowMs: Long): Boolean =
+        nowMs >= 0L && (lastAttemptMs == null || (nowMs >= lastAttemptMs && nowMs - lastAttemptMs >= AUTO_RETRY_MS))
+
     // Maximum 2 seconds of canonical mono PCM. Preserve bounded wake handoff.
     fun premiumDurationMs(bytes: ByteArray?): Long? {
         if (!validWav(bytes) || bytes == null) return null

@@ -33,4 +33,14 @@ class V113AckCacheTest {
         assertNull(AckCachePolicy.premiumDurationMs(GeminiSpeechOutput.wav(ByteArray(144000), 24000)))
         assertNull(AckCachePolicy.premiumDurationMs(ByteArray(48044)))
     }
+    @Test fun premiumCacheVersionAndVoiceIdentityAreDistinct() {
+        assertEquals("premium_yes_boss_v2_Puck.wav", AckCachePolicy.premiumFileName("Puck"))
+        assertEquals("premium_yes_boss_v2_Charon.wav", AckCachePolicy.premiumFileName("Charon"))
+        assertEquals(AckCachePolicy.premiumFileName("Puck"), AckCachePolicy.premiumFileName("../invalid"))
+        assertTrue(AckCachePolicy.canAutoPrepare(null, 0L))
+        assertFalse(AckCachePolicy.canAutoPrepare(10L, 300_009L))
+        assertTrue(AckCachePolicy.canAutoPrepare(10L, 300_010L))
+        assertFalse(AckCachePolicy.canAutoPrepare(100L, 1L))
+        assertTrue(com.example.voice.VoiceSpeechPolicy.geminiPrompt("Yes Boss.", "en-IN").contains("under two seconds"))
+    }
 }
