@@ -342,4 +342,12 @@ class V110MasterIntelligenceTest {
         assertEquals(listOf("gemini-3.5-transcribe-live"), policy.transcriptionQueue(listOf("gemini-3.8-live", "gemini-3.5-transcribe-live")))
         assertFalse(policy.liveQueue(listOf("gemini-3.5-transcribe-live")).isNotEmpty())
     }
+
+    @Test
+    fun teluguPriorityRecognizesScriptAndCommonRomanCommands() {
+        assertEquals("te-IN", MasterAiBrain.detectResponseLanguage("ఈ రోజు ఎలా ఉంది", "auto"))
+        assertEquals("te-IN", MasterAiBrain.detectResponseLanguage("naku weather cheppu", "auto"))
+        assertEquals("en-IN", MasterAiBrain.detectResponseLanguage("What is the weather?", "auto"))
+        assertEquals("en-IN", MasterAiBrain.detectResponseLanguage("తెలుగు", "en-IN"))
+    }
 }

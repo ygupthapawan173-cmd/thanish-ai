@@ -101,7 +101,7 @@ internal class CloudTranscribeClient(
                 val languageHint = when (languageTag) {
                     "te-IN" -> "Prefer Telugu; preserve English words and names."
                     "en-IN" -> "Prefer English; preserve Telugu words and names."
-                    else -> "Recognize Telugu, English, and code-mixed speech."
+                    else -> "Prioritize Telugu recognition. Preserve English technical terms and names in Telugu-English code-mixed speech. Never translate or paraphrase the utterance."
                 }
                 val setup = JSONObject().put("setup", JSONObject()
                     .put("model", "models/" + model.removePrefix("models/"))

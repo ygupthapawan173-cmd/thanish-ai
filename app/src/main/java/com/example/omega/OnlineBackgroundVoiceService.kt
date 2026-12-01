@@ -352,7 +352,6 @@ class OnlineBackgroundVoiceService : Service() {
             val vibrator = getSystemService(Vibrator::class.java)
             if (vibrator?.hasVibrator() == true) vibrator.vibrate(VibrationEffect.createOneShot(40L, VibrationEffect.DEFAULT_AMPLITUDE))
         }
-        if (locked) showLockedWakeNotification()
         phase = if (locked) "Locked acknowledgement" else "Acknowledging"
         ackPlaying = true
         ackDeadline = SystemClock.elapsedRealtime() + 4_500L
@@ -376,7 +375,7 @@ class OnlineBackgroundVoiceService : Service() {
                 }
             }
         }
-        publish(if (locked) "Hey JARVIS detected • unlock for commands" else "Hey JARVIS detected — acknowledging")
+        publish(if (locked) "Local voice acknowledgement" else "Acknowledging")
         if (!locked && inlineCommand.isBlank()) startNativeLiveIfAllowed()
     }
 
@@ -411,9 +410,6 @@ class OnlineBackgroundVoiceService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             getSystemService(NotificationManager::class.java).createNotificationChannel(
                 NotificationChannel(CHANNEL, "JARVIS Voice Background Service", NotificationManager.IMPORTANCE_LOW)
-            )
-            getSystemService(NotificationManager::class.java).createNotificationChannel(
-                NotificationChannel(WAKE_ALERT_CHANNEL, "JARVIS lock-screen wake", NotificationManager.IMPORTANCE_HIGH)
             )
         }
     }
@@ -697,22 +693,6 @@ class OnlineBackgroundVoiceService : Service() {
         }
     }
 
-    private fun showLockedWakeNotification() {
-        val open = PendingIntent.getActivity(this, 1073,
-            Intent(this, com.example.WakeOrbActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        @Suppress("DEPRECATION")
-        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, WAKE_ALERT_CHANNEL) else Notification.Builder(this)
-        runCatching {
-            getSystemService(NotificationManager::class.java).notify(WAKE_ALERT_ID, builder
-                .setSmallIcon(com.example.R.drawable.mic_ic_jarvis_helmet)
-                .setContentTitle("Hey JARVIS detected")
-                .setContentText("Tap to unlock and continue")
-                .setVisibility(Notification.VISIBILITY_PRIVATE)
-                .setContentIntent(open).setAutoCancel(true).build())
-        }
-    }
-
     private fun notification(message: String): Notification {
         val open = PendingIntent.getActivity(
             this,
@@ -731,12 +711,12 @@ class OnlineBackgroundVoiceService : Service() {
         return builder
             .setSmallIcon(com.example.R.drawable.mic_ic_jarvis_helmet)
             .setContentTitle("JARVIS INFINITY ${com.example.BuildConfig.VERSION_NAME.substringBefore(' ')}")
-            .setContentText(message)
-            .setStyle(Notification.BigTextStyle().bigText(message))
+            .setContentText("Background microphone service active")
             .setCategory(Notification.CATEGORY_SERVICE)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setDefaults(0)
             .setContentIntent(open)
             .addAction(Notification.Action.Builder(null, "Stop", stop).build())
             .build()
@@ -803,7 +783,6 @@ class OnlineBackgroundVoiceService : Service() {
 
     companion object {
         private const val CHANNEL = "jarvis_online_voice"
-        private const val WAKE_ALERT_CHANNEL = "jarvis_locked_wake"
         private const val WAKE_CPU_LEASE_MS = 6L * 60L * 60L * 1000L
         private const val WAKE_CPU_RENEW_MS = WAKE_CPU_LEASE_MS - 60_000L
         private const val ID = 10701

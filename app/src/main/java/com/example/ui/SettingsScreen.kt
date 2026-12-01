@@ -77,15 +77,15 @@ import androidx.compose.foundation.layout.Box
 private data class SettingsSectionMeta(val index: Int, val title: String, val subtitle: String, val aliases: String)
 
 private val SETTINGS_SECTIONS = listOf(
-    SettingsSectionMeta(0, "API & Connection", "Gemini · Sarvam · Search keys", "api key gemini"),
-    SettingsSectionMeta(1, "Voice & Language", "Gemini Live · Telugu / English · voice selection", "voice offline wake lock telugu live audio"),
+    SettingsSectionMeta(0, "API Connections", "Gemini · Sarvam · Internet search", "api key gemini"),
+    SettingsSectionMeta(1, "Voice & Language", "Telugu priority · natural voice", "voice offline wake lock telugu live audio"),
     SettingsSectionMeta(2, "AI Model Management", "Free priority, paid authorization & catalog discovery", "models discover health free paid"),
     SettingsSectionMeta(3, "Background Service", "Foreground microphone service & battery optimization", "battery background service ram"),
     SettingsSectionMeta(4, "System Permissions", "Microphone, Notifications, Camera, Contacts, Accessibility", "permissions mic notification camera accessibility"),
     SettingsSectionMeta(5, "Privacy & Data Shield", "Confirm actions, biometric gate, keystore & lock-screen guard", "privacy security biometric keystore"),
-    SettingsSectionMeta(6, "Updates & Integrity", "Signed release information", "update release sha256 apk"),
+    SettingsSectionMeta(6, "App Update", "Verified APK", "update release sha256 apk"),
     SettingsSectionMeta(7, "About", "Version · Developer · Licenses", "about guptha version developer license"),
-    SettingsSectionMeta(8, "Wake & Listening", "Offline Hey JARVIS · screen lock", "wake yes boss listening online background"),
+    SettingsSectionMeta(8, "Hey JARVIS & Background", "Offline wake · screen lock", "wake yes boss listening online background"),
     SettingsSectionMeta(9, "Voice Preview", "Gemini · Android offline fallback · Preview", "offline english telugu voice preview"),
     SettingsSectionMeta(10, "Appearance", "Original liquid palette · rendering quality", "appearance rendering orb colors animation theme"),
     SettingsSectionMeta(11, "Engine Diagnostics", "Live System & Voice Diagnostics", "diagnostic xray error crash logs engine readiness http"),
@@ -169,7 +169,7 @@ fun SettingsTabScreen(
                     )
                 }
             }
-            val visible = listOf(0, 2, 1, 8, 9, 3, 4, 5, 10, 11, 6, 12, 7).map { SETTINGS_SECTIONS[it] }.filter { sec ->
+            val visible = listOf(0, 1, 8, 4, 5, 10, 6, 7).map { SETTINGS_SECTIONS[it] }.filter { sec ->
                 SettingsSearchPolicy.matches(searchQuery, sec.title, sec.subtitle, sec.aliases)
             }
             if (visible.isEmpty()) item { Text("No matching settings. Try another search.", color = OmegaColors.IceWhite, modifier = Modifier.fillMaxWidth().omegaGlassCard().padding(16.dp)) }
@@ -182,9 +182,9 @@ fun SettingsTabScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .omegaGlassCard(22.dp)
-                        .heightIn(min = 68.dp)
+                        .heightIn(min = 60.dp)
                         .cosmicClickable { viewModel.openSettingsPage(sec.index) }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -212,7 +212,7 @@ fun SettingsTabScreen(
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(sec.title, color = OmegaColors.IceWhite, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text(sec.subtitle, color = OmegaColors.MutedSlate, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(sec.subtitle, color = OmegaColors.MutedSlate, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     val badge = when (sec.index) {
                         0 -> if (apiReady) "READY" else "UNVERIFIED"
@@ -227,8 +227,6 @@ fun SettingsTabScreen(
                 }
             }
             item {
-                OutlinedButton(onClick = { viewModel.navigateTo(JarvisTab.CONTROL) }, modifier = Modifier.fillMaxWidth()) { Text("Device Controls") }
-                OutlinedButton(onClick = { viewModel.navigateTo(JarvisTab.DASHBOARD) }, modifier = Modifier.fillMaxWidth()) { Text("Engine Core Dashboard") }
                 Spacer(Modifier.height(10.dp))
             }
             return@LazyColumn
@@ -244,7 +242,11 @@ fun SettingsTabScreen(
             5 -> item { PrivacySecuritySection(uiState, viewModel) }
             6 -> item { VerifiedReleaseSection(uiState, viewModel) }
             7 -> item { AboutSection() }
-            8 -> item { WakeSettingsSection(uiState, viewModel) }
+            8 -> item {
+                WakeSettingsSection(uiState, viewModel)
+                Spacer(Modifier.height(10.dp))
+                BackgroundBatterySection(uiState, viewModel)
+            }
             9 -> item { Column(Modifier.fillMaxWidth().omegaGlassCard(20.dp).padding(14.dp)) { OfflineHdVoiceSettings(uiState, viewModel) } }
             11 -> item { LiveDiagnosticXRay(uiState, viewModel) }
             12 -> item { ExportConfigSection(uiState) }
@@ -352,13 +354,13 @@ private fun LiveDiagnosticXRay(uiState: PanduUiState, viewModel: PanduViewModel)
             }
         }, modifier = Modifier.fillMaxWidth()) { Text("Copy Error Log") }
         if (copyStatus.isNotBlank()) Text(copyStatus, color = OmegaColors.MutedSlate, fontSize = 12.sp)
-        com.example.ui.components.MicEngineCommandCenter(viewModel, detailed = true)
     }
 }
 
 @Composable
 private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewModel) {
     val s = uiState.settings
+    var searchExpanded by rememberSaveable { mutableStateOf(false) }
     var searchKeyDraft by remember { mutableStateOf("") }
     var searchKeyError by remember { mutableStateOf("") }
     var exaDraft by remember { mutableStateOf("") }
@@ -428,11 +430,15 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
                 confirmButton = { Button(onClick = { if (!viewModel.deleteSlot(id)) keyError = "Could not remove slot"; removeId = null }) { Text("Remove") } },
                 dismissButton = { OutlinedButton(onClick = { removeId = null }) { Text("Cancel") } })
         }
+        OutlinedButton(onClick = { searchExpanded = !searchExpanded }, modifier = Modifier.fillMaxWidth()) {
+            Text(if (searchExpanded) "Hide search settings" else "Internet search settings")
+        }
+        if (searchExpanded) {
         Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Live Web Search • Tavily", color = OmegaColors.NeonCyan, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             Text(if (s.tavilySearchKey.isNotBlank()) "Key configured • verify with a live query" else "Free search key required if Google grounding is unavailable",
                 color = OmegaColors.MutedSlate, fontSize = 12.sp)
-            Text("Use a free Researcher account without paid overage. Basic search uses one credit. Only search questions are sent to Tavily; no chat history or Gemini key.",
+            Text("Free account only; keep paid overage disabled.",
                 color = OmegaColors.MutedSlate, fontSize = 12.sp)
             OutlinedTextField(value = searchKeyDraft, onValueChange = { searchKeyDraft = it.take(256); searchKeyError = "" },
                 label = { Text("Tavily free API key") }, singleLine = true,
@@ -474,6 +480,7 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
             Text("Free account: dashboard.exa.ai", color = OmegaColors.NeonCyan, fontSize = 12.sp)
         }
 
+        }
         uiState.diagnosticResult?.let { diag ->
             Text(DiagnosticRedaction.clean(diag.summary), color = if (diag.isSuccess) OmegaColors.EmeraldLive else OmegaColors.CrimsonErr, fontSize = 12.sp)
         }
@@ -483,39 +490,30 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
 @Composable
 internal fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduViewModel) {
     val s = uiState.settings
-    Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Language & voice", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            listOf("auto" to "Auto", "te-IN" to "Telugu", "en-IN" to "English").forEach { (tag, label) ->
-                FilterChip(selected = s.languageTag == tag, onClick = { viewModel.updateSettings { it.copy(languageTag = tag) } }, label = { Text(label) })
-            }
-        }
-        BrainToggleRow("Speak replies", s.autoSpeak) { checked -> viewModel.updateSettings { it.copy(autoSpeak = checked) } }
-        BrainToggleRow("Gemini Live native voice (Orb & wake)", s.useLiveSessionAudio) { checked -> viewModel.updateSettings { it.copy(useLiveSessionAudio = checked) } }
+    var advanced by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Voice & Language", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
+        BrainToggleRow("Voice replies", s.autoSpeak) { checked -> viewModel.updateSettings { it.copy(autoSpeak = checked) } }
+        BrainToggleRow("Gemini Live voice", s.useLiveSessionAudio) { checked -> viewModel.updateSettings { it.copy(useLiveSessionAudio = checked) } }
         BrainToggleRow("Continue conversation", s.continuousConversation) { checked -> viewModel.updateSettings { it.copy(continuousConversation = checked) } }
-        Text("Orb and Hey JARVIS use direct audio for general conversation. Use Command Voice below for phone controls and verified web research. Requires cloud consent and an unlocked device.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
-        Text("Sarvam Telugu voice (optional)", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
-        Text("Manage up to five encrypted Sarvam keys in API Slots. Cloud consent is required; provider charges may apply.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
-        OutlinedButton(onClick = { viewModel.openSettingsPage(0) }, modifier = Modifier.fillMaxWidth()) { Text("Manage Sarvam API slots") }
-        Text("Gemini natural voice", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
-        com.example.voice.VoiceSpeechPolicy.geminiNaturalVoices.chunked(2).forEach { voices ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                voices.forEach { voice ->
-                    FilterChip(selected = s.geminiTtsVoice == voice, onClick = { viewModel.updateSettings { it.copy(geminiTtsVoice = voice) } }, label = { Text(voice) }, modifier = Modifier.weight(1f))
+        Text("Telugu + English • " + s.geminiTtsVoice, color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        OutlinedButton(onClick = { viewModel.previewVoice(true, false) }, modifier = Modifier.fillMaxWidth()) { Text("Test Telugu voice") }
+        OutlinedButton(onClick = { advanced = !advanced }, modifier = Modifier.fillMaxWidth()) { Text(if (advanced) "Hide advanced" else "Advanced voice options") }
+        if (advanced) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf("auto" to "Auto", "te-IN" to "Telugu", "en-IN" to "English").forEach { (tag, label) ->
+                    FilterChip(selected = s.languageTag == tag, onClick = { viewModel.updateSettings { it.copy(languageTag = tag) } }, label = { Text(label) })
                 }
             }
+            com.example.voice.VoiceSpeechPolicy.geminiNaturalVoices.forEach { voice ->
+                FilterChip(selected = s.geminiTtsVoice == voice, onClick = { viewModel.updateSettings { it.copy(geminiTtsVoice = voice) } }, label = { Text(voice) })
+            }
+            var speed by remember(s.voicePlaybackSpeed) { mutableStateOf(s.voicePlaybackSpeed) }
+            Text("Playback speed: " + String.format(java.util.Locale.US, "%.1f×", speed), color = OmegaColors.MutedSlate)
+            Slider(value = speed, onValueChange = { speed = it }, valueRange = 0.8f..1.2f, steps = 3, onValueChangeFinished = { viewModel.updateSettings { it.copy(voicePlaybackSpeed = speed) } })
+            OfflineHdVoiceSettings(uiState, viewModel)
         }
-        Text("Applies to the next Live session. Status: ${uiState.liveDuplexState.statusText}", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-        var speed by remember(s.voicePlaybackSpeed) { mutableStateOf(s.voicePlaybackSpeed) }
-        Text("Playback speed: " + String.format(java.util.Locale.US, "%.1f×", speed), color = OmegaColors.MutedSlate)
-        Slider(value = speed, onValueChange = { speed = it }, valueRange = 0.8f..1.2f, steps = 3, onValueChangeFinished = { viewModel.updateSettings { it.copy(voicePlaybackSpeed = speed) } })
-        var volume by remember(uiState.mediaVolumePercent) { mutableStateOf(uiState.mediaVolumePercent.toFloat()) }
-        Text("Volume: " + volume.toInt() + "%", color = OmegaColors.MutedSlate)
-        Slider(value = volume, onValueChange = { volume = it }, valueRange = 0f..100f, onValueChangeFinished = { viewModel.setMediaVolume(volume.toInt()) })
-        OutlinedButton(onClick = { viewModel.toggleLiveSession() }, modifier = Modifier.fillMaxWidth()) { Text(if (uiState.liveDuplexState.isConnected || uiState.liveDuplexState.isConnecting) "Stop Gemini Live" else "Start Gemini Live") }
-        OutlinedButton(onClick = { viewModel.startCommandVoiceListening() }, modifier = Modifier.fillMaxWidth()) { Text("Command Voice (phone / web search)") }
-        OutlinedButton(onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) { Text("Voice previews & advanced") }
-        Text("Voice engine selection and recovery use existing automatic policies.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+        Text(uiState.ttsStatusNote, color = OmegaColors.MutedSlate, fontSize = 11.sp)
     }
 }
 
@@ -598,42 +596,13 @@ private fun PrivacySecuritySection(uiState: PanduUiState, viewModel: PanduViewMo
 
 @Composable
 private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewModel) {
-    val s = uiState.settings
-    var slug by remember(s.releaseRepoSlug) { mutableStateOf(s.releaseRepoSlug) }
-    var tok by remember(s.releaseAuthToken) { mutableStateOf(s.releaseAuthToken) }
-
-    Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp)) {
-        Text("Verified releases", color = OmegaColors.IceWhite, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-        Text("Verifies SHA-256 & matches APK signing certificate before launching OS installer.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-        BrainToggleRow("Automatically check verified updates", s.autoCheckVerifiedUpdates) { checked ->
-            viewModel.updateSettings { it.copy(autoCheckVerifiedUpdates = checked) }
-            if (checked) viewModel.maybeCheckVerifiedUpdates()
-        }
-        Text("Checks on app resume, at most every six hours per process. No automatic installation.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(value = slug, onValueChange = { slug = it; viewModel.updateSettings { cur -> cur.copy(releaseRepoSlug = it) } }, label = { Text("GitHub Repo (owner/repo)") }, colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth(), singleLine = true)
-        Spacer(Modifier.height(6.dp))
-        OutlinedTextField(value = tok, onValueChange = { tok = it; viewModel.updateSettings { cur -> cur.copy(releaseAuthToken = it) } }, label = { Text("Release Read Token (Optional)") }, visualTransformation = PasswordVisualTransformation(), colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth(), singleLine = true)
-        Spacer(Modifier.height(8.dp))
-        Button(
-            onClick = { viewModel.checkSignedUpdates() },
+    Column(Modifier.fillMaxWidth().omegaGlassCard(20.dp).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("JARVIS V113", color = OmegaColors.IceWhite, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Button(onClick = { viewModel.checkSignedUpdates(autoInstallIfNewer = true) },
             enabled = !uiState.isCheckingUpdate,
             colors = ButtonDefaults.buttonColors(containerColor = OmegaColors.NeonBlue),
-            modifier = Modifier.fillMaxWidth()
-        ) { Text(if (uiState.isCheckingUpdate) "Checking Signed Release..." else "Check for Verified Update") }
-
-        uiState.availableRelease?.takeIf { it.isNewerThanInstalled }?.let {
-            Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = { viewModel.downloadVerifyAndInstall() },
-                colors = ButtonDefaults.buttonColors(containerColor = OmegaColors.EmeraldLive),
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Download, Verify & Install ${it.tagName}") }
-        }
-        uiState.updateStatusMessage?.let {
-            Spacer(Modifier.height(6.dp))
-            Text(it, color = OmegaColors.NeonCyan, fontSize = 12.sp)
-        }
+            modifier = Modifier.fillMaxWidth()) { Text(if (uiState.isCheckingUpdate) "Updating…" else "Update") }
+        uiState.updateStatusMessage?.let { Text(DiagnosticRedaction.clean(it), color = OmegaColors.MutedSlate, fontSize = 12.sp) }
     }
 }
 

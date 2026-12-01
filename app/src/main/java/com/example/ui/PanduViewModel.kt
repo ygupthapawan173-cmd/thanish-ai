@@ -787,7 +787,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         if (wakeAckInProgress || preferences.settings.value.micPrivacyMuted || !AgentHudBus.isAppInForeground.value) return
         wakeAckInProgress = true
         val ackGeneration = ++wakeAckGeneration
-        _uiState.update { it.copy(aiActivityState = AiActivityState.SPEAKING, statusBanner = "Hey JARVIS detected") }
+        _uiState.update { it.copy(aiActivityState = AiActivityState.SPEAKING, statusBanner = null) }
         val settings = preferences.settings.value
         if (settings.useLiveSessionAudio && settings.autoSpeak && settings.cloudAudioConsentGranted && !settings.micPrivacyMuted) {
             geminiLiveEngine.prewarmCatalog(effectiveGeminiKey())
@@ -1098,27 +1098,15 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     private var updateDownloadRunning = false
 
     fun maybeCheckVerifiedUpdates() {
-        val s = preferences.settings.value
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (!com.example.autonomous.AutoUpdateCheckPolicy.shouldCheck(s.autoCheckVerifiedUpdates,
-                _uiState.value.internetValidated, _uiState.value.isCheckingUpdate || updateDownloadRunning,
-                lastAutomaticUpdateCheck, now)) return
-        lastAutomaticUpdateCheck = now
-        checkSignedUpdates(automatic = true)
+        // Updates are explicitly initiated from the single Update action.
     }
 
     fun checkSignedUpdates(autoInstallIfNewer: Boolean = false, automatic: Boolean = false) {
-        if (_uiState.value.isCheckingUpdate || updateDownloadRunning) return
+        if (automatic || _uiState.value.isCheckingUpdate || updateDownloadRunning) return
+        _uiState.update { it.copy(isCheckingUpdate = true, availableRelease = null, updateStatusMessage = "Checking verified release...") }
         viewModelScope.launch(engineHandler) {
-            val s = preferences.settings.value
-            _uiState.update { it.copy(isCheckingUpdate = true, availableRelease = null, updateStatusMessage = "Checking verified release...") }
-            val res = updater.checkLatestRelease(s.releaseRepoSlug, s.releaseAuthToken)
+            val res = updater.checkLatestRelease("ygupthapawan173-cmd/thanish-ai", "")
             res.onSuccess { info ->
-                val current = preferences.settings.value
-                if (current.releaseRepoSlug != s.releaseRepoSlug || current.releaseAuthToken != s.releaseAuthToken || (automatic && !current.autoCheckVerifiedUpdates)) {
-                    _uiState.update { it.copy(isCheckingUpdate = false, availableRelease = null, updateStatusMessage = "Update check cancelled: settings changed") }
-                    return@launch
-                }
                 val ready = info.isNewerThanInstalled && !info.expectedSha256.isNullOrBlank()
                 _uiState.update {
                     it.copy(
@@ -1144,16 +1132,20 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         if (updateDownloadRunning || _uiState.value.isCheckingUpdate) return
         val rel = _uiState.value.availableRelease ?: return
         updateDownloadRunning = true
+        _uiState.update { it.copy(isCheckingUpdate = true) }
         viewModelScope.launch(engineHandler) {
             try {
             updater.downloadVerifyAndPromptInstall(rel) { progress ->
                 _uiState.update { it.copy(updateStatusMessage = progress) }
             }.onSuccess { msg ->
-                _uiState.update { it.copy(updateStatusMessage = msg, statusBanner = msg) }
+                _uiState.update { it.copy(updateStatusMessage = msg) }
             }.onFailure { err ->
                 _uiState.update { it.copy(updateStatusMessage = err.message ?: "Update verification failed") }
             }
-            } finally { updateDownloadRunning = false }
+            } finally {
+                updateDownloadRunning = false
+                _uiState.update { it.copy(isCheckingUpdate = false) }
+            }
         }
     }
 

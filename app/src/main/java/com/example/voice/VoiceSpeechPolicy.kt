@@ -21,7 +21,7 @@ internal object VoiceSpeechPolicy {
     }
     fun geminiPrompt(text: String, language: String): String {
         val style = if (language == "te-IN")
-            "Speak naturally in conversational Andhra Telugu. Pronounce Telugu words clearly and preserve English words with natural English pronunciation. Avoid robotic syllable timing."
+            "Speak naturally in conversational Andhra Telugu, with relaxed normal speaking pace and brief natural pauses. Pronounce Telugu words clearly and preserve English words with natural English pronunciation. Avoid rushed or robotic syllable timing."
         else "Speak in natural conversational Indian English, with clear pronunciation and relaxed pacing."
         return "$style Read only the following text aloud, without adding commentary:\n\n" + text.take(1500)
     }

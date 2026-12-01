@@ -442,22 +442,21 @@ fun DashboardTabScreen(uiState: PanduUiState, viewModel: PanduViewModel) {
                 item { CoreDirectoryRow("Model ranking & quota", "Adaptive selection • Local estimates", onClick = { viewModel.openCorePage(CoreDepartmentDirectory.MODEL_DETAILS) }) }
                 CoreDepartmentDirectory.departments.forEach { (heading, ids) ->
                     item { Text(heading, modifier = Modifier.padding(top = 8.dp), color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
-                    items(ids.chunked(2)) { pair ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            pair.forEach { id ->
-                                val ready = com.example.ui.components.engineReadiness(id, core.engines[id], uiState, uiState.settings.onlineWakePriority)
-                                Column(Modifier.weight(1f).height(116.dp).omegaGlassCard(16.dp).clickable { viewModel.openCorePage(CoreDepartmentDirectory.enginePage(id)) }.padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                                    Text(id.displayName.removeSuffix(" Engine"), color = OmegaColors.IceWhite, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    Text("5 feature areas", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-                                    Text(ready.name.replace('_', ' '), color = if (ready == EngineReadiness.READY) OmegaColors.EmeraldLive else OmegaColors.MutedSlate, fontSize = 10.sp, maxLines = 2)
-                                }
-                            }
-                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    items(ids) { id ->
+                        val ready = com.example.ui.components.engineReadiness(id, core.engines[id], uiState, uiState.settings.onlineWakePriority)
+                        val label = when (ready) {
+                            EngineReadiness.READY -> "Ready"
+                            EngineReadiness.DEGRADED -> "Needs attention"
+                            EngineReadiness.UNCONFIGURED -> "Setup needed"
+                            else -> "Awaiting verification"
                         }
+                        CoreDirectoryRow(id.displayName.removeSuffix(" Engine"), label, onClick = { viewModel.openCorePage(CoreDepartmentDirectory.enginePage(id)) })
                     }
                 }
+                item { CoreDirectoryRow("Model settings", "Discovery and free-tier controls", onClick = { viewModel.openSettingsPage(2) }) }
+                item { CoreDirectoryRow("Diagnostics", "Runtime logs and wake measurements", onClick = { viewModel.openSettingsPage(11) }) }
                 item { CoreDirectoryRow("System telemetry", "Battery • Memory • Network • Existing indicators", onClick = { viewModel.openCorePage(CoreDepartmentDirectory.SYSTEM_DETAILS) }) }
-                item { CoreDirectoryRow("Device controls", "Manual fallback • Existing voice commands unchanged", onClick = { viewModel.navigateTo(JarvisTab.CONTROL) }) }
+                item { CoreDirectoryRow("Device controls", "Manual controls", onClick = { viewModel.navigateTo(JarvisTab.CONTROL) }) }
             }
         }
         item { Spacer(Modifier.height(12.dp)) }
@@ -694,51 +693,12 @@ fun VoiceTabScreen(
                 Text("Wake: ${uiState.bgServiceStatus}", color = OmegaColors.NeonCyan, fontSize = 12.sp)
                 OutlinedButton(onClick = { viewModel.openSettingsPage(1) }, modifier = Modifier.fillMaxWidth()) { Text("Voice & Language") }
                 OutlinedButton(onClick = { viewModel.openSettingsPage(8) }, modifier = Modifier.fillMaxWidth()) { Text("Wake & Listening") }
-                OutlinedButton(onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) { Text("Voice Preview") }
-                OutlinedButton(onClick = { viewModel.openSettingsPage(5) }, modifier = Modifier.fillMaxWidth()) { Text("Privacy & Data Shield") }
-                OutlinedButton(onClick = { viewModel.openSettingsPage(3) }, modifier = Modifier.fillMaxWidth()) { Text("Background Service") }
+                OutlinedButton(onClick = { viewModel.startCommandVoiceListening() }, modifier = Modifier.fillMaxWidth()) { Text("Command Voice") }
                 OutlinedButton(onClick = { viewModel.navigateTo(JarvisTab.CONTROL) }, modifier = Modifier.fillMaxWidth()) { Text("Supported Device Commands") }
                 Text("Examples: Turn on flashlight • Set volume to 50% • Open camera • Search the web", color = OmegaColors.MutedSlate, fontSize = 12.sp)
             }
         }
 
-        // Gemini Live duplex models
-        item {
-            Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp)) {
-                Text("Live Voice Conversation Engines", color = OmegaColors.IceWhite, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(6.dp))
-                ModelCatalogPolicy.REQUESTED_VOICE_MODELS.filter { it.provider == "GEMINI" && it.officialId != "gemini-3.5-transcribe-live" }.forEach { vm ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (s.geminiLiveVoiceModel == vm.officialId) OmegaColors.NeonBlue.copy(alpha = 0.2f) else OmegaColors.ElevatedNavy)
-                            .clickable {
-                                viewModel.updateSettings { it.copy(geminiLiveVoiceModel = vm.officialId) }
-                            }
-                            .padding(10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("${vm.displayName} (${vm.officialId})", color = OmegaColors.IceWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            Text(vm.verifiedRole, color = OmegaColors.MutedSlate, fontSize = 11.sp)
-                        }
-                        Text(vm.provider, color = OmegaColors.NeonCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    }
-                    Spacer(Modifier.height(6.dp))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    Button(
-                        onClick = { viewModel.toggleLiveSession() },
-                        colors = ButtonDefaults.buttonColors(containerColor = if (uiState.liveDuplexState.isConnected) OmegaColors.CrimsonErr else OmegaColors.NeonBlue),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(if (uiState.liveDuplexState.isConnected || uiState.liveDuplexState.isConnecting) "Stop Gemini Live" else "Start Gemini Live", fontSize = 12.sp)
-                    }
-                }
-            }
-        }
         item { Spacer(Modifier.height(10.dp)) }
     }
 }

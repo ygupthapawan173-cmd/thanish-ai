@@ -121,7 +121,8 @@ object MasterAiBrain {
 
     fun detectResponseLanguage(text: String, configuredLanguage: String): String {
         if (configuredLanguage == "te-IN" || configuredLanguage == "en-IN") return configuredLanguage
-        return if (TELUGU_SCRIPT.containsMatchIn(text)) "te-IN" else "en-IN"
+        val romanTelugu = Regex("\\b(?:cheppu|cheppandi|chudu|choodandi|cheyandi|cheyali|enti|emiti|ela|enduku|ippudu|naku|naaku|telugulo|telugu lo|matladu|matladandi|kavali|undali|chesey|chestava|avuthundi)\\b", RegexOption.IGNORE_CASE)
+        return if (TELUGU_SCRIPT.containsMatchIn(text) || romanTelugu.containsMatchIn(text)) "te-IN" else "en-IN"
     }
 
     fun classifyAndPlan(
@@ -219,7 +220,7 @@ object MasterAiBrain {
         lang: String
     ): String {
         val langNote = if (lang == "te-IN") {
-            "Answer in natural, clear Telugu script suitable for Sarvam Telugu speech (mix simple English technical terms naturally where clearest). "
+            "Answer primarily in natural conversational Andhra Telugu script. Use clear Telugu grammar and everyday vocabulary; retain English technical terms and proper names naturally. Do not transliterate Telugu into Latin letters unless asked. "
         } else {
             "Answer clearly and naturally in English (or match Telugu script if the user asks in Telugu). "
         }

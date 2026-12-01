@@ -29,7 +29,7 @@ private fun granted(context: Context, permission: String) = ContextCompat.checkS
 fun MicFirstLaunchPermissions(viewModel: PanduViewModel) {
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("mic_ui_onboarding", Context.MODE_PRIVATE) }
-    var show by rememberSaveable { mutableStateOf(!prefs.getBoolean("seen", false)) }
+    var show by rememberSaveable { mutableStateOf(false) }
     var running by rememberSaveable { mutableStateOf(false) }
     var pendingNotifications by rememberSaveable { mutableStateOf(false) }
     fun finish() { running = false; pendingNotifications = false; show = false; prefs.edit().putBoolean("seen", true).apply(); viewModel.refreshSystemMetrics() }

@@ -22,6 +22,8 @@ object PreloadedAckPlayer {
     private var soundPool: SoundPool? = null
     private var soundId = 0
     private var soundReady = false
+    private const val ACK_PLAYBACK_RATE = 0.85f
+    private const val ACK_HANDOFF_MS = 1120L
     private val ackAttributes = AudioAttributes.Builder()
         .setUsage(if (Build.VERSION.SDK_INT >= 26) AudioAttributes.USAGE_ASSISTANT else AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
@@ -60,7 +62,7 @@ object PreloadedAckPlayer {
     }
 
     // SoundPool has no completion callback. CI verifies the clip is <=800ms.
-    // The 900ms handoff includes a short tail before the command mic starts.
+    // Allow the slower local clip to finish before handing the microphone back.
     @Suppress("DEPRECATION")
     private fun playPreloaded(context: Context, detectedAt: Long, onDone: () -> Unit, retryFocus: Boolean = true): Boolean {
         val pool = soundPool ?: return false
@@ -115,7 +117,7 @@ object PreloadedAckPlayer {
                 true
             } else {
                 com.example.control.AgentHudBus.setTtsBusy(owner, true)
-                stream = pool.play(soundId, 1f, 1f, 1, 0, 1f)
+                stream = pool.play(soundId, 1f, 1f, 1, 0, ACK_PLAYBACK_RATE)
                 if (stream == 0) {
                     done = true
                     clear()
@@ -126,7 +128,7 @@ object PreloadedAckPlayer {
                     com.example.security.CrashRecoveryHandler.recordAudioFocus("Wake acknowledgement: SoundPool audio focus granted")
                     com.example.ai.MasterIntelligenceCore.recordSuccess(com.example.ai.EngineId.VOICE,
                         lastMeasuredAckMs, "Preloaded Yes Boss scheduled (${lastMeasuredAckMs}ms)")
-                    completion = Runnable { finish() }.also { main.postDelayed(it, 900L) }
+                    completion = Runnable { finish() }.also { main.postDelayed(it, ACK_HANDOFF_MS) }
                     true
                 }
             }
@@ -285,7 +287,10 @@ object PreloadedAckPlayer {
                         prepareTimer?.let { main.removeCallbacks(it) }
                         runCatching {
                             completionTimer?.let { main.removeCallbacks(it) }
-                            completionTimer = Runnable { doneOnce() }.also { main.postDelayed(it, (mp.duration.toLong() + 750L).coerceIn(1000L, 4000L)) }
+                            completionTimer = Runnable { doneOnce() }.also { main.postDelayed(it, ((mp.duration / ACK_PLAYBACK_RATE).toLong() + 750L).coerceIn(1000L, 4000L)) }
+                            if (Build.VERSION.SDK_INT >= 23 && allowChimeFallback) {
+                                runCatching { mp.playbackParams = mp.playbackParams.setSpeed(ACK_PLAYBACK_RATE).setPitch(1f) }
+                            }
                             mp.start()
                             started = true
                             val elapsed = (SystemClock.elapsedRealtime() - wakeDetectedAtMs).coerceAtLeast(1L)

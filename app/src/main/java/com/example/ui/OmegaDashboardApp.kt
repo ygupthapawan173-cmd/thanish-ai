@@ -93,7 +93,6 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
     BackHandler(enabled = uiState.currentTab != JarvisTab.HOME) {
         viewModel.navigateBack()
     }
-    MicFirstLaunchPermissions(viewModel)
 
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicturePreview()
@@ -179,8 +178,8 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
             }
 
             }
-            // One dismissible in-app status banner on every destination
-            uiState.statusBanner?.let { banner ->
+            // Keep direct device-action feedback; avoid routine global status popups.
+            uiState.statusBanner?.takeIf { uiState.currentTab == JarvisTab.CONTROL }?.let { banner ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

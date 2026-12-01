@@ -753,7 +753,10 @@ class PanduAiRepository(
         if (s.tavilySearchKey.isNotBlank() && ApiQuotaTracker.reserveSearch("tavily")) {
             onActivityChange(AiActivityState.SEARCHING, "Searching the live web via Tavily...")
             val search = webResearch.searchTavily(s.tavilySearchKey, query)
-            if (search.isSuccess) return search
+            if (search.isSuccess) {
+                if (search.getOrNull()?.sources?.isNotEmpty() == true) MasterIntelligenceCore.recordVerified(EngineId.INTERNET_SEARCH)
+                return search
+            }
             val error = search.exceptionOrNull()
             if (error is CancellationException) throw error
             if (error != null) failure = error
@@ -763,7 +766,10 @@ class PanduAiRepository(
             coroutineContext.ensureActive()
             onActivityChange(AiActivityState.SEARCHING, "Searching cached web sources via Exa...")
             val search = webResearch.searchExa(s.exaSearchKey, query)
-            if (search.isSuccess) return search
+            if (search.isSuccess) {
+                if (search.getOrNull()?.sources?.isNotEmpty() == true) MasterIntelligenceCore.recordVerified(EngineId.INTERNET_SEARCH)
+                return search
+            }
             val error = search.exceptionOrNull()
             if (error is CancellationException) throw error
             if (error != null) failure = error
@@ -775,7 +781,10 @@ class PanduAiRepository(
             val result = try { searchGeminiWithFallback(slot, query, instruction, s.allowPaidModels) }
                 catch (e: CancellationException) { throw e }
                 catch (e: Exception) { Result.failure<WebResearchResult>(e) }
-            if (result.isSuccess) return result
+            if (result.isSuccess) {
+                if (result.getOrNull()?.sources?.isNotEmpty() == true) MasterIntelligenceCore.recordVerified(EngineId.INTERNET_SEARCH)
+                return result
+            }
             val error = result.exceptionOrNull()
             if (error is CancellationException) throw error
             if (s.tavilySearchKey.isBlank() && s.exaSearchKey.isBlank() && error != null && (!error.message.orEmpty().startsWith("No eligible") || failure.message.orEmpty().startsWith("No eligible"))) failure = error
