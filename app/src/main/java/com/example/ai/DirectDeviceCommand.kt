@@ -23,12 +23,12 @@ internal object DirectDeviceCommand {
         if (Regex("^(?:close|disable) $torch$suffix$").matches(core)) return Action("toggle_flashlight", false)
         if (Regex("^(?:turn |switch )?$on (?:the )?$torch$suffix$").matches(core) || Regex("^$torch $on$suffix$").matches(core)) return Action("toggle_flashlight", true)
         if (Regex("^(?:turn |switch )?$off (?:the )?$torch$suffix$").matches(core) || Regex("^$torch $off$suffix$").matches(core)) return Action("toggle_flashlight", false)
-        val volume = Regex("^(?:set |change )?(?:media )?(?:volume|sound|వాల్యూమ్) (?:to )?(\\d{1,3})\\s*(?:%|percent)?$suffix$").matchEntire(core)
+        val volume = Regex("^(?:set |change )?(?:media )?(?:volume|sound|వాల్యూమ్) (?:to )?(\\d{1,3})\\s*(?:%|percent|శాతం)?$suffix$").matchEntire(core)
         if (volume != null) return volume.groupValues[1].toIntOrNull()?.takeIf { it in 0..100 }?.let { Action("set_media_volume", it) }
         if (core in setOf("mute", "mute volume", "volume mute", "volume zero", "volume silent")) return Action("set_media_volume", 0)
         if (core in setOf("volume max", "volume full", "maximum volume")) return Action("set_media_volume", 100)
         if (core in setOf("volume half", "volume medium")) return Action("set_media_volume", 50)
-        if (core.trimEnd('?') in setOf("battery", "battery level", "battery percentage", "how much battery is left", "what is my battery percentage", "బ్యాటరీ", "బ్యాటరీ ఎంత", "battery entha")) return Action("get_battery_status")
+        if (core.trimEnd('?') in setOf("battery", "battery level", "battery percentage", "how much battery is left", "what is my battery percentage", "బ్యాటరీ", "బ్యాటరీ ఎంత", "బ్యాటరీ ఎంత ఉంది", "బ్యాటరీ శాతం", "battery entha")) return Action("get_battery_status")
         val timer = Regex("^(?:set |start )?(?:a )?timer (?:for )?(\\d{1,5}) (seconds?|minutes?|hours?)$suffix$").matchEntire(core)
         if (timer != null) {
             val unit = timer.groupValues[2]; val factor = if (unit.startsWith("hour")) 3600L else if (unit.startsWith("minute")) 60L else 1L

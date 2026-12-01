@@ -185,7 +185,6 @@ else
   done
   if [ "$stable" = true ]; then
     echo "PASS stability-${soak}s" >> runtime-report/test-results.txt
-    if [ "$soak" -eq 3600 ]; then echo "PASS stability-600s" >> runtime-report/test-results.txt; fi
   else echo "FAIL stability" >> runtime-report/test-results.txt; failures=$((failures+1)); fi
 fi
 for p in kitten kokoro telugu; do

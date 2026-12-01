@@ -414,9 +414,9 @@ internal class WebResearchClient {
         val linked = gathered.filter { it.sources.isNotEmpty() }
         val chosen = linked.ifEmpty { gathered.take(1) }
         if (chosen.isEmpty()) return@withContext Result.failure(if (result == null) IOException("Search connection timed out") else last)
-        val sources = chosen.flatMap { it.sources }.distinctBy { it.url }.take(6)
+        val sources = rankAndVerifySources(chosen.flatMap { it.sources }).take(6)
         val hostCount = independentHostCount(sources)
-        val note = "Public excerpts from $hostCount distinct source hosts; host diversity is not proof of factual agreement."
+        val note = "Public excerpts from $hostCount distinct registrable source domains; ownership, independence and factual agreement are not verified."
         val combined = WebResearchResult(
             (note + "\n" + chosen.joinToString("\n\n") { it.engineUsed + ":\n" + it.answerText }).take(4800),
             sources, chosen.joinToString(" + ") { it.engineUsed }
@@ -436,7 +436,11 @@ internal class WebResearchClient {
 
     companion object {
         internal fun independentHostCount(sources: List<WebSourceReference>): Int =
-            sources.mapNotNull { it.url.toHttpUrlOrNull()?.host?.removePrefix("www.") }.distinct().size
+            sources.mapNotNull { ref ->
+                val url = ref.url.toHttpUrlOrNull() ?: return@mapNotNull null
+                if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty()) return@mapNotNull null
+                url.topPrivateDomain()
+            }.distinct().size
 
         internal fun weatherCity(query: String): String? {
             val clean = query.trim().trimEnd('?', '.', '!').trim()

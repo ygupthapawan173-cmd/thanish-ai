@@ -196,4 +196,13 @@ class V112MasterIntelligenceCoreTest {
         tracker.reportEngineFailure(provider, kotlinx.coroutines.CancellationException("Normal cancellation"))
         assertFalse(tracker.attempts.value.any { it.provider == provider })
     }
+    @org.junit.Test fun sourceDomainsDoNotDoubleCountSubdomains() {
+        val refs = listOf(
+            com.example.ai.WebSourceReference("A", "https://news.example.com/story", "one"),
+            com.example.ai.WebSourceReference("B", "https://www.example.com/other", "two"),
+            com.example.ai.WebSourceReference("C", "https://example.org/article", "three"),
+            com.example.ai.WebSourceReference("D", "http://another.org/article", "four")
+        )
+        org.junit.Assert.assertEquals(2, com.example.ai.WebResearchClient.independentHostCount(refs))
+    }
 }

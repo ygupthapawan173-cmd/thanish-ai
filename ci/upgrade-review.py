@@ -34,7 +34,8 @@ if codex_enabled and diff and len(diff)<=24000 and not secret.search(diff):
     except (ValueError,RuntimeError,subprocess.TimeoutExpired,OSError):
         report["ai_review"]={"status":"NOT_TESTED","reason":"Authenticated Codex review unavailable or invalid"}
 else:
-    report["ai_review"]["reason"]="Codex runner not enabled, no Kotlin diff, or bounded context check failed"
+    report["ai_review"]["reason"] = ("Codex runner not authorized" if not codex_enabled else
+        "No changed production Kotlin" if not diff else "Diff exceeds bounded context or matches credential pattern")
 (out/"upgrade-review.json").write_text(json.dumps(report,indent=2)+"\n")
 (out/"CHANGELOG.txt").write_text("\n".join(report["changelog"])+"\n")
 with open(os.environ.get("GITHUB_STEP_SUMMARY", os.devnull),"a") as f:

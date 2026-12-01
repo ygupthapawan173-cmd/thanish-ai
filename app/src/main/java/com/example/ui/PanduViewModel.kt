@@ -553,7 +553,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             AgentHudBus.isMainMicBusy.value || AgentHudBus.isTtsBusy.value || _uiState.value.isThinking ||
             updateDownloadRunning || _uiState.value.isCheckingUpdate) return
         val now = android.os.SystemClock.elapsedRealtime()
-        if (lastCacheMaintenanceMs != Long.MIN_VALUE && now - lastCacheMaintenanceMs in 0L..899_999L) return
+        val interval = com.example.ai.EnergyThermalPolicy.optionalMaintenanceIntervalMs(com.example.ai.MasterIntelligenceCore.currentBudget())
+        if (lastCacheMaintenanceMs != Long.MIN_VALUE && now - lastCacheMaintenanceMs in 0L until interval) return
         lastCacheMaintenanceMs = now
         maintenanceJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO + engineHandler) {
             val result = runCatching { com.example.autonomous.UpdateTransferPolicy.maintainCache(appContext.cacheDir) }.getOrElse {
@@ -562,9 +563,13 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             }
             val summary = "Normal cache " + (result.normalBytes / 1_048_576L) + " MiB; protected updates " +
                 (result.protectedUpdateBytes / 1_048_576L) + " MiB; removed " + result.removedFiles +
-                (if (result.withinTarget) "; within 50 MiB target" else "; target not verified")
-            com.example.ai.MasterIntelligenceCore.recordSuccess(com.example.ai.EngineId.PERFORMANCE, 0L, summary)
-            if (preferences.settings.value.smartOptimization && result.removedFiles > 0) {
+                (if (result.withinTarget) "; within 50 MiB target" else "; above target or scan incomplete (protected files retained)")
+            if (result.withinTarget) {
+                com.example.ai.MasterIntelligenceCore.recordSuccess(com.example.ai.EngineId.PERFORMANCE, 0L, summary)
+            } else {
+                com.example.ai.MasterIntelligenceCore.recordFailure(com.example.ai.EngineId.PERFORMANCE, summary)
+            }
+            if (preferences.settings.value.smartOptimization && (result.removedFiles > 0 || !result.withinTarget)) {
                 _uiState.update { it.copy(statusBanner = summary) }
             }
         }

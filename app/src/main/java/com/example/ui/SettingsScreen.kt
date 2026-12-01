@@ -89,7 +89,7 @@ private val SETTINGS_SECTIONS = listOf(
     SettingsSectionMeta(5, "Privacy & Data Shield", "Confirm actions, biometric gate, keystore & lock-screen guard", "privacy security biometric keystore"),
     SettingsSectionMeta(6, "App Update", "Verified APK", "update release sha256 apk"),
     SettingsSectionMeta(7, "About", "Version · Developer · Licenses", "about guptha version developer license"),
-    SettingsSectionMeta(8, "Hey JARVIS & Background", "Offline wake · screen lock", "wake yes boss listening online background"),
+    SettingsSectionMeta(8, "Hey JARVIS & Background", "Offline English wake · screen lock", "wake yes boss listening online background telugu model"),
     SettingsSectionMeta(9, "Voice Preview", "Gemini · Android offline fallback · Preview", "offline english telugu voice preview"),
     SettingsSectionMeta(10, "Appearance", "Original liquid palette · rendering quality", "appearance rendering orb colors animation theme"),
     SettingsSectionMeta(11, "Engine Diagnostics", "Live System & Voice Diagnostics", "diagnostic xray error crash logs engine readiness http"),
@@ -189,7 +189,7 @@ fun SettingsTabScreen(
                             text = {
                                 Column {
                                     OutlinedTextField(value = wakeDraft, onValueChange = { wakeDraft = it.take(48) }, singleLine = true, label = { Text("English wake phrase") })
-                                    Text("Two to four English words. Recognition depends on the installed model vocabulary. Hey JARVIS remains available.", fontSize = 12.sp)
+                                    Text("Two to four English words in the installed model vocabulary. Telugu acoustic wake is not installed; Telugu conversation remains available. Hey JARVIS stays enabled.", fontSize = 12.sp)
                                 }
                             },
                             confirmButton = { Button(enabled = phrase.isNotBlank(), onClick = {
