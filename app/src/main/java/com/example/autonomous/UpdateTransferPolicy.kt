@@ -19,6 +19,27 @@ internal object UpdateTransferPolicy {
     }
     const val NORMAL_CACHE_LIMIT_BYTES = 50L * 1024 * 1024
     private const val STALE_AUDIO_AGE_MS = 10L * 60L * 1000L
+    const val MAX_VOICE_SCRATCH_BYTES = 8_000_000L
+    private val activeVoiceScratch = mutableSetOf<java.io.File>()
+
+    /** Reserve bounded headroom for each local synthesizer. Never evict an active file. */
+    @Synchronized
+    fun createVoiceScratch(cacheDir: java.io.File): java.io.File {
+        val root = cacheDir.canonicalFile
+        check(root.isDirectory || root.mkdirs()) { "Voice cache directory unavailable" }
+        val snapshot = maintainCache(root)
+        val reserved = activeVoiceScratch.count { it.parentFile == root }.toLong() * MAX_VOICE_SCRATCH_BYTES
+        check(snapshot.scanComplete && reserved <= NORMAL_CACHE_LIMIT_BYTES - MAX_VOICE_SCRATCH_BYTES &&
+            snapshot.normalBytes <= NORMAL_CACHE_LIMIT_BYTES - reserved - MAX_VOICE_SCRATCH_BYTES) {
+            "Voice cache budget exhausted; protected files retained"
+        }
+        return java.io.File.createTempFile("system-voice-", ".wav", root).also { activeVoiceScratch.add(it) }
+    }
+
+    @Synchronized
+    fun releaseVoiceScratch(file: java.io.File) {
+        if (activeVoiceScratch.remove(file)) file.delete()
+    }
     data class CacheMaintenance(val normalBytes: Long, val protectedUpdateBytes: Long, val removedFiles: Int, val scanComplete: Boolean) {
         val withinTarget: Boolean get() = scanComplete && normalBytes <= NORMAL_CACHE_LIMIT_BYTES
     }
@@ -43,7 +64,7 @@ internal object UpdateTransferPolicy {
                     if (!file.isFile) continue
                     val isAudio = dir == root && file.name.startsWith("system-voice-") && file.name.endsWith(".wav")
                     val modified = file.lastModified()
-                    if (isAudio && modified > 0 && nowMs >= modified && nowMs - modified >= STALE_AUDIO_AGE_MS) {
+                    if (isAudio && file !in activeVoiceScratch && modified > 0 && nowMs >= modified && nowMs - modified >= STALE_AUDIO_AGE_MS) {
                         if (file.delete()) { removed++; continue }
                     }
                     val length = file.length().coerceAtLeast(0L)

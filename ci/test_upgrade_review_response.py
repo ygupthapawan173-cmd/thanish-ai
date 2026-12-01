@@ -1,5 +1,6 @@
 import unittest
-from upgrade_review_response import parse_findings
+from upgrade_review_response import parse_findings, run_codex_json
+from unittest.mock import patch
 
 class ReviewResponseTest(unittest.TestCase):
     def setUp(self):
@@ -16,6 +17,11 @@ class ReviewResponseTest(unittest.TestCase):
             with self.subTest(value=value):
                 with self.assertRaises(ValueError):
                     parse_findings(value)
+    def test_unauthorized_runner_never_executes(self):
+        with patch.dict("os.environ", {"JARVIS_CODEX_RUNNER": "false"}), patch("subprocess.run") as run:
+            with self.assertRaisesRegex(RuntimeError, "not authorized"):
+                run_codex_json("test", {})
+            run.assert_not_called()
     def test_limit(self):
         self.assertEqual(len(parse_findings([self.finding] * 6)), 5)
 

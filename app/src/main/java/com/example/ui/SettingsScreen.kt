@@ -158,6 +158,7 @@ fun SettingsTabScreen(
                     BrainToggleRow("Native Live Device Control", s.nativeLiveDeviceControl) { enabled ->
                         viewModel.updateSettings { it.copy(nativeLiveDeviceControl = enabled) }
                     }
+                    Text("Live: flashlight, volume, battery; app launch and timer require foreground. Sensitive actions use Command Voice.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
                     var wakeConsent by rememberSaveable { mutableStateOf(false) }
                     BrainToggleRow("Hey JARVIS", s.wakeWordEnabled) { enabled ->
                         if (enabled && !s.onlineWakePriority) wakeConsent = true

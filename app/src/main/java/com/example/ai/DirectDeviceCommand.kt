@@ -3,12 +3,14 @@ package com.example.ai
 /** Only explicit, bounded utterances may cause a local device action. */
 internal object DirectDeviceCommand {
     data class Action(val tool: String, val argument: Any? = null)
+    val liveHardwareTools = setOf("toggle_flashlight", "set_media_volume", "adjust_media_volume", "get_battery_status")
+    val liveForegroundTools = setOf("open_app", "set_timer")
     fun parsePlan(raw: String): List<Action>? {
         parse(raw)?.let { return listOf(it) }
         val parts = raw.trim().split(Regex("(?i)\\s+(?:and then|then|and|తర్వాత|తరువాత)\\s+"))
         if (parts.size !in 2..4) return null
         val actions = parts.map { parse(it) ?: return null }
-        if (actions.any { it.tool !in setOf("toggle_flashlight", "set_media_volume", "get_battery_status") }) return null
+        if (actions.any { it.tool !in liveHardwareTools }) return null
         return actions
     }
     fun parse(raw: String): Action? {
@@ -28,6 +30,8 @@ internal object DirectDeviceCommand {
         if (core in setOf("mute", "mute volume", "volume mute", "volume zero", "volume silent")) return Action("set_media_volume", 0)
         if (core in setOf("volume max", "volume full", "maximum volume")) return Action("set_media_volume", 100)
         if (core in setOf("volume half", "volume medium")) return Action("set_media_volume", 50)
+        if (core in setOf("volume up", "increase volume", "వాల్యూమ్ పెంచు", "వాల్యూమ్ పెంచండి")) return Action("adjust_media_volume", "up")
+        if (core in setOf("volume down", "decrease volume", "వాల్యూమ్ తగ్గించు", "వాల్యూమ్ తగ్గించండి")) return Action("adjust_media_volume", "down")
         if (core.trimEnd('?') in setOf("battery", "battery level", "battery percentage", "how much battery is left", "what is my battery percentage", "బ్యాటరీ", "బ్యాటరీ ఎంత", "బ్యాటరీ ఎంత ఉంది", "బ్యాటరీ శాతం", "battery entha")) return Action("get_battery_status")
         val timer = Regex("^(?:set |start )?(?:a )?timer (?:for )?(\\d{1,5}) (seconds?|minutes?|hours?)$suffix$").matchEntire(core)
         if (timer != null) {

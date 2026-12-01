@@ -9,7 +9,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.io.File
+import com.example.autonomous.UpdateTransferPolicy
 import java.io.IOException
 import java.util.Locale
 import java.util.UUID
@@ -21,7 +21,8 @@ object OfflineHdVoicePacks {
     suspend fun synthesizeSystem(context: Context, text: String, languageTag: String): Result<ByteArray> {
         val app = context.applicationContext
         return try {
-            val output = withContext(Dispatchers.IO) { File.createTempFile("system-voice-", ".wav", app.cacheDir) }
+            withContext(Dispatchers.IO) {
+            val output = UpdateTransferPolicy.createVoiceScratch(app.cacheDir)
             try {
                 withContext(Dispatchers.Main.immediate) {
                     val initialized = CompletableDeferred<Int>()
@@ -53,10 +54,11 @@ object OfflineHdVoicePacks {
                     }
                 }
                 withContext(Dispatchers.IO) {
-                    check(output.length() in 45L..8_000_000L) { "Invalid Android speech audio" }
+                    check(output.length() in 45L..UpdateTransferPolicy.MAX_VOICE_SCRATCH_BYTES) { "Invalid Android speech audio" }
                     Result.success(output.readBytes())
                 }
-            } finally { output.delete() }
+            } finally { UpdateTransferPolicy.releaseVoiceScratch(output) }
+            }
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
             CrashRecoveryHandler.recordRecoverable(app, "Android offline TTS", e.message ?: e.javaClass.simpleName)

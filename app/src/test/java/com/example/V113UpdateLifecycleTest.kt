@@ -68,6 +68,28 @@ class V113UpdateLifecycleTest {
             assertTrue(unknown.exists())
         } finally { cache.deleteRecursively() }
     }
+    @Test fun voiceScratchReservationProtectsActiveAudioAndBudget() {
+        val cache = java.nio.file.Files.createTempDirectory("jarvis-reservation-test").toFile()
+        val policy = com.example.autonomous.UpdateTransferPolicy
+        try {
+            val active = policy.createVoiceScratch(cache)
+            try {
+                active.writeText("active")
+                val now = System.currentTimeMillis()
+                check(active.setLastModified(now - 700_000L))
+                policy.maintainCache(cache, now)
+                assertTrue(active.exists())
+                val unknown = java.io.File(cache, "unrelated.bin")
+                java.io.RandomAccessFile(unknown, "rw").use { it.setLength(49L * 1024 * 1024) }
+                try {
+                    policy.createVoiceScratch(cache)
+                    fail("Expected reserved cache budget rejection")
+                } catch (_: IllegalStateException) { }
+                assertTrue(unknown.exists())
+            } finally { policy.releaseVoiceScratch(active) }
+            assertFalse(active.exists())
+        } finally { cache.deleteRecursively() }
+    }
     @Test fun optedInOnlineIdleChecksAreBounded() {
         assertTrue(P.shouldCheck(true,true,false,null,100L))
         assertFalse(P.shouldCheck(false,true,false,null,100L))

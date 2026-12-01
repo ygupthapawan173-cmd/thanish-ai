@@ -20,7 +20,7 @@ object AgentExecutionPolicy {
             m.startsWith("multiple apps matched") || m.contains("missing or ambiguous")) return "failed"
         return when (tool) {
             "toggle_flashlight" -> if (m in setOf("flashlight turned on.", "flashlight turned off.")) "verified" else "unverified"
-            "set_media_volume" -> if (m.startsWith("media volume set to ")) "verified" else "unverified"
+            "set_media_volume", "adjust_media_volume" -> if (m.startsWith("media volume set to ")) "verified" else "unverified"
             "get_battery_status" -> if (m.startsWith("battery is at ")) "verified" else "unverified"
             "capture_screen_vision" -> if (m.startsWith("live screen screenshot captured")) "verified" else "unverified"
             "dial_contact", "make_phone_call", "reply_notification", "set_timer", "set_alarm", "create_calendar_event" -> "pending_confirmation"

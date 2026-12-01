@@ -34,6 +34,7 @@ class PhoneControlManager(private val context: Context) {
     fun getBatterySummary(): String {
         val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
         val pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        if (pct !in 0..100) return "Battery status unavailable."
         return "Battery is at $pct% (${if (bm.isCharging) "charging" else "on battery"})."
     }
 
@@ -144,8 +145,15 @@ class PhoneControlManager(private val context: Context) {
     fun adjustMediaVolume(direction: String): String {
         if (direction !in setOf("up", "down")) return "Invalid volume direction."
         val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val before = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        if (max <= 0) return "Volume request not verified."
         am.adjustStreamVolume(AudioManager.STREAM_MUSIC, if (direction == "up") AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
-        return "Media volume: ${getMediaVolumePercent()}%."
+        val after = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val verified = if (direction == "up") after > before || (before == max && after == max)
+            else after < before || (before == 0 && after == 0)
+        return if (verified && after in 0..max) "Media volume set to ${after * 100 / max}%."
+            else "Volume request not verified."
     }
 
     fun dialForConfirmation(target: String): String {
