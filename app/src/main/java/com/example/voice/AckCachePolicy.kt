@@ -6,9 +6,29 @@ import java.nio.ByteOrder
 /** Validate the canonical PCM WAV emitted by the local neural voice engine before caching. */
 internal object AckCachePolicy {
     // Version the generated phrase so the old pronunciation is not reused after upgrading.
-    fun premiumFileName(voice: String): String = "premium_yes_boss_v2_" + VoiceSpeechPolicy.geminiVoice(voice) + ".wav"
+    fun premiumFileName(voice: String): String = "premium_yes_boss_live_v3_" + VoiceSpeechPolicy.geminiVoice(voice) + ".wav"
     const val MAX_PREMIUM_BYTES = 192_044L
     const val AUTO_RETRY_MS = 300_000L
+    const val MAX_LIVE_PCM_BYTES = 192_000 // 4 seconds at 24 kHz PCM16 mono.
+    // Remove only quiet leading/trailing padding, never truncate spoken content.
+    fun trimLivePcm(pcm: ByteArray): ByteArray? {
+        if (pcm.size !in 2..MAX_LIVE_PCM_BYTES || pcm.size % 2 != 0) return null
+        val samples = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        var first = -1
+        var last = -1
+        for (i in 0 until samples.limit()) {
+            if (kotlin.math.abs(samples.get(i).toInt()) >= 120) {
+                if (first < 0) first = i
+                last = i
+            }
+        }
+        if (first < 0) return null
+        val start = (first - 1920).coerceAtLeast(0)
+        val end = (last + 1921).coerceAtMost(samples.limit())
+        val frames = end - start
+        if (frames !in 6000..48000) return null
+        return pcm.copyOfRange(start * 2, end * 2)
+    }
     fun canAutoPrepare(lastAttemptMs: Long?, nowMs: Long): Boolean =
         nowMs >= 0L && (lastAttemptMs == null || (nowMs >= lastAttemptMs && nowMs - lastAttemptMs >= AUTO_RETRY_MS))
 

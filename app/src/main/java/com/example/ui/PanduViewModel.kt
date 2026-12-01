@@ -920,14 +920,15 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             val now = android.os.SystemClock.elapsedRealtime()
             if (!playAfter && !com.example.voice.AckCachePolicy.canAutoPrepare(ackAutoAttempts[voice], now)) return
             ackAutoAttempts[voice] = now
-            _uiState.update { it.copy(isPreparingAck = true, voiceTestStatus = "Preparing local premium Yes Boss audio…") }
+            _uiState.update { it.copy(isPreparingAck = true, voiceTestStatus = "Preparing cached Gemini Live Yes Boss audio…") }
             ackPrepareJob = viewModelScope.launch(engineHandler) {
                 try {
                     // A short wait lets an existing cached clip finish preloading without a new API request.
                     delay(350L)
                     if (!PreloadedAckPlayer.premiumAckReady && mayPrepareAck()) {
-                        val result = withTimeoutOrNull(24_000L) {
-                            com.example.voice.GeminiSpeechOutput.synthesize(key, "Yes Boss.", voice, "en-IN")
+                        val preferredModel = preferences.settings.value.geminiLiveVoiceModel
+                        val result = withTimeoutOrNull(40_000L) {
+                            com.example.voice.GeminiSpeechOutput.synthesizeLiveAck(key, voice, preferredModel)
                         }
                         if (mayPrepareAck() && com.example.voice.VoiceSpeechPolicy.geminiVoice(preferences.settings.value.geminiTtsVoice) == voice &&
                             slotManager.getOrderedChatSlots().any { !it.isPaidTier && it.apiKey == key }) {
@@ -942,7 +943,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                     if (playAfter && mayPrepareAck() && !wakeAckInProgress && !AgentHudBus.isMainMicBusy.value && !AgentHudBus.isTtsBusy.value) playAckTest()
                 } finally {
                     _uiState.update { it.copy(isPreparingAck = false, voiceTestStatus = if (PreloadedAckPlayer.premiumAckReady)
-                        "Premium acknowledgement cached for offline wake" else "Premium clip unavailable; local fallback retained") }
+                        "Gemini Live acknowledgement cached for offline wake" else "Premium clip unavailable; local fallback retained") }
                 }
             }
         } else if (playAfter) playAckTest()
