@@ -93,7 +93,8 @@ private val SETTINGS_SECTIONS = listOf(
     SettingsSectionMeta(9, "Voice Preview", "Gemini · Android offline fallback · Preview", "offline english telugu voice preview"),
     SettingsSectionMeta(10, "Appearance", "Original liquid palette · rendering quality", "appearance rendering orb colors animation theme"),
     SettingsSectionMeta(11, "Engine Diagnostics", "Live System & Voice Diagnostics", "diagnostic xray error crash logs engine readiness http"),
-    SettingsSectionMeta(12, "Export Configuration", "Export non-secret preferences", "backup export share config")
+    SettingsSectionMeta(12, "Export Configuration", "Export non-secret preferences", "backup export share config"),
+    SettingsSectionMeta(13, "ChatGPT Coding", "Account connection · Code generation", "chatgpt gpt coding login code programming")
 )
 
 @Composable
@@ -218,6 +219,7 @@ fun SettingsTabScreen(
                 }
             }
             item { CompactSettingsRow("Gemini API Slots", Icons.Rounded.Memory) { viewModel.openSettingsPage(0) } }
+            item { CompactSettingsRow("ChatGPT Coding", Icons.Rounded.AutoAwesome) { viewModel.openSettingsPage(13) } }
             item { CompactSettingsRow("Device Control", Icons.Rounded.Tune) { viewModel.navigateTo(JarvisTab.CONTROL) } }
             item { CompactSettingsRow("Accessibility & Permissions", Icons.Rounded.Notifications) { viewModel.openSettingsPage(4) } }
             item { CompactSettingsRow("Voice & Language", Icons.Rounded.GraphicEq) { viewModel.openSettingsPage(1) } }
@@ -244,6 +246,7 @@ fun SettingsTabScreen(
             9 -> item { VoicePreferencesSection(uiState, viewModel) }
             11 -> item { LiveDiagnosticXRay(uiState, viewModel) }
             12 -> item { ExportConfigSection(uiState) }
+            13 -> item { ChatGptCodingPanel(viewModel) }
             10 -> item {
                 Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Orb rendering", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)

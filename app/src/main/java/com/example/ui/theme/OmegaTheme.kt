@@ -1,5 +1,7 @@
 package com.example.ui.theme
 
+import android.view.HapticFeedbackConstants
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.LocalIndication
@@ -52,7 +54,10 @@ object OmegaColors {
 
 private val LocalCosmicGlass = staticCompositionLocalOf { false }
 private val cosmicBackdrop = Brush.verticalGradient(listOf(Color(0xFF070914), Color(0xFF111633), Color(0xFF0B1028), Color(0xFF070914)))
-private val cosmicBorder = Brush.linearGradient(listOf(Color(0x4D5B8CFF), Color(0x3322D3EE), Color(0x4DA78BFA)))
+private val cosmicBorder = Brush.linearGradient(listOf(Color(0x665B8CFF), Color(0x3322D3EE), Color(0x66A78BFA)))
+private val cosmicCard = Brush.linearGradient(listOf(Color(0xCC1B2654), Color(0x990F1733)))
+private val cosmicSelectedCard = Brush.linearGradient(listOf(Color(0xDD243B70), Color(0xB31A234A)))
+private val cosmicSelectedBorder = Brush.linearGradient(listOf(Color(0xAA22D3EE), Color(0x665B8CFF), Color(0xAAA78BFA)))
 
 @Composable
 fun CosmicSecondaryStyle(content: @Composable () -> Unit) {
@@ -74,12 +79,20 @@ fun CosmicSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val reduced = com.example.ui.components.LocalReducedRendering.current
+    val secondary = LocalCosmicGlass.current
+    val view = LocalView.current
     val scale by animateFloatAsState(
-        if (pressed && !reduced) 0.93f else 1f,
-        animationSpec = if (reduced) androidx.compose.animation.core.snap() else spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessLow),
+        if (pressed && !reduced) (if (secondary) 0.97f else 0.93f) else 1f,
+        animationSpec = if (reduced) androidx.compose.animation.core.snap() else spring(
+            dampingRatio = if (secondary) Spring.DampingRatioNoBouncy else Spring.DampingRatioLowBouncy,
+            stiffness = if (secondary) Spring.StiffnessMedium else Spring.StiffnessLow
+        ),
         label = "Switch spring"
     )
-    Switch(checked = checked, onCheckedChange = onCheckedChange, interactionSource = source,
+    Switch(checked = checked, onCheckedChange = { value ->
+        onCheckedChange(value)
+        if (secondary) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+    }, interactionSource = source,
         modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale }, colors = omegaSwitchColors())
 }
 
@@ -87,8 +100,12 @@ fun Modifier.cosmicClickable(onClick: () -> Unit): Modifier = composed {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val reduced = com.example.ui.components.LocalReducedRendering.current
+    val secondary = LocalCosmicGlass.current
     val scale by animateFloatAsState(if (pressed && !reduced) 0.98f else 1f,
-        animationSpec = if (reduced) androidx.compose.animation.core.snap() else spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessLow),
+        animationSpec = if (reduced) androidx.compose.animation.core.snap() else spring(
+            dampingRatio = if (secondary) Spring.DampingRatioNoBouncy else Spring.DampingRatioLowBouncy,
+            stiffness = if (secondary) Spring.StiffnessMedium else Spring.StiffnessLow
+        ),
         label = "Card spring")
     Modifier.graphicsLayer { scaleX = scale; scaleY = scale }
         .clickable(interactionSource = source, indication = LocalIndication.current, onClick = onClick)
@@ -131,9 +148,10 @@ fun Modifier.omegaGlassCard(
     highlighted: Boolean = false
 ): Modifier = composed {
     if (LocalCosmicGlass.current) {
-        Modifier.clip(RoundedCornerShape(cornerRadius))
-            .background(Brush.linearGradient(listOf(Color(0x4D1B2654), Color(0x1A0F1733))))
-            .border(1.2.dp, Color(0x4D5B8CFF), RoundedCornerShape(cornerRadius))
+        val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+        Modifier.clip(shape)
+            .background(if (highlighted) cosmicSelectedCard else cosmicCard)
+            .border(1.2.dp, if (highlighted) cosmicSelectedBorder else cosmicBorder, shape)
     } else legacyGlassCard(cornerRadius, highlighted)
 }
 

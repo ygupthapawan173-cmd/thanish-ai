@@ -663,6 +663,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    internal suspend fun codingFallback(prompt: String): String = repository.codingFallback(prompt)
+
     fun askAssistant(rawPrompt: String, overrideBitmap: Bitmap? = null, voiceTurn: Boolean = false, acknowledge: Boolean = true) {
         if (!voiceTurn) clearFollowUp()
         followUpAfterReply = false
