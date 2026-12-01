@@ -301,4 +301,31 @@ class V110MasterIntelligenceTest {
         assertTrue(CreatorIdentity.reply("Who created JARVIS INFINITY?")!!.contains("V113"))
     }
 
+
+    @Test
+    fun absoluteDirectoryIsCompleteAndPageIdsAreUnique() {
+        val directory = com.example.ai.CoreDepartmentDirectory
+        val ids = directory.departments.flatMap { it.second }
+        assertEquals(com.example.ai.EngineId.entries.toSet(), ids.toSet())
+        assertEquals(15, ids.size)
+        assertEquals(75, directory.featureAreas.values.sumOf { it.size })
+        val pages = ids.flatMap { id -> (0 until 5).map { directory.modulePage(id, it) } }
+        assertEquals(75, pages.toSet().size)
+        ids.forEach { id ->
+            assertEquals(id, directory.engineForPage(directory.enginePage(id)))
+            assertEquals(5, directory.featureAreas.getValue(id).size)
+            (0 until 5).forEach { i -> assertEquals(id, directory.engineForPage(directory.modulePage(id, i))) }
+        }
+        assertNull(directory.engineForPage(directory.MODEL_DETAILS))
+    }
+
+    @Test
+    fun adaptiveRankingNeverInjectsUndiscoveredModels() {
+        val policy = com.example.ai.GeminiModelSelectionPolicy
+        val plan = MasterAiBrain.classifyAndPlan("Fix Kotlin compilation", IntelligenceMode.SMART)
+        val available = listOf("gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-4-neon")
+        val ranked = policy.rankForTask(plan, available, publish = false)
+        assertEquals(setOf("gemini-3.5-flash-lite", "gemini-4-hydrogen"), ranked.toSet())
+        assertEquals("gemini-4-hydrogen", ranked.first())
+    }
 }

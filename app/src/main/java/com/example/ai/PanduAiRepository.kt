@@ -329,8 +329,8 @@ class PanduAiRepository(
                 for (slot in slots) {
                     coroutineContext.ensureActive()
                     try {
-                        val preferred = if (plan.intelligenceMode == IntelligenceMode.DEEP) "gemini-4-hydrogen" else s.geminiChatModel
-                        val (json, _) = postGeminiWithFallback(slot, GeminiModelSelectionPolicy.buildCandidates(preferred, modelsFor(slot.apiKey)), payload, s.freeModelPriority)
+                        val available = geminiQueue(slot, s.geminiChatModel, s.freeModelPriority)
+                        val (json, _) = postGeminiWithFallback(slot, GeminiModelSelectionPolicy.rankForTask(plan, available), payload, s.freeModelPriority, taskPlan = plan)
                         val reply = extractGeminiText(json).ifBlank { throw IOException("Empty reply") }
                         return@runCatching reply
                     } catch (error: Exception) {
@@ -799,10 +799,7 @@ class PanduAiRepository(
         val apiKey = slot.apiKey.trim()
         val available = geminiQueue(slot, settings.geminiChatModel.ifBlank { slot.preferredModel }, settings.freeModelPriority)
         val compatible = if (!imageBase64.isNullOrBlank()) available.filterNot { it.startsWith("gemma-") } else available
-        val chain = if (plan.intelligenceMode == IntelligenceMode.DEEP) {
-            val reasoning = listOf("gemini-4-hydrogen", "gemini-3.8-flash")
-            compatible.sortedBy { reasoning.indexOf(GeminiModelSelectionPolicy.canonical(it)).let { rank -> if (rank < 0) reasoning.size else rank } }
-        } else compatible
+        val chain = GeminiModelSelectionPolicy.rankForTask(plan, compatible)
         if (chain.isEmpty()) throw IOException("No discovered compatible Gemini text models available")
         val executedTools = mutableListOf<String>()
         val collectedSources = mutableListOf<WebSourceReference>()
@@ -834,7 +831,7 @@ class PanduAiRepository(
                 .put("contents", contents)
                 .put("tools", buildGeminiToolsSchema(includeWebSearch = settings.webSearchGrounding))
 
-            val (resJson, usedModel) = postGeminiWithFallback(slot, chain, payload, settings.freeModelPriority)
+            val (resJson, usedModel) = postGeminiWithFallback(slot, chain, payload, settings.freeModelPriority, taskPlan = plan)
             activeModel = usedModel
             val cand = resJson.optJSONArray("candidates")?.optJSONObject(0) ?: break
             collectedSources.addAll(WebResearchClient.parseGeminiGroundingSources(cand.optJSONObject("groundingMetadata")))
@@ -911,7 +908,7 @@ class PanduAiRepository(
         )
     }
 
-    private suspend fun postGeminiWithFallback(slot: ApiSlot, chain: List<String>, payload: JSONObject, freePriority: Boolean, reportActive: Boolean = true): Pair<JSONObject, String> {
+    private suspend fun postGeminiWithFallback(slot: ApiSlot, chain: List<String>, payload: JSONObject, freePriority: Boolean, reportActive: Boolean = true, taskPlan: BrainTaskPlan? = null): Pair<JSONObject, String> {
         val discovered = geminiQueue(slot, chain.firstOrNull().orEmpty(), freePriority)
         val models = (chain.filter { it in discovered } + discovered).distinct()
         if (models.isEmpty()) throw IOException("No discovered free-tier Gemini text models available")
@@ -922,8 +919,10 @@ class PanduAiRepository(
             if (cooling(slot, model)) { quotaShift = true; continue }
             // Gemma is intentionally text-only here; retain supported system instructions.
             val requestPayload = if (model.startsWith("gemma-")) gemmaTextPayload(payload) ?: continue else payload
+            val attemptStarted = System.nanoTime()
             try {
                 val response = postGemini(slot.apiKey, model, requestPayload)
+                taskPlan?.let { GeminiModelSelectionPolicy.observeTask(it, model, (System.nanoTime() - attemptStarted) / 1_000_000L, false) }
                 if (reportActive) activateModel(model, quotaShift)
                 return response to model
             } catch (e: IOException) {
@@ -933,6 +932,9 @@ class PanduAiRepository(
                     if (!msg.contains("local model budget")) markQuota(slot, model, msg)
                     quotaShift = true
                     continue
+                }
+                if (parseHttpCode(msg) in setOf(500, 502, 503, 504) || msg.contains("Empty Gemini model response", true)) {
+                    taskPlan?.let { GeminiModelSelectionPolicy.observeTask(it, model, (System.nanoTime() - attemptStarted) / 1_000_000L, true) }
                 }
                 val hasToolHistory = payload.toString().contains("\"functionCall\"") || payload.toString().contains("\"functionResponse\"")
                 if (GeminiCompatibility.canDowngrade(msg, requestPayload.has("tools"), hasToolHistory)) {

@@ -28,6 +28,42 @@ enum class EngineId(val displayName: String, val priority: Int) {
     TESTING("Testing Engine", 4)
 }
 
+/** Department directory: named feature areas, not independent services or proof of implementation. */
+object CoreDepartmentDirectory {
+    val departments = listOf(
+        "VOICE & AI" to listOf(EngineId.VOICE, EngineId.SPEECH_RECOGNITION, EngineId.AI_BRAIN, EngineId.API, EngineId.INTERNET_SEARCH),
+        "DEVICE & AUTOMATION" to listOf(EngineId.MOBILE_CONTROL, EngineId.VISION, EngineId.AUTOMATION),
+        "SYSTEM & RELIABILITY" to listOf(EngineId.UI_RENDERING, EngineId.BATTERY, EngineId.BACKGROUND, EngineId.SECURITY, EngineId.RECOVERY, EngineId.PERFORMANCE, EngineId.TESTING)
+    )
+    val featureAreas: Map<EngineId, List<String>> = mapOf(
+        EngineId.VOICE to listOf("Voice generation", "Pronunciation", "Audio playback", "Speech streaming", "Voice recovery"),
+        EngineId.AI_BRAIN to listOf("Task classification", "Adaptive model ranking", "Deep reasoning", "Context management", "Response verification"),
+        EngineId.API to listOf("Connection health", "Secure API slots", "Automatic failover", "Quota prediction", "Latency optimization"),
+        EngineId.SPEECH_RECOGNITION to listOf("Audio capture", "Language detection", "Noise control", "Transcription", "STT recovery"),
+        EngineId.MOBILE_CONTROL to listOf("Command detection", "Authorization", "Action execution", "Action verification", "Recovery"),
+        EngineId.VISION to listOf("Image capture", "Image processing", "Vision analysis", "Interpretation", "Resource management"),
+        EngineId.INTERNET_SEARCH to listOf("Query analysis", "Search routing", "Source verification", "Result ranking", "Search fallback"),
+        EngineId.UI_RENDERING to listOf("Liquid orb", "Navigation", "Animations", "Frame stability", "Rendering recovery"),
+        EngineId.BATTERY to listOf("Power management", "Wake lock", "Doze management", "Thermal protection", "Battery optimization"),
+        EngineId.BACKGROUND to listOf("Service lifecycle", "Offline wake", "Screen-lock wake", "Mic handover", "Service recovery"),
+        EngineId.SECURITY to listOf("Encryption", "Permissions", "Privacy", "Authorization", "Integrity"),
+        EngineId.RECOVERY to listOf("Fault detection", "Error classification", "Isolation", "Restart", "Verification"),
+        EngineId.AUTOMATION to listOf("Scheduling", "Triggers", "Task queue", "Execution verification", "Failure recovery"),
+        EngineId.PERFORMANCE to listOf("CPU", "RAM", "Network", "Thread management", "Cache"),
+        EngineId.TESTING to listOf("Functional tests", "Regression tests", "Stability tests", "Performance tests", "Result validation")
+    )
+    const val SYSTEM_DETAILS = 1000
+    const val MODEL_DETAILS = 1001
+    const val SUPERVISION_DETAILS = 1002
+    fun enginePage(id: EngineId): Int = id.ordinal
+    fun modulePage(id: EngineId, index: Int): Int = 100 + id.ordinal * 5 + index
+    fun engineForPage(page: Int): EngineId? = when (page) {
+        in EngineId.entries.indices -> EngineId.entries[page]
+        in 100 until 100 + EngineId.entries.size * 5 -> EngineId.entries[(page - 100) / 5]
+        else -> null
+    }
+}
+
 enum class EngineHealthState(val label: String) {
     OPTIMAL("Optimal"),
     DEGRADED("Degraded"),

@@ -234,7 +234,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
             }
 
             // Elite CAM inspired floating dock with direct access to existing destinations.
-            val primaryTabs = listOf(JarvisTab.HOME, JarvisTab.AI_BRAIN, JarvisTab.VOICE, JarvisTab.CONTROL, JarvisTab.SETTINGS)
+            val primaryTabs = listOf(JarvisTab.HOME, JarvisTab.AI_BRAIN, JarvisTab.VOICE, JarvisTab.DASHBOARD, JarvisTab.SETTINGS)
             val selectedTab = if (uiState.currentTab in primaryTabs) uiState.currentTab else JarvisTab.SETTINGS
             BoxWithConstraints(
                 modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 16.dp).height(64.dp)
@@ -266,7 +266,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                             .heightIn(min = 52.dp)
                             .clip(RoundedCornerShape(22.dp))
                             .selectable(selected = selected, role = Role.Tab, onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); viewModel.navigateTo(tab) })
-                            .semantics { contentDescription = tab.label }
+                            .semantics { contentDescription = if (tab == JarvisTab.DASHBOARD) "Core" else tab.label }
                             .padding(vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center

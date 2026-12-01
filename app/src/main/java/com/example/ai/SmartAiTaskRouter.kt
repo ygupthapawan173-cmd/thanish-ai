@@ -71,7 +71,6 @@ object SmartAiTaskRouter {
         if (hasGeminiKey) {
             val policy = GeminiModelSelectionPolicy
             val available = policy.requestedFreeOrder.filter { policy.runtimeEligible(it) }
-            val preferred = preferredGeminiModel.takeIf { policy.isFreeTextModel(it) && policy.runtimeEligible(it) }
             val target = when {
                 plan.prefersDeepResearch -> RouteTarget.DEEP_RESEARCH_ENGINE
                 plan.requiresWebSearch -> RouteTarget.LIVE_WEB_SEARCH
@@ -80,9 +79,7 @@ object SmartAiTaskRouter {
             }
             val models = if (plan.requiresWebSearch || plan.prefersDeepResearch) {
                 (if (allowPaidModels) policy.requestedSearchOrder else policy.freeSearchOrder).filter { policy.runtimeEligible(it) }
-            } else if (plan.intelligenceMode == IntelligenceMode.DEEP) {
-                policy.prioritize(available, "gemini-4-hydrogen")
-            } else policy.prioritize(available, preferred.orEmpty())
+            } else policy.rankForTask(plan, available, publish = false)
             return SmartRouteResult(target, models.firstOrNull().orEmpty(), models.drop(1),
                 "Gemini capability and free-quota routing; authenticated discovery required")
         }

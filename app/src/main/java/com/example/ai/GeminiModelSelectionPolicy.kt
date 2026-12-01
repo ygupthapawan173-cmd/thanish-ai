@@ -87,6 +87,56 @@ internal object GeminiModelSelectionPolicy {
         in requestedTtsOrder -> Limits(3, 10_000, 10)
         else -> null
     }
+    // Ranking uses bounded task-specific transport observations, never invented accuracy.
+    private data class Observation(val samples: Int = 0, val failures: Int = 0, val latencyMs: Double = 0.0)
+    private val observations = mutableMapOf<Pair<KnowledgeDomain, String>, Observation>()
+    private val _rankingDiagnostics = MutableStateFlow("No observed model ranking yet")
+    val rankingDiagnostics = _rankingDiagnostics.asStateFlow()
+
+    @Synchronized
+    fun rankForTask(plan: BrainTaskPlan, discovered: List<String>, publish: Boolean = true): List<String> {
+        val candidates = runtimeTextQueue(discovered)
+        val reasoning = plan.intelligenceMode == com.example.data.IntelligenceMode.DEEP ||
+            plan.domain in setOf(KnowledgeDomain.PROGRAMMING, KnowledgeDomain.MATHEMATICS, KnowledgeDomain.LOGICAL_THINKING, KnowledgeDomain.PROBLEM_SOLVING)
+        val knowledge = !reasoning && plan.intelligenceMode != com.example.data.IntelligenceMode.FAST &&
+            plan.domain in setOf(KnowledgeDomain.SCIENTIFIC, KnowledgeDomain.HISTORY, KnowledgeDomain.INDIAN_HISTORY_MYTHOLOGY)
+        val order = when {
+            reasoning -> listOf("gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash")
+            knowledge -> listOf("gemma-4-31b-it", "gemma-4-26b-a4b-it")
+            else -> listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
+        } + requestedFreeOrder
+        val scored = candidates.map { id ->
+            val canonicalId = canonical(id)
+            val o = observations[plan.domain to canonicalId]
+            val base = 100.0 - order.indexOf(canonicalId).coerceAtLeast(0) * 4.0
+            val adjustment = if (o == null || o.samples < 3) 0.0 else
+                (4.0 - 12.0 * o.failures / o.samples - (o.latencyMs / 2000.0).coerceAtMost(8.0)).coerceIn(-12.0, 4.0)
+            val pressure = requestBudget.quotaPressure(id)
+            Triple(id, base + adjustment - 16.0 * pressure, o)
+        }.sortedByDescending { it.second }
+        if (publish) _rankingDiagnostics.value = buildString {
+            append(plan.domain.label).append(" • Observed transport ranking, not answer accuracy")
+            scored.forEach { (id, _, o) ->
+                append("\n").append(id).append(" • ").append(o?.samples ?: 0).append(" samples")
+                if (o != null) append(" • ").append(o.failures).append(" failures • ").append(o.latencyMs.toLong()).append(" ms")
+            }
+        }
+        return scored.map { it.first }
+    }
+
+    @Synchronized
+    fun observeTask(plan: BrainTaskPlan, model: String, latencyMs: Long, failure: Boolean) {
+        val id = canonical(model)
+        if (!isFreeTextModel(id)) return
+        val key = plan.domain to id
+        val old = observations[key] ?: Observation()
+        val retained = if (old.samples >= 32) 31 else old.samples
+        val failures = if (old.samples >= 32) (old.failures * 31 / 32) else old.failures
+        val elapsed = latencyMs.coerceIn(0L, 120_000L).toDouble()
+        observations[key] = Observation(retained + 1, failures + if (failure) 1 else 0,
+            if (old.samples == 0) elapsed else old.latencyMs * 0.8 + elapsed * 0.2)
+    }
+
     // Local conservative estimates, shared across credentials with unknown project identity.
     class RequestBudget {
         private data class Event(val time: Long, val tokens: Int)
@@ -177,6 +227,17 @@ internal object GeminiModelSelectionPolicy {
             item.requests++
             item.events.addLast(Event(nowMs, tokens))
             return true
+        }
+
+        // Read-only pressure estimate: no quota reservation or provider request.
+        @Synchronized fun quotaPressure(model: String, nowMs: Long = System.currentTimeMillis()): Double {
+            val cap = limits(model) ?: return 1.0
+            if (providerBlocked(model, nowMs)) return 1.0
+            val item = usage[canonical(model)] ?: return 0.0
+            val recent = item.events.filter { it.time > nowMs - 60_000L }
+            val daily = if (item.day >= day(nowMs)) item.requests else 0
+            return maxOf(daily.toDouble() / cap.rpd, recent.size.toDouble() / cap.rpm,
+                recent.sumOf { it.tokens.toLong() }.toDouble() / cap.tpm).coerceIn(0.0, 1.0)
         }
 
         @Synchronized fun providerBlocked(model: String, nowMs: Long = System.currentTimeMillis()): Boolean {

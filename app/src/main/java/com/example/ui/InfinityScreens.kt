@@ -45,6 +45,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +64,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ai.CoreDepartmentDirectory
+import com.example.ai.EngineId
+import com.example.ai.EngineReadiness
+import com.example.ai.MasterIntelligenceCore
+import com.example.ai.GeminiModelSelectionPolicy
 import com.example.ai.CatalogVerificationState
 import com.example.ai.KnowledgeDomain
 import com.example.ai.ModelCatalogPolicy
@@ -306,7 +312,152 @@ private fun androidx.compose.foundation.lazy.LazyListScope.conversationItems(
 // 2. DASHBOARD SCREEN (20 Real Measured Indicators -> Interactive Routing)
 // ---------------------------------------------------------------------------
 @Composable
-fun DashboardTabScreen(
+fun DashboardTabScreen(uiState: PanduUiState, viewModel: PanduViewModel) {
+    val core by MasterIntelligenceCore.snapshot.collectAsState()
+    val ranking by GeminiModelSelectionPolicy.rankingDiagnostics.collectAsState()
+    val budget by com.example.data.ApiQuotaTracker.modelBudgetDiagnostics.collectAsState()
+    val page = uiState.settingsCategoryPage
+    val selected = CoreDepartmentDirectory.engineForPage(page)
+    val moduleIndex = if (page in 100 until 175) (page - 100) % 5 else null
+    if (page == CoreDepartmentDirectory.SYSTEM_DETAILS) {
+        SystemTelemetryScreen(uiState, viewModel)
+        return
+    }
+    androidx.compose.runtime.LaunchedEffect(page) {
+        if (page == CoreDepartmentDirectory.MODEL_DETAILS) com.example.data.ApiQuotaTracker.refreshModelBudgetDiagnostics()
+    }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (page >= 0) item {
+            OutlinedButton(onClick = { viewModel.navigateBack() }, modifier = Modifier.fillMaxWidth()) { Text("‹ Back") }
+        }
+        when {
+            selected != null -> {
+                val data = core.engines[selected]
+                val readiness = com.example.ui.components.engineReadiness(selected, data, uiState, uiState.settings.onlineWakePriority)
+                val areas = CoreDepartmentDirectory.featureAreas.getValue(selected)
+                item {
+                    Column(Modifier.fillMaxWidth().omegaGlassCard(20.dp).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(selected.displayName, color = OmegaColors.NeonCyan, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                        Text(if (moduleIndex == null) "5 feature areas" else areas[moduleIndex], color = OmegaColors.IceWhite, fontSize = 15.sp)
+                        Text("Engine readiness: " + readiness.name.replace('_', ' '), color = OmegaColors.MutedSlate, fontSize = 12.sp)
+                        Text("Engine-level telemetry; individual feature readiness requires separate tests.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+                        Text("Successful events: " + (data?.successCount ?: 0L) + "   Failed: " + (data?.failureCount ?: 0L), color = OmegaColors.IceWhite, fontSize = 12.sp)
+                        Text("Average latency: " + (data?.emaLatencyMs?.takeIf { it > 0 }?.let { "$it ms" } ?: "Not measured"), color = OmegaColors.IceWhite, fontSize = 12.sp)
+                        Text("Last event: " + com.example.security.DiagnosticRedaction.clean(data?.lastDetail ?: "No events"), color = OmegaColors.MutedSlate, fontSize = 11.sp)
+                    }
+                }
+                if (moduleIndex == null) {
+                    items(areas.size) { i ->
+                        CoreDirectoryRow(areas[i], "Feature details", onClick = { viewModel.openCorePage(CoreDepartmentDirectory.modulePage(selected, i)) })
+                    }
+                } else {
+                    item {
+                        Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("CONFIGURATION & DIAGNOSTICS", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("Feature-specific performance is not yet measured here. Use the existing controls and diagnostic evidence.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+                            if (selected == EngineId.AI_BRAIN && moduleIndex == 1 || selected == EngineId.API && moduleIndex in 2..4) {
+                                OutlinedButton(onClick = { viewModel.openCorePage(CoreDepartmentDirectory.MODEL_DETAILS) }, modifier = Modifier.fillMaxWidth()) { Text("Model ranking & quota") }
+                            }
+                            OutlinedButton(onClick = {
+                                when (selected) {
+                                    EngineId.VOICE -> viewModel.openSettingsPage(if (moduleIndex == 1) 9 else 1)
+                                    EngineId.SPEECH_RECOGNITION -> viewModel.openSettingsPage(1)
+                                    EngineId.AI_BRAIN -> viewModel.openSettingsPage(2)
+                                    EngineId.API, EngineId.INTERNET_SEARCH -> viewModel.openSettingsPage(0)
+                                    EngineId.MOBILE_CONTROL, EngineId.VISION, EngineId.AUTOMATION -> viewModel.navigateTo(JarvisTab.CONTROL)
+                                    EngineId.UI_RENDERING -> viewModel.openSettingsPage(10)
+                                    EngineId.BATTERY -> viewModel.openSettingsPage(3)
+                                    EngineId.BACKGROUND -> viewModel.openSettingsPage(if (moduleIndex == 1 || moduleIndex == 2) 8 else 3)
+                                    EngineId.SECURITY -> viewModel.openSettingsPage(if (moduleIndex == 1) 4 else if (moduleIndex == 4) 6 else 5)
+                                    else -> viewModel.openSettingsPage(11)
+                                }
+                            }, modifier = Modifier.fillMaxWidth()) { Text("Open existing controls") }
+                            OutlinedButton(onClick = { viewModel.refreshSystemMetrics() }, modifier = Modifier.fillMaxWidth()) { Text("Refresh telemetry") }
+                            OutlinedButton(onClick = { viewModel.openSettingsPage(11) }, modifier = Modifier.fillMaxWidth()) { Text("Diagnostics & error logs") }
+                        }
+                    }
+                }
+            }
+            page == CoreDepartmentDirectory.MODEL_DETAILS -> {
+                item { Text("ADAPTIVE MODEL RANKING", color = OmegaColors.NeonCyan, fontSize = 18.sp, fontWeight = FontWeight.Bold) }
+                item {
+                    Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Last used: " + uiState.lastModelUsed.ifBlank { "Not measured" }, color = OmegaColors.IceWhite, fontSize = 14.sp)
+                        Text(ranking, color = OmegaColors.IceWhite, fontSize = 12.sp)
+                        Text("Transport success and latency are not factual accuracy.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+                        OutlinedButton(onClick = { com.example.data.ApiQuotaTracker.refreshModelBudgetDiagnostics() }, modifier = Modifier.fillMaxWidth()) { Text("Refresh local quotas") }
+                    }
+                }
+                items(budget.lines().size) { i ->
+                    Text(budget.lines()[i], modifier = Modifier.fillMaxWidth().omegaGlassCard(12.dp).padding(12.dp), color = OmegaColors.MutedSlate, fontSize = 12.sp)
+                }
+            }
+            page == CoreDepartmentDirectory.SUPERVISION_DETAILS -> {
+                item { Text("SUPERVISION", color = OmegaColors.NeonCyan, fontSize = 18.sp, fontWeight = FontWeight.Bold) }
+                item {
+                    Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Guardian • Health monitoring", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
+                        Text("Observed engines: " + core.engines.values.count { it.updatedAtMs > 0L } + "/15", color = OmegaColors.MutedSlate)
+                        Text("Self-Healing • Circuit isolation", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
+                        Text("Isolated: " + core.isolatedEngineCount + " • Expired circuit reset does not prove recovery", color = OmegaColors.MutedSlate)
+                        Text("Evolution • Adaptive model selection", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
+                        Text(ranking, color = OmegaColors.MutedSlate, fontSize = 12.sp)
+                        Text("Resource budget: " + core.budget.label, color = OmegaColors.NeonCyan)
+                        Text(core.lastSelfTestSummary, color = OmegaColors.MutedSlate, fontSize = 11.sp)
+                        OutlinedButton(onClick = { viewModel.openSettingsPage(11) }, modifier = Modifier.fillMaxWidth()) { Text("Open diagnostic logs") }
+                    }
+                }
+            }
+            else -> {
+                item {
+                    Column(Modifier.fillMaxWidth().omegaGlassCard(22.dp, highlighted = true).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("ABSOLUTE INTELLIGENCE", color = OmegaColors.NeonCyan, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                        Text("15 engines • 75 feature areas", color = OmegaColors.IceWhite, fontSize = 14.sp)
+                        Text("Budget: " + core.budget.label + " • Isolated: " + core.isolatedEngineCount, color = OmegaColors.MutedSlate, fontSize = 12.sp)
+                    }
+                }
+                item { CoreDirectoryRow("Supervision", "Guardian • Self-Healing • Evolution", onClick = { viewModel.openCorePage(CoreDepartmentDirectory.SUPERVISION_DETAILS) }) }
+                item { CoreDirectoryRow("Model ranking & quota", "Adaptive selection • Local estimates", onClick = { viewModel.openCorePage(CoreDepartmentDirectory.MODEL_DETAILS) }) }
+                CoreDepartmentDirectory.departments.forEach { (heading, ids) ->
+                    item { Text(heading, modifier = Modifier.padding(top = 8.dp), color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                    items(ids.chunked(2)) { pair ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            pair.forEach { id ->
+                                val ready = com.example.ui.components.engineReadiness(id, core.engines[id], uiState, uiState.settings.onlineWakePriority)
+                                Column(Modifier.weight(1f).height(116.dp).omegaGlassCard(16.dp).clickable { viewModel.openCorePage(CoreDepartmentDirectory.enginePage(id)) }.padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                                    Text(id.displayName.removeSuffix(" Engine"), color = OmegaColors.IceWhite, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text("5 feature areas", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+                                    Text(ready.name.replace('_', ' '), color = if (ready == EngineReadiness.READY) OmegaColors.EmeraldLive else OmegaColors.MutedSlate, fontSize = 10.sp, maxLines = 2)
+                                }
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+                item { CoreDirectoryRow("System telemetry", "Battery • Memory • Network • Existing indicators", onClick = { viewModel.openCorePage(CoreDepartmentDirectory.SYSTEM_DETAILS) }) }
+                item { CoreDirectoryRow("Device controls", "Manual fallback • Existing voice commands unchanged", onClick = { viewModel.navigateTo(JarvisTab.CONTROL) }) }
+            }
+        }
+        item { Spacer(Modifier.height(12.dp)) }
+    }
+}
+
+@Composable
+private fun CoreDirectoryRow(title: String, subtitle: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 72.dp).omegaGlassCard(16.dp).clickable(onClick = onClick).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, color = OmegaColors.IceWhite, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, color = OmegaColors.MutedSlate, fontSize = 11.sp)
+        }
+        Text("›", color = OmegaColors.NeonCyan, fontSize = 22.sp)
+    }
+}
+
+@Composable
+private fun SystemTelemetryScreen(
     uiState: PanduUiState,
     viewModel: PanduViewModel
 ) {
@@ -332,6 +483,7 @@ fun DashboardTabScreen(
             }
         }
 
+        item { OutlinedButton(onClick = { viewModel.navigateBack() }, modifier = Modifier.fillMaxWidth()) { Text("‹ Back to Core") } }
         item { MicTelemetryPanels(uiState) }
         item { MicEngineCommandCenter(viewModel, detailed = true) }
         item { Text("SYSTEM DETAILS", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold) }

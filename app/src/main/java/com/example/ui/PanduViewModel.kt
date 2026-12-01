@@ -446,12 +446,21 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(currentTab = JarvisTab.SETTINGS, settingsCategoryPage = pageIndex) }
     }
 
+    fun openCorePage(pageIndex: Int) {
+        val current = _uiState.value
+        if (current.currentTab == JarvisTab.DASHBOARD && current.settingsCategoryPage == pageIndex) return
+        if (navigationHistory.size >= 24) navigationHistory.removeFirst()
+        navigationHistory.addLast(current.currentTab to current.settingsCategoryPage)
+        _uiState.update { it.copy(currentTab = JarvisTab.DASHBOARD, settingsCategoryPage = pageIndex) }
+    }
+
     fun navigateBack() {
         val current = _uiState.value
         val prior = navigationHistory.pollLast()
         val destination = prior ?: if (current.currentTab == JarvisTab.SETTINGS && current.settingsCategoryPage >= 0)
             JarvisTab.SETTINGS to -1 else if (current.currentTab == JarvisTab.VOICE && current.settingsCategoryPage >= 0)
-            JarvisTab.VOICE to -1 else JarvisTab.HOME to -1
+            JarvisTab.VOICE to -1 else if (current.currentTab == JarvisTab.DASHBOARD && current.settingsCategoryPage >= 0)
+            JarvisTab.DASHBOARD to -1 else JarvisTab.HOME to -1
         _uiState.update { it.copy(currentTab = destination.first, settingsCategoryPage = destination.second) }
     }
 
