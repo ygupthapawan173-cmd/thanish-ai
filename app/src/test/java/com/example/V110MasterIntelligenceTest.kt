@@ -212,6 +212,8 @@ class V110MasterIntelligenceTest {
         assertEquals("Vijayawada", WebResearchClient.weatherCity("weather in Vijayawada today"))
         assertEquals(null, WebResearchClient.weatherCity("weather near me"))
         assertEquals("GDELT", WebResearchClient.searchEngineOrder("latest news in India").first())
+        assertTrue(WebResearchClient.searchEngineOrder("తాజా వార్తలు").contains("Google News RSS"))
+        assertEquals("బంగారం ధర 22k", com.example.ai.SmartAiTaskRouter.cleanPublicSearchQuery("హే జార్విస్, బంగారం ధర 22k"))
         assertEquals("Europe PMC", WebResearchClient.searchEngineOrder("clinical trial").first())
         assertTrue(WebResearchClient.searchEngineOrder("Kakatiya dynasty").contains("Wikidata"))
     }
@@ -420,4 +422,16 @@ class V110MasterIntelligenceTest {
         assertEquals("en-IN", MasterAiBrain.detectResponseLanguage("What is the weather?", "auto"))
         assertEquals("en-IN", MasterAiBrain.detectResponseLanguage("తెలుగు", "en-IN"))
     }
+    @Test fun rssPreservesHeadlinePublisherAndRejectsDtd() {
+        val xml = """<rss><channel><item><title>Test headline &amp; context</title>
+            <link>https://news.google.com/rss/articles/test</link>
+            <pubDate>Tue, 01 Dec 2026 10:00:00 GMT</pubDate><source>Test publisher</source>
+            </item></channel></rss>"""
+        val items = WebResearchClient.parseNewsRss(xml)
+        assertEquals(1, items.size)
+        assertTrue(items.single().excerpt.contains("Test publisher"))
+        assertTrue(items.single().excerpt.contains("01 Dec 2026"))
+        assertTrue(runCatching { WebResearchClient.parseNewsRss("<!DOCTYPE rss><rss/>") }.isFailure)
+    }
+
 }

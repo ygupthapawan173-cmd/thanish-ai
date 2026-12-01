@@ -142,6 +142,29 @@ class PhoneControlManager(private val context: Context) {
         return "Opened ${match.label}."
     }
 
+    /** Verify a launch against the actual active accessibility window when consented. */
+    suspend fun openAppVerified(appName: String): String = withContext(Dispatchers.Main) {
+        val matches = SmartActionPolicy.matchApp(appName, getInstalledLauncherApps())
+        if (matches.isEmpty()) return@withContext "No installed app matched '$appName'."
+        if (matches.size != 1) return@withContext "Multiple apps matched; specify one app."
+        val unlocked = runCatching {
+            context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked == false
+        }.getOrDefault(false)
+        if (!unlocked) return@withContext "Device locked; app launch blocked."
+        val match = matches.single()
+        val launch = context.packageManager.getLaunchIntentForPackage(match.packageId)
+            ?: return@withContext "Unable to launch '${match.label}'."
+        context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val svc = PanduAccessibilityService.instance
+            ?: return@withContext "App launch requested: ${match.label}; foreground not verified."
+        val observed = withTimeoutOrNull(1_800L) {
+            while (!svc.foregroundPackageMatches(match.packageId)) kotlinx.coroutines.delay(100L)
+            true
+        } == true
+        if (observed) "App foreground verified: ${match.label}."
+        else "App launch requested: ${match.label}; foreground not verified."
+    }
+
     fun adjustMediaVolume(direction: String): String {
         if (direction !in setOf("up", "down")) return "Invalid volume direction."
         val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager

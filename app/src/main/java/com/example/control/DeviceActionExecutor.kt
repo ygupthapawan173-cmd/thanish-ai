@@ -70,7 +70,7 @@ class DeviceActionExecutor(
         val message = try {
             when (name) {
                 "live_web_search" -> webSearchRunner(args.optString("query"))
-                "open_app" -> phoneControl.openAppByName(args.optString("app_name"))
+                "open_app" -> phoneControl.openAppVerified(args.optString("app_name"))
                 "toggle_flashlight" -> (args.opt("enabled") as? Boolean)?.let { phoneControl.setFlashlightVerified(it) }
                     ?: "Invalid flashlight argument."
                 "set_media_volume" -> args.optInt("percent", -1).takeIf { it in 0..100 }?.let { phoneControl.setMediaVolume(it) }
@@ -169,7 +169,7 @@ class DeviceActionExecutor(
             if (tool.isNotBlank() && tool != "run_routine") {
                 val out = executeTool(tool, args, onActionLog = onActionLog)
                 results.add(out.responseJson.optString("result"))
-                if (out.responseJson.optString("status") in setOf("failed", "unverified", "pending_confirmation")) {
+                if (!AgentExecutionPolicy.routineMayContinue(out.responseJson.optString("status"))) {
                     return "Automation paused at an unsuccessful or unconfirmed step: " + results.joinToString(" | ")
                 }
                 delay(320)

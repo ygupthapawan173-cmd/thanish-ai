@@ -57,6 +57,11 @@ class PanduAccessibilityService : AccessibilityService() {
         instance === this && !(getSystemService(KeyguardManager::class.java)?.isDeviceLocked ?: true)
     }.getOrDefault(false)
 
+    /** Window-level observation, not proof that an individual UI task succeeded. */
+    internal suspend fun foregroundPackageMatches(packageId: String): Boolean = withContext(Dispatchers.Main) {
+        available() && runCatching { rootInActiveWindow?.packageName?.toString() == packageId }.getOrDefault(false)
+    }
+
     suspend fun performVisualTap(x: Float, y: Float, label: String, highlightBox: Rect? = null): Boolean =
         withContext(Dispatchers.Main) {
             val metrics = resources.displayMetrics
@@ -102,12 +107,13 @@ class PanduAccessibilityService : AccessibilityService() {
 
     suspend fun typeTextIntoFocusedField(text: String): String = withContext(Dispatchers.Main) {
         if (!available()) return@withContext "Accessibility unavailable or device locked."
+        if (text.length > 4000) return@withContext "Invalid text length."
         runCatching {
             val root = rootInActiveWindow ?: return@withContext "No active window found."
             val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-                ?: findBounded(root) { it.isEditable }
-                ?: return@withContext "No editable text field found."
-            if (focused.isPassword || !focused.isEditable) return@withContext "Protected or non-editable field."
+                ?: return@withContext "No focused editable text field found."
+            if (focused.isPassword || !focused.isEditable || !focused.isEnabled || !focused.isVisibleToUser)
+                return@withContext "Protected or non-editable field."
             val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
             if (focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) "Typed text." else "Unable to type."
         }.getOrElse { "Accessibility window busy: ${it.message ?: "retry"}" }
@@ -195,21 +201,20 @@ class PanduAccessibilityService : AccessibilityService() {
             val matched = exact.singleOrNull() ?: return@withContext "Could not find control '$q'."
             val rect = Rect()
             runCatching { matched.getBoundsInScreen(rect) }
-            if (!rect.isEmpty) {
-                val tapped = performVisualTap(rect.exactCenterX(), rect.exactCenterY(), "Tapping '$q'", rect)
-                delay(220)
-                if (tapped) return@withContext "Tapped '$q'."
-            }
             var node: AccessibilityNodeInfo? = matched
             var depth = 0
             while (node != null && !node.isClickable && depth++ < 64) {
                 node = runCatching { node.parent }.getOrNull()
             }
-            if (node?.let { runCatching { it.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false) } == true) {
-                "Clicked '$q'."
-            } else {
-                "Could not click '$q'."
-            }
+            val target = node
+            if (target != null && target.isClickable && target.isEnabled && target.isVisibleToUser && !target.isPassword) {
+                // Prefer semantic node dispatch. Never retry a possibly dispatched gesture.
+                if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) "Clicked '$q'."
+                else "Could not click '$q'."
+            } else if (!rect.isEmpty && matched.isEnabled && !matched.isPassword) {
+                val tapped = performVisualTap(rect.exactCenterX(), rect.exactCenterY(), "Tapping '$q'", rect)
+                if (tapped) "Tapped '$q'." else "Tap cancelled or blocked."
+            } else "Could not click '$q'."
         }.getOrElse { "Control tap interrupted: ${it.message ?: "retry"}" }
     }
 

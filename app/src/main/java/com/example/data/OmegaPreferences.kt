@@ -60,7 +60,9 @@ data class OmegaSettings(
     val automaticDiagnostics: Boolean = true,
     val smartOptimization: Boolean = true,
     val roboticCommandVoice: Boolean = false,
-    val nativeLiveDeviceControl: Boolean = true
+    val nativeLiveDeviceControl: Boolean = true,
+    val zeroQuotaWebSearch: Boolean = true,
+    val privatePriorityAlerts: Boolean = false
 ) {
     fun effectiveGeminiKey(): String = if (geminiEnabled) geminiApiKey.trim() else ""
 
@@ -122,6 +124,8 @@ class OmegaPreferences(context: Context) {
             smartOptimization = prefs.getBoolean("smart_optimization_v113", true),
             roboticCommandVoice = prefs.getBoolean("robotic_command_voice_v113", false),
             nativeLiveDeviceControl = prefs.getBoolean("native_live_device_control_v113", true),
+            zeroQuotaWebSearch = prefs.getBoolean("zero_quota_web_search_v113", true),
+            privatePriorityAlerts = prefs.getBoolean("private_priority_alerts_v113", false),
             wakeWordEnabled = prefs.getBoolean(KEY_WAKE_ENABLED, false),
             screenLockWakeEnabled = prefs.getBoolean(KEY_LOCK_WAKE_ENABLED, true),
             lockedVoiceConversationEnabled = prefs.getBoolean(KEY_LOCK_VOICE_CONSENT, false),
@@ -191,6 +195,8 @@ class OmegaPreferences(context: Context) {
             .putBoolean("smart_optimization_v113", u.smartOptimization)
             .putBoolean("robotic_command_voice_v113", u.roboticCommandVoice)
             .putBoolean("native_live_device_control_v113", u.nativeLiveDeviceControl)
+            .putBoolean("zero_quota_web_search_v113", u.zeroQuotaWebSearch)
+            .putBoolean("private_priority_alerts_v113", u.privatePriorityAlerts)
             .putBoolean(KEY_WAKE_ENABLED, u.wakeWordEnabled)
             .putBoolean(KEY_LOCK_WAKE_ENABLED, u.screenLockWakeEnabled)
             .putBoolean(KEY_LOCK_VOICE_CONSENT, u.lockedVoiceConversationEnabled)

@@ -80,4 +80,22 @@ class V105SmartActionTest {
         assertFalse(SmartActionPolicy.permits("ACTION_V1|open_app|Camera"))
         assertTrue(SmartActionPolicy.permits("YouTube pettu"))
     }
+    @Test fun guardedChainsRequireVerifiedOutcomes() {
+        val policy = com.example.ai.AgentExecutionPolicy
+        assertTrue(policy.routineMayContinue("verified"))
+        assertFalse(policy.routineMayContinue("dispatched_unverified"))
+        assertFalse(policy.routineMayContinue("pending_confirmation"))
+        assertTrue(policy.isScreenMutation("open_app"))
+        assertEquals("verified", policy.resultStatus("open_app", "App foreground verified: Camera."))
+        assertEquals("dispatched_unverified", policy.resultStatus("open_app", "App launch requested: Camera; foreground not verified."))
+    }
+
+    @Test fun privatePriorityClassificationNeverIncludesSecretText() {
+        val kind = com.example.control.PrivatePriorityAlert.classify("Verification", "OTP 123456")
+        assertEquals(com.example.control.PrivatePriorityAlert.VERIFICATION, kind)
+        assertFalse(kind!!.message(false).contains("123456"))
+        assertEquals(com.example.control.PrivatePriorityAlert.FINANCIAL,
+            com.example.control.PrivatePriorityAlert.classify("Bank", "Account debited"))
+    }
+
 }

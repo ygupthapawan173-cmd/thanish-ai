@@ -15,7 +15,7 @@ object BiometricSafetyGate {
         onError: (String) -> Unit
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
-            onSuccess()
+            onError("Biometric verification is unavailable on this Android version.")
             return
         }
         val executor = ContextCompat.getMainExecutor(context)

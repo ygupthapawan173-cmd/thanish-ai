@@ -433,6 +433,26 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch(engineHandler) {
+            NotificationInbox.priorityAlerts.collect { alert ->
+                val settings = preferences.settings.value
+                val current = _uiState.value
+                val unlocked = runCatching {
+                    appContext.getSystemService(KeyguardManager::class.java)?.isDeviceLocked == false
+                }.getOrDefault(false)
+                if (settings.privatePriorityAlerts && settings.autoSpeak && !settings.micPrivacyMuted &&
+                    AgentHudBus.isAppInForeground.value && unlocked &&
+                    !current.isThinking && !current.isListening && !current.isSpeaking &&
+                    !current.liveDuplexState.isConnected && !current.liveDuplexState.isConnecting &&
+                    !AgentHudBus.isMainMicBusy.value && !AgentHudBus.isTtsBusy.value &&
+                    !com.example.voice.VoiceMic.lease.isBusy()) {
+                    val telugu = settings.languageTag.startsWith("te", true) ||
+                        (settings.languageTag == "auto" && java.util.Locale.getDefault().language == "te")
+                    ttsController.configure(if (telugu) "te-IN" else "en-IN", localOnly = true)
+                    ttsController.speak(alert.message(telugu), offlinePreview = true)
+                }
+            }
+        }
+        viewModelScope.launch(engineHandler) {
             NotificationInbox.pendingReply.collect { pending ->
                 _uiState.update { it.copy(pendingNotifReply = pending) }
             }
@@ -762,7 +782,11 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                             else clearFollowUp()
                         } else if (!AgentHudBus.isTtsBusy.value) {
                             ttsController.configure(TeluguVoiceReplies.effectiveLocale(s.languageTag, utterance = reply.replyText))
-                            ttsController.speak(reply.replyText)
+                            ttsController.speak(
+                                if (reply.nativeWebReply) com.example.ai.AgentExecutionPolicy.boundedContext(
+                                    reply.replyText.replace(Regex("https://\\S+"), ""), 700) else reply.replyText,
+                                offlinePreview = reply.nativeWebReply
+                            )
                         } else clearFollowUp()
                     } else {
                         streamFinalized = true
@@ -1184,7 +1208,9 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     fun confirmPendingNotifReply(activityContext: android.content.Context) {
         val pending = _uiState.value.pendingNotifReply ?: return
         val runAction = {
-            val msg = NotificationInbox.sendDirectReply(appContext, pending.senderOrApp, pending.replyText)
+            val msg = if (NotificationInbox.pendingReply.value == pending && pending.notificationKey.isNotBlank())
+                NotificationInbox.sendDirectReply(appContext, pending.senderOrApp, pending.replyText, pending.notificationKey)
+            else "Reply approval expired; request confirmation again."
             _uiState.update { it.copy(statusBanner = msg) }
         }
         if (preferences.settings.value.biometricSafetyLock) {

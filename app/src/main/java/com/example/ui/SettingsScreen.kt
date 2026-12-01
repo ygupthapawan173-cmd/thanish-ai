@@ -155,6 +155,11 @@ fun SettingsTabScreen(
                     BrainToggleRow("Premium Voice", s.autoSpeak && s.useLiveSessionAudio) { enabled ->
                         viewModel.updateSettings { it.copy(autoSpeak = enabled, useLiveSessionAudio = enabled) }
                     }
+                    BrainToggleRow("Zero-quota web search (public excerpts)", s.zeroQuotaWebSearch) { enabled ->
+                        viewModel.updateSettings { it.copy(zeroQuotaWebSearch = enabled) }
+                    }
+                    Text("Native retrieval does not use Gemini synthesis; Gemini Live itself still requires its API.",
+                        color = OmegaColors.MutedSlate, fontSize = 12.sp)
                     BrainToggleRow("Native Live Device Control", s.nativeLiveDeviceControl) { enabled ->
                         viewModel.updateSettings { it.copy(nativeLiveDeviceControl = enabled) }
                     }
@@ -577,6 +582,9 @@ private fun PrivacySecuritySection(uiState: PanduUiState, viewModel: PanduViewMo
     val s = uiState.settings
     Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp)) {
         BrainToggleRow("Microphone privacy mute", s.micPrivacyMuted) { checked -> viewModel.updateSettings { it.copy(micPrivacyMuted = checked) } }
+        BrainToggleRow("Private priority voice alerts (foreground only)", s.privatePriorityAlerts) { checked ->
+            viewModel.updateSettings { it.copy(privatePriorityAlerts = checked) }
+        }
         BrainToggleRow("Confirm Sensitive Phone Actions", s.confirmSensitiveActions) { checked -> viewModel.updateSettings { it.copy(confirmSensitiveActions = checked) } }
         BrainToggleRow("Biometric Safety Lock (Replies/Routines)", s.biometricSafetyLock) { checked -> viewModel.updateSettings { it.copy(biometricSafetyLock = checked) } }
         Spacer(Modifier.height(8.dp))

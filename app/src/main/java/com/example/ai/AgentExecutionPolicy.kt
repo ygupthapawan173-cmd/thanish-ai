@@ -19,6 +19,7 @@ object AgentExecutionPolicy {
             m.startsWith("invalid") || m.startsWith("unable") || m.startsWith("no installed app") ||
             m.startsWith("multiple apps matched") || m.contains("missing or ambiguous")) return "failed"
         return when (tool) {
+            "open_app" -> if (m.startsWith("app foreground verified: ")) "verified" else "dispatched_unverified"
             "toggle_flashlight" -> if (m in setOf("flashlight turned on.", "flashlight turned off.")) "verified" else "unverified"
             "set_media_volume", "adjust_media_volume" -> if (m.startsWith("media volume set to ")) "verified" else "unverified"
             "get_battery_status" -> if (m.startsWith("battery is at ")) "verified" else "unverified"
@@ -27,6 +28,14 @@ object AgentExecutionPolicy {
             else -> "dispatched_unverified"
         }
     }
+    fun isScreenMutation(tool: String): Boolean = tool in setOf(
+        "open_app", "tap_ui_text", "tap_screen_coordinates", "type_screen_text",
+        "scroll_screen", "navigate_device", "open_system_settings"
+    )
+
+    /** Never report a routine completed when a prior action was only dispatched. */
+    fun routineMayContinue(status: String): Boolean = status == "verified"
+
     fun boundedContext(text: String, limit: Int): String {
         if (limit <= 0) return ""
         if (text.length <= limit) return text

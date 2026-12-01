@@ -301,6 +301,33 @@ internal class WebResearchClient {
                 val html = fetchPublic(engine, publicUrl("https://html.duckduckgo.com/html/", "q" to query, "kl" to "in-en"), "text/html")
                 return if (allowUnlinked) parseLiveSearch(html, false, query) else parseBuiltInSearch(html, false)
             }
+            "Google News RSS" -> {
+                // Public headlines only. Keep the publisher and publication date; never
+                // treat a search index headline as a verified price or article body.
+                val feeds = coroutineScope {
+                    listOf("te" to "IN:te", "en-IN" to "IN:en").map { (lang, edition) ->
+                        async {
+                            try {
+                                val xml = fetchPublic(engine, publicUrl("https://news.google.com/rss/search",
+                                    "q" to query, "hl" to lang, "gl" to "IN", "ceid" to edition),
+                                    "application/rss+xml, application/xml, text/xml")
+                                parseNewsRss(xml)
+                            } catch (e: CancellationException) { throw e }
+                            catch (e: Exception) {
+                                com.example.security.CrashRecoveryHandler.recordProviderFailure(
+                                    "keyless-search", engine, searchFailureDetail(e))
+                                emptyList()
+                            }
+                        }
+                    }.awaitAll()
+                }
+                val rows = feeds.flatMap { it }.distinctBy { it.url }.take(4)
+                if (rows.isEmpty()) throw IOException("Search returned no grounding sources")
+                return WebResearchResult(
+                    "Indexed news headlines (not independently verified):\n" +
+                        rows.joinToString("\n") { it.excerpt + " [" + it.url + "]" },
+                    rows, engine)
+            }
             "Wikipedia" -> {
                 val lang = if (query.any { it in '\u0C00'..'\u0C7F' }) "te" else "en"
                 val obj = publicJson(engine, "https://" + lang + ".wikipedia.org/w/api.php",
@@ -456,7 +483,7 @@ internal class WebResearchClient {
             sources, chosen.joinToString(" + ") { it.engineUsed }
         )
         if (sources.isNotEmpty()) synchronized(keylessCache) {
-            val ttl = if (order.first() in setOf("GDELT", "Open-Meteo")) 60_000L else 120_000L
+            val ttl = if (order.first() in setOf("GDELT", "Open-Meteo", "DuckDuckGo")) 60_000L else 120_000L
             keylessCache[key] = CachedSearch(android.os.SystemClock.elapsedRealtime() + ttl, combined)
             while (keylessCache.size > 24) keylessCache.remove(keylessCache.keys.first())
         }
@@ -469,6 +496,35 @@ internal class WebResearchClient {
         Result.failure(IOException("Paid Deep Research is disabled; use Gemini grounded search"))
 
     companion object {
+        /** Bounded RSS parser. No DTD/entity declarations or external entity fetches. */
+        internal fun parseNewsRss(xml: String): List<WebSourceReference> {
+            require(xml.length <= 512 * 1024)
+            require(!xml.contains("<!DOCTYPE", ignoreCase = true) && !xml.contains("<!ENTITY", ignoreCase = true))
+            val factory = javax.xml.parsers.DocumentBuilderFactory.newInstance()
+            factory.isExpandEntityReferences = false
+            val builder = factory.newDocumentBuilder()
+            builder.setEntityResolver { _, _ -> org.xml.sax.InputSource(java.io.StringReader("")) }
+            val root = builder.parse(org.xml.sax.InputSource(java.io.StringReader(xml)))
+            val items = root.getElementsByTagName("item")
+            val out = mutableListOf<WebSourceReference>()
+            for (index in 0 until minOf(items.length, 6)) {
+                val item = items.item(index) as? org.w3c.dom.Element ?: continue
+                fun field(tag: String): String = item.getElementsByTagName(tag).item(0)?.textContent.orEmpty()
+                val title = searchPlain(field("title")).take(180)
+                val link = field("link").trim().toHttpUrlOrNull() ?: continue
+                if (!link.isHttps || link.username.isNotEmpty() || link.password.isNotEmpty() ||
+                    link.host != "news.google.com" || !link.encodedPath.startsWith("/rss/articles/")) continue
+                if (title.isBlank()) continue
+                val publisher = searchPlain(field("source")).take(100)
+                val date = searchPlain(field("pubDate")).take(80)
+                val excerpt = "Indexed headline: $title" +
+                    (if (publisher.isNotBlank()) " | Publisher: $publisher" else "") +
+                    (if (date.isNotBlank()) " | Published: $date" else " | Publication date unavailable")
+                out.add(WebSourceReference(title, link.toString(), "Google News RSS", excerpt))
+            }
+            return out.distinctBy { it.url }.take(4)
+        }
+
         internal fun independentHostCount(sources: List<WebSourceReference>): Int =
             sources.mapNotNull { ref ->
                 val url = ref.url.toHttpUrlOrNull() ?: return@mapNotNull null
@@ -564,7 +620,7 @@ internal class WebResearchClient {
             return when {
                 weatherCity(query) != null -> listOf("Open-Meteo", "DuckDuckGo")
                 Regex("\\b(?:news|headlines|breaking|election)\\b|వార్తలు|తాజా వార్త").containsMatchIn(q) ->
-                    listOf("GDELT", "DuckDuckGo")
+                    listOf("GDELT", "Google News RSS", "DuckDuckGo")
                 Regex("\\b(?:clinical|medical|study|research|pubmed|journal|trial|scientific)\\b|పరిశోధన").containsMatchIn(q) ->
                     listOf("Europe PMC", "DuckDuckGo", "Wikipedia")
                 Regex("\\b(?:latest|current|today|price|rate|score|weather|temperature|now)\\b|ఈరోజు|తాజా|ధర|రేటు|వాతావరణం").containsMatchIn(q) ->

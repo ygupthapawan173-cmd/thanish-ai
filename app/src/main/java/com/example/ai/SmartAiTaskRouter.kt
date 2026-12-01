@@ -27,6 +27,11 @@ data class SmartRouteResult(
  * Gemini Direct free-tier priority and paid authorization checks.
  */
 object SmartAiTaskRouter {
+    /** Keep Telugu vowel marks, dates, units, place names and negation intact. */
+    internal fun cleanPublicSearchQuery(raw: String): String =
+        raw.trim().replace(Regex("(?i)^(?:hey jarvis|hi jarvis|jarvis|హే జార్విస్|జార్విస్)[, :]+"), "")
+            .replace(Regex("\\s+"), " ").trim().take(400)
+
     /** Restrict speculative/streamed voice requests to ordinary questions, not phone actions. */
     internal fun isFastVoiceQuestion(question: String, plan: BrainTaskPlan): Boolean {
         if (plan.requiresWebSearch || plan.extractedUrl != null || plan.releaseAction != null ||
@@ -66,6 +71,11 @@ object SmartAiTaskRouter {
                 fallbackModels = emptyList(),
                 reason = "Explicit Android device control executed directly"
             )
+        }
+
+        if (plan.requiresWebSearch && !hasGeminiKey) {
+            return SmartRouteResult(RouteTarget.LIVE_WEB_SEARCH, "native-public-search", emptyList(),
+                "Public web retrieval does not require a Gemini API key")
         }
 
         if (hasGeminiKey) {

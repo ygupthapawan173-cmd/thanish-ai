@@ -11,6 +11,7 @@ import android.service.notification.StatusBarNotification
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -30,10 +31,41 @@ data class PendingNotificationReply(
     val senderOrApp: String,
     val resolvedTitle: String,
     val appName: String,
-    val replyText: String
+    val replyText: String,
+    val notificationKey: String = ""
 )
 
+internal enum class PrivatePriorityAlert {
+    VERIFICATION, FINANCIAL, URGENT;
+    fun message(telugu: Boolean): String = when (this) {
+        VERIFICATION -> if (telugu) "బాస్, ధృవీకరణ నోటిఫికేషన్ వచ్చింది. వివరాలు మీ ఫోన్‌లో చూడండి." else "Boss, a verification notification arrived. Check your phone privately."
+        FINANCIAL -> if (telugu) "బాస్, బ్యాంకింగ్ నోటిఫికేషన్ వచ్చింది. వివరాలు మీ ఫోన్‌లో చూడండి." else "Boss, a financial notification arrived. Check your phone privately."
+        URGENT -> if (telugu) "బాస్, ముఖ్యమైన నోటిఫికేషన్ వచ్చింది." else "Boss, an important notification arrived."
+    }
+    companion object {
+        fun classify(title: String, body: String): PrivatePriorityAlert? {
+            val text = "$title $body".lowercase(java.util.Locale.ROOT)
+            return when {
+                Regex("\\b(?:otp|one[- ]time (?:password|code)|verification code|passcode|pin)\\b|ఓటీపీ|ఓటిపి|పాస్‌వర్డ్").containsMatchIn(text) -> VERIFICATION
+                Regex("\\b(?:debited|credited|upi|transaction|bank|account balance)\\b|బ్యాంక్|బ్యాంకు|డెబిట్|క్రెడిట్").containsMatchIn(text) -> FINANCIAL
+                Regex("\\b(?:urgent|emergency|meeting|flight|delivery)\\b|అర్జెంట్|అత్యవసరం").containsMatchIn(text) -> URGENT
+                else -> null
+            }
+        }
+    }
+}
+
 object NotificationInbox {
+    private val _priorityAlerts = kotlinx.coroutines.flow.MutableSharedFlow<PrivatePriorityAlert>(extraBufferCapacity = 4)
+    internal val priorityAlerts = _priorityAlerts.asSharedFlow()
+    private val recentAlerts = LinkedHashMap<PrivatePriorityAlert, Long>()
+    @Synchronized internal fun publishPriority(alert: PrivatePriorityAlert) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (recentAlerts[alert]?.let { now - it in 0L..15_000L } == true) return
+        recentAlerts[alert] = now
+        _priorityAlerts.tryEmit(alert)
+    }
+
     private val _items = MutableStateFlow<List<CapturedNotification>>(emptyList())
     val items: StateFlow<List<CapturedNotification>> = _items.asStateFlow()
 
@@ -42,24 +74,24 @@ object NotificationInbox {
 
     private val replyHandles = LinkedHashMap<String, ReplyActionHandle>()
 
+    @Synchronized
     fun add(item: CapturedNotification, replyHandle: ReplyActionHandle? = null) {
         val current = _items.value.filterNot { it.key == item.key }
         _items.value = (listOf(item) + current).take(25)
-        if (replyHandle != null) {
-            replyHandles[item.key] = replyHandle
-            if (replyHandles.size > 25) {
-                replyHandles.keys.firstOrNull()?.let { replyHandles.remove(it) }
-            }
-        }
+        if (replyHandle != null) replyHandles[item.key] = replyHandle
+        else replyHandles.remove(item.key)
+        val retained = _items.value.map { it.key }.toSet()
+        replyHandles.keys.retainAll(retained)
     }
 
+    @Synchronized
     fun removeByKey(key: String) {
         _items.value = _items.value.filterNot { it.key == key }
         replyHandles.remove(key)
     }
 
     fun formatForAgent(limit: Int = 6): String {
-        val recent = _items.value.take(limit)
+        val recent = _items.value.take(limit.coerceIn(0, 25))
         if (recent.isEmpty()) return "No unread notifications captured yet."
         return recent.joinToString("\n") { n ->
             val tag = if (n.canDirectReply) " [Replyable]" else ""
@@ -67,17 +99,22 @@ object NotificationInbox {
         }
     }
 
+    @Synchronized
     fun queueReplyForConfirmation(senderOrAppQuery: String, replyText: String): String {
         val q = senderOrAppQuery.trim().lowercase()
-        val target = _items.value.firstOrNull { n ->
+        if (q.isBlank() || replyText.isBlank() || replyText.length > 4000) return "Invalid reply or recipient."
+        val matches = _items.value.filter { n ->
             n.canDirectReply && (n.title.lowercase().contains(q) || n.appName.lowercase().contains(q))
-        } ?: return "No replyable notification found matching '$senderOrAppQuery'."
+        }
+        if (matches.size > 1) return "Multiple matching notifications; specify a unique recipient."
+        val target = matches.singleOrNull() ?: return "No replyable notification found matching '$senderOrAppQuery'."
 
         _pendingReply.value = PendingNotificationReply(
             senderOrApp = senderOrAppQuery,
             resolvedTitle = target.title,
             appName = target.appName,
-            replyText = replyText
+            replyText = replyText,
+            notificationKey = target.key
         )
         return "Reply drafted for ${target.title} (${target.appName}): \"$replyText\". Waiting for your confirmation tap."
     }
@@ -86,11 +123,18 @@ object NotificationInbox {
         _pendingReply.value = null
     }
 
-    fun sendDirectReply(context: Context, senderOrAppQuery: String, replyText: String): String {
+    @Synchronized
+    fun sendDirectReply(context: Context, senderOrAppQuery: String, replyText: String, expectedKey: String? = null): String {
         val q = senderOrAppQuery.trim().lowercase()
-        val target = _items.value.firstOrNull { n ->
-            n.canDirectReply && (n.title.lowercase().contains(q) || n.appName.lowercase().contains(q))
-        } ?: return "No replyable notification found matching '$senderOrAppQuery'."
+        if (q.isBlank() || replyText.isBlank() || replyText.length > 4000) return "Invalid reply or recipient."
+        if (runCatching { context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked != false }.getOrDefault(true))
+            return "Device locked; reply blocked."
+        val matches = _items.value.filter { n ->
+            n.canDirectReply && (expectedKey == null || n.key == expectedKey) &&
+                (n.title.lowercase().contains(q) || n.appName.lowercase().contains(q))
+        }
+        if (matches.size > 1) return "Multiple matching notifications; specify a unique recipient."
+        val target = matches.singleOrNull() ?: return "No replyable notification found matching '$senderOrAppQuery'."
 
         val handle = replyHandles[target.key] ?: return "Reply handle expired for ${target.title}."
         return try {
@@ -122,18 +166,21 @@ class AssistantNotificationListener : NotificationListenerService() {
             packageManager.getApplicationLabel(info).toString()
         }.getOrDefault(sbn.packageName)
 
-        val handle = extractReplyAction(sbn.notification)
+        val priority = PrivatePriorityAlert.classify(title, text)
+        val sensitive = priority == PrivatePriorityAlert.VERIFICATION || priority == PrivatePriorityAlert.FINANCIAL
+        val handle = if (sensitive) null else extractReplyAction(sbn.notification)
         NotificationInbox.add(
             CapturedNotification(
                 key = sbn.key,
                 appName = appLabel,
-                title = title.ifBlank { appLabel },
-                body = text,
+                title = if (sensitive) "Private notification" else title.ifBlank { appLabel },
+                body = if (sensitive) "Open the original app to view private details." else text.take(2000),
                 timeLabel = timeFormat.format(Date(sbn.postTime)),
                 canDirectReply = handle != null
             ),
             replyHandle = handle
         )
+        priority?.let { NotificationInbox.publishPriority(it) }
     }
 
     private fun extractReplyAction(notification: Notification): ReplyActionHandle? {
