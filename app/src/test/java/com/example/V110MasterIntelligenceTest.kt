@@ -187,6 +187,24 @@ class V110MasterIntelligenceTest {
     }
 
     @Test
+    fun keylessRoutingUsesPublicSourcesWithoutGoogleHtml() {
+        assertEquals(listOf("Open-Meteo", "DuckDuckGo"), WebResearchClient.searchEngineOrder("weather in Vijayawada"))
+        assertEquals("Vijayawada", WebResearchClient.weatherCity("weather in Vijayawada today"))
+        assertEquals(null, WebResearchClient.weatherCity("weather near me"))
+        assertEquals("GDELT", WebResearchClient.searchEngineOrder("latest news in India").first())
+        assertEquals("Europe PMC", WebResearchClient.searchEngineOrder("clinical trial").first())
+        assertTrue(WebResearchClient.searchEngineOrder("Kakatiya dynasty").contains("Wikidata"))
+    }
+
+    @Test
+    fun directTeluguTorchCommandsRemainExplicit() {
+        val parser = com.example.ai.DirectDeviceCommand
+        assertEquals(true, parser.parse("హే జార్విస్, ఫ్లాష్‌లైట్ ఆన్ చెయ్యి")?.argument)
+        assertEquals(false, parser.parse("ఫ్లాష్లైట్ ఆఫ్ చేయండి")?.argument)
+        assertNull(parser.parse("ఫ్లాష్లైట్ ఆన్ చేయకు"))
+    }
+
+    @Test
     fun searchFailureDiagnosticsAreSpecificAndNeverExposeRawCredentials() {
         val detail = WebResearchClient.searchFailureDetail(java.io.IOException("HTTP 403 key=private-value"))
         assertTrue(detail.contains("HTTP 403"))

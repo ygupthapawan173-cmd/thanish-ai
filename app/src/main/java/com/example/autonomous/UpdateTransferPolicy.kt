@@ -2,6 +2,10 @@ package com.example.autonomous
 
 internal object UpdateTransferPolicy {
     const val MAX_APK_BYTES = 512L * 1024 * 1024
+    private const val STALE_UPDATE_AGE_MS = 7L * 24L * 60L * 60L * 1000L
+    fun staleUpdateFile(name: String, modifiedMs: Long, nowMs: Long): Boolean =
+        name.startsWith("infinity-update-") && name.endsWith(".apk") &&
+            modifiedMs > 0L && nowMs >= modifiedMs && nowMs - modifiedMs >= STALE_UPDATE_AGE_MS
     fun validRepo(repo: String): Boolean = Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").matches(repo.trim())
     fun validHash(hash: String?) = hash != null && Regex("[0-9a-fA-F]{64}").matches(hash)
     fun allowedAsset(url: String): Boolean = runCatching {

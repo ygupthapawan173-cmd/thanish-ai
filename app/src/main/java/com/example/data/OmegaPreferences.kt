@@ -76,6 +76,7 @@ class OmegaPreferences(context: Context) {
             .remove(KEY_OPENAI_MODEL).remove(KEY_OPENAI_BASE_URL).remove("openai_live_model")
             .remove(KEY_SARVAM_KEY).remove(KEY_SARVAM_SPEAKER).remove(KEY_SARVAM_MODEL).remove(KEY_TAVILY_SEARCH_KEY).remove(KEY_EXA_SEARCH_KEY)
             .remove("gateway_base_url")
+            .remove(KEY_FREE_PRIORITY).remove(KEY_ALLOW_PAID)
             .remove("english_voice_pack").remove("offline_english_speaker")
             .remove("tts_pitch").remove("tts_style").remove("tts_speed")
             .remove("bt_routing").remove("trig_bt").remove("wake_word")
@@ -98,8 +99,8 @@ class OmegaPreferences(context: Context) {
             geminiChatModel = prefs.getString(KEY_GEMINI_CHAT_MODEL, "gemini-3.5-flash-lite")?.ifBlank { "gemini-3.5-flash-lite" } ?: "gemini-3.5-flash-lite",
             geminiLiveVoiceModel = prefs.getString(KEY_GEMINI_LIVE_MODEL, "gemini-3.8-live")?.ifBlank { "gemini-3.8-live" } ?: "gemini-3.8-live",
             intelligenceMode = IntelligenceMode.fromStored(prefs.getString(KEY_INTEL_MODE, null)),
-            freeModelPriority = prefs.getBoolean(KEY_FREE_PRIORITY, true),
-            allowPaidModels = prefs.getBoolean(KEY_ALLOW_PAID, false),
+            freeModelPriority = true,
+            allowPaidModels = false,
             webSearchGrounding = prefs.getBoolean(KEY_WEB_GROUNDING, true),
             deepResearchEnabled = prefs.getBoolean(KEY_DEEP_RESEARCH, true),
             autoSpeak = prefs.getBoolean(KEY_AUTO_SPEAK, true),
@@ -141,7 +142,8 @@ class OmegaPreferences(context: Context) {
     @Synchronized
     fun update(transform: (OmegaSettings) -> OmegaSettings) {
         val old = _settings.value
-        val u = transform(old).copy(assistantName = "JARVIS INFINITY", activeProvider = AiProvider.GEMINI)
+        val u = transform(old).copy(assistantName = "JARVIS INFINITY", activeProvider = AiProvider.GEMINI,
+            freeModelPriority = true, allowPaidModels = false)
         val geminiEnc = keepOrProtect(u.geminiApiKey, old.geminiApiKey, KEY_GEMINI_KEY)
         val releaseTokEnc = keepOrProtect(u.releaseAuthToken, old.releaseAuthToken, KEY_RELEASE_TOKEN)
 
@@ -157,8 +159,8 @@ class OmegaPreferences(context: Context) {
             .putString(KEY_GEMINI_CHAT_MODEL, u.geminiChatModel.trim().ifEmpty { "gemini-3.5-flash-lite" })
             .putString(KEY_GEMINI_LIVE_MODEL, u.geminiLiveVoiceModel.trim().ifEmpty { "gemini-3.8-live" })
             .putString(KEY_INTEL_MODE, u.intelligenceMode.name)
-            .putBoolean(KEY_FREE_PRIORITY, u.freeModelPriority)
-            .putBoolean(KEY_ALLOW_PAID, u.allowPaidModels)
+            .remove(KEY_FREE_PRIORITY)
+            .remove(KEY_ALLOW_PAID)
             .putBoolean(KEY_WEB_GROUNDING, u.webSearchGrounding)
             .putBoolean(KEY_DEEP_RESEARCH, u.deepResearchEnabled)
             .putBoolean(KEY_AUTO_SPEAK, u.autoSpeak)

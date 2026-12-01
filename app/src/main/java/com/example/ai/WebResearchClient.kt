@@ -6,6 +6,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.Channel
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -35,7 +37,7 @@ data class WebResearchResult(
 
 /**
  * Real Live Internet Search & Website Content Extraction (Section 5):
- * - Keyless built-in search (DuckDuckGo HTML, then Google HTML)
+ * - Keyless public sources with bounded parallel retrieval and no Google HTML requests
  * - Gemini Google Search Grounding (`tools: [{"google_search": {}}]`)
  * - Gemini Deep Research (`POST /v1beta/interactions` background workflow + polling)
  * - SSRF-protected public HTTPS website extraction with explicit untrusted-data fencing
@@ -240,39 +242,189 @@ internal class WebResearchClient {
     }
     private val searchBlockedUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
+    private data class CachedSearch(val expiresAt: Long, val value: WebResearchResult)
+    private val keylessCache = LinkedHashMap<String, CachedSearch>()
+    private val searchAgent = "JARVIS-INFINITY/113 (https://github.com/ygupthapawan173-cmd/thanish-ai)"
+
+    private suspend fun fetchPublic(provider: String, url: okhttp3.HttpUrl, accept: String): String {
+        if ((searchBlockedUntil[provider] ?: 0L) > System.currentTimeMillis()) {
+            throw IOException("Search source cooling down")
+        }
+        val request = Request.Builder().url(url).header("User-Agent", searchAgent)
+            .header("Accept", accept).get().build()
+        return builtInSearchClient.newCall(request).awaitParsed { response ->
+            if (response.code == 403 || response.code == 429) {
+                val seconds = response.header("Retry-After")?.toLongOrNull()?.coerceIn(60L, 86400L) ?: 60L
+                searchBlockedUntil[provider] = System.currentTimeMillis() + seconds * 1000L
+            }
+            if (!response.isSuccessful) throw IOException("HTTP " + response.code + ": search unavailable")
+            response.boundedJsonText(512L * 1024L)
+        }
+    }
+
+    private fun publicUrl(base: String, vararg parameters: Pair<String, String>): okhttp3.HttpUrl =
+        requireNotNull(base.toHttpUrlOrNull()).newBuilder().apply {
+            parameters.forEach { (key, value) -> addQueryParameter(key, value) }
+        }.build()
+
+    private suspend fun publicJson(provider: String, base: String, vararg parameters: Pair<String, String>): JSONObject =
+        JSONObject(fetchPublic(provider, publicUrl(base, *parameters), "application/json"))
+
+    private fun jsonObjects(array: JSONArray?): List<JSONObject> =
+        if (array == null) emptyList() else (0 until minOf(12, array.length())).mapNotNull { array.optJSONObject(it) }
+
+    private suspend fun retrieveSource(engine: String, query: String, allowUnlinked: Boolean): WebResearchResult {
+        val evidence = mutableListOf<Pair<WebSourceReference, String>>()
+        fun add(title: String, url: String, description: String) {
+            val parsed = url.toHttpUrlOrNull() ?: return
+            if (!parsed.isHttps || parsed.username.isNotEmpty() || parsed.password.isNotEmpty() ||
+                !parsed.host.contains('.') || parsed.host.endsWith(".local") || parsed.host.endsWith(".internal") ||
+                parsed.host.all { it.isDigit() || it == '.' }) return
+            val name = searchPlain(title).take(180)
+            val excerpt = searchPlain(description).take(700)
+            if (name.isBlank() || excerpt.isBlank()) return
+            if (evidence.none { it.first.url == parsed.toString() }) {
+                evidence.add(WebSourceReference(name, parsed.toString(), engine) to excerpt)
+            }
+        }
+        when (engine) {
+            "DuckDuckGo" -> {
+                val html = fetchPublic(engine, publicUrl("https://html.duckduckgo.com/html/", "q" to query), "text/html")
+                return if (allowUnlinked) parseLiveSearch(html, false, query) else parseBuiltInSearch(html, false)
+            }
+            "Wikipedia" -> {
+                val lang = if (query.any { it in '\u0C00'..'\u0C7F' }) "te" else "en"
+                val obj = publicJson(engine, "https://" + lang + ".wikipedia.org/w/api.php",
+                    "action" to "query", "generator" to "search", "gsrsearch" to query,
+                    "gsrlimit" to "3", "prop" to "extracts|info", "exintro" to "1",
+                    "explaintext" to "1", "exchars" to "900", "inprop" to "url",
+                    "format" to "json", "formatversion" to "2")
+                jsonObjects(obj.optJSONObject("query")?.optJSONArray("pages"))
+                    .sortedBy { it.optInt("index", Int.MAX_VALUE) }.forEach { page ->
+                    add(page.optString("title"), page.optString("fullurl"), page.optString("extract"))
+                }
+            }
+            "Wikidata" -> {
+                val lang = if (query.any { it in '\u0C00'..'\u0C7F' }) "te" else "en"
+                val obj = publicJson(engine, "https://www.wikidata.org/w/api.php",
+                    "action" to "wbsearchentities", "search" to query, "language" to lang,
+                    "limit" to "3", "format" to "json")
+                jsonObjects(obj.optJSONArray("search")).forEach { item ->
+                    val id = item.optString("id")
+                    if (Regex("Q[1-9][0-9]{0,15}").matches(id)) {
+                        add(item.optString("label"), "https://www.wikidata.org/wiki/" + id,
+                            "Entity description (not a verified claim): " + item.optString("description"))
+                    }
+                }
+            }
+            "GDELT" -> {
+                // News index supplies headlines and observation timestamps, not article bodies.
+                val obj = publicJson(engine, "https://api.gdeltproject.org/api/v2/doc/doc",
+                    "query" to query, "mode" to "artlist", "format" to "json",
+                    "maxrecords" to "5", "timespan" to "7d", "sort" to "DateDesc")
+                jsonObjects(obj.optJSONArray("articles")).forEach { article ->
+                    val title = article.optString("title")
+                    add(title, article.optString("url"), "Indexed headline: " + title +
+                        " | Observed UTC: " + article.optString("seendate"))
+                }
+            }
+            "Europe PMC" -> {
+                val obj = publicJson(engine, "https://www.ebi.ac.uk/europepmc/webservices/rest/search",
+                    "query" to query, "resultType" to "core", "pageSize" to "3", "format" to "json")
+                jsonObjects(obj.optJSONObject("resultList")?.optJSONArray("result")).forEach { item ->
+                    val source = item.optString("source")
+                    val id = item.optString("id")
+                    if (Regex("[A-Z]{2,12}").matches(source) && Regex("[A-Za-z0-9._-]{1,80}").matches(id)) {
+                        add(item.optString("title"), "https://europepmc.org/article/" + source + "/" + id,
+                            "Publication year: " + item.optString("pubYear") + ". " + item.optString("abstractText"))
+                    }
+                }
+            }
+            "Open-Meteo" -> {
+                // Existing owner-approved non-commercial test channel only.
+                // No device location lookup: use an explicitly named city, and do not guess an ambiguous one.
+                val city = weatherCity(query) ?: throw IOException("Weather requires an explicit city")
+                val places = publicJson(engine, "https://geocoding-api.open-meteo.com/v1/search",
+                    "name" to city, "count" to "5", "language" to "en", "format" to "json")
+                val matches = jsonObjects(places.optJSONArray("results")).filter {
+                    it.optString("name").equals(city, ignoreCase = true)
+                }
+                val place = matches.singleOrNull() ?: throw IOException("Weather city unavailable or ambiguous")
+                val latitude = place.optDouble("latitude")
+                val longitude = place.optDouble("longitude")
+                require(latitude.isFinite() && latitude in -90.0..90.0 && longitude.isFinite() && longitude in -180.0..180.0)
+                val url = publicUrl("https://api.open-meteo.com/v1/forecast", "latitude" to latitude.toString(),
+                    "longitude" to longitude.toString(), "current" to "temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m",
+                    "timezone" to "auto")
+                val obj = JSONObject(fetchPublic(engine, url, "application/json"))
+                val current = obj.optJSONObject("current") ?: throw IOException("No current weather")
+                val units = obj.optJSONObject("current_units") ?: throw IOException("No weather units")
+                val observed = listOf("temperature_2m", "relative_humidity_2m", "weather_code", "wind_speed_10m").mapNotNull { key ->
+                    val number = current.optDouble(key)
+                    if (number.isFinite()) key + ": " + number + " " + units.optString(key) else null
+                }
+                require(observed.isNotEmpty() && current.optString("time").isNotBlank())
+                val name = listOf(place.optString("name"), place.optString("admin1"), place.optString("country"))
+                    .filter { it.isNotBlank() }.distinct().joinToString(", ")
+                add(name + " weather (Open-Meteo)", url.toString(),
+                    "Model-based current conditions at " + current.optString("time") + " " +
+                        obj.optString("timezone") + ": " + observed.joinToString("; ") + ". Data: Open-Meteo.")
+            }
+            else -> throw IOException("Unknown search source")
+        }
+        if (evidence.isEmpty()) throw IOException("Search returned no grounding sources")
+        val selected = evidence.take(2)
+        return WebResearchResult("Unverified source excerpts:\n" + selected.joinToString("\n") {
+            it.first.title + ": " + it.second + " [" + it.first.url + "]"
+        }, selected.map { it.first }, engine)
+    }
+
     suspend fun searchKeyless(query: String, allowUnlinkedSnippets: Boolean = false): Result<WebResearchResult> = withContext(Dispatchers.IO) {
         val cleanQuery = com.example.security.DiagnosticRedaction.clean(query.trim().take(400))
         if (cleanQuery.isBlank() || cleanQuery.contains("[REDACTED]")) return@withContext Result.failure(IOException("Empty or private search query"))
-        var last: Throwable = IOException("No grounding sources from built-in search")
-        for (google in listOf(false, true)) {
-            val provider = if (google) "Google" else "DuckDuckGo"
-            if ((searchBlockedUntil[provider] ?: 0L) > System.currentTimeMillis()) continue
-            val base = (if (google) "https://www.google.com/search" else "https://html.duckduckgo.com/html/")
-                .toHttpUrlOrNull() ?: continue
-            val url = base.newBuilder().addQueryParameter("q", cleanQuery).apply {
-                if (google) addQueryParameter("hl", "en")
-            }.build()
-            val result = runCatching {
-                val request = Request.Builder().url(url)
-                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
-                    .header("Accept", "text/html")
-                    .apply { if (!google) header("Accept-Language", "en-US,en;q=0.9") }
-                    .get().build()
-                builtInSearchClient.newCall(request).awaitParsed { response ->
-                    if (response.code == 429 || response.code == 403) {
-                        val seconds = response.header("Retry-After")?.toLongOrNull()?.coerceIn(60L, 86400L) ?: 60L
-                        searchBlockedUntil[provider] = System.currentTimeMillis() + seconds * 1000L
-                    }
-                    if (!response.isSuccessful) throw IOException("HTTP " + response.code + ": built-in search unavailable")
-                    val html = response.boundedJsonText(512L * 1024L)
-                    if (allowUnlinkedSnippets) parseLiveSearch(html, google, cleanQuery)
-                    else parseBuiltInSearch(html, google)
-                }
-            }.onFailure { if (it is CancellationException) throw it }
-            if (result.isSuccess) return@withContext result
-            last = result.exceptionOrNull() ?: last
+        val key = java.security.MessageDigest.getInstance("SHA-256")
+            .digest((cleanQuery + "|" + allowUnlinkedSnippets).toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        val now = android.os.SystemClock.elapsedRealtime()
+        synchronized(keylessCache) {
+            keylessCache.entries.removeAll { it.value.expiresAt <= now }
+            keylessCache[key]?.let { return@withContext Result.success(it.value) }
         }
-        Result.failure(last)
+        val order = searchEngineOrder(cleanQuery)
+        var last: Throwable = IOException("Search returned no grounding sources")
+        val result = withTimeoutOrNull(23_000L) {
+            for (group in order.chunked(2)) {
+                val batch = coroutineScope {
+                    group.map { engine ->
+                        async {
+                            withTimeoutOrNull(if (engine == "Open-Meteo") 13_000L else 8_000L) {
+                                try { Result.success(retrieveSource(engine, cleanQuery, allowUnlinkedSnippets)) }
+                                catch (e: CancellationException) { throw e }
+                                catch (e: Exception) { Result.failure<WebResearchResult>(e) }
+                            } ?: Result.failure(IOException("Search connection timed out"))
+                        }
+                    }.awaitAll()
+                }
+                val successes = batch.mapNotNull { it.getOrNull() }
+                val linked = successes.filter { it.sources.isNotEmpty() }
+                val chosen = linked.ifEmpty { successes.take(1) }
+                if (chosen.isNotEmpty()) {
+                    val combined = WebResearchResult(
+                        chosen.joinToString("\n\n") { it.engineUsed + ":\n" + it.answerText }.take(4800),
+                        chosen.flatMap { it.sources }.distinctBy { it.url }.take(6),
+                        chosen.joinToString(" + ") { it.engineUsed }
+                    )
+                    if (combined.sources.isNotEmpty()) synchronized(keylessCache) {
+                        val ttl = if (order.first() in setOf("GDELT", "Open-Meteo")) 60_000L else 120_000L
+                        keylessCache[key] = CachedSearch(android.os.SystemClock.elapsedRealtime() + ttl, combined)
+                        while (keylessCache.size > 24) keylessCache.remove(keylessCache.keys.first())
+                    }
+                    return@withTimeoutOrNull Result.success(combined)
+                }
+                last = batch.lastOrNull()?.exceptionOrNull() ?: last
+            }
+            Result.failure(last)
+        }
+        result ?: Result.failure(IOException("Search connection timed out"))
     }
 
     // The paid Deep Research interaction endpoint is excluded by this account profile.
@@ -281,6 +433,28 @@ internal class WebResearchClient {
         Result.failure(IOException("Paid Deep Research is disabled; use Gemini grounded search"))
 
     companion object {
+        internal fun weatherCity(query: String): String? {
+            val clean = query.trim().trimEnd('?', '.', '!').trim()
+            val match = Regex("(?i)^(?:(?:what is|tell me) )?(?:the )?(?:current )?(?:weather|temperature)(?: today)? (?:in|at|for) ([\\p{L}][\\p{L} .'-]{1,59})(?: today| now)?$").matchEntire(clean)
+                ?: return null
+            val name = match.groupValues[1].replace(Regex("(?i) (?:today|now)$"), "").trim()
+            return name.takeIf { it.isNotBlank() }
+        }
+
+        internal fun searchEngineOrder(query: String): List<String> {
+            val q = query.lowercase(java.util.Locale.ROOT)
+            return when {
+                weatherCity(query) != null -> listOf("Open-Meteo", "DuckDuckGo")
+                Regex("\\b(?:news|headlines|breaking|election)\\b|వార్తలు|తాజా వార్త").containsMatchIn(q) ->
+                    listOf("GDELT", "DuckDuckGo")
+                Regex("\\b(?:clinical|medical|study|research|pubmed|journal|trial|scientific)\\b|పరిశోధన").containsMatchIn(q) ->
+                    listOf("Europe PMC", "DuckDuckGo", "Wikipedia")
+                Regex("\\b(?:latest|current|today|price|rate|score|weather|temperature|now)\\b|ఈరోజు|తాజా|ధర|రేటు|వాతావరణం").containsMatchIn(q) ->
+                    listOf("DuckDuckGo", "GDELT")
+                else -> listOf("DuckDuckGo", "Wikipedia", "Wikidata")
+            }
+        }
+
         private val searchAnchor = Regex("""(?is)<a\b([^>]{0,4096})>(.{0,12000}?)</a>""")
         private fun attribute(attrs: String, name: String): String =
             Regex("""(?i)(?:^|\s)""" + name + """\s*=\s*["']([^"']*)["']""")

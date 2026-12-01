@@ -693,39 +693,6 @@ class PanduAiRepository(
         throw last ?: IOException(if (quotaShift) "HTTP 429: All eligible free models cooling down" else "Gemini streaming unavailable")
     }
 
-    private suspend fun searchGeminiWithFallback(slot: ApiSlot, query: String, instruction: String, allowPaid: Boolean): Result<WebResearchResult> {
-        geminiQueue(slot, slot.preferredModel, true)
-        val authorized = allowPaid && slot.isPaidTier
-        if (slot.isPaidTier && !authorized) return Result.failure(IOException("No eligible authorized Search slot"))
-        val models = GeminiModelSelectionPolicy.searchQueue(modelsFor(slot.apiKey), authorized)
-            .filter { GeminiModelSelectionPolicy.runtimeEligible(it) }
-        var last: Throwable = IOException(if (models.isEmpty()) "No eligible Google Search model" else "Search models in cooldown")
-        for (model in models) {
-            coroutineContext.ensureActive()
-            if (cooling(slot, model)) continue
-            val searchId = "search:" + GeminiModelSelectionPolicy.canonical(model)
-            if (modelCooldown.blocked(sharedQuotaScope, searchId, System.currentTimeMillis())) continue
-            val result = webResearch.searchGeminiGrounded(slot.apiKey, model, query, instruction, requireGrounding = true, allowPaid = authorized)
-            if (result.isSuccess) return result
-            last = result.exceptionOrNull() ?: last
-            if (last is CancellationException) throw last
-            val message = last.message.orEmpty()
-            // A model-specific 403 must not suppress other eligible models.
-            if ("HTTP 401" in message) break
-            if (GeminiModelSelectionPolicy.isQuota(message) && !message.contains("local model budget")) {
-                val now = System.currentTimeMillis()
-                modelCooldown.mark(sharedQuotaScope, searchId, now, GeminiModelSelectionPolicy.quotaDelayMs(message, now))
-                if (GeminiModelSelectionPolicy.isProjectWideQuota(message)) {
-                    markQuota(slot, model, message)
-                    break
-                }
-            } else if ((GeminiCompatibility.tryAnotherModel(message) || parseHttpCode(message) in setOf(400, 403)) && !GeminiModelSelectionPolicy.isQuota(message)) {
-                modelCooldown.mark(sharedQuotaScope, searchId, System.currentTimeMillis(), 60_000L)
-            }
-        }
-        return Result.failure(last)
-    }
-
     private suspend fun runSearchPipeline(
         orderedSlots: List<ApiSlot>,
         query: String,
@@ -733,10 +700,6 @@ class PanduAiRepository(
         s: OmegaSettings,
         onActivityChange: (AiActivityState, String) -> Unit
     ): Result<WebResearchResult> {
-        val instruction = plan.workflowInstruction +
-            " Search the web for current facts before answering. Use only supported, cited results." +
-            (if (!plan.prefersDeepResearch || !s.deepResearchEnabled) " Answer in two or three short natural spoken sentences." else "")
-        var failure: Throwable = IOException("No eligible search provider")
         // Send only the current query to the built-in search providers.
         onActivityChange(AiActivityState.SEARCHING, "Searching the web with built-in search...")
         val builtIn = webResearch.searchKeyless(query)
@@ -772,23 +735,7 @@ class PanduAiRepository(
             // Honest source excerpts remain available even when the AI synthesis fails.
             return Result.success(evidence)
         }
-        failure = builtIn.exceptionOrNull() ?: failure
-        onActivityChange(AiActivityState.SEARCHING, "Searching authorized Gemini models...")
-        for (slot in orderedSlots.filter { it.provider == SlotProvider.GEMINI && (!it.isPaidTier || s.allowPaidModels) }) {
-            coroutineContext.ensureActive()
-            val result = try { searchGeminiWithFallback(slot, query, instruction, s.allowPaidModels) }
-                catch (e: CancellationException) { throw e }
-                catch (e: Exception) { Result.failure<WebResearchResult>(e) }
-            if (result.isSuccess) {
-                if (result.getOrNull()?.sources?.isNotEmpty() == true) MasterIntelligenceCore.recordVerified(EngineId.INTERNET_SEARCH)
-                return result
-            }
-            val error = result.exceptionOrNull()
-            if (error is CancellationException) throw error
-            if (error != null && (!error.message.orEmpty().startsWith("No eligible") || failure.message.orEmpty().startsWith("No eligible"))) failure = error
-            // Unknown project identity: never rotate keys to bypass project quota.
-            if (GeminiModelSelectionPolicy.isProjectWideQuota(error?.message.orEmpty())) break
-        }
+        val failure = builtIn.exceptionOrNull() ?: IOException("No eligible keyless search source")
         val detail = WebResearchClient.searchFailureDetail(failure)
         MasterIntelligenceCore.recordFailure(EngineId.INTERNET_SEARCH, detail)
         return Result.failure(failure)

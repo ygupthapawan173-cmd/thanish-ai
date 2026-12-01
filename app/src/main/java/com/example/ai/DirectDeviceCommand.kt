@@ -6,10 +6,11 @@ internal object DirectDeviceCommand {
     fun parse(raw: String): Action? {
         val q = raw.lowercase().trim().trimEnd('.', '!').trim()
             .replace(Regex("\\s+"), " ").replace(Regex("^hey jarvis[, ]+"), "")
-        val core = q.removePrefix("please ").removeSuffix(" please").trim()
-        val torch = "(?:flashlight|torch|టార్చ్|ఫ్లాష్ లైట్)"
+        val core = q.replace(Regex("^(?:హే|హేయ్|ఏ) జార్విస్[‌ ,:]+"), "")
+            .removePrefix("please ").removeSuffix(" please").trim()
+        val torch = "(?:flash ?light|torch|టార్చ్|ఫ్లాష్[‌ -]?లైట్|ఫ్లాష్[‌ -]?లైటు)"
         val on = "(?:on|ఆన్)"; val off = "(?:off|ఆఫ్|bandh)"
-        val suffix = "(?: (?:chey|cheyi|cheyyi|cheyu|chesey|veyi|చేయి|చెయ్|వేయి))?"
+        val suffix = "(?: (?:chey|cheyi|cheyyi|cheyu|chesey|veyi|చేయి|చెయ్|చెయ్యి|చేయండి|వేయి|చెయ్యండి))?"
         if (Regex("^(?:open|enable) $torch$suffix$").matches(core)) return Action("toggle_flashlight", true)
         if (Regex("^(?:close|disable) $torch$suffix$").matches(core)) return Action("toggle_flashlight", false)
         if (Regex("^(?:turn |switch )?$on (?:the )?$torch$suffix$").matches(core) || Regex("^$torch $on$suffix$").matches(core)) return Action("toggle_flashlight", true)

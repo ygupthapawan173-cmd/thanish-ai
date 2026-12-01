@@ -517,7 +517,6 @@ internal fun WakeSettingsSection(uiState: PanduUiState, viewModel: PanduViewMode
 
 @Composable
 private fun ModelDiscoverySection(uiState: PanduUiState, viewModel: PanduViewModel) {
-    val s = uiState.settings
     val budgetDiagnostics by com.example.data.ApiQuotaTracker.modelBudgetDiagnostics.collectAsState()
     LaunchedEffect(Unit) {
         while (true) {
@@ -526,8 +525,7 @@ private fun ModelDiscoverySection(uiState: PanduUiState, viewModel: PanduViewMod
         }
     }
     Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp)) {
-        BrainToggleRow("Free Model Priority", s.freeModelPriority) { checked -> viewModel.updateSettings { it.copy(freeModelPriority = checked) } }
-        BrainToggleRow("Authorize Paid Models (Explicit)", s.allowPaidModels) { checked -> viewModel.updateSettings { it.copy(allowPaidModels = checked) } }
+        Text("Free models only", color = OmegaColors.IceWhite, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(8.dp))
         Button(
             onClick = { viewModel.discoverAllModels() },
