@@ -24,7 +24,7 @@ object PreloadedAckPlayer {
     private var soundId = 0
     private var soundReady = false
     private val ackAttributes = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+        .setUsage(if (Build.VERSION.SDK_INT >= 26) AudioAttributes.USAGE_ASSISTANT else AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
 
     // A single app-scoped predecoded clip; no network or TTS on wake.
@@ -235,9 +235,7 @@ object PreloadedAckPlayer {
                 onDone()
             }
             runCatching {
-                val attrs = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+                val attrs = ackAttributes
                 val listener = AudioManager.OnAudioFocusChangeListener { change ->
                     if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) main.post { doneOnce() }
                 }
@@ -253,6 +251,7 @@ object PreloadedAckPlayer {
                 }
                 if (granted != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
                     com.example.security.CrashRecoveryHandler.recordAudioFocus("Wake acknowledgement: audio focus denied")
+                    usingCachedSarvamAudio = false
                     doneOnce(); return@post
                 }
                 com.example.security.CrashRecoveryHandler.recordAudioFocus("Wake acknowledgement: audio focus granted")

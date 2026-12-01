@@ -28,6 +28,7 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.ai.PanduAiRepository
 import com.example.ai.GeminiLiveDuplexEngine
+import com.example.ai.LiveDuplexState
 import com.example.control.AgentHudBus
 import com.example.control.AgentHudState
 import com.example.control.DeviceActionExecutor
@@ -88,6 +89,7 @@ class OnlineBackgroundVoiceService : Service() {
     private lateinit var tts: TeluguTtsController
     private lateinit var live: GeminiLiveDuplexEngine
     @Volatile private var liveKey = ""
+    @Volatile private var ackPlaying = false
 
     private var offlineWake: OfflineWakeSession? = null
     private val wakeModelBank by lazy { OfflineWakeSession.ModelBank(applicationContext) }
@@ -154,7 +156,8 @@ class OnlineBackgroundVoiceService : Service() {
     }
 
     private fun holdWakeCpu(timeoutMs: Long) {
-        if (!started || closed || !wakeMode || !wakeAllowed() || !prefs.settings.value.screenLockWakeEnabled) return
+        if (!started || closed || !wakeMode || !wakeAllowed() ||
+            (!screenReady() && !prefs.settings.value.screenLockWakeEnabled)) return
         runCatching {
             val lock = listeningWakeLock ?: getSystemService(PowerManager::class.java)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:offline-wake").apply {
@@ -176,7 +179,7 @@ class OnlineBackgroundVoiceService : Service() {
 
         // Keep the CPU available across a short, bounded handoff / reconnect gap.
         if (keepCpuAwake && started && !closed && wakeMode && wakeAllowed() &&
-            prefs.settings.value.screenLockWakeEnabled) {
+            (screenReady() || prefs.settings.value.screenLockWakeEnabled)) {
             holdWakeCpu(75_000L)
         } else {
             val lock = listeningWakeLock
@@ -188,6 +191,7 @@ class OnlineBackgroundVoiceService : Service() {
     private fun returnToWake(message: String) {
         if (!wakeMode) { finish(message); return }
         phase = "Wake idle"
+        ackPlaying = false
         ackDeadline = 0L
         listenDeadline = 0L
         replyDeadline = 0L
@@ -195,6 +199,7 @@ class OnlineBackgroundVoiceService : Service() {
         responseJob?.cancel()
         responseJob = null
         if (::live.isInitialized) live.disconnect()
+        _serviceLiveState.value = null
         liveKey = ""
         input.stopListening()
         tts.stop()
@@ -248,7 +253,14 @@ class OnlineBackgroundVoiceService : Service() {
                     },
                     onWake = { detected ->
                         main.post {
-                            if (!current() || !offlineWakeAllowed()) return@post
+                            // A finalized local wake is owned by this service, not an
+                            // activity event that can be lost during minimize/lock.
+                            if (!current() || !wakeAllowed() ||
+                                (!screenReady() && !prefs.settings.value.screenLockWakeEnabled)) return@post
+                            if (wakeAudioBusy()) {
+                                retryOfflineWake(250L, "Wake deferred — another audio session owns the microphone")
+                                return@post
+                            }
                             releaseWake(keepCpuAwake = true)
                             wakeFailures = 0
                             handleWakeTriggered(detected, "")
@@ -287,44 +299,49 @@ class OnlineBackgroundVoiceService : Service() {
     }
 
     private fun handleWakeTriggered(wakeDetectedAtMs: Long, inlineCommand: String) {
-        val s = prefs.settings.value
-        if (!screenReady()) {
-            // Local wake acknowledgement works while locked; protected commands still require unlock.
-            phase = "Locked acknowledgement"
-            ackDeadline = SystemClock.elapsedRealtime() + 4_500L
-            // Audio-only wake feedback: never launch an activity or turn on the lock screen.
-            // Protected commands remain gated behind Android authentication.
-            publish("Hey JARVIS detected • unlock for commands")
-            val token = wakeGeneration
-            PreloadedAckPlayer.playImmediateAck(this, "en-IN", wakeDetectedAtMs) {
-                main.post {
-                    if (!closed && started && token == wakeGeneration && phase == "Locked acknowledgement") returnToWake("Listening for Hey JARVIS")
-                }
-            }
-            return
-        }
-
-        if (AgentHudBus.isAppInForeground.value) {
-            retryAt = SystemClock.elapsedRealtime() + 1_100L
-            publish("Hey JARVIS — handed to active app")
-            AgentHudBus.emitWakeTrigger(inlineCommand, wakeDetectedAtMs)
-            return
-        }
-
-        phase = "Acknowledging"
+        val settings = prefs.settings.value
+        val locked = !screenReady()
+        phase = if (locked) "Locked acknowledgement" else "Acknowledging"
+        ackPlaying = true
         ackDeadline = SystemClock.elapsedRealtime() + 4_500L
         val token = wakeGeneration
-        publish("Hey JARVIS detected — acknowledging")
-        if (s.useLiveSessionAudio && s.autoSpeak && allowedOnlineAction()) {
-            live.prewarmCatalog(s.effectiveGeminiKey())
-        }
-        PreloadedAckPlayer.playImmediateAck(this, s.languageTag, wakeDetectedAtMs) {
+        // Local acknowledgement is independent of internet, Live discovery and activity state.
+        PreloadedAckPlayer.playImmediateAck(this, settings.languageTag, wakeDetectedAtMs) {
             main.post {
-                if (closed || !started || token != wakeGeneration || phase != "Acknowledging") return@post
+                if (closed || !started || token != wakeGeneration) return@post
+                ackPlaying = false
                 ackDeadline = 0L
-                if (inlineCommand.isNotBlank()) accept(inlineCommand) else listen()
+                _wakeAckResult.value = PreloadedAckPlayer.lastMeasuredAckMs to
+                    (PreloadedAckPlayer.usingCachedSarvamAudio && PreloadedAckPlayer.lastMeasuredAckMs > 0L)
+                when (phase) {
+                    "Live" -> Unit // The socket is already opening; capture gate is now open.
+                    "Locked acknowledgement" -> returnToWake("Listening for Hey JARVIS")
+                    "Acknowledging" -> {
+                        if (!allowedOnlineAction()) {
+                            returnToWake("Local wake acknowledged — online commands require internet, consent and unlock")
+                        } else if (inlineCommand.isNotBlank()) accept(inlineCommand) else listen()
+                    }
+                }
             }
         }
+        publish(if (locked) "Hey JARVIS detected • unlock for commands" else "Hey JARVIS detected — acknowledging")
+        if (!locked && inlineCommand.isBlank()) startNativeLiveIfAllowed()
+    }
+
+    // One wake-triggered conversation owner across foreground, background and offline transitions.
+    // Manual in-app microphone actions retain their existing explicit handoff.
+    private fun startNativeLiveIfAllowed(): Boolean {
+        val settings = prefs.settings.value
+        if (!wakeMode || !allowedOnlineAction() || !settings.useLiveSessionAudio || !settings.autoSpeak) return false
+        liveKey = slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty()
+        if (liveKey.isBlank()) return false
+        phase = "Live"
+        listenDeadline = 0L
+        replyDeadline = SystemClock.elapsedRealtime() + HandsFreeWakePolicy.REPLY_DEADLINE_MS
+        _serviceLiveState.value = LiveDuplexState(isConnecting = true, statusText = "Connecting Gemini Live")
+        publish("Connecting Gemini Live native audio")
+        live.connect()
+        return true
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -379,7 +396,9 @@ class OnlineBackgroundVoiceService : Service() {
             liveModelProvider = { prefs.settings.value.geminiLiveVoiceModel },
             backgroundOwned = true,
             allowedProvider = { started && !closed && phase == "Live" && allowedOnlineAction() &&
-                prefs.settings.value.useLiveSessionAudio && prefs.settings.value.autoSpeak && !AgentHudBus.isAppInForeground.value },
+                prefs.settings.value.useLiveSessionAudio && prefs.settings.value.autoSpeak &&
+                prefs.settings.value.effectiveGeminiKey() == liveKey },
+            captureStartAllowed = { !ackPlaying },
             voiceNameProvider = { prefs.settings.value.geminiTtsVoice },
             singleTurn = true,
             onTurnFinished = { if (phase == "Live") returnToWake("Listening for Hey JARVIS") },
@@ -392,7 +411,10 @@ class OnlineBackgroundVoiceService : Service() {
             live.state.collect { state ->
                 if (started && phase == "Live") {
                     if (state.error != null) returnToWake("Gemini Live unavailable — " + com.example.security.DiagnosticRedaction.clean(state.error).take(160))
-                    else publish(state.statusText)
+                    else {
+                        _serviceLiveState.value = state
+                        publish(state.statusText)
+                    }
                 }
             }
         }
@@ -409,11 +431,7 @@ class OnlineBackgroundVoiceService : Service() {
         }
         scope.launch {
             AgentHudBus.isAppInForeground.collect { foreground ->
-                if (foreground && started && wakeMode && phase in listOf("Listening", "Acknowledging", "Live")) {
-                    returnToWake("Foreground active — wake rearmed")
-                } else if (!foreground && started && wakeMode) {
-                    resumeAfterForeground()
-                }
+                if (started && wakeMode && phase == "Wake idle") resumeAfterForeground()
             }
         }
         scope.launch {
@@ -478,7 +496,7 @@ class OnlineBackgroundVoiceService : Service() {
                     returnToWake("Screen locked — offline wake standby")
                 }
                 val now = SystemClock.elapsedRealtime()
-                if (phase in listOf("Acknowledging", "Locked acknowledgement") && ackDeadline != 0L && now >= ackDeadline) {
+                if (ackPlaying && ackDeadline != 0L && now >= ackDeadline) {
                     returnToWake("Acknowledgement timed out — rearming wake")
                 }
                 if (phase == "Listening" && listenDeadline != 0L && now >= listenDeadline) returnToWake("Command timed out — rearming wake")
@@ -523,9 +541,14 @@ class OnlineBackgroundVoiceService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Keep the already running, user-enabled foreground service. Do not start a
-        // new microphone FGS from an alarm while the app is backgrounded.
+        // Reassert the existing foreground notification and bounded CPU lease.
+        // Never launch a new microphone FGS from an alarm or a killed process.
         super.onTaskRemoved(rootIntent)
+        if (started && wakeMode && !closed && wakeAllowed()) {
+            holdWakeCpu(320_000L)
+            runCatching { getSystemService(NotificationManager::class.java).notify(ID, notification(_status.value)) }
+            resumeAfterForeground()
+        }
     }
 
     private fun listen() {
@@ -534,17 +557,7 @@ class OnlineBackgroundVoiceService : Service() {
             return
         }
         releaseWake(keepCpuAwake = true)
-        if (wakeMode && !AgentHudBus.isAppInForeground.value && prefs.settings.value.useLiveSessionAudio && prefs.settings.value.autoSpeak) {
-            liveKey = slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty()
-            if (liveKey.isNotBlank()) {
-                phase = "Live"
-                listenDeadline = 0L
-                replyDeadline = SystemClock.elapsedRealtime() + HandsFreeWakePolicy.REPLY_DEADLINE_MS
-                publish("Connecting Gemini Live native audio")
-                live.connect()
-                return
-            }
-        }
+        if (startNativeLiveIfAllowed()) return
         phase = "Listening"
         listenDeadline = SystemClock.elapsedRealtime() + HandsFreeWakePolicy.COMMAND_DEADLINE_MS
         publish("Listening for command...")
@@ -652,7 +665,9 @@ class OnlineBackgroundVoiceService : Service() {
         getSharedPreferences("wake_recovery_guard", MODE_PRIVATE).edit().putBoolean("sticky_wake", false).putBoolean("pending", false).apply()
         if (::prefs.isInitialized && wakeMode) runCatching { prefs.update { it.copy(wakeWordEnabled = false) } }
         started = false
+        ackPlaying = false
         phase = "Idle"
+        _serviceLiveState.value = null
         _status.value = message
         releaseWake()
         ++responseGeneration
@@ -667,7 +682,9 @@ class OnlineBackgroundVoiceService : Service() {
 
     override fun onDestroy() {
         started = false
+        ackPlaying = false
         closed = true
+        _serviceLiveState.value = null
         if (screenReceiverRegistered) {
             runCatching { unregisterReceiver(screenReceiver) }
             screenReceiverRegistered = false
@@ -700,6 +717,10 @@ class OnlineBackgroundVoiceService : Service() {
         private const val STOP = "com.example.action.ONLINE_VOICE_STOP"
         private val _status = MutableStateFlow("Idle")
         val status = _status.asStateFlow()
+        private val _serviceLiveState = MutableStateFlow<LiveDuplexState?>(null)
+        val serviceLiveState = _serviceLiveState.asStateFlow()
+        private val _wakeAckResult = MutableStateFlow(0L to false)
+        val wakeAckResult = _wakeAckResult.asStateFlow()
 
         fun start(context: Context): Boolean {
             if (!AgentHudBus.isAppInForeground.value) return false

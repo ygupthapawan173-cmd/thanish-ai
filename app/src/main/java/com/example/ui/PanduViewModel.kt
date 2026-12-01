@@ -69,6 +69,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -356,7 +357,9 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch(engineHandler) {
-            geminiLiveEngine.state.collect { live ->
+            combine(geminiLiveEngine.state, OnlineBackgroundVoiceService.serviceLiveState) { manual, wake ->
+                wake ?: manual
+            }.collect { live ->
                 val previousLive = _uiState.value.liveDuplexState
                 val wasActive = previousLive.isConnected || previousLive.isConnecting
                 _uiState.update { cur ->
@@ -405,6 +408,11 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(engineHandler) {
             SmartTriggerBus.events.collect { ev ->
                 _uiState.update { it.copy(statusBanner = "${ev.title}: ${ev.message}") }
+            }
+        }
+        viewModelScope.launch(engineHandler) {
+            OnlineBackgroundVoiceService.wakeAckResult.collect { (ms, spoken) ->
+                _uiState.update { it.copy(measuredAckLatencyMs = ms, ackUsingSarvamCache = spoken) }
             }
         }
         viewModelScope.launch(engineHandler) {
@@ -734,6 +742,10 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleVoiceListening() {
         val current = _uiState.value
+        if (OnlineBackgroundVoiceService.serviceLiveState.value != null) {
+            AgentHudBus.triggerAbort()
+            return
+        }
         if (geminiLiveEngine.state.value.isConnected || geminiLiveEngine.state.value.isConnecting) {
             geminiLiveEngine.disconnect()
             OnlineBackgroundVoiceService.foregroundReleased()
@@ -816,6 +828,10 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleLiveSession(useOpenAi: Boolean = false) {
         clearFollowUp()
+        if (OnlineBackgroundVoiceService.serviceLiveState.value != null) {
+            AgentHudBus.triggerAbort()
+            return
+        }
         if (useOpenAi) {
             _uiState.update { it.copy(statusBanner = "OpenAI is disabled. Use Gemini Live.") }
             return

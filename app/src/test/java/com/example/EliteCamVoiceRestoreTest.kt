@@ -12,6 +12,17 @@ class EliteCamVoiceRestoreTest {
         assertTrue(com.example.voice.AudioCapturePolicy.acceptsFinalJarvisWord(true, 0.70))
         assertTrue(com.example.voice.AudioCapturePolicy.acceptsFinalJarvisWord(true, 0.95))
     }
+    @Test fun eliteCamFinalGrammarAndConfidenceAreEnforced() {
+        val p = com.example.voice.AudioCapturePolicy
+        assertFalse(p.acceptsEliteWake(false, "hey jarvis", listOf("hey" to 0.99, "jarvis" to 0.99)))
+        assertTrue(p.acceptsEliteWake(true, "hey jarvis", listOf("hey" to 0.60, "jarvis" to 0.80)))
+        assertFalse(p.acceptsEliteWake(true, "hey jarvis", listOf("hey" to 0.99, "jarvis" to 0.69)))
+        assertFalse(p.acceptsEliteWake(true, "hey jarvis", listOf("hey" to 0.20, "jarvis" to 0.80)))
+        assertFalse(p.acceptsEliteWake(true, "jarvis", listOf("jarvis" to 0.74)))
+        assertTrue(p.acceptsEliteWake(true, "jarvis", listOf("jarvis" to 0.75)))
+        assertFalse(p.acceptsEliteWake(true, "hello jarvis extra", listOf("hello" to 1.0, "jarvis" to 1.0, "extra" to 1.0)))
+        assertFalse(p.acceptsEliteWake(true, "hey jarvis", listOf("hey" to Double.NaN, "jarvis" to 0.99)))
+    }
     @Test fun zeroFramesAndDeadRecorderAreDetected() {
         assertFalse(VoiceHealthPolicy.stalled(12000,11900,0))
         assertTrue(VoiceHealthPolicy.stalled(12001,11900,0))

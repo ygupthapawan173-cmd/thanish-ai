@@ -117,9 +117,7 @@ internal class OfflineWakeSession(private val bank: ModelBank) {
     companion object {
         private val _metrics = kotlinx.coroutines.flow.MutableStateFlow(Metrics())
         val metrics: kotlinx.coroutines.flow.StateFlow<Metrics> = _metrics
-        private val greetings = listOf("hey jarvis", "hi jarvis", "hello jarvis", "ok jarvis", "okay jarvis", "hey jervis", "hey jar vis", "hey jarvish")
-        private val grammar = JSONArray(greetings + "[unk]").toString()
-        private fun explicitWake(text: String): Boolean = text.trim().lowercase(Locale.ROOT) in greetings
+        private val grammar = JSONArray(AudioCapturePolicy.eliteWakePhrases + "[unk]").toString()
     }
 
     internal class ModelBank(private val context: Context) {
@@ -186,7 +184,7 @@ internal class OfflineWakeSession(private val bank: ModelBank) {
         val minimum = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         check(minimum > 0) { "Invalid wake microphone buffer" }
         val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000,
-            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum, 1280 * 4))
+            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum * 4, 32_000))
         recorder = rec
         check(rec.state == AudioRecord.STATE_INITIALIZED) { "Wake microphone initialization failed" }
         rec.startRecording()
@@ -213,7 +211,9 @@ internal class OfflineWakeSession(private val bank: ModelBank) {
                 try {
                     recognizer.setWords(true)
                     if (!allowed() || !openMic()) return@capture
-                    val frame = ShortArray(1280)
+                    // Same 200 ms recognition window as Vosk SpeechService, while retaining
+                    // guarded recorder reads and Android capture-silencing diagnostics.
+                    val frame = ShortArray(3200)
                     var filled = 0
                     var lastRead = SystemClock.elapsedRealtime()
                     var lastSilenceCheck = 0L
@@ -221,8 +221,6 @@ internal class OfflineWakeSession(private val bank: ModelBank) {
                     var lastMetric = 0L
                     var peak = 0f
                     var ready = false
-                    var lastPartial = ""
-                    var partialFrames = 0
                     while (!stopped && allowed()) {
                         currentCoroutineContext().ensureActive()
                         val n = synchronized(gate) {
@@ -240,8 +238,6 @@ internal class OfflineWakeSession(private val bank: ModelBank) {
                                 check(now - silencedAt < 15_000L) { "Android wake microphone silenced for 15 seconds" }
                             } else if (silencedAt != 0L) {
                                 recognizer.reset()
-                                lastPartial = ""
-                                partialFrames = 0
                                 filled = 0
                                 silencedAt = 0L
                                 lastRead = now
@@ -263,30 +259,14 @@ internal class OfflineWakeSession(private val bank: ModelBank) {
                         val final = recognizer.acceptWaveForm(frame, frame.size)
                         val json = JSONObject(if (final) recognizer.result else recognizer.partialResult)
                         val phrase = json.optString(if (final) "text" else "partial")
-                        var confidence = 0f
-                        if (final) {
-                            val words = json.optJSONArray("result")
-                            if (words != null) {
-                                for (i in 0 until words.length()) {
-                                    val word = words.optJSONObject(i) ?: continue
-                                    if (word.optString("word").equals("jarvis", ignoreCase = true)) {
-                                        confidence = word.optDouble("conf", 0.0).toFloat()
-                                    }
-                                }
-                            }
-                        }
-                        if (final) {
-                            lastPartial = ""
-                            partialFrames = 0
-                        } else {
-                            partialFrames = if (explicitWake(phrase)) {
-                                if (phrase == lastPartial) partialFrames + 1 else 1
-                            } else 0
-                            lastPartial = phrase
-                        }
-                        val hit = explicitWake(phrase) && (
-                            (final && confidence >= 0.70f && confidence <= 1f) ||
-                                (!final && partialFrames >= 3))
+                        val words = if (final) json.optJSONArray("result") else null
+                        val scored = if (words != null) (0 until words.length()).map { i ->
+                            val word = words.optJSONObject(i)
+                            (word?.optString("word").orEmpty()) to (word?.optDouble("conf", Double.NaN) ?: Double.NaN)
+                        } else emptyList()
+                        val confidence = scored.filter { it.first.equals("jarvis", true) }
+                            .maxOfOrNull { it.second }?.takeIf { it.isFinite() && it in 0.0..1.0 }?.toFloat() ?: 0f
+                        val hit = AudioCapturePolicy.acceptsEliteWake(final, phrase, scored)
                         if (!ready) { ready = true; onReady() }
                         val finishedAt = SystemClock.elapsedRealtime()
                         peak = maxOf(peak, confidence)

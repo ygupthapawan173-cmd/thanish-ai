@@ -19,6 +19,19 @@ internal object AudioCapturePolicy {
     // Vosk word confidence is meaningful only for a finalized hypothesis.
     fun acceptsFinalJarvisWord(final: Boolean, confidence: Double) =
         final && confidenceAccepted(confidence, 0.70)
+    // Recovered Elite CAM grammar and confidence thresholds. Reject partial hypotheses
+    // and unknown words rather than executing on an unverified partial wake.
+    val eliteWakePhrases = listOf("jarvis", "hey jarvis", "hi jarvis", "hello jarvis",
+        "ok jarvis", "okay jarvis", "wake up jarvis", "sun jarvis", "suno jarvis", "jarvis jarvis")
+    fun acceptsEliteWake(final: Boolean, phrase: String, words: List<Pair<String, Double>>): Boolean {
+        val normalized = phrase.trim().lowercase(java.util.Locale.ROOT)
+        if (!final || normalized !in eliteWakePhrases || words.isEmpty()) return false
+        if (words.joinToString(" ") { it.first.lowercase(java.util.Locale.ROOT) } != normalized) return false
+        if (words.any { !confidenceAccepted(it.second, 0.0) }) return false
+        val jarvis = words.filter { it.first.equals("jarvis", true) }.maxOfOrNull { it.second } ?: return false
+        return acceptsFinalJarvisWord(true, jarvis) &&
+            words.map { it.second }.average() >= if (words.size == 1) 0.75 else 0.65
+    }
     fun ownerWakeAllowed(filterEnabled: Boolean, verified: Boolean) = !filterEnabled || verified
 }
 

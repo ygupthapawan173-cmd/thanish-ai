@@ -68,7 +68,8 @@ class GeminiLiveDuplexEngine(
     private val voiceNameProvider: () -> String = { "Charon" },
     private val singleTurn: Boolean = false,
     private val onTurnFinished: () -> Unit = {},
-    private val onAuthRejected: (String, Int) -> Unit = { _, _ -> }
+    private val onAuthRejected: (String, Int) -> Unit = { _, _ -> },
+    private val captureStartAllowed: () -> Boolean = { true }
 ) {
     private val appContext = context.applicationContext
     private val httpClient = OkHttpClient.Builder()
@@ -88,6 +89,7 @@ class GeminiLiveDuplexEngine(
     private var ns: NoiseSuppressor? = null
     private var agc: AutomaticGainControl? = null
     private var captureJob: Job? = null
+    private var captureStartupJob: Job? = null
     private var watchdog: Job? = null
     private var reconnectJob: Job? = null
     private var playbackJob: Job? = null
@@ -321,7 +323,22 @@ class GeminiLiveDuplexEngine(
                 }
             )
             val captureSocket = checkNotNull(webSocket)
-            startMicStream(captureSocket, token)
+            // Start the socket while the local acknowledgement is playing. Only open
+            // the user microphone after its completion; never upload the wake clip.
+            captureStartupJob = scope.launch {
+                val deadline = SystemClock.elapsedRealtime() + 5_000L
+                while (isActive && token == session && wanted && !captureStartAllowed() &&
+                    SystemClock.elapsedRealtime() < deadline) delay(20L)
+                synchronized(this@GeminiLiveDuplexEngine) {
+                    if (token == session && wanted && isActive) {
+                        if (!isAllowed() || !captureStartAllowed()) {
+                            fail(token, "Live capture handoff not permitted")
+                        } else runCatching { startMicStream(captureSocket, token) }.onFailure {
+                            fail(token, "Live microphone startup failed", it)
+                        }
+                    }
+                }
+            }
             setupTimeout = scope.launch {
                 delay(12_000L)
                 synchronized(this@GeminiLiveDuplexEngine) {
@@ -487,7 +504,7 @@ class GeminiLiveDuplexEngine(
         val rate = 24000
         val minimum = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         check(minimum > 0) { "Unsupported Gemini 24 kHz mono PCM16 output: AudioTrack.getMinBufferSize=$minimum" }
-        val minBuf = minimum.coerceAtLeast(96_000)
+        val minBuf = maxOf(minimum * 8, 96_000)
         val track = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
             .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
@@ -612,7 +629,7 @@ class GeminiLiveDuplexEngine(
         val rate = 16000
         val minimum = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         check(minimum > 0) { "Unsupported Gemini 16 kHz mono PCM16 input: AudioRecord.getMinBufferSize=$minimum" }
-        val minBuf = minimum.coerceAtLeast(32_768)
+        val minBuf = maxOf(minimum * 4, 32_000)
         val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf)
         audioRecord = rec
         check(rec.state == AudioRecord.STATE_INITIALIZED) { "Microphone busy or unavailable" }
@@ -712,7 +729,7 @@ class GeminiLiveDuplexEngine(
                             continue
                         }
                     }
-                    if (!backgroundOwned && AgentHudBus.isAppInForeground.value && sampleNow - lastAmplitudeAt >= 40L) {
+                    if (AgentHudBus.isAppInForeground.value && sampleNow - lastAmplitudeAt >= 40L) {
                         lastAmplitudeAt = sampleNow
                         _state.value = _state.value.copy(amplitude = (rms / 3000f).coerceIn(0f, 1f))
                         AudioSpectrumBus.feed(buf, read, rate, false)
@@ -771,6 +788,7 @@ class GeminiLiveDuplexEngine(
         ++playbackEpoch
         setupTimeout?.cancel(); setupTimeout = null
         watchdog?.cancel(); watchdog = null
+        captureStartupJob?.cancel(); captureStartupJob = null
         captureJob?.cancel(); captureJob = null
         playbackJob?.cancel(); playbackJob = null
         playbackQueue?.close(); playbackQueue = null
