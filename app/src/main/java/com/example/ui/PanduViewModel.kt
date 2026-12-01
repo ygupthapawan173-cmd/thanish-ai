@@ -215,6 +215,9 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         languageProvider = { preferences.settings.value.languageTag },
         onTurnFinished = { OnlineBackgroundVoiceService.foregroundReleased() },
         shouldRouteConfirmedInput = { repository.requiresCommandRouting(it) },
+        shouldRouteWithNativeSearch = { repository.requiresCommandRouting(it, preferNativeSearch = true) },
+        searchEnabledProvider = { preferences.settings.value.webSearchGrounding },
+        searchTool = { query -> repository.searchLiveWeb(query) },
         onRoutedInput = { command -> askAssistant(command, voiceTurn = true, acknowledge = false) },
         onAuthRejected = { key, code ->
             slotManager.slots.value.filter { it.provider == SlotProvider.GEMINI && it.apiKey == key }

@@ -258,12 +258,25 @@ class PanduAiRepository(
         }
     }
 
-    internal fun requiresCommandRouting(prompt: String): Boolean {
+    internal fun requiresCommandRouting(prompt: String, preferNativeSearch: Boolean = false): Boolean {
         val s = settingsProvider()
         val plan = MasterAiBrain.classifyAndPlan(prompt, s.intelligenceMode, configuredLanguage = s.languageTag,
             webSearchEnabled = s.webSearchGrounding, deepResearchEnabled = s.deepResearchEnabled)
-        return DirectDeviceCommand.parse(prompt) != null || plan.requiresWebSearch || plan.prefersDeepResearch ||
-            plan.intelligenceMode == IntelligenceMode.DEEP || plan.releaseAction != null
+        if (DirectDeviceCommand.parse(prompt) != null || plan.releaseAction != null) return true
+        if (preferNativeSearch && s.webSearchGrounding && plan.requiresWebSearch && !plan.prefersDeepResearch) return false
+        return plan.requiresWebSearch || plan.prefersDeepResearch || plan.intelligenceMode == IntelligenceMode.DEEP
+    }
+
+    // No separate REST synthesis or TTS: the Live caller returns these excerpts on its own socket.
+    internal suspend fun searchLiveWeb(query: String): Result<WebResearchResult> {
+        val current = settingsProvider()
+        if (!current.webSearchGrounding || !current.cloudAudioConsentGranted || current.micPrivacyMuted) {
+            return Result.failure(IOException("Web search is disabled"))
+        }
+        val result = webResearch.searchKeyless(query, allowUnlinkedSnippets = true)
+        if (result.isSuccess) MasterIntelligenceCore.recordVerified(EngineId.INTERNET_SEARCH)
+        else MasterIntelligenceCore.recordFailure(EngineId.INTERNET_SEARCH, WebResearchClient.searchFailureDetail(result.exceptionOrNull()))
+        return result
     }
 
     suspend fun answerBackgroundQuestion(prompt: String, allowExplicitLocal: () -> Boolean = { false }, onSpeechPartial: (String) -> Unit = {}): Result<String> = withContext(Dispatchers.IO) {

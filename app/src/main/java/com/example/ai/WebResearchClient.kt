@@ -233,14 +233,16 @@ internal class WebResearchClient {
     }
 
     // Fixed HTTPS origins only. Never attach Gemini keys or conversation history.
-    private val builtInSearchClient = client.newBuilder()
-        .connectTimeout(4, TimeUnit.SECONDS).readTimeout(6, TimeUnit.SECONDS)
-        .callTimeout(8, TimeUnit.SECONDS).build()
+    private val builtInSearchClient by lazy {
+        client.newBuilder()
+            .connectTimeout(10, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS).callTimeout(13, TimeUnit.SECONDS).build()
+    }
     private val searchBlockedUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
-    suspend fun searchKeyless(query: String): Result<WebResearchResult> = withContext(Dispatchers.IO) {
-        val cleanQuery = query.trim().take(400)
-        if (cleanQuery.isBlank()) return@withContext Result.failure(IOException("Empty search query"))
+    suspend fun searchKeyless(query: String, allowUnlinkedSnippets: Boolean = false): Result<WebResearchResult> = withContext(Dispatchers.IO) {
+        val cleanQuery = com.example.security.DiagnosticRedaction.clean(query.trim().take(400))
+        if (cleanQuery.isBlank() || cleanQuery.contains("[REDACTED]")) return@withContext Result.failure(IOException("Empty or private search query"))
         var last: Throwable = IOException("No grounding sources from built-in search")
         for (google in listOf(false, true)) {
             val provider = if (google) "Google" else "DuckDuckGo"
@@ -252,8 +254,9 @@ internal class WebResearchClient {
             }.build()
             val result = runCatching {
                 val request = Request.Builder().url(url)
-                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36")
-                    .header("Accept", "text/html").header("Accept-Language", "en-US,en;q=0.9")
+                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
+                    .header("Accept", "text/html")
+                    .apply { if (!google) header("Accept-Language", "en-US,en;q=0.9") }
                     .get().build()
                 builtInSearchClient.newCall(request).awaitParsed { response ->
                     if (response.code == 429 || response.code == 403) {
@@ -261,7 +264,9 @@ internal class WebResearchClient {
                         searchBlockedUntil[provider] = System.currentTimeMillis() + seconds * 1000L
                     }
                     if (!response.isSuccessful) throw IOException("HTTP " + response.code + ": built-in search unavailable")
-                    parseBuiltInSearch(response.boundedJsonText(512L * 1024L), google)
+                    val html = response.boundedJsonText(512L * 1024L)
+                    if (allowUnlinkedSnippets) parseLiveSearch(html, google, cleanQuery)
+                    else parseBuiltInSearch(html, google)
                 }
             }.onFailure { if (it is CancellationException) throw it }
             if (result.isSuccess) return@withContext result
@@ -349,6 +354,27 @@ internal class WebResearchClient {
             if (sources.isEmpty()) throw IOException("Search returned no grounding sources")
             return WebResearchResult("Search excerpts (not independently verified):\n" + snippets.joinToString("\n"),
                 sources.values.toList(), "Built-in " + provider + " Search")
+        }
+
+        /** ELITE-style direct snippets for Live tools; prefer actual paired HTTPS citations where available. */
+        internal fun parseLiveSearch(html: String, google: Boolean, query: String): WebResearchResult {
+            val paired = runCatching { parseBuiltInSearch(html, google) }.getOrNull()
+            if (paired != null) {
+                val lines = paired.answerText.lineSequence().drop(1).filter { it.isNotBlank() }.take(4).toList()
+                return paired.copy(answerText = "Search Results for '" + query.take(400) + "': (unverified excerpts)\n\n" +
+                    lines.mapIndexed { index, line -> "${index + 1}. $line" }.joinToString("\n\n"))
+            }
+            val pattern = if (google)
+                Regex("""(?is)<div\b[^>]{0,4096}class\s*=\s*["'][^"']*VwiC3b[^"']*["'][^>]{0,4096}>(.{0,5000}?)</div>""")
+            else
+                Regex("""(?is)<a\b[^>]{0,4096}class\s*=\s*["'][^"']*result__snippet[^"']*["'][^>]{0,4096}>(.{0,5000}?)</a>""")
+            val snippets = pattern.findAll(html.take(512 * 1024)).map { searchPlain(it.groupValues[1]).take(500) }
+                .filter { it.length > 20 }.distinct().take(4).toList()
+            if (snippets.isEmpty()) throw IOException("Search returned no grounding sources")
+            val provider = if (google) "Google" else "DuckDuckGo"
+            return WebResearchResult("Search Results for '" + query.take(400) + "': (unverified excerpts; source links unavailable)\n\n" +
+                snippets.mapIndexed { index, snippet -> "${index + 1}. $snippet" }.joinToString("\n\n"),
+                emptyList(), "Built-in $provider Search")
         }
 
         internal fun searchFailureDetail(error: Throwable?): String {

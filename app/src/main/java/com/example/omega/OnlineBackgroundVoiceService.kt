@@ -457,6 +457,9 @@ class OnlineBackgroundVoiceService : Service() {
             singleTurn = true,
             onTurnFinished = { if (phase == "Live") returnToWake("Listening for Hey JARVIS") },
             shouldRouteConfirmedInput = { repository.requiresCommandRouting(it) },
+            shouldRouteWithNativeSearch = { repository.requiresCommandRouting(it, preferNativeSearch = true) },
+            searchEnabledProvider = { prefs.settings.value.webSearchGrounding },
+            searchTool = { query -> repository.searchLiveWeb(query) },
             onRoutedInput = { command ->
                 if (phase == "Live" && allowedOnlineAction()) {
                     phase = "Listening"

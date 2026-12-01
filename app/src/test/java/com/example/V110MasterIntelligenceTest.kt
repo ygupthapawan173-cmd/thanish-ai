@@ -9,6 +9,7 @@ import com.example.ai.ModelCatalogPolicy
 import com.example.ai.RouteTarget
 import com.example.ai.SmartAiTaskRouter
 import com.example.ai.WebResearchClient
+import com.example.ai.LiveSearchProtocol
 import com.example.autonomous.ReleaseVersionPolicy
 import com.example.autonomous.ReleaseVoiceAction
 import com.example.autonomous.UpdateTransferPolicy
@@ -206,6 +207,44 @@ class V110MasterIntelligenceTest {
         assertTrue(result.answerText.contains("& more"))
         assertTrue(runCatching { WebResearchClient.parseBuiltInSearch("<html>No results</html>", false) }.isFailure)
         assertFalse(com.example.security.DiagnosticRedaction.clean("tvly-secret-test-123").contains("secret-test"))
+    }
+
+    @Test
+    fun eliteLiveSearchProtocolPreservesCallIdAndNeverTreatsErrorsAsSuccess() {
+        val call = JSONObject().put("id", "search-42").put("name", LiveSearchProtocol.NAME)
+            .put("args", JSONObject().put("query", "Vijayawada weather today"))
+        val tool = JSONObject().put("functionCalls", JSONArray().put(call))
+        val root = JSONObject().put("toolCall", tool)
+            .put("serverContent", JSONObject().put("toolCall", tool))
+        val calls = LiveSearchProtocol.calls(root)
+        assertEquals(1, calls.size)
+        assertEquals("Vijayawada weather today", calls.single().query)
+        assertEquals("query", LiveSearchProtocol.declaration().getJSONObject("parameters").getJSONArray("required").getString(0))
+        val response = LiveSearchProtocol.response(calls.single(), null)
+            .getJSONObject("toolResponse").getJSONArray("functionResponses").getJSONObject(0)
+        assertEquals("search-42", response.getString("id"))
+        assertEquals(LiveSearchProtocol.NAME, response.getString("name"))
+        assertFalse(response.getJSONObject("response").getBoolean("success"))
+        val cancelled = JSONObject().put("toolCallCancellation", JSONObject().put("ids", JSONArray().put("search-42")))
+        assertEquals(setOf("search-42"), LiveSearchProtocol.cancelledIds(cancelled))
+    }
+
+    @Test
+    fun eliteSnippetFallbackIsBoundedAndDoesNotInventCitations() {
+        val html = (1..6).joinToString("") { n ->
+            """<a class="result__snippet">Current result $n with &amp; enough valid characters.</a>"""
+        }
+        val found = WebResearchClient.parseLiveSearch(html, false, "current facts")
+        assertTrue(found.sources.isEmpty())
+        assertTrue(found.answerText.contains("1. Current result 1 with & enough"))
+        assertTrue(found.answerText.contains("4. Current result 4"))
+        assertFalse(found.answerText.contains("5. Current result"))
+        val google = WebResearchClient.parseLiveSearch("""<div class="other VwiC3b x">A valid Google search excerpt &nbsp; with enough content.</div>""", true, "test")
+        assertTrue(google.answerText.contains("Google search excerpt"))
+        val call = LiveSearchProtocol.Call("id", LiveSearchProtocol.NAME, "test")
+        assertTrue(LiveSearchProtocol.response(call, google).getJSONObject("toolResponse")
+            .getJSONArray("functionResponses").getJSONObject(0).getJSONObject("response").getBoolean("success"))
+        assertTrue(runCatching { WebResearchClient.parseLiveSearch("<html>nothing</html>", false, "test") }.isFailure)
     }
 
     @Test
