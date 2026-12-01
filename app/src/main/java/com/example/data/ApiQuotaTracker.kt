@@ -69,6 +69,11 @@ object ApiQuotaTracker {
         }
     }
     @Synchronized fun attachModelBudget(context: android.content.Context) {
+        val learningPrefs = context.applicationContext.getSharedPreferences("gemini_model_learning", android.content.Context.MODE_PRIVATE)
+        com.example.ai.GeminiModelSelectionPolicy.attachLearning(
+            load = { learningPrefs.getString("observations", "").orEmpty() },
+            store = { learningPrefs.edit().putString("observations", it).apply() }
+        )
         searchPrefs = context.applicationContext.getSharedPreferences("search_attempt_budget", android.content.Context.MODE_PRIVATE)
         val prefs = context.applicationContext.getSharedPreferences("gemini_model_budget", android.content.Context.MODE_PRIVATE)
         modelBudget.attach(

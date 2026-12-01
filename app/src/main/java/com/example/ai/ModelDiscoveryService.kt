@@ -15,7 +15,8 @@ data class DiscoveredModelsResult(
     val liveVoiceModels: List<String>,
     val freeModelsCount: Int,
     val message: String,
-    val ttsModels: List<String> = emptyList()
+    val ttsModels: List<String> = emptyList(),
+    val transcriptionModels: List<String> = emptyList()
 )
 
 /**
@@ -49,6 +50,7 @@ class ModelDiscoveryService {
             val chatList = mutableListOf<String>()
             val liveList = mutableListOf<String>()
             val ttsList = mutableListOf<String>()
+            val transcriptionList = mutableListOf<String>()
             val seenTokens = mutableSetOf<String>()
             var pageToken = ""
             do {
@@ -72,6 +74,7 @@ class ModelDiscoveryService {
                     val supportsBidi = (0 until methods.length()).any { methods.optString(it) == "bidiGenerateContent" }
                     if (supportsGen && !GeminiModelSelectionPolicy.isZeroQuota(id) && GeminiModelSelectionPolicy.isFreeTextModel(id)) chatList.add(id)
                     if (supportsBidi && GeminiModelSelectionPolicy.liveQueue(listOf(id)).isNotEmpty()) liveList.add(id)
+                    if (supportsBidi && GeminiModelSelectionPolicy.transcriptionQueue(listOf(id)).isNotEmpty()) transcriptionList.add(id)
                     if (supportsGen && GeminiModelSelectionPolicy.ttsQueue(listOf(id)).isNotEmpty()) ttsList.add(id)
                 }
                 pageToken = page.optString("nextPageToken")
@@ -83,7 +86,7 @@ class ModelDiscoveryService {
             val sortedLive = liveList.distinct().sortedByDescending { scoreGeminiRecency(it) }
             val result = DiscoveredModelsResult(sortedChat, sortedLive,
                 GeminiModelSelectionPolicy.freeQueue(sortedChat).size,
-                "Discovered ${sortedChat.size} chat and ${sortedLive.size} live models. Free eligibility is not account billing verification.", GeminiModelSelectionPolicy.ttsQueue(ttsList))
+                "Discovered ${sortedChat.size} chat and ${sortedLive.size} live models. Free eligibility is not account billing verification.", GeminiModelSelectionPolicy.ttsQueue(ttsList), GeminiModelSelectionPolicy.transcriptionQueue(transcriptionList))
             cached = CatalogCache(digest, System.nanoTime(), result)
             Result.success(result)
         } catch (e: Exception) {

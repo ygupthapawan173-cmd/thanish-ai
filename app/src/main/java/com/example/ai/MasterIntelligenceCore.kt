@@ -124,13 +124,33 @@ data class EngineTelemetry(
     val verifiedAtMs: Long = 0L
 )
 
+data class CoreSupervisionEvent(val engine: EngineId, val stage: String, val detail: String, val timeMs: Long)
+
+object GuardianPolicy {
+    fun classify(error: String): String = when {
+        error.contains("429") || error.contains("quota", true) -> "Quota"
+        error.contains("timeout", true) || error.contains("timed out", true) || error.contains("stall", true) -> "Timeout"
+        error.contains("401") || error.contains("403") || error.contains("permission", true) -> "Access"
+        error.contains("microphone", true) || error.contains("audio", true) -> "Audio"
+        else -> "Runtime"
+    }
+    fun risk(t: EngineTelemetry): String = when {
+        t.health == EngineHealthState.ISOLATED -> "Isolated"
+        t.consecutiveFailures >= 2 -> "Elevated • repeated failures"
+        t.consecutiveFailures == 1 -> "Watch • recent failure"
+        t.updatedAtMs == 0L -> "No observations"
+        else -> "No current failure signal"
+    }
+}
+
 data class MasterCoreSnapshot(
     val budget: ComputeBudget = ComputeBudget.FULL,
     val resources: SystemResourceSnapshot = SystemResourceSnapshot(),
     val engines: Map<EngineId, EngineTelemetry> = emptyMap(),
     val healthyEngineCount: Int = 0,
     val isolatedEngineCount: Int = 0,
-    val lastSelfTestSummary: String = "Not run"
+    val lastSelfTestSummary: String = "Not run",
+    val supervisionEvents: List<CoreSupervisionEvent> = emptyList()
 )
 
 /**
@@ -162,6 +182,7 @@ object MasterIntelligenceCore {
     private val activeTasks = AtomicInteger(0)
     private val snapshotLock = Any()
     private val lastTrimAtMs = AtomicLong(0L)
+    private val supervisionEvents = java.util.ArrayDeque<CoreSupervisionEvent>()
 
     @Volatile
     private var currentResources = SystemResourceSnapshot()
@@ -172,12 +193,23 @@ object MasterIntelligenceCore {
     private val _snapshot = MutableStateFlow(buildSnapshot("Not run"))
     val snapshot: StateFlow<MasterCoreSnapshot> = _snapshot.asStateFlow()
 
+    private fun appendEvent(engine: EngineId, stage: String, detail: String) {
+        synchronized(snapshotLock) {
+            if (supervisionEvents.size >= 48) supervisionEvents.removeFirst()
+            supervisionEvents.addLast(CoreSupervisionEvent(engine, stage, detail, System.currentTimeMillis()))
+        }
+    }
+
     fun currentBudget(): ComputeBudget = EnergyThermalPolicy.evaluateBudget(currentResources)
 
     fun currentResources(): SystemResourceSnapshot = currentResources
 
     fun updateResources(resources: SystemResourceSnapshot) {
+        val before = currentBudget()
         currentResources = resources
+        val after = currentBudget()
+        if (before != after) appendEvent(EngineId.PERFORMANCE, "Evolution", "Resource budget: ${before.label} → ${after.label}")
+        reopenExpiredCircuits(System.currentTimeMillis())
         recordSuccess(
             EngineId.BATTERY,
             0L,
@@ -236,7 +268,7 @@ object MasterIntelligenceCore {
                 successCount = base.successCount + 1L,
                 consecutiveFailures = 0,
                 isolatedUntilMs = 0L,
-                lastDetail = detail.take(120),
+                lastDetail = com.example.security.DiagnosticRedaction.clean(detail).take(120),
                 updatedAtMs = now
             )
         }
@@ -244,7 +276,10 @@ object MasterIntelligenceCore {
     }
 
     fun recordVerified(engine: EngineId) {
-        telemetryMap.computeIfPresent(engine) { _, base -> base.copy(verifiedAtMs = System.currentTimeMillis(), health = EngineHealthState.OPTIMAL, consecutiveFailures = 0, isolatedUntilMs = 0L) }
+        telemetryMap.computeIfPresent(engine) { _, base ->
+            if (base.verifiedAtMs == 0L) appendEvent(engine, "Verification", "Runtime verification hook reported success")
+            base.copy(verifiedAtMs = System.currentTimeMillis(), health = EngineHealthState.OPTIMAL, consecutiveFailures = 0, isolatedUntilMs = 0L)
+        }
         publishSnapshot()
     }
 
@@ -254,6 +289,8 @@ object MasterIntelligenceCore {
             val base = prev ?: EngineTelemetry(engine = engine)
             val fails = base.consecutiveFailures + 1
             val isolated = fails >= CIRCUIT_OPEN_THRESHOLD
+            appendEvent(engine, "Guardian", GuardianPolicy.classify(error) + " • consecutive failures: " + fails)
+            if (isolated && base.health != EngineHealthState.ISOLATED) appendEvent(engine, "Self-Healing", "Circuit isolated for 30 seconds")
             base.copy(
                 health = if (isolated) EngineHealthState.ISOLATED else EngineHealthState.DEGRADED,
                 lastLatencyMs = if (latencyMs > 0L) latencyMs else base.lastLatencyMs,
@@ -261,7 +298,7 @@ object MasterIntelligenceCore {
                 verifiedAtMs = 0L,
                 consecutiveFailures = fails,
                 isolatedUntilMs = if (isolated) now + CIRCUIT_COOLDOWN_MS else 0L,
-                lastDetail = error.take(120),
+                lastDetail = com.example.security.DiagnosticRedaction.clean(error).take(120),
                 updatedAtMs = now
             )
         }
@@ -287,16 +324,7 @@ object MasterIntelligenceCore {
      */
     fun runSelfDiagnostics(nowMs: Long = System.currentTimeMillis()): MasterCoreSnapshot {
         val started = System.nanoTime()
-        var recovered = 0
-        EngineId.entries.forEach { id ->
-            telemetryMap.computeIfPresent(id) { _, t ->
-                if (t.health == EngineHealthState.ISOLATED && nowMs >= t.isolatedUntilMs) {
-                    recovered++
-                    t.copy(health = EngineHealthState.STANDBY, consecutiveFailures = 0,
-                        isolatedUntilMs = 0L, lastDetail = "Expired circuit reset; execution unverified")
-                } else t
-            }
-        }
+        val recovered = reopenExpiredCircuits(nowMs)
         val elapsedMs = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L)
         val summary = "Inspected ${EngineId.entries.size} telemetry records in ${elapsedMs}ms" +
             if (recovered > 0) " • Recovered $recovered circuit(s)" else ""
@@ -305,6 +333,21 @@ object MasterIntelligenceCore {
             lastSelfTestSummary = summary
             buildSnapshot(summary).also { _snapshot.value = it }
         }
+    }
+
+    private fun reopenExpiredCircuits(nowMs: Long): Int {
+        var recovered = 0
+        EngineId.entries.forEach { id ->
+            telemetryMap.computeIfPresent(id) { _, t ->
+                if (t.health == EngineHealthState.ISOLATED && nowMs >= t.isolatedUntilMs) {
+                    recovered++
+                    appendEvent(id, "Self-Healing", "Cooldown expired; execution remains unverified")
+                    t.copy(health = EngineHealthState.STANDBY, consecutiveFailures = 0,
+                        isolatedUntilMs = 0L, lastDetail = "Expired circuit reset; execution unverified")
+                } else t
+            }
+        }
+        return recovered
     }
 
     fun adaptiveThreadCount(): Int {
@@ -327,7 +370,8 @@ object MasterIntelligenceCore {
             engines = map,
             healthyEngineCount = healthy,
             isolatedEngineCount = isolated,
-            lastSelfTestSummary = selfTestSummary ?: lastSelfTestSummary
+            lastSelfTestSummary = selfTestSummary ?: lastSelfTestSummary,
+            supervisionEvents = synchronized(snapshotLock) { supervisionEvents.toList() }
         )
     }
 

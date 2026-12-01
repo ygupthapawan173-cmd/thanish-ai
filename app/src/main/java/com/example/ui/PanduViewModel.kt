@@ -1157,6 +1157,13 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun inspectCoreHealth() {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.Default + engineHandler) {
+            com.example.ai.MasterIntelligenceCore.runSelfDiagnostics()
+        }
+        refreshSystemMetrics()
+    }
+
     fun refreshSystemMetrics() {
         if (metricsJob?.isActive == true) return
         metricsJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO + engineHandler) {

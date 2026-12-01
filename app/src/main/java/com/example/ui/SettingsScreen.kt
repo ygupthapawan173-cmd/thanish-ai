@@ -169,7 +169,7 @@ fun SettingsTabScreen(
                     )
                 }
             }
-            val visible = listOf(1, 8, 9, 0, 2, 3, 4, 5, 10, 11, 6, 12, 7).map { SETTINGS_SECTIONS[it] }.filter { sec ->
+            val visible = listOf(0, 2, 1, 8, 9, 3, 4, 5, 10, 11, 6, 12, 7).map { SETTINGS_SECTIONS[it] }.filter { sec ->
                 SettingsSearchPolicy.matches(searchQuery, sec.title, sec.subtitle, sec.aliases)
             }
             if (visible.isEmpty()) item { Text("No matching settings. Try another search.", color = OmegaColors.IceWhite, modifier = Modifier.fillMaxWidth().omegaGlassCard().padding(16.dp)) }
@@ -227,7 +227,7 @@ fun SettingsTabScreen(
                 }
             }
             item {
-                OutlinedButton(onClick = { viewModel.navigateTo(JarvisTab.CONTROL) }, modifier = Modifier.fillMaxWidth()) { Text("Hands-Free & App Control") }
+                OutlinedButton(onClick = { viewModel.navigateTo(JarvisTab.CONTROL) }, modifier = Modifier.fillMaxWidth()) { Text("Device Controls") }
                 OutlinedButton(onClick = { viewModel.navigateTo(JarvisTab.DASHBOARD) }, modifier = Modifier.fillMaxWidth()) { Text("Engine Core Dashboard") }
                 Spacer(Modifier.height(10.dp))
             }

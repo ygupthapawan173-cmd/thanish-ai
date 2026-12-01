@@ -357,7 +357,14 @@ fun DashboardTabScreen(uiState: PanduUiState, viewModel: PanduViewModel) {
                     item {
                         Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("CONFIGURATION & DIAGNOSTICS", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            Text("Feature-specific performance is not yet measured here. Use the existing controls and diagnostic evidence.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+                            val evidence = coreFeatureEvidence(selected, moduleIndex, uiState, core)
+                            evidence.forEach { (label, value) ->
+                                Column(Modifier.fillMaxWidth().omegaGlassCard(12.dp).padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(label, color = OmegaColors.MutedSlate, fontSize = 11.sp)
+                                    Text(value, color = OmegaColors.IceWhite, fontSize = 13.sp)
+                                }
+                            }
+                            Text("Observed values and configuration are not individual functional test results.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
                             if (selected == EngineId.AI_BRAIN && moduleIndex == 1 || selected == EngineId.API && moduleIndex in 2..4) {
                                 OutlinedButton(onClick = { viewModel.openCorePage(CoreDepartmentDirectory.MODEL_DETAILS) }, modifier = Modifier.fillMaxWidth()) { Text("Model ranking & quota") }
                             }
@@ -401,13 +408,25 @@ fun DashboardTabScreen(uiState: PanduUiState, viewModel: PanduViewModel) {
                     Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Guardian • Health monitoring", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
                         Text("Observed engines: " + core.engines.values.count { it.updatedAtMs > 0L } + "/15", color = OmegaColors.MutedSlate)
+                        core.engines.values.filter { it.consecutiveFailures > 0 }.sortedByDescending { it.consecutiveFailures }.forEach {
+                            Text(it.engine.displayName + ": " + com.example.ai.GuardianPolicy.risk(it), color = OmegaColors.AmberWarn, fontSize = 12.sp)
+                        }
                         Text("Self-Healing • Circuit isolation", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
                         Text("Isolated: " + core.isolatedEngineCount + " • Expired circuit reset does not prove recovery", color = OmegaColors.MutedSlate)
                         Text("Evolution • Adaptive model selection", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
                         Text(ranking, color = OmegaColors.MutedSlate, fontSize = 12.sp)
                         Text("Resource budget: " + core.budget.label, color = OmegaColors.NeonCyan)
                         Text(core.lastSelfTestSummary, color = OmegaColors.MutedSlate, fontSize = 11.sp)
+                        OutlinedButton(onClick = { viewModel.inspectCoreHealth() }, modifier = Modifier.fillMaxWidth()) { Text("Inspect core health") }
                         OutlinedButton(onClick = { viewModel.openSettingsPage(11) }, modifier = Modifier.fillMaxWidth()) { Text("Open diagnostic logs") }
+                    }
+                }
+                item { Text("RECENT SUPERVISION EVENTS", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                items(core.supervisionEvents.asReversed()) { event ->
+                    Column(Modifier.fillMaxWidth().omegaGlassCard(12.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(event.stage + " • " + event.engine.displayName, color = OmegaColors.IceWhite, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        Text(event.detail, color = OmegaColors.MutedSlate, fontSize = 12.sp)
+                        Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(event.timeMs)), color = OmegaColors.MutedSlate, fontSize = 10.sp)
                     }
                 }
             }
@@ -443,6 +462,30 @@ fun DashboardTabScreen(uiState: PanduUiState, viewModel: PanduViewModel) {
         }
         item { Spacer(Modifier.height(12.dp)) }
     }
+}
+
+private fun coreFeatureEvidence(id: EngineId, index: Int, state: PanduUiState, core: com.example.ai.MasterCoreSnapshot): List<Pair<String, String>> {
+    fun ms(value: Long) = if (value > 0L) "$value ms" else "Not measured"
+    fun on(value: Boolean) = if (value) "Enabled" else "Disabled"
+    val data = core.engines[id]
+    val values = when (id) {
+        EngineId.VOICE -> listOf("Voice output" to state.ttsStatusNote, "Language" to state.settings.languageTag, "Playback" to if (state.isSpeaking) "Speaking" else "Idle", "Last acknowledgement" to ms(state.measuredAckLatencyMs), "Recovery events" to (data?.failureCount ?: 0L).toString())
+        EngineId.AI_BRAIN -> listOf("Last domain" to state.lastDomainLabel, "Last model" to state.lastModelUsed.ifBlank { "Not used" }, "Reasoning mode" to state.settings.intelligenceMode.label, "Context usage" to "Per-request token budget enforced", "Runtime verification" to if ((data?.verifiedAtMs ?: 0L) > 0L) "Hook observed" else "Unverified")
+        EngineId.API -> listOf("Network" to state.networkLabel, "Enabled slots" to state.slots.count { it.enabled }.toString(), "Active model" to state.lastModelUsed.ifBlank { "Not used" }, "Quota" to "Open model quota ledger", "Average HTTP latency" to ms(state.telemetry.averageLatencyMs))
+        EngineId.SPEECH_RECOGNITION -> listOf("Microphone permission" to on(state.micPermGranted), "Configured language" to state.settings.languageTag, "PCM noise measurement" to "Not measured", "Speech diagnostics" to state.voiceDiagNote, "Failed events" to (data?.failureCount ?: 0L).toString())
+        EngineId.MOBILE_CONTROL -> listOf("Installed launcher apps" to state.installedApps.size.toString(), "Accessibility" to on(state.accessibilityConnected), "Flashlight" to on(state.flashlightOn), "Media volume" to (state.mediaVolumePercent.toString() + "%"), "Failures" to (data?.failureCount ?: 0L).toString())
+        EngineId.VISION -> listOf("Camera permission" to on(state.cameraPermGranted), "Captured image" to if (state.visionBitmap != null) "Present" else "None", "Vision analysis" to "Requires image test", "Vision interpretation" to "Requires functional verification", "Free RAM" to if (state.ramTotalMb > 0) "${state.ramFreeMb} MB" else "Not measured")
+        EngineId.INTERNET_SEARCH -> listOf("Grounding" to on(state.settings.webSearchGrounding), "Network" to state.networkLabel, "Last source count" to state.lastSources.size.toString(), "Source ranking" to "Requires source verification", "Failed events" to (data?.failureCount ?: 0L).toString())
+        EngineId.UI_RENDERING -> listOf("Home Orb" to "Existing renderer preserved", "Current page" to state.currentTab.label, "Motion settings" to "Open Appearance", "Frame timing" to "Not measured", "Rendering recovery" to "Requires runtime verification")
+        EngineId.BATTERY -> listOf("Battery" to if ((data?.updatedAtMs ?: 0L) > 0L) "${core.resources.batteryPercent}%" else "Not measured", "Wake lock" to "Requires service diagnostics", "Battery unrestricted" to on(state.batteryOptIgnored), "Thermal" to if ((data?.updatedAtMs ?: 0L) == 0L) "Not measured" else if (core.resources.thermalSevere) "Severe" else "Below severe", "Compute budget" to core.budget.label)
+        EngineId.BACKGROUND -> listOf("Service" to state.bgServiceStatus, "Offline wake preference" to on(state.settings.wakeWordEnabled), "Screen-lock preference" to on(state.settings.screenLockWakeEnabled), "Mic permission" to on(state.micPermGranted), "Failure events" to (data?.failureCount ?: 0L).toString())
+        EngineId.SECURITY -> listOf("Credential storage" to "Encrypted slots", "Microphone permission" to on(state.micPermGranted), "Microphone privacy mute" to on(state.settings.micPrivacyMuted), "Confirm sensitive actions" to on(state.settings.confirmSensitiveActions), "Release integrity" to "Open signed release information")
+        EngineId.RECOVERY -> listOf("Isolated engines" to core.isolatedEngineCount.toString(), "Recent faults" to core.supervisionEvents.count { it.stage == "Guardian" }.toString(), "Isolation" to data?.health?.label.orEmpty(), "Cooldown" to "Automatic expiry; not proof of recovery", "Verification" to core.lastSelfTestSummary)
+        EngineId.AUTOMATION -> listOf("Saved schedules" to state.routines.size.toString(), "Trigger permission" to "Open device controls", "Queue" to "Open device controls", "Execution" to "Requires action test", "Failed events" to (data?.failureCount ?: 0L).toString())
+        EngineId.PERFORMANCE -> listOf("CPU cores" to core.resources.cpuCores.toString(), "Free RAM" to if (state.ramTotalMb > 0) "${state.ramFreeMb} MB" else "Not measured", "Network" to state.networkLabel, "Adaptive thread budget" to MasterIntelligenceCore.adaptiveThreadCount().toString(), "Cache" to "Bounded memory cache")
+        EngineId.TESTING -> listOf("Functional tests" to "Device verification required", "Regression tests" to "See GitHub CI", "Stability" to "10-minute device test required", "Ack scheduling latency" to ms(state.measuredAckLatencyMs), "Last inspection" to core.lastSelfTestSummary)
+    }
+    return listOf(values[index], "Engine risk signal" to (data?.let { com.example.ai.GuardianPolicy.risk(it) } ?: "No observations"))
 }
 
 @Composable

@@ -330,7 +330,7 @@ class PanduAiRepository(
                     coroutineContext.ensureActive()
                     try {
                         val available = geminiQueue(slot, s.geminiChatModel, s.freeModelPriority)
-                        val (json, _) = postGeminiWithFallback(slot, GeminiModelSelectionPolicy.rankForTask(plan, available), payload, s.freeModelPriority, taskPlan = plan)
+                        val (json, _) = postGeminiWithFallback(slot, GeminiModelSelectionPolicy.rankForTask(plan, available, allowExploration = true), payload, s.freeModelPriority, taskPlan = plan)
                         val reply = extractGeminiText(json).ifBlank { throw IOException("Empty reply") }
                         return@runCatching reply
                     } catch (error: Exception) {
@@ -583,7 +583,7 @@ class PanduAiRepository(
                 onSpeech(text)
             }) { partial ->
                 val reply = when (slot.provider) {
-                    SlotProvider.GEMINI -> streamGeminiVoice(slot, query, instruction, history, s, partial)
+                    SlotProvider.GEMINI -> streamGeminiVoice(slot, query, instruction, history, s, plan, partial)
                     else -> throw IOException("Voice-only slot")
                 }
                 AgentReplyResult(replyText = reply.text, usedModel = reply.model,
@@ -610,9 +610,9 @@ class PanduAiRepository(
 
     private suspend fun streamGeminiVoice(
         slot: ApiSlot, query: String, instruction: String, history: List<Pair<String, String>>,
-        s: OmegaSettings, onPartial: (String) -> Unit
+        s: OmegaSettings, plan: BrainTaskPlan, onPartial: (String) -> Unit
     ): StreamReply {
-        val chain = geminiQueue(slot, s.geminiChatModel.ifBlank { slot.preferredModel }, s.freeModelPriority)
+        val chain = GeminiModelSelectionPolicy.rankForTask(plan, geminiQueue(slot, s.geminiChatModel.ifBlank { slot.preferredModel }, s.freeModelPriority))
         val contents = JSONArray()
         history.takeLast(8).forEach { (role, value) ->
             contents.put(JSONObject().put("role", if (role == "user") "user" else "model")
@@ -633,8 +633,8 @@ class PanduAiRepository(
                 .url("https://generativelanguage.googleapis.com/v1beta/models/${model.removePrefix("models/")}:streamGenerateContent?alt=sse")
                 .header("x-goog-api-key", slot.apiKey.trim())
                 .post(requestPayload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
+            val streamStarted = System.currentTimeMillis()
             try {
-                val streamStarted = System.currentTimeMillis()
                 val text = httpClient.newCall(req).awaitParsed { resp ->
                     if (!resp.isSuccessful) throw geminiHttpError(resp.code, resp.boundedJsonText(2L * 1024L * 1024L), resp.header("Retry-After"))
                     val source = resp.body?.source() ?: throw IOException("Empty Gemini stream")
@@ -679,6 +679,7 @@ class PanduAiRepository(
                     ApiQuotaTracker.recordSuccess(model, promptTokens, outputTokens, (System.currentTimeMillis() - streamStarted).coerceAtLeast(1L))
                     answer.toString().trim()
                 }
+                GeminiModelSelectionPolicy.observeTask(plan, model, (System.currentTimeMillis() - streamStarted).coerceAtLeast(1L), false)
                 activateModel(model, quotaShift)
                 return StreamReply(text, model)
             } catch (e: IOException) {
@@ -689,6 +690,9 @@ class PanduAiRepository(
                     quotaShift = true
                     if (exposed) throw e
                     continue
+                }
+                if (parseHttpCode(e.message) in setOf(500, 502, 503, 504) || GeminiCompatibility.isIncompleteStream(e.message.orEmpty())) {
+                    GeminiModelSelectionPolicy.observeTask(plan, model, (System.currentTimeMillis() - streamStarted).coerceAtLeast(1L), true)
                 }
                 markUnavailable(slot, model, e.message.orEmpty())
                 if (exposed || !GeminiCompatibility.tryAnotherTextModel(e.message.orEmpty())) throw e

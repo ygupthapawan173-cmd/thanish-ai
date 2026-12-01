@@ -196,9 +196,11 @@ class VoiceInputController(
             val remaining = remainingSessionMs()
             val fallbackAvailable = geminiKeyProvider().isNotBlank() && StreamingVoiceEngineKind.GEMINI_TRANSCRIBE_LIVE !in tried
             engineDeadlineJob = scope.launch {
-                delay(if (fallbackAvailable && remaining > 8_000L) remaining - 8_000L else remaining)
+                // Preserve an actual setup and utterance budget for the secondary recognizer.
+                val reserve = minOf(12_000L, remaining / 2)
+                delay(if (fallbackAvailable && reserve >= 5_000L) remaining - reserve else remaining)
                 if (token == generation && !released) {
-                    if (_state.value.partialTranscript.isBlank() && fallbackAvailable && remainingSessionMs() >= 2_000L) {
+                    if (_state.value.partialTranscript.isBlank() && fallbackAvailable && remainingSessionMs() >= 5_000L) {
                         cloudCollectorJob?.cancel(); cloudCollectorJob = null
                         sarvamClient?.release(); sarvamClient = null
                         engineDeadlineJob = null

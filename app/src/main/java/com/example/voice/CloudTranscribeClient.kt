@@ -75,14 +75,19 @@ internal class CloudTranscribeClient(
             val discovery = withTimeoutOrNull(minOf(captureBudget, 8_000L)) {
                 com.example.ai.ModelDiscoveryService().discoverGeminiModels(key)
             }
-            val model = com.example.ai.GeminiModelSelectionPolicy.liveQueue(discovery?.getOrNull()?.liveVoiceModels.orEmpty())
-                .firstOrNull { !com.example.ai.GeminiModelSelectionPolicy.requestBudget.providerBlocked(it) }
+            val catalog = discovery?.getOrNull()
+            val policy = com.example.ai.GeminiModelSelectionPolicy
+            val model = (policy.transcriptionQueue(catalog?.transcriptionModels.orEmpty()) +
+                policy.liveQueue(catalog?.liveVoiceModels.orEmpty())).firstOrNull { !policy.requestBudget.providerBlocked(it) }
             synchronized(this@CloudTranscribeClient) {
                 if (finished) return@synchronized
                 if (!allowed()) fail("Cloud audio stopped for privacy")
                 else if (model == null) fail("No verified Gemini Live transcription model available")
                 else if (SystemClock.elapsedRealtime() - startMs >= captureBudget) fail("Transcription discovery exhausted speech deadline")
-                else connect(model, captureBudget, languageTag)
+                else {
+                    _state.value = _state.value.copy(diagnosticsNote = "Connecting: $model")
+                    connect(model, captureBudget, languageTag)
+                }
             }
         }
     }

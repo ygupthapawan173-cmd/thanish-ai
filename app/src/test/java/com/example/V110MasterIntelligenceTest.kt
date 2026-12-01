@@ -328,4 +328,18 @@ class V110MasterIntelligenceTest {
         assertEquals(setOf("gemini-3.5-flash-lite", "gemini-4-hydrogen"), ranked.toSet())
         assertEquals("gemini-4-hydrogen", ranked.first())
     }
+
+    @Test
+    fun absoluteGuardianAndLearningBoundaries() {
+        val guard = com.example.ai.GuardianPolicy
+        assertEquals("Quota", guard.classify("HTTP 429"))
+        assertEquals("Timeout", guard.classify("Speech session timed out"))
+        assertEquals("Access", guard.classify("HTTP 403"))
+        val policy = com.example.ai.GeminiModelSelectionPolicy
+        assertEquals(0.0, policy.learningAdjustment(2, 0, 100.0), 0.0)
+        assertEquals(-24.0, policy.learningAdjustment(4, 2, 100.0), 0.0)
+        assertTrue(policy.learningAdjustment(8, 0, 100.0) > policy.learningAdjustment(8, 2, 4000.0))
+        assertEquals(listOf("gemini-3.5-transcribe-live"), policy.transcriptionQueue(listOf("gemini-3.8-live", "gemini-3.5-transcribe-live")))
+        assertFalse(policy.liveQueue(listOf("gemini-3.5-transcribe-live")).isNotEmpty())
+    }
 }

@@ -16,6 +16,8 @@ internal object GeminiModelSelectionPolicy {
         "gemini-3.6-flash", "gemini-3-flash", "gemini-2.5-flash", "gemini-2.5-flash-lite")
     val requestedLiveOrder = listOf("gemini-3.8-live", "gemini-3-flash-live",
         "gemini-2.5-flash-native-audio-dialog", "gemini-3.8-live-extended-thinking")
+    val requestedTranscriptionOrder = listOf("gemini-3.5-transcribe-live")
+    fun transcriptionQueue(discovered: List<String>) = queue(requestedTranscriptionOrder, discovered)
     val requestedTtsOrder = listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts",
         "gemini-3.1-flash-tts", "gemini-2.5-flash-tts")
     val freeSearchOrder = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite")
@@ -92,9 +94,51 @@ internal object GeminiModelSelectionPolicy {
     private val observations = mutableMapOf<Pair<KnowledgeDomain, String>, Observation>()
     private val _rankingDiagnostics = MutableStateFlow("No observed model ranking yet")
     val rankingDiagnostics = _rankingDiagnostics.asStateFlow()
+    private var learningWriter: ((String) -> Unit)? = null
+    private var learningAttached = false
+    private var decisions = 0L
 
     @Synchronized
-    fun rankForTask(plan: BrainTaskPlan, discovered: List<String>, publish: Boolean = true): List<String> {
+    fun attachLearning(load: () -> String, store: (String) -> Unit) {
+        if (learningAttached) return
+        learningAttached = true
+        runCatching {
+            val root = JSONObject(load().ifBlank { "{}" })
+            for (domain in KnowledgeDomain.entries) {
+                val group = root.optJSONObject(domain.name) ?: continue
+                for (id in requestedFreeOrder) {
+                    val row = group.optJSONObject(id) ?: continue
+                    val count = row.optInt("samples").coerceIn(0, 32)
+                    val latency = row.optDouble("latency", 0.0)
+                    if (count > 0 && latency.isFinite()) observations[domain to id] = Observation(
+                        count, row.optInt("failures").coerceIn(0, count), latency.coerceIn(0.0, 120_000.0))
+                }
+            }
+        }
+        learningWriter = store
+    }
+
+    private fun persistLearning() {
+        val writer = learningWriter ?: return
+        runCatching {
+            val root = JSONObject()
+            observations.forEach { (key, value) ->
+                val group = root.optJSONObject(key.first.name) ?: JSONObject().also { root.put(key.first.name, it) }
+                group.put(key.second, JSONObject().put("samples", value.samples).put("failures", value.failures).put("latency", value.latencyMs))
+            }
+            writer(root.toString())
+        }
+    }
+
+    internal fun learningAdjustment(samples: Int, failures: Int, latencyMs: Double): Double {
+        if (samples < 3) return 0.0
+        // Bounded feedback; poor observed reliability rolls preference back below safer alternatives.
+        if (failures.toDouble() / samples >= 0.5) return -24.0
+        return (4.0 - 12.0 * failures / samples - (latencyMs / 2000.0).coerceAtMost(8.0)).coerceIn(-12.0, 4.0)
+    }
+
+    @Synchronized
+    fun rankForTask(plan: BrainTaskPlan, discovered: List<String>, publish: Boolean = true, allowExploration: Boolean = false): List<String> {
         val candidates = runtimeTextQueue(discovered)
         val reasoning = plan.intelligenceMode == com.example.data.IntelligenceMode.DEEP ||
             plan.domain in setOf(KnowledgeDomain.PROGRAMMING, KnowledgeDomain.MATHEMATICS, KnowledgeDomain.LOGICAL_THINKING, KnowledgeDomain.PROBLEM_SOLVING)
@@ -109,19 +153,29 @@ internal object GeminiModelSelectionPolicy {
             val canonicalId = canonical(id)
             val o = observations[plan.domain to canonicalId]
             val base = 100.0 - order.indexOf(canonicalId).coerceAtLeast(0) * 4.0
-            val adjustment = if (o == null || o.samples < 3) 0.0 else
-                (4.0 - 12.0 * o.failures / o.samples - (o.latencyMs / 2000.0).coerceAtMost(8.0)).coerceIn(-12.0, 4.0)
+            val adjustment = o?.let { learningAdjustment(it.samples, it.failures, it.latencyMs) } ?: 0.0
             val pressure = requestBudget.quotaPressure(id)
             Triple(id, base + adjustment - 16.0 * pressure, o)
         }.sortedByDescending { it.second }
+        // At most one in twenty ordinary text turns explores a nearby compatible candidate.
+        // No additional request, no exploration for deep reasoning, vision, tools or speech.
+        val explore = if (publish && allowExploration && !reasoning && !knowledge && !plan.requiresWebSearch &&
+            plan.domain == KnowledgeDomain.GENERAL_KNOWLEDGE && ++decisions % 20L == 0L) {
+            scored.drop(1).firstOrNull { candidate ->
+                candidate.third == null && canonical(candidate.first) in listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite") &&
+                    scored.first().second - candidate.second <= 8.0 && requestBudget.quotaPressure(candidate.first) < 0.5
+            }
+        } else null
+        val ranked = if (explore != null) listOf(explore) + scored.filterNot { it.first == explore.first } else scored
         if (publish) _rankingDiagnostics.value = buildString {
             append(plan.domain.label).append(" • Observed transport ranking, not answer accuracy")
-            scored.forEach { (id, _, o) ->
+            if (explore != null) append(" • Bounded exploration")
+            ranked.forEach { (id, _, o) ->
                 append("\n").append(id).append(" • ").append(o?.samples ?: 0).append(" samples")
                 if (o != null) append(" • ").append(o.failures).append(" failures • ").append(o.latencyMs.toLong()).append(" ms")
             }
         }
-        return scored.map { it.first }
+        return ranked.map { it.first }
     }
 
     @Synchronized
@@ -135,6 +189,7 @@ internal object GeminiModelSelectionPolicy {
         val elapsed = latencyMs.coerceIn(0L, 120_000L).toDouble()
         observations[key] = Observation(retained + 1, failures + if (failure) 1 else 0,
             if (old.samples == 0) elapsed else old.latencyMs * 0.8 + elapsed * 0.2)
+        persistLearning()
     }
 
     // Local conservative estimates, shared across credentials with unknown project identity.
