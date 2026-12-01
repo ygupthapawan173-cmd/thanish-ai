@@ -438,10 +438,12 @@ internal class WebResearchClient {
         val gathered = mutableListOf<WebResearchResult>()
         var last: Throwable = IOException("Search returned no grounding sources")
         val result = withTimeoutOrNull(23_000L) {
-            for (group in order.chunked(2)) {
-                val batch = coroutineScope {
-                    group.map { engine ->
-                        async {
+            for (group in order.chunked(3)) {
+                coroutineScope {
+                    val results = Channel<Pair<String, Result<WebResearchResult>>>(group.size)
+                    val jobs = group.map { engine ->
+                        launch {
+                            val outcome =
                             withTimeoutOrNull(if (engine == "Open-Meteo") 13_000L else 8_000L) {
                                 try {
                                     val value = try { retrieveSource(engine, cleanQuery, allowUnlinkedSnippets) }
@@ -458,32 +460,47 @@ internal class WebResearchClient {
                                 catch (e: CancellationException) { throw e }
                                 catch (e: Exception) { Result.failure<WebResearchResult>(e) }
                             } ?: Result.failure(IOException("Search connection timed out"))
+                            results.send(engine to outcome)
                         }
-                    }.awaitAll()
-                }
-                group.zip(batch).forEach { (engine, outcome) ->
-                    outcome.exceptionOrNull()?.let { error ->
-                        com.example.security.CrashRecoveryHandler.recordProviderFailure("keyless-search", engine, searchFailureDetail(error))
+                    }
+                    try {
+                        for (i in group.indices) {
+                            val pair = if (gathered.isEmpty()) results.receive()
+                                else withTimeoutOrNull(1500L) { results.receive() } ?: break
+                            val (engine, outcome) = pair
+                            outcome.onSuccess { gathered.add(it) }
+                            outcome.exceptionOrNull()?.let { error ->
+                                last = error
+                                com.example.security.CrashRecoveryHandler.recordProviderFailure("keyless-search", engine, searchFailureDetail(error))
+                            }
+                            if (independentHostCount(gathered.flatMap { it.sources }) >= 2) break
+                        }
+                    } finally {
+                        jobs.forEach { it.cancel() }
+                        results.cancel()
                     }
                 }
-                gathered.addAll(batch.mapNotNull { it.getOrNull() })
-                if (independentHostCount(gathered.flatMap { it.sources }) >= 2) break
-                last = batch.lastOrNull()?.exceptionOrNull() ?: last
+                if (gathered.isNotEmpty()) break
             }
             true
         }
         val linked = gathered.filter { it.sources.isNotEmpty() }
         val chosen = linked.ifEmpty { gathered.take(1) }
         if (chosen.isEmpty()) return@withContext Result.failure(if (result == null) IOException("Search connection timed out") else last)
-        val sources = diverseSources(rankAndVerifySources(chosen.flatMap { it.sources }), 6)
+        val ranked = rankAndVerifySources(chosen.flatMap { it.sources })
+        val sources = diverseSources(if (isPreciousMetalQuery(cleanQuery))
+            ranked.sortedByDescending { marketExcerptScore(cleanQuery, it.excerpt) } else ranked, 6)
         val hostCount = independentHostCount(sources)
         val note = "Public excerpts from $hostCount distinct registrable source domains; ownership, independence and factual agreement are not verified."
         val combined = WebResearchResult(
-            (note + "\n" + chosen.joinToString("\n\n") { it.engineUsed + ":\n" + it.answerText }).take(4800),
+            (note + "\n" + (if (isPreciousMetalQuery(cleanQuery))
+                "Market excerpts are not verified live quotes. Confirm date, city, purity and unit.\n" +
+                    sources.joinToString("\n") { it.excerpt + " [" + it.url + "]" }
+                else chosen.joinToString("\n\n") { it.engineUsed + ":\n" + it.answerText })).take(4800),
             sources, chosen.joinToString(" + ") { it.engineUsed }
         )
         if (sources.isNotEmpty()) synchronized(keylessCache) {
-            val ttl = if (order.first() in setOf("GDELT", "Open-Meteo", "DuckDuckGo")) 60_000L else 120_000L
+            val ttl = searchCacheTtlMs(cleanQuery, sources)
             keylessCache[key] = CachedSearch(android.os.SystemClock.elapsedRealtime() + ttl, combined)
             while (keylessCache.size > 24) keylessCache.remove(keylessCache.keys.first())
         }
@@ -615,10 +632,32 @@ internal class WebResearchClient {
             return name.takeIf { it.isNotBlank() }
         }
 
+        internal fun isPreciousMetalQuery(query: String): Boolean =
+            Regex("""(?i)\b(?:gold|silver)\b|బంగారం|వెండి""").containsMatchIn(query) &&
+                Regex("""(?i)\b(?:price|prices|rate|rates|today|current|22k|24k|18k)\b|ధర|రేటు|ఈరోజు|నేడు""").containsMatchIn(query)
+
+        internal fun marketExcerptScore(query: String, excerpt: String): Int {
+            if (!isPreciousMetalQuery(query)) return 0
+            if (!Regex("""(?i)(?:₹|INR\b|Rs\.?)\s*\d[\d,]*(?:\.\d{1,2})?""").containsMatchIn(excerpt)) return 0
+            var score = 1
+            if (Regex("""(?i)\b(?:per gram|per 10 grams?|per kg|10\s*g|gram|kilogram)\b|గ్రాము|గ్రాములు|కిలో""").containsMatchIn(excerpt)) score += 2
+            if (Regex("""(?i)\b(?:18|22|24)\s*(?:k|kt|karat|carat)\b|క్యారెట్""").containsMatchIn(excerpt)) score += 2
+            if (Regex("""(?i)\b\d{1,2}[ /-](?:\d{1,2}|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[ /,-]+\d{4}\b|\b\d{4}-\d{2}-\d{2}\b""").containsMatchIn(excerpt)) score += 2
+            return score
+        }
+
+        internal fun searchCacheTtlMs(query: String, sources: List<WebSourceReference>): Long {
+            val stable = Regex("""(?i)^(?:define |what was |who was |history of )""").containsMatchIn(query) &&
+                !Regex("""(?i)\b(?:latest|current|today|price|rate|news|weather|score|now|live|stock|president|minister|ceo|population|age|version|release)\b""").containsMatchIn(query) &&
+                sources.isNotEmpty() && sources.all { it.provider in setOf("Wikipedia", "Wikidata") }
+            return if (stable) 900_000L else 60_000L
+        }
+
         internal fun searchEngineOrder(query: String): List<String> {
             val q = query.lowercase(java.util.Locale.ROOT)
             return when {
                 weatherCity(query) != null -> listOf("Open-Meteo", "DuckDuckGo")
+                isPreciousMetalQuery(query) -> listOf("DuckDuckGo", "GDELT", "Google News RSS")
                 Regex("\\b(?:news|headlines|breaking|election)\\b|వార్తలు|తాజా వార్త").containsMatchIn(q) ->
                     listOf("GDELT", "Google News RSS", "DuckDuckGo")
                 Regex("\\b(?:clinical|medical|study|research|pubmed|journal|trial|scientific)\\b|పరిశోధన").containsMatchIn(q) ->

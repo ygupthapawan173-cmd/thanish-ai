@@ -14,6 +14,26 @@ object OfflineUnitConverter {
         "ml" to UnitDef("volume", "1"), "l" to UnitDef("volume", "1000"),
         "sec" to UnitDef("time", "1"), "min" to UnitDef("time", "60"), "hr" to UnitDef("time", "3600"))
     private val pattern = Regex("^(?:convert\\s+)?([+-]?\\d{1,15}(?:\\.\\d{1,12})?)\\s*([a-z]+)\\s+(?:to|in|లోకి)\\s+([a-z]+)\\s*\\??$")
+    /** Bounded arithmetic and unit conversion only: no model, no code evaluation. */
+    fun answer(input: String): String? {
+        convert(input)?.let { return it }
+        if (input.length > 120) return null
+        val raw = input.trim().lowercase(Locale.ROOT)
+        val q = raw.replace(Regex("^(?:calculate|compute|what is)\\s+"), "").trimEnd('?').trim()
+        val m = Regex("""^([+-]?\d{1,15}(?:\.\d{1,12})?)\s*([+*/×÷−-])\s*([+-]?\d{1,15}(?:\.\d{1,12})?)$""").matchEntire(q) ?: return null
+        if (raw == q && m.groupValues[2] == "-" && !q.contains(" ")) return null
+        val left = BigDecimal(m.groupValues[1])
+        val right = BigDecimal(m.groupValues[3])
+        val value = when (m.groupValues[2]) {
+            "+" -> left.add(right)
+            "-", "−" -> left.subtract(right)
+            "*", "×" -> left.multiply(right)
+            "/", "÷" -> if (right.signum() == 0) return "Division by zero is undefined." else left.divide(right, MathContext.DECIMAL64)
+            else -> return null
+        }
+        return q + " = " + value.stripTrailingZeros().toPlainString()
+    }
+
     fun convert(input: String): String? {
         if (input.length > 120) return null
         val m = pattern.matchEntire(input.trim().lowercase(Locale.ROOT)) ?: return null

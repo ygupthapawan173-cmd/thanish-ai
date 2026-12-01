@@ -15,8 +15,41 @@ object AgentExecutionPolicy {
         "adjust_media_volume", "dial_contact", "tap_ui_text", "tap_screen_coordinates",
         "type_screen_text", "scroll_screen", "navigate_device", "capture_screen_vision",
         "read_notifications", "reply_notification", "set_alarm", "set_timer",
-        "get_battery_status", "open_system_settings", "run_routine"
+        "get_battery_status", "open_system_settings", "run_routine", "execute_approved_chain"
     )
+
+    internal data class ChainStep(val tool: String, val args: org.json.JSONObject)
+
+    /** No arbitrary clicks, transactions, notifications, nested plans, or private data reads. */
+    internal fun parseApprovedChain(raw: String): List<ChainStep>? {
+        if (raw.length !in 2..1600) return null
+        val steps = runCatching { org.json.JSONArray(raw) }.getOrNull() ?: return null
+        if (steps.length() !in 2..4) return null
+        val result = mutableListOf<ChainStep>()
+        var app = ""
+        for (i in 0 until steps.length()) {
+            val step = steps.optJSONObject(i) ?: return null
+            val tool = step.optString("tool")
+            val args = step.optJSONObject("args") ?: return null
+            when (tool) {
+                "open_app" -> {
+                    val pkg = args.optString("app_name")
+                    if (!Regex("[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z0-9_]+)+").matches(pkg) || pkg.length > 160 || args.length() != 1) return null
+                    app = pkg
+                }
+                "toggle_flashlight" -> if (args.length() != 1 || args.opt("enabled") !is Boolean) return null
+                "set_media_volume" -> if (args.length() != 1 || args.opt("percent") !is Int || args.optInt("percent", -1) !in 0..100) return null
+                "get_battery_status" -> if (args.length() != 0) return null
+                "type_screen_text" -> {
+                    if (app.isBlank() || args.length() != 3 || args.optString("target_package") != app ||
+                        args.optString("target_label").length !in 1..120 || args.optString("text").length !in 1..500) return null
+                }
+                else -> return null
+            }
+            result.add(ChainStep(tool, args))
+        }
+        return result
+    }
 
     /** Eligibility only; executor still requires fresh on-device approval before dispatch. */
     internal fun modelProposalAllowed(request: String, tool: String): Boolean =
@@ -35,6 +68,7 @@ object AgentExecutionPolicy {
             "toggle_flashlight" -> if (m in setOf("flashlight turned on.", "flashlight turned off.")) "verified" else "unverified"
             "set_media_volume", "adjust_media_volume" -> if (m.startsWith("media volume set to ")) "verified" else "unverified"
             "get_battery_status" -> if (m.startsWith("battery is at ")) "verified" else "unverified"
+            "type_screen_text" -> if (m == "typed text; field value verified.") "verified" else "dispatched_unverified"
             "capture_screen_vision" -> if (m.startsWith("live screen screenshot captured")) "verified" else "unverified"
             "dial_contact", "make_phone_call", "reply_notification", "set_timer", "set_alarm", "create_calendar_event" -> "pending_confirmation"
             else -> "dispatched_unverified"
@@ -42,7 +76,7 @@ object AgentExecutionPolicy {
     }
     fun isScreenMutation(tool: String): Boolean = tool in setOf(
         "open_app", "tap_ui_text", "tap_screen_coordinates", "type_screen_text",
-        "scroll_screen", "navigate_device", "open_system_settings"
+        "scroll_screen", "navigate_device", "open_system_settings", "execute_approved_chain"
     )
 
     /** Never report a routine completed when a prior action was only dispatched. */

@@ -379,6 +379,12 @@ fun AiBrainTabScreen(
                 }, enabled = uiState.lastAiReply.isNotBlank(), modifier = Modifier.weight(1f)) { Text("Copy reply") }
             }
         }
+        item {
+            OutlinedButton(onClick = { viewModel.openGoogleSearchInBrowser(promptDraft.ifBlank { uiState.lastQuery }) },
+                enabled = promptDraft.isNotBlank() || uiState.lastQuery.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                Text("Google Search (browser, no API key)")
+            }
+        }
         conversationItems(uiState, viewModel, onOpenCamera, context, promptDraft) { promptDraft = it }
         item { Spacer(Modifier.height(10.dp)) }
     }
@@ -577,6 +583,13 @@ fun ControlTabScreen(
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(NotificationInbox.formatForAgent(4), color = OmegaColors.MutedSlate, fontSize = 12.sp)
+                if (android.os.Build.VERSION.SDK_INT >= 29) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(onClick = { viewModel.openCallScreeningRole(context) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Enable caller verification alerts")
+                    }
+                    Text("Optional Android role. JARVIS does not block or answer calls.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+                }
             }
         }
 

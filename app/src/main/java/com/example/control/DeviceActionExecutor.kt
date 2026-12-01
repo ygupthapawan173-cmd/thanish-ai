@@ -53,6 +53,10 @@ class DeviceActionExecutor(
             return blocked("Web search is disabled.")
         if (name != "live_web_search" && name != "run_routine" && preferences.settings.value.biometricSafetyLock)
             return blocked("Biometric protection enabled; use the matching foreground control for approval.")
+        val chain = if (name == "execute_approved_chain") {
+            AgentExecutionPolicy.parseApprovedChain(args.optString("steps_json"))
+                ?: return blocked("Invalid or unsupported chain. No actions dispatched.")
+        } else null
         val routine = if (name == "run_routine") {
             withContext(Dispatchers.IO) { database.findRoutineByNameOrTrigger(args.optString("routine_name")) }
                 ?: return blocked("Routine missing or ambiguous.")
@@ -64,6 +68,7 @@ class DeviceActionExecutor(
         if (!foregroundActionAllowed() || (name != "live_web_search" && name != "run_routine" && preferences.settings.value.biometricSafetyLock) ||
             (name == "live_web_search" && !preferences.settings.value.webSearchGrounding))
             return blocked("Action authorization expired or settings changed.")
+        if (chain != null) return executeApprovedChain(chain)
         if (routine != null) {
             val expiry = if (preferences.settings.value.biometricSafetyLock) {
                 if (!com.example.MainActivity.confirmRoutineBiometric(routine.name))
@@ -76,6 +81,40 @@ class DeviceActionExecutor(
                 .put("status", if (verified) "verified" else "unverified"))
         }
         return executeToolInternal(name, args, webSearchRunner = webSearchRunner, forceConfirmation = true)
+    }
+
+    private suspend fun executeApprovedChain(steps: List<AgentExecutionPolicy.ChainStep>): ToolExecutionOutput {
+        val svc = PanduAccessibilityService.instance ?: return blocked("Enable Accessibility before approving an app chain.")
+        if (!foregroundActionAllowed() || preferences.settings.value.biometricSafetyLock)
+            return blocked("Chain authorization unavailable.")
+        val installed = withContext(Dispatchers.Main) { phoneControl.getInstalledLauncherApps().map { it.packageId }.toSet() }
+        if (steps.any { it.tool == "open_app" && it.args.optString("app_name") !in installed })
+            return blocked("An approved app is not installed.")
+        val deadline = android.os.SystemClock.elapsedRealtime() + 20_000L
+        var activePackage = ""
+        var completed = 0
+        fun active(): Boolean = deviceUnlocked() && !preferences.settings.value.biometricSafetyLock &&
+            android.os.SystemClock.elapsedRealtime() < deadline && PanduAccessibilityService.instance === svc &&
+            runCatching { appContext.getSystemService(android.os.PowerManager::class.java)?.isInteractive == true }.getOrDefault(false)
+        for (step in steps) {
+            coroutineContext.ensureActive()
+            if (!active() || (activePackage.isNotBlank() && !svc.foregroundPackageMatches(activePackage)))
+                return blocked("Chain paused at step ${completed + 1}; app changed, device locked, or approval expired. $completed steps verified.")
+            if (!active()) return blocked("Chain authorization expired. $completed steps verified.")
+            val out = executeToolInternal(step.tool, step.args, forceConfirmation = true)
+            if (!out.responseJson.optBoolean("verified"))
+                return ToolExecutionOutput(JSONObject().put("result",
+                    "Chain paused at step ${completed + 1}: ${out.responseJson.optString("result")}. $completed prior steps verified.")
+                    .put("verified", false).put("status", "unverified"))
+            if (step.tool == "open_app") {
+                activePackage = step.args.optString("app_name")
+                if (!svc.foregroundPackageMatches(activePackage))
+                    return blocked("Chain paused: expected app not active.")
+            }
+            completed++
+        }
+        return ToolExecutionOutput(JSONObject().put("result", "Approved chain completed: $completed verified steps.")
+            .put("verified", true).put("status", "verified"))
     }
 
     suspend fun executeTool(
@@ -165,8 +204,13 @@ class DeviceActionExecutor(
                 "tap_screen_coordinates" -> PanduAccessibilityService.instance?.tapNormalizedCoordinates(
                     args.optInt("x_norm", 500), args.optInt("y_norm", 500), args.optString("label", "Visual Tap")
                 ) ?: "Accessibility Automation Service is OFF."
-                "type_screen_text" -> PanduAccessibilityService.instance?.typeTextIntoFocusedField(args.optString("text"))
-                    ?: "Accessibility Automation Service is OFF."
+                "type_screen_text" -> {
+                    val svc = PanduAccessibilityService.instance
+                    val label = args.optString("target_label")
+                    if (svc == null) "Accessibility Automation Service is OFF."
+                    else if (label.isNotBlank()) svc.typeTextIntoLabeledField(label, args.optString("target_package"), args.optString("text"))
+                    else svc.typeTextIntoFocusedField(args.optString("text"))
+                }
                 "scroll_screen" -> PanduAccessibilityService.instance?.scrollScreen(args.optString("direction", "down"))
                     ?: "Accessibility Automation Service is OFF."
                 "navigate_device" -> PanduAccessibilityService.instance?.performDeviceNavigation(args.optString("action", "back"))

@@ -104,6 +104,15 @@
         <!-- Unified Background & Screen-Lock Microphone Voice Service -->
         <service android:name=".omega.OnlineBackgroundVoiceService" android:exported="false" android:stopWithTask="false" android:foregroundServiceType="microphone|mediaPlayback" />
 
+        <!-- Optional system-selected caller verification, no call audio or blocking. -->
+        <service android:name=".control.JarvisCallScreeningService"
+            android:exported="true" android:permission="android.permission.BIND_SCREENING_SERVICE"
+            android:label="JARVIS Call Verification">
+            <intent-filter>
+                <action android:name="android.telecom.CallScreeningService" />
+            </intent-filter>
+        </service>
+
         <!-- Notification Reader & Confirmed Direct Reply Service -->
         <service
             android:name=".control.AssistantNotificationListener"

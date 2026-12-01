@@ -483,7 +483,7 @@ class OnlineBackgroundVoiceService : Service() {
             onTurnFinished = { if (phase == "Live") returnToWake("Listening for Hey JARVIS") },
             shouldRouteConfirmedInput = { repository.requiresCommandRouting(it) },
             shouldRouteWithNativeSearch = { repository.requiresCommandRouting(it, preferNativeSearch = true) },
-            searchEnabledProvider = { prefs.settings.value.webSearchGrounding },
+            searchEnabledProvider = { prefs.settings.value.webSearchGrounding && !prefs.settings.value.zeroQuotaWebSearch },
             searchTool = { query -> repository.searchLiveWeb(query) },
             deviceEnabledProvider = { prefs.settings.value.nativeLiveDeviceControl && allowedOnlineAction() &&
                 HandsFreeWakePolicy.localActionAllowed(screenReady(), lockedVoiceSession, prefs.settings.value.biometricSafetyLock) },

@@ -116,4 +116,15 @@ class V105SmartActionTest {
         assertEquals("…", com.example.ai.formatForSpeech("abcdef", 1))
     }
 
+    @Test fun boundedApprovedChainsRejectUnboundFieldsAndDangerousActions() {
+        val p = com.example.ai.AgentExecutionPolicy
+        val safe = """[{"tool":"open_app","args":{"app_name":"com.example.notes"}},{"tool":"type_screen_text","args":{"target_package":"com.example.notes","target_label":"Note","text":"hello"}}]"""
+        assertEquals(2, p.parseApprovedChain(safe)?.size)
+        assertNull(p.parseApprovedChain(safe.replace("\"target_package\":\"com.example.notes\"", "\"target_package\":\"com.example.other\"")))
+        assertNull(p.parseApprovedChain(safe.replace("type_screen_text", "tap_screen_coordinates")))
+        assertNull(p.parseApprovedChain("[]"))
+        assertTrue(p.isScreenMutation("execute_approved_chain"))
+        assertEquals("verified", p.resultStatus("type_screen_text", "Typed text; field value verified."))
+    }
+
 }

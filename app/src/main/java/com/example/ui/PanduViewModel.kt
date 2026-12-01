@@ -216,7 +216,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         onTurnFinished = { OnlineBackgroundVoiceService.foregroundReleased() },
         shouldRouteConfirmedInput = { repository.requiresCommandRouting(it) },
         shouldRouteWithNativeSearch = { repository.requiresCommandRouting(it, preferNativeSearch = true) },
-        searchEnabledProvider = { preferences.settings.value.webSearchGrounding },
+        searchEnabledProvider = { preferences.settings.value.webSearchGrounding && !preferences.settings.value.zeroQuotaWebSearch },
         searchTool = { query -> repository.searchLiveWeb(query) },
         deviceEnabledProvider = { preferences.settings.value.nativeLiveDeviceControl && preferences.settings.value.geminiEnabled &&
             !preferences.settings.value.biometricSafetyLock && AgentHudBus.isAppInForeground.value &&
@@ -434,20 +434,36 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch(engineHandler) {
             NotificationInbox.priorityAlerts.collect { alert ->
-                val settings = preferences.settings.value
-                val current = _uiState.value
-                val unlocked = runCatching {
-                    appContext.getSystemService(KeyguardManager::class.java)?.isDeviceLocked == false
-                }.getOrDefault(false)
-                if (settings.privatePriorityAlerts && settings.autoSpeak && !settings.micPrivacyMuted &&
-                    AgentHudBus.isAppInForeground.value && unlocked &&
-                    !current.isThinking && !current.isListening && !current.isSpeaking &&
-                    !current.liveDuplexState.isConnected && !current.liveDuplexState.isConnecting &&
-                    !AgentHudBus.isMainMicBusy.value && !AgentHudBus.isTtsBusy.value &&
-                    !com.example.voice.VoiceMic.lease.isBusy()) {
+                // Only generic, opted-in alerts. Wait for idle foreground audio; expire
+                // after 60 seconds and never interrupt a call or another microphone owner.
+                fun ready(): Boolean {
+                    val s = preferences.settings.value
+                    val cur = _uiState.value
+                    val safe = runCatching {
+                        appContext.getSystemService(KeyguardManager::class.java)?.isDeviceLocked == false &&
+                            appContext.getSystemService(PowerManager::class.java)?.isInteractive == true &&
+                            appContext.getSystemService(android.media.AudioManager::class.java)?.mode == android.media.AudioManager.MODE_NORMAL
+                    }.getOrDefault(false)
+                    return s.privatePriorityAlerts && s.autoSpeak && !s.micPrivacyMuted &&
+                        AgentHudBus.isAppInForeground.value && safe &&
+                        !cur.isThinking && !cur.isListening && !cur.isSpeaking &&
+                        !cur.liveDuplexState.isConnected && !cur.liveDuplexState.isConnecting &&
+                        !AgentHudBus.isMainMicBusy.value && !AgentHudBus.isTtsBusy.value &&
+                        !com.example.voice.VoiceMic.lease.isBusy()
+                }
+                val permitted = withTimeoutOrNull(60_000L) {
+                    while (!ready()) {
+                        val s = preferences.settings.value
+                        if (!s.privatePriorityAlerts || !s.autoSpeak || s.micPrivacyMuted) return@withTimeoutOrNull false
+                        delay(500L)
+                    }
+                    true
+                } == true
+                if (permitted && ready()) {
+                    val settings = preferences.settings.value
                     val telugu = settings.languageTag.startsWith("te", true) ||
                         (settings.languageTag == "auto" && java.util.Locale.getDefault().language == "te")
-                    ttsController.configure(if (telugu) "te-IN" else "en-IN", localOnly = true)
+                    ttsController.configure(if (telugu) "te-IN" else "en-IN")
                     ttsController.speak(alert.message(telugu), offlinePreview = true)
                 }
             }
@@ -1134,6 +1150,47 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openAccessibilitySettings() {
         actionExecutor.phoneControl.openSystemSetting("accessibility")
+    }
+
+    fun openGoogleSearchInBrowser(query: String) {
+        val clean = com.example.ai.SmartAiTaskRouter.cleanPublicSearchQuery(query)
+        if (clean.isBlank() || com.example.security.DiagnosticRedaction.clean(clean) != clean ||
+            !actionExecutor.foregroundActionAllowed()) {
+            _uiState.update { it.copy(statusBanner = "Google search blocked: empty/private query or device locked.") }
+            return
+        }
+        val url = Uri.Builder().scheme("https").authority("www.google.com").appendPath("search")
+            .appendQueryParameter("q", clean).appendQueryParameter("gl", "IN")
+            .appendQueryParameter("hl", if (clean.any { it in '\u0C00'..'\u0C7F' }) "te" else "en").build()
+        runCatching { appContext.startActivity(Intent(Intent.ACTION_VIEW, url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            .onFailure { _uiState.update { it.copy(statusBanner = "No browser available for Google Search.") } }
+    }
+
+    fun openCallScreeningRole(context: android.content.Context) {
+        if (Build.VERSION.SDK_INT < 29 || !actionExecutor.foregroundActionAllowed()) return
+        val roles = context.getSystemService(android.app.role.RoleManager::class.java)
+        if (roles == null || !roles.isRoleAvailable(android.app.role.RoleManager.ROLE_CALL_SCREENING)) {
+            _uiState.update { it.copy(statusBanner = "Call screening is unavailable on this device.") }
+            return
+        }
+        if (roles.isRoleHeld(android.app.role.RoleManager.ROLE_CALL_SCREENING)) {
+            _uiState.update { it.copy(statusBanner = "Call verification role enabled; manage it in Android default apps.") }
+            return
+        }
+        var host = context
+        while (host is android.content.ContextWrapper && host !is android.app.Activity) {
+            val next = host.baseContext
+            if (next === host) break
+            host = next
+        }
+        val activity = host as? android.app.Activity
+        if (activity == null || activity.isFinishing || activity.isDestroyed) {
+            _uiState.update { it.copy(statusBanner = "Open JARVIS Control to select call screening.") }
+            return
+        }
+        @Suppress("DEPRECATION")
+        val request = runCatching { activity.startActivityForResult(roles.createRequestRoleIntent(android.app.role.RoleManager.ROLE_CALL_SCREENING), 1943) }
+        request.onFailure { _uiState.update { it.copy(statusBanner = "Open Android default apps to select call screening.") } }
     }
 
     fun openNotificationListenerSettings() {

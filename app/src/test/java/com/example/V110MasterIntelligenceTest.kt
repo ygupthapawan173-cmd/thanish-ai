@@ -434,4 +434,17 @@ class V110MasterIntelligenceTest {
         assertTrue(runCatching { WebResearchClient.parseNewsRss("<!DOCTYPE rss><rss/>") }.isFailure)
     }
 
+    @Test fun nativeUtilitiesAndMarketSearchRemainBounded() {
+        assertEquals("2 km ≈ 2000 m", com.example.ai.OfflineUnitConverter.answer("2 km to m"))
+        assertEquals("12 * 3 = 36", com.example.ai.OfflineUnitConverter.answer("calculate 12 * 3"))
+        assertEquals("Division by zero is undefined.", com.example.ai.OfflineUnitConverter.answer("calculate 12 / 0"))
+        assertNull(com.example.ai.OfflineUnitConverter.answer("delete files"))
+        assertTrue(WebResearchClient.searchEngineOrder("బంగారం ధర").contains("Google News RSS"))
+        val source = com.example.ai.WebSourceReference("Definition", "https://en.wikipedia.org/wiki/Example", "Wikipedia")
+        assertEquals(900_000L, WebResearchClient.searchCacheTtlMs("define example", listOf(source)))
+        assertEquals(60_000L, WebResearchClient.searchCacheTtlMs("gold price today", listOf(source)))
+        assertTrue(WebResearchClient.marketExcerptScore("gold price today", "22K gold ₹7,500 per gram") >
+            WebResearchClient.marketExcerptScore("gold price today", "Gold market news"))
+    }
+
 }

@@ -276,8 +276,8 @@ class PanduAiRepository(
         val s = settingsProvider()
         val plan = MasterAiBrain.classifyAndPlan(prompt, s.intelligenceMode, configuredLanguage = s.languageTag,
             webSearchEnabled = s.webSearchGrounding, deepResearchEnabled = s.deepResearchEnabled)
-        if (DirectDeviceCommand.parsePlan(prompt) != null || plan.releaseAction != null) return true
-        if (preferNativeSearch && s.webSearchGrounding && plan.requiresWebSearch && !plan.prefersDeepResearch) return false
+        if (DirectDeviceCommand.parsePlan(prompt) != null || OfflineUnitConverter.answer(prompt) != null || plan.releaseAction != null) return true
+        if (preferNativeSearch && !s.zeroQuotaWebSearch && s.webSearchGrounding && plan.requiresWebSearch && !plan.prefersDeepResearch) return false
         return plan.requiresWebSearch || plan.prefersDeepResearch || plan.intelligenceMode == IntelligenceMode.DEEP
     }
 
@@ -296,7 +296,7 @@ class PanduAiRepository(
     // Live returns the excerpts on its own socket. Only Telugu query normalization may use a bounded free text call.
     internal suspend fun searchLiveWeb(query: String): Result<WebResearchResult> {
         val current = settingsProvider()
-        if (!current.webSearchGrounding || !current.cloudAudioConsentGranted || current.micPrivacyMuted) {
+        if (!current.webSearchGrounding || current.zeroQuotaWebSearch || !current.cloudAudioConsentGranted || current.micPrivacyMuted) {
             return Result.failure(IOException("Web search is disabled"))
         }
         val normalized = if (current.zeroQuotaWebSearch) SmartAiTaskRouter.cleanPublicSearchQuery(query)
@@ -309,6 +309,7 @@ class PanduAiRepository(
 
     suspend fun answerBackgroundQuestion(prompt: String, allowExplicitLocal: () -> Boolean = { false }, onSpeechPartial: (String) -> Unit = {}): Result<BackgroundSearchReply> = withContext(Dispatchers.IO) {
         CreatorIdentity.reply(prompt)?.let { return@withContext Result.success(BackgroundSearchReply(it)) }
+        OfflineUnitConverter.answer(prompt)?.let { return@withContext Result.success(BackgroundSearchReply(it, nativeWebReply = true)) }
         val explicit = DirectDeviceCommand.parsePlan(prompt)
         if (explicit != null) {
             if (explicit.any { it.tool !in DirectDeviceCommand.liveHardwareTools } || !allowExplicitLocal()) {
@@ -435,6 +436,15 @@ class PanduAiRepository(
                         intelligenceMode = plan.intelligenceMode
                     )
                 )
+            }
+        }
+
+        if (attachedImageBase64.isNullOrBlank()) {
+            OfflineUnitConverter.answer(userMessage)?.let { answer ->
+                return@withContext Result.success(AgentReplyResult(replyText = answer,
+                    usedModel = "local-utility", providerUsed = "Offline Utility",
+                    latencyMs = (System.currentTimeMillis() - started).coerceAtLeast(1L),
+                    domain = plan.domain, intelligenceMode = plan.intelligenceMode, nativeWebReply = true))
             }
         }
 
@@ -1112,7 +1122,7 @@ class PanduAiRepository(
         add("dial_contact", "Open dialer with contact or number for explicit call confirmation.", mapOf("contact_or_number" to ("STRING" to "Contact or phone number")), listOf("contact_or_number"))
         add("tap_ui_text", "Tap visible UI button via Accessibility automation.", mapOf("target_text" to ("STRING" to "Button text")), listOf("target_text"))
         add("tap_screen_coordinates", "Tap normalized coordinates 0..1000 via Accessibility.", mapOf("x_norm" to ("INTEGER" to "0-1000"), "y_norm" to ("INTEGER" to "0-1000"), "label" to ("STRING" to "Label")), listOf("x_norm", "y_norm"))
-        add("type_screen_text", "Type text into focused editable box.", mapOf("text" to ("STRING" to "Text")), listOf("text"))
+        add("type_screen_text", "Type into a focused editable box or exact unique field in an approved app. For labeled typing specify target_label and exact target_package.", mapOf("text" to ("STRING" to "Text"), "target_label" to ("STRING" to "Exact field label"), "target_package" to ("STRING" to "Exact approved app package")), listOf("text"))
         add("scroll_screen", "Scroll active screen up or down.", mapOf("direction" to ("STRING" to "up or down")), listOf("direction"))
         add("navigate_device", "Perform back, home, recents, notifications.", mapOf("action" to ("STRING" to "back, home, recents, or notifications")), listOf("action"))
         add("capture_screen_vision", "Capture live screenshot for visual inspection.")
@@ -1123,6 +1133,7 @@ class PanduAiRepository(
         add("get_battery_status", "Read phone battery percentage and charging state.")
         add("open_system_settings", "Open Android system settings section.", mapOf("section" to ("STRING" to "Section")), listOf("section"))
         add("run_routine", "Execute a scheduled automation.", mapOf("routine_name" to ("STRING" to "Automation name")), listOf("routine_name"))
+        add("execute_approved_chain", "Propose 2 to 4 steps for explicit user approval. Only open_app (exact installed package as app_name), toggle_flashlight, set_media_volume, get_battery_status, and type_screen_text (exact target_package from preceding open_app, target_label and text). No submission, payment, clicks, or automatic retry. Stops on unverified outcomes.", mapOf("steps_json" to ("STRING" to "JSON array of objects with tool and args fields")), listOf("steps_json"))
         return JSONArray().put(JSONObject().put("function_declarations", declarations))
     }
 

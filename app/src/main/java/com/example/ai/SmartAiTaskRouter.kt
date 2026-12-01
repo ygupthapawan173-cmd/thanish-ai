@@ -30,6 +30,7 @@ object SmartAiTaskRouter {
     /** Keep Telugu vowel marks, dates, units, place names and negation intact. */
     internal fun cleanPublicSearchQuery(raw: String): String =
         raw.trim().replace(Regex("(?i)^(?:hey jarvis|hi jarvis|jarvis|హే జార్విస్|జార్విస్)[, :]+"), "")
+            .replace(Regex("(?i)^(?:please search (?:the web )?for|search (?:the web )?for|google search for|వెబ్‌లో వెతుకు|సెర్చ్ చేయి)\\s+"), "")
             .replace(Regex("\\s+"), " ").trim().take(400)
 
     /** Restrict speculative/streamed voice requests to ordinary questions, not phone actions. */

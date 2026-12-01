@@ -197,3 +197,27 @@ class AssistantNotificationListener : NotificationListenerService() {
         if (sbn != null) NotificationInbox.removeByKey(sbn.key)
     }
 }
+
+/** User-selected Android role. Allow every call; only report a failed carrier verification.
+ * No caller number or call audio is captured, stored or uploaded. */
+class JarvisCallScreeningService : android.telecom.CallScreeningService() {
+    override fun onScreenCall(callDetails: android.telecom.Call.Details) {
+        if (android.os.Build.VERSION.SDK_INT < 29 ||
+            callDetails.callDirection != android.telecom.Call.Details.DIRECTION_INCOMING) return
+        respondToCall(callDetails, android.telecom.CallScreeningService.CallResponse.Builder().setDisallowCall(false).build())
+        if (android.os.Build.VERSION.SDK_INT < 30 ||
+            callDetails.callerNumberVerificationStatus != android.telecom.Connection.VERIFICATION_STATUS_FAILED) return
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        val manager = getSystemService(android.app.NotificationManager::class.java) ?: return
+        val channel = "jarvis_call_verification"
+        manager.createNotificationChannel(android.app.NotificationChannel(channel, "Call verification", android.app.NotificationManager.IMPORTANCE_DEFAULT))
+        val notice = Notification.Builder(this, channel)
+            .setSmallIcon(com.example.R.drawable.mic_ic_jarvis_helmet)
+            .setContentTitle("Caller verification warning")
+            .setContentText("Carrier verification failed. Verify the caller independently.")
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setAutoCancel(true).build()
+        runCatching { manager.notify(1943, notice) }
+    }
+}

@@ -119,6 +119,46 @@ class PanduAccessibilityService : AccessibilityService() {
         }.getOrElse { "Accessibility window busy: ${it.message ?: "retry"}" }
     }
 
+    /** Exact and unique editable target in the approved package. */
+    internal suspend fun typeTextIntoLabeledField(label: String, targetPackage: String, text: String): String =
+        withContext(Dispatchers.Main) {
+            val q = label.trim()
+            if (!available() || q.length !in 1..120 || targetPackage.isBlank() || text.length !in 1..4000)
+                return@withContext "Invalid or unauthorized labeled input."
+            val protectedLabel = Regex("""(?i)\b(?:password|passcode|pin|otp|cvv|card|upi|verification|security code|payment|amount|bank|account|transfer|beneficiary|recipient)\b|పాస్‌వర్డ్|ఓటీపీ|పిన్|డబ్బు|చెల్లింపు""")
+            if (protectedLabel.containsMatchIn(q) || com.example.security.DiagnosticRedaction.clean(text) != text)
+                return@withContext "Protected field or input; enter manually."
+            runCatching {
+                val root = rootInActiveWindow ?: return@withContext "No active window."
+                if (root.packageName?.toString() != targetPackage) return@withContext "Approved app is not active."
+                val pending = java.util.ArrayDeque<AccessibilityNodeInfo>()
+                pending.add(root)
+                val matches = mutableListOf<AccessibilityNodeInfo>()
+                var visited = 0
+                while (pending.isNotEmpty() && visited++ < 1200) {
+                    val node = pending.removeLast()
+                    val hint = if (Build.VERSION.SDK_INT >= 26) node.hintText?.toString().orEmpty() else ""
+                    val desc = node.contentDescription?.toString().orEmpty()
+                    if (node.isEditable && node.isEnabled && node.isVisibleToUser && !node.isPassword &&
+                        !protectedLabel.containsMatchIn("$hint $desc") &&
+                        (hint.equals(q, true) || desc.equals(q, true))) matches.add(node)
+                    if (matches.size > 1) return@withContext "Multiple matching fields; specify a unique field."
+                    if (node.childCount > 200 || pending.size + visited + node.childCount > 1200)
+                        return@withContext "Window too complex; use manual input."
+                    for (i in 0 until node.childCount) node.getChild(i)?.let { pending.add(it) }
+                }
+                if (pending.isNotEmpty()) return@withContext "Window too complex; use manual input."
+                val field = matches.singleOrNull() ?: return@withContext "No unique editable field matched."
+                if (!available() || rootInActiveWindow?.packageName?.toString() != targetPackage)
+                    return@withContext "Active app changed; action blocked."
+                val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
+                if (!field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) "Unable to type."
+                else if (field.refresh() && field.text?.toString() == text &&
+                    rootInActiveWindow?.packageName?.toString() == targetPackage) "Typed text; field value verified."
+                else "Typed text; outcome unverified."
+            }.getOrElse { "Unable to type into labeled field." }
+        }
+
     private fun findBounded(root: AccessibilityNodeInfo?, matches: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
         if (root == null) return null
         val pending = java.util.ArrayDeque<AccessibilityNodeInfo>()
