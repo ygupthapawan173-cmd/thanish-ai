@@ -434,6 +434,23 @@ class V110MasterIntelligenceTest {
         assertTrue(runCatching { WebResearchClient.parseNewsRss("<!DOCTYPE rss><rss/>") }.isFailure)
     }
 
+    @Test fun structuredDirectAnswerRequiresKnownWeatherSource() {
+        val source = com.example.ai.WebSourceReference(
+            "Vijayawada weather (Open-Meteo)",
+            "https://api.open-meteo.com/v1/forecast?latitude=16.5&longitude=80.6",
+            "Open-Meteo",
+            "Model-based current conditions at 2026-12-02T02:00 Asia/Kolkata: temperature_2m: 25.0 °C. Data: Open-Meteo."
+        )
+        val answer = WebResearchClient.structuredWeatherAnswer("weather in Vijayawada", "weather in Vijayawada", listOf(source))
+        assertTrue(answer.orEmpty().contains("25.0 °C"))
+        assertTrue(answer.orEmpty().contains(source.url))
+        assertTrue(answer.orEmpty().contains("2026-12-02T02:00"))
+        assertEquals(null, WebResearchClient.structuredWeatherAnswer("gold price today", "gold price today", listOf(source)))
+        assertEquals(null, WebResearchClient.structuredWeatherAnswer("weather in Vijayawada", "weather in Vijayawada", listOf(source.copy(provider = "Google"))))
+        assertEquals(null, WebResearchClient.structuredWeatherAnswer("weather in Vijayawada", "weather in Vijayawada", listOf(source.copy(url = "https://example.org/v1/forecast"))))
+        assertTrue(WebResearchClient.searchEngineOrder("latest cricket score today").contains("Google News RSS"))
+    }
+
     @Test fun nativeUtilitiesAndMarketSearchRemainBounded() {
         assertEquals("2 km ≈ 2000 m", com.example.ai.OfflineUnitConverter.answer("2 km to m"))
         assertEquals("12 * 3 = 36", com.example.ai.OfflineUnitConverter.answer("calculate 12 * 3"))

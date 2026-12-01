@@ -593,8 +593,8 @@ class PanduAiRepository(
     }
 
     private fun liveSearchUnavailable(plan: BrainTaskPlan): String =
-        if (plan.responseLanguage == "te-IN") "ప్రస్తుతం తాజా సమాచారాన్ని నిర్ధారించలేకపోయాను. దయచేసి మళ్లీ అడగండి."
-        else "I couldn't verify the latest information right now. Please try again."
+        if (plan.responseLanguage == "te-IN") "ప్రస్తుతం తాజా సమాచారాన్ని నిర్ధారించలేకపోయాను. మళ్లీ అడగండి లేదా యాప్‌లో Google Search (browser) ఎంపికను ఉపయోగించండి."
+        else "I couldn't verify the latest information right now. Try again or use Google Search (browser) in the app."
 
     private suspend fun fastVoiceReply(
         slots: List<ApiSlot>, query: String, plan: BrainTaskPlan, s: OmegaSettings,

@@ -492,8 +492,9 @@ internal class WebResearchClient {
             ranked.sortedByDescending { marketExcerptScore(cleanQuery, it.excerpt) } else ranked, 6)
         val hostCount = independentHostCount(sources)
         val note = "Public excerpts from $hostCount distinct registrable source domains; ownership, independence and factual agreement are not verified."
+        val direct = structuredWeatherAnswer(cleanQuery, original.ifBlank { cleanQuery }, sources)
         val combined = WebResearchResult(
-            (note + "\n" + (if (isPreciousMetalQuery(cleanQuery))
+            (if (direct != null) direct else note + "\n" + (if (isPreciousMetalQuery(cleanQuery))
                 "Market excerpts are not verified live quotes. Confirm date, city, purity and unit.\n" +
                     sources.joinToString("\n") { it.excerpt + " [" + it.url + "]" }
                 else chosen.joinToString("\n\n") { it.engineUsed + ":\n" + it.answerText })).take(4800),
@@ -632,6 +633,23 @@ internal class WebResearchClient {
             return name.takeIf { it.isNotBlank() }
         }
 
+        // Direct answers use a known structured provider, not scraped Google answer boxes.
+        // Keep the source URL, observation time and original units; do not infer missing values.
+        internal fun structuredWeatherAnswer(query: String, original: String, sources: List<WebSourceReference>): String? {
+            if (weatherCity(query) == null) return null
+            val source = sources.firstOrNull { ref ->
+                val url = ref.url.toHttpUrlOrNull()
+                ref.provider == "Open-Meteo" && url != null && url.isHttps &&
+                    url.host == "api.open-meteo.com" && url.encodedPath == "/v1/forecast" &&
+                    ref.excerpt.startsWith("Model-based current conditions at ") &&
+                    ref.excerpt.endsWith("Data: Open-Meteo.")
+            } ?: return null
+            val label = if (original.any { it in '\u0C00'..'\u0C7F' })
+                "ప్రత్యక్ష వాతావరణ సమాచారం (వాతావరణ నమూనా ఆధారంగా):"
+                else "Direct weather answer (model-based conditions):"
+            return label + "\n" + source.title + "\n" + source.excerpt + " [" + source.url + "]"
+        }
+
         internal fun isPreciousMetalQuery(query: String): Boolean =
             Regex("""(?i)\b(?:gold|silver)\b|బంగారం|వెండి""").containsMatchIn(query) &&
                 Regex("""(?i)\b(?:price|prices|rate|rates|today|current|22k|24k|18k)\b|ధర|రేటు|ఈరోజు|నేడు""").containsMatchIn(query)
@@ -663,7 +681,7 @@ internal class WebResearchClient {
                 Regex("\\b(?:clinical|medical|study|research|pubmed|journal|trial|scientific)\\b|పరిశోధన").containsMatchIn(q) ->
                     listOf("Europe PMC", "DuckDuckGo", "Wikipedia")
                 Regex("\\b(?:latest|current|today|price|rate|score|weather|temperature|now)\\b|ఈరోజు|తాజా|ధర|రేటు|వాతావరణం").containsMatchIn(q) ->
-                    listOf("DuckDuckGo", "GDELT")
+                    listOf("DuckDuckGo", "GDELT", "Google News RSS")
                 else -> listOf("DuckDuckGo", "Wikipedia", "Wikidata")
             }
         }
