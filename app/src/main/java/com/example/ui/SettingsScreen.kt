@@ -77,7 +77,7 @@ import androidx.compose.foundation.layout.Box
 private data class SettingsSectionMeta(val index: Int, val title: String, val subtitle: String, val aliases: String)
 
 private val SETTINGS_SECTIONS = listOf(
-    SettingsSectionMeta(0, "API Connections", "Gemini · Sarvam · Internet search", "api key gemini"),
+    SettingsSectionMeta(0, "API Connections", "Two Gemini keys · built-in internet search", "api key gemini"),
     SettingsSectionMeta(1, "Voice & Language", "Telugu priority · natural voice", "voice offline wake lock telugu live audio"),
     SettingsSectionMeta(2, "AI Model Management", "Free priority, paid authorization & catalog discovery", "models discover health free paid"),
     SettingsSectionMeta(3, "Background Service", "Foreground microphone service & battery optimization", "battery background service ram"),
@@ -360,29 +360,19 @@ private fun LiveDiagnosticXRay(uiState: PanduUiState, viewModel: PanduViewModel)
 @Composable
 private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewModel) {
     val s = uiState.settings
-    var searchExpanded by rememberSaveable { mutableStateOf(false) }
-    var searchKeyDraft by remember { mutableStateOf("") }
-    var searchKeyError by remember { mutableStateOf("") }
-    var exaDraft by remember { mutableStateOf("") }
-    var exaError by remember { mutableStateOf("") }
     var keyDraft by remember { mutableStateOf("") }
     var labelDraft by remember { mutableStateOf("") }
     var editingId by remember { mutableStateOf<String?>(null) }
     var keyError by remember { mutableStateOf("") }
     var removeId by remember { mutableStateOf<String?>(null) }
-    var slotProvider by remember { mutableStateOf(SlotProvider.GEMINI) }
-    val geminiSlots = uiState.slots.filter { it.provider == slotProvider }
-    val selectedKey = if (slotProvider == SlotProvider.SARVAM) s.effectiveSarvamKey() else s.effectiveGeminiKey()
+    val slotProvider = SlotProvider.GEMINI
+    val geminiSlots = uiState.slots.filter { it.provider == SlotProvider.GEMINI }
+    val selectedKey = s.effectiveGeminiKey()
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(Modifier.fillMaxWidth().omegaGlassCard(20.dp, highlighted = true).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("SECURE API SLOTS", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(SlotProvider.GEMINI, SlotProvider.SARVAM).forEach { provider ->
-                    FilterChip(selected = slotProvider == provider, onClick = { slotProvider = provider; editingId = null; keyDraft = ""; labelDraft = ""; keyError = "" }, label = { Text(if (provider == SlotProvider.GEMINI) "Gemini" else "Sarvam") })
-                }
-            }
-            if (slotProvider == SlotProvider.SARVAM) Text("Optional Sarvam speech services may incur charges. Adding a key authorizes usage subject to cloud consent.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+            Text("Gemini · Primary + Backup", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
             Text("${geminiSlots.size}/${com.example.data.ApiSlotManager.MAX_SLOTS} configured", color = OmegaColors.IceWhite, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             geminiSlots.forEach { slot ->
                 Column(Modifier.fillMaxWidth().omegaGlassCard(14.dp).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -398,6 +388,11 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
                     }
                     BrainToggleRow("Enabled", slot.enabled) { viewModel.toggleSlot(slot.id, it) }
                 }
+            }
+            repeat((com.example.data.ApiSlotManager.MAX_SLOTS - geminiSlots.size).coerceAtLeast(0)) { emptyIndex ->
+                Text("Gemini slot " + (geminiSlots.size + emptyIndex + 1) + " · Not configured",
+                    color = OmegaColors.MutedSlate, fontSize = 12.sp,
+                    modifier = Modifier.fillMaxWidth().omegaGlassCard(14.dp).padding(12.dp))
             }
             if (editingId != null || geminiSlots.size < com.example.data.ApiSlotManager.MAX_SLOTS) {
                 OutlinedTextField(value = labelDraft, onValueChange = { labelDraft = it.take(40) }, label = { Text("Slot label") }, singleLine = true, colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
@@ -430,56 +425,15 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
                 confirmButton = { Button(onClick = { if (!viewModel.deleteSlot(id)) keyError = "Could not remove slot"; removeId = null }) { Text("Remove") } },
                 dismissButton = { OutlinedButton(onClick = { removeId = null }) { Text("Cancel") } })
         }
-        OutlinedButton(onClick = { searchExpanded = !searchExpanded }, modifier = Modifier.fillMaxWidth()) {
-            Text(if (searchExpanded) "Hide search settings" else "Internet search settings")
-        }
-        if (searchExpanded) {
         Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Live Web Search • Tavily", color = OmegaColors.NeonCyan, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Text(if (s.tavilySearchKey.isNotBlank()) "Key configured • verify with a live query" else "Free search key required if Google grounding is unavailable",
+            Text("Built-in Web Search", color = OmegaColors.NeonCyan, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text("DuckDuckGo · Google fallback · No separate search API key",
                 color = OmegaColors.MutedSlate, fontSize = 12.sp)
-            Text("Free account only; keep paid overage disabled.",
-                color = OmegaColors.MutedSlate, fontSize = 12.sp)
-            OutlinedTextField(value = searchKeyDraft, onValueChange = { searchKeyDraft = it.take(256); searchKeyError = "" },
-                label = { Text("Tavily free API key") }, singleLine = true,
-                visualTransformation = PasswordVisualTransformation(), colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {
-                    runCatching { viewModel.updateSettings { it.copy(tavilySearchKey = searchKeyDraft.trim()) } }
-                        .onSuccess { searchKeyDraft = ""; searchKeyError = "" }
-                        .onFailure { searchKeyError = "Could not securely store search key" }
-                }, enabled = searchKeyDraft.trim().startsWith("tvly-")) { Text("Add Search Key") }
-                OutlinedButton(onClick = {
-                    runCatching { viewModel.updateSettings { it.copy(tavilySearchKey = "") } }
-                        .onSuccess { searchKeyDraft = ""; searchKeyError = "" }
-                        .onFailure { searchKeyError = "Could not remove search key" }
-                }, enabled = s.tavilySearchKey.isNotBlank()) { Text("Remove") }
+            BrainToggleRow("Live Internet Search", s.webSearchGrounding) { checked ->
+                viewModel.updateSettings { it.copy(webSearchGrounding = checked) }
             }
-            if (searchKeyError.isNotBlank()) Text(searchKeyError, color = OmegaColors.AmberWarn, fontSize = 12.sp)
-            Text("Get a free key at app.tavily.com", color = OmegaColors.NeonCyan, fontSize = 12.sp)
-        }
-
-        Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Web Search fallback • Exa", color = OmegaColors.NeonCyan, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Text(if (s.exaSearchKey.isNotBlank()) "Key configured • verify with a live query" else "Optional free account key", color = OmegaColors.MutedSlate, fontSize = 12.sp)
-            Text("Tavily first, Exa Lite fallback (cached excerpts). Local monthly attempts: Tavily " + com.example.data.ApiQuotaTracker.searchUsage("tavily") + "/1000 • Exa " + com.example.data.ApiQuotaTracker.searchUsage("exa") + "/2500. Provider balances can differ. Keep paid billing disabled at both providers.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-            OutlinedTextField(value = exaDraft, onValueChange = { exaDraft = it.take(256); exaError = "" }, label = { Text("Exa free API key") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {
-                    runCatching { viewModel.updateSettings { it.copy(exaSearchKey = exaDraft.trim()) } }
-                        .onSuccess { exaDraft = ""; exaError = "" }
-                        .onFailure { exaError = "Could not securely store search key" }
-                }, enabled = exaDraft.trim().isNotBlank()) { Text("Add Exa Key") }
-                OutlinedButton(onClick = {
-                    runCatching { viewModel.updateSettings { it.copy(exaSearchKey = "") } }
-                        .onSuccess { exaDraft = ""; exaError = "" }
-                        .onFailure { exaError = "Could not remove search key" }
-                }, enabled = s.exaSearchKey.isNotBlank()) { Text("Remove") }
-            }
-            if (exaError.isNotBlank()) Text(exaError, color = OmegaColors.AmberWarn, fontSize = 12.sp)
-            Text("Free account: dashboard.exa.ai", color = OmegaColors.NeonCyan, fontSize = 12.sp)
-        }
-
+            Text("Search sends the query to public search providers. Availability and snippet accuracy depend on the provider.",
+                color = OmegaColors.MutedSlate, fontSize = 11.sp)
         }
         uiState.diagnosticResult?.let { diag ->
             Text(DiagnosticRedaction.clean(diag.summary), color = if (diag.isSuccess) OmegaColors.EmeraldLive else OmegaColors.CrimsonErr, fontSize = 12.sp)

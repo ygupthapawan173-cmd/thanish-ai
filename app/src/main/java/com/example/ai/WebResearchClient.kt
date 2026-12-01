@@ -35,6 +35,7 @@ data class WebResearchResult(
 
 /**
  * Real Live Internet Search & Website Content Extraction (Section 5):
+ * - Keyless built-in search (DuckDuckGo HTML, then Google HTML)
  * - Gemini Google Search Grounding (`tools: [{"google_search": {}}]`)
  * - Gemini Deep Research (`POST /v1beta/interactions` background workflow + polling)
  * - SSRF-protected public HTTPS website extraction with explicit untrusted-data fencing
@@ -231,42 +232,42 @@ internal class WebResearchClient {
         }.onFailure { if (it is CancellationException) throw it }
     }
 
-    /** Independent search: no Gemini grounding tools or additional model tokens. */
-    suspend fun searchTavily(apiKey: String, query: String): Result<WebResearchResult> = withContext(Dispatchers.IO) {
-        runCatching {
-            require(apiKey.trim().startsWith("tvly-")) { "Configure a Tavily free Search key" }
-            val cleanQuery = query.trim().take(400)
-            require(cleanQuery.isNotBlank()) { "Empty search query" }
-            val payload = JSONObject().put("query", cleanQuery)
-                .put("search_depth", "basic").put("auto_parameters", false)
-                .put("max_results", 5).put("include_answer", "basic")
-                .put("include_raw_content", false)
-            val request = Request.Builder().url("https://api.tavily.com/search")
-                .header("Authorization", "Bearer " + apiKey.trim())
-                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
-            providerClient.newCall(request).awaitParsed { response ->
-                val raw = response.boundedJsonText(512L * 1024L)
-                if (!response.isSuccessful) throw IOException("Tavily Search HTTP ${response.code}")
-                parseTavilySearch(JSONObject(raw))
-            }
-        }.onFailure { if (it is CancellationException) throw it }
-    }
+    // Fixed HTTPS origins only. Never attach Gemini keys or conversation history.
+    private val builtInSearchClient = client.newBuilder()
+        .connectTimeout(4, TimeUnit.SECONDS).readTimeout(6, TimeUnit.SECONDS)
+        .callTimeout(8, TimeUnit.SECONDS).build()
+    private val searchBlockedUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
-    /** Low-cost cached web excerpts; do not claim these are freshly fetched facts. */
-    suspend fun searchExa(apiKey: String, query: String): Result<WebResearchResult> = withContext(Dispatchers.IO) {
-        runCatching {
-            require(apiKey.isNotBlank()) { "Configure an Exa free Search key" }
-            val cleanQuery = query.trim().take(400)
-            require(cleanQuery.isNotBlank()) { "Empty search query" }
-            val payload = JSONObject().put("query", cleanQuery).put("type", "lite").put("numResults", 5)
-                .put("contents", JSONObject().put("highlights", JSONObject().put("maxCharacters", 400)))
-            val request = Request.Builder().url("https://api.exa.ai/search").header("x-api-key", apiKey.trim())
-                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
-            providerClient.newCall(request).awaitParsed { response ->
-                if (!response.isSuccessful) throw IOException("Exa Search HTTP ${response.code}")
-                parseExaSearch(JSONObject(response.boundedJsonText(512L * 1024L)))
-            }
-        }.onFailure { if (it is CancellationException) throw it }
+    suspend fun searchKeyless(query: String): Result<WebResearchResult> = withContext(Dispatchers.IO) {
+        val cleanQuery = query.trim().take(400)
+        if (cleanQuery.isBlank()) return@withContext Result.failure(IOException("Empty search query"))
+        var last: Throwable = IOException("No grounding sources from built-in search")
+        for (google in listOf(false, true)) {
+            val provider = if (google) "Google" else "DuckDuckGo"
+            if ((searchBlockedUntil[provider] ?: 0L) > System.currentTimeMillis()) continue
+            val base = (if (google) "https://www.google.com/search" else "https://html.duckduckgo.com/html/")
+                .toHttpUrlOrNull() ?: continue
+            val url = base.newBuilder().addQueryParameter("q", cleanQuery).apply {
+                if (google) addQueryParameter("hl", "en")
+            }.build()
+            val result = runCatching {
+                val request = Request.Builder().url(url)
+                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36")
+                    .header("Accept", "text/html").header("Accept-Language", "en-US,en;q=0.9")
+                    .get().build()
+                builtInSearchClient.newCall(request).awaitParsed { response ->
+                    if (response.code == 429 || response.code == 403) {
+                        val seconds = response.header("Retry-After")?.toLongOrNull()?.coerceIn(60L, 86400L) ?: 60L
+                        searchBlockedUntil[provider] = System.currentTimeMillis() + seconds * 1000L
+                    }
+                    if (!response.isSuccessful) throw IOException("HTTP " + response.code + ": built-in search unavailable")
+                    parseBuiltInSearch(response.boundedJsonText(512L * 1024L), google)
+                }
+            }.onFailure { if (it is CancellationException) throw it }
+            if (result.isSuccess) return@withContext result
+            last = result.exceptionOrNull() ?: last
+        }
+        Result.failure(last)
     }
 
     // The paid Deep Research interaction endpoint is excluded by this account profile.
@@ -275,45 +276,79 @@ internal class WebResearchClient {
         Result.failure(IOException("Paid Deep Research is disabled; use Gemini grounded search"))
 
     companion object {
-        internal fun parseExaSearch(json: JSONObject): WebResearchResult {
-            val rows = json.optJSONArray("results") ?: JSONArray()
-            val references = LinkedHashMap<String, WebSourceReference>()
-            val snippets = mutableListOf<String>()
-            for (i in 0 until minOf(rows.length(), 5)) {
-                val item = rows.optJSONObject(i) ?: continue
-                val url = item.optString("url").trim().toHttpUrlOrNull() ?: continue
-                if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() || references.containsKey(url.toString())) continue
-                val title = com.example.security.DiagnosticRedaction.clean(item.optString("title").trim()).take(200).ifBlank { url.host }
-                val highlights = item.optJSONArray("highlights") ?: continue
-                val content = com.example.security.DiagnosticRedaction.clean((0 until minOf(highlights.length(), 3)).filter { !highlights.isNull(it) }.joinToString(" ") { highlights.optString(it) }).trim().take(400)
-                if (content.isBlank()) continue
-                references[url.toString()] = WebSourceReference(title, url.toString(), "Exa")
-                snippets.add("$title: $content")
+        private val searchAnchor = Regex("""(?is)<a\b([^>]{0,4096})>(.{0,12000}?)</a>""")
+        private fun attribute(attrs: String, name: String): String =
+            Regex("""(?i)(?:^|\s)""" + name + """\s*=\s*["']([^"']*)["']""")
+                .find(attrs)?.groupValues?.get(1).orEmpty()
+
+        private fun decodeSearchHtml(raw: String): String {
+            val named = raw.replace("&quot;", "\"").replace("&#39;", "'")
+                .replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+            return Regex("""&#(x[0-9a-fA-F]{1,6}|[0-9]{1,7});""").replace(named) { match ->
+                val code = match.groupValues[1]
+                val value = if (code.startsWith("x")) code.drop(1).toIntOrNull(16) else code.toIntOrNull()
+                if (value != null && Character.isValidCodePoint(value) && value !in 0xD800..0xDFFF)
+                    String(Character.toChars(value)) else " "
             }
-            if (references.isEmpty()) throw IOException("Exa returned no grounding sources")
-            return WebResearchResult("Cached web excerpts (freshness not verified):\n" + snippets.take(3).joinToString("\n"), references.values.toList(), "Exa Lite Search")
         }
 
-        internal fun parseTavilySearch(json: JSONObject): WebResearchResult {
-            val rows = json.optJSONArray("results") ?: JSONArray()
-            val references = LinkedHashMap<String, WebSourceReference>()
-            val snippets = mutableListOf<String>()
-            for (i in 0 until minOf(rows.length(), 5)) {
-                val item = rows.optJSONObject(i) ?: continue
-                val url = item.optString("url").trim().toHttpUrlOrNull() ?: continue
-                if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty()) continue
-                val title = com.example.security.DiagnosticRedaction.clean(item.optString("title").trim()).take(200)
-                val content = com.example.security.DiagnosticRedaction.clean(item.optString("content").trim()).take(400)
-                if (content.isBlank() || item.isNull("content")) continue
-                if (references.containsKey(url.toString())) continue
-                references[url.toString()] = WebSourceReference(title.ifBlank { url.host }, url.toString(), "Tavily")
-                snippets.add(title.ifBlank { url.host } + ": " + content)
+        private fun searchPlain(raw: String): String = com.example.security.DiagnosticRedaction.clean(
+            decodeSearchHtml(raw.replace(Regex("""(?is)<(?:script|style)\b[^>]*>.*?</(?:script|style)>"""), " ")
+                .replace(Regex("""<[^>]*>"""), " ")).replace(Regex("""\s+"""), " ").trim()
+        )
+
+        private fun searchDestination(raw: String, google: Boolean): okhttp3.HttpUrl? {
+            val decoded = decodeSearchHtml(raw)
+            val normalized = when {
+                decoded.startsWith("//") -> "https:" + decoded
+                decoded.startsWith("/") -> (if (google) "https://www.google.com" else "https://duckduckgo.com") + decoded
+                else -> decoded
             }
-            if (references.isEmpty()) throw IOException("Search returned no grounding sources")
-            val answer = if (json.isNull("answer")) "" else com.example.security.DiagnosticRedaction.clean(json.optString("answer").trim()).take(2500)
-            val text = answer.ifBlank { snippets.take(3).joinToString("\n") }
-            if (text.isBlank()) throw IOException("Empty grounded search response")
-            return WebResearchResult(text, references.values.toList(), "Tavily Live Search")
+            val initial = normalized.toHttpUrlOrNull() ?: return null
+            val destination = when {
+                !google && initial.host in setOf("duckduckgo.com", "html.duckduckgo.com") ->
+                    initial.queryParameter("uddg")?.toHttpUrlOrNull()
+                google && initial.host == "www.google.com" && initial.encodedPath == "/url" ->
+                    (initial.queryParameter("q") ?: initial.queryParameter("url"))?.toHttpUrlOrNull()
+                else -> initial
+            } ?: return null
+            val host = destination.host
+            if (!destination.isHttps || destination.username.isNotEmpty() || destination.password.isNotEmpty() ||
+                host == "localhost" || host.endsWith(".local") || host.endsWith(".internal") ||
+                host == "duckduckgo.com" || host == "html.duckduckgo.com" || host == "www.google.com" ||
+                !host.contains('.') || host.all { it.isDigit() || it == '.' }) return null
+            return destination
+        }
+
+        /** Parse at most four snippets paired with their actual public HTTPS result links. */
+        internal fun parseBuiltInSearch(html: String, google: Boolean): WebResearchResult {
+            val provider = if (google) "Google" else "DuckDuckGo"
+            val limited = html.take(512 * 1024)
+            val titles = searchAnchor.findAll(limited).filter { anchor ->
+                if (google) Regex("""(?is)<h3\b""").containsMatchIn(anchor.groupValues[2])
+                else attribute(anchor.groupValues[1], "class").split(Regex("""\s+""")).contains("result__a")
+            }.take(30).toList()
+            val sources = LinkedHashMap<String, WebSourceReference>()
+            val snippets = mutableListOf<String>()
+            // Match the provider-specific snippet directly, so outer wrapper tags do not consume it.
+            val snippetClass = if (google) "VwiC3b" else "result__snippet"
+            val snippetPattern = Regex("""(?is)<(?:a|div|span)\b[^>]{0,4096}\bclass\s*=\s*["'][^"']*""" +
+                snippetClass + """[^"']*["'][^>]{0,4096}>(.{0,5000}?)</(?:a|div|span)>""")
+            for ((index, anchor) in titles.withIndex()) {
+                val url = searchDestination(attribute(anchor.groupValues[1], "href"), google) ?: continue
+                if (sources.containsKey(url.toString())) continue
+                val end = minOf(titles.getOrNull(index + 1)?.range?.first ?: limited.length, anchor.range.last + 1 + 16000)
+                val block = limited.substring(anchor.range.last + 1, end)
+                val snippet = snippetPattern.find(block)?.groupValues?.get(1)?.let(::searchPlain)?.take(500).orEmpty()
+                if (snippet.length <= 20) continue
+                val title = searchPlain(anchor.groupValues[2]).take(180).ifBlank { url.host }
+                sources[url.toString()] = WebSourceReference(title, url.toString(), provider)
+                snippets.add(title + ": " + snippet)
+                if (sources.size == 4) break
+            }
+            if (sources.isEmpty()) throw IOException("Search returned no grounding sources")
+            return WebResearchResult("Search excerpts (not independently verified):\n" + snippets.joinToString("\n"),
+                sources.values.toList(), "Built-in " + provider + " Search")
         }
 
         internal fun searchFailureDetail(error: Throwable?): String {
@@ -321,10 +356,6 @@ internal class WebResearchClient {
             val code = Regex("HTTP\\s+(\\d{3})").find(message)?.groupValues?.getOrNull(1)
             return when {
                 message.contains("local model budget", true) -> "Local request budget exhausted"
-                message.contains("Configure a Tavily", true) -> "Add a free Tavily Search key in Settings → API Keys" 
-                message.contains("Exa Search", true) && code != null -> "Exa Search HTTP $code: check key or free credits"
-                message.contains("Tavily Search HTTP 432", true) -> "Tavily free search credits exhausted"
-                message.contains("Tavily Search", true) && code != null -> "Tavily Search HTTP $code: check key or free credits"
                 code == "401" -> "HTTP 401: API authentication rejected"
                 code == "403" -> "HTTP 403: Search permission or billing restriction"
                 code == "429" -> "HTTP 429: Search quota or billing limit"

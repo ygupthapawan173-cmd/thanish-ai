@@ -151,31 +151,36 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
     fun syncPrimarySettingsToSlots(): Unit = synchronized(SLOT_LOCK) {
         val s = preferences.settings.value
         val existing = loadSlots()
-        val next = existing.filter { it.provider in setOf(SlotProvider.GEMINI, SlotProvider.SARVAM) && it.apiKey.isNotBlank() }
-            .groupBy { it.provider }.values.flatMap { group -> group.distinctBy { it.apiKey }.take(MAX_SLOTS) }.toMutableList()
+        // Keep the selected credential during the irreversible two-slot migration.
+        val selectedKey = s.effectiveGeminiKey()
+        val next = existing.filter { it.provider == SlotProvider.GEMINI && it.apiKey.isNotBlank() }
+            .sortedWith(compareBy<ApiSlot> { if (it.apiKey == selectedKey) 0 else 1 }
+                .thenBy { if (it.enabled && it.status != SlotStatus.INVALID_AUTH) 0 else 1 }
+                .thenBy { it.priority })
+            .distinctBy { it.apiKey }.take(MAX_SLOTS).toMutableList()
         val geminiMigration = !prefs.getBoolean(KEY_SLOTS_MIGRATED, false)
-        val sarvamMigration = !prefs.getBoolean(KEY_SARVAM_SLOTS_MIGRATED, false)
-        fun migrate(provider: SlotProvider, key: String, preferred: String, migration: Boolean) {
-            if (key.isBlank()) return
-            val index = next.indexOfFirst { it.provider == provider && it.apiKey == key }
-            if (index >= 0) {
-                val old = next[index]
-                next[index] = old.copy(preferredModel = preferred, baseUrl = provider.defaultBaseUrl)
-            } else if (migration && next.count { it.provider == provider } < MAX_SLOTS) {
-                next.add(ApiSlot(label = if (provider == SlotProvider.GEMINI) "Gemini" else "Sarvam",
-                    provider = provider, apiKey = key, preferredModel = preferred, priority = next.count { it.provider == provider }))
-            }
+        val selectedIndex = next.indexOfFirst { it.apiKey == selectedKey }
+        if (selectedIndex >= 0) {
+            next[selectedIndex] = next[selectedIndex].copy(preferredModel = s.geminiChatModel, baseUrl = SlotProvider.GEMINI.defaultBaseUrl)
+        } else if (geminiMigration && selectedKey.isNotBlank() && next.size < MAX_SLOTS) {
+            next.add(ApiSlot(label = "Gemini", provider = SlotProvider.GEMINI,
+                apiKey = selectedKey, preferredModel = s.geminiChatModel, priority = next.size))
         }
-        migrate(SlotProvider.GEMINI, s.effectiveGeminiKey(), s.geminiChatModel, geminiMigration)
-        migrate(SlotProvider.SARVAM, s.effectiveSarvamKey(), s.sarvamModel, sarvamMigration)
         val count = runCatching { JSONArray(prefs.getString(KEY_SLOTS_JSON, "[]").orEmpty()).length() }.getOrDefault(-1)
         if (next != existing || count != next.size) saveSlots(next) else _slots.value = next
-        if (geminiMigration || sarvamMigration) prefs.edit().putBoolean(KEY_SLOTS_MIGRATED, true)
-            .putBoolean(KEY_SARVAM_SLOTS_MIGRATED, true).apply()
+        if (geminiMigration || prefs.contains(KEY_SARVAM_SLOTS_MIGRATED)) {
+            prefs.edit().putBoolean(KEY_SLOTS_MIGRATED, true).remove(KEY_SARVAM_SLOTS_MIGRATED).apply()
+        }
+        // Never retain a selected key outside the two stored Gemini slots.
+        if (selectedKey.isNotBlank() && next.none { it.apiKey == selectedKey }) {
+            val replacement = next.firstOrNull { it.enabled && it.status != SlotStatus.INVALID_AUTH }
+            preferences.update { it.copy(geminiApiKey = replacement?.apiKey.orEmpty(),
+                geminiChatModel = replacement?.preferredModel ?: it.geminiChatModel) }
+        }
     }
 
     fun upsertSlot(slot: ApiSlot): Unit = synchronized(SLOT_LOCK) {
-        require(slot.provider in setOf(SlotProvider.GEMINI, SlotProvider.SARVAM) && slot.apiKey.isNotBlank()) { "Configure an eligible provider key" }
+        require(slot.provider == SlotProvider.GEMINI && slot.apiKey.isNotBlank()) { "Configure an eligible provider key" }
         val list = loadSlots().toMutableList()
         val index = list.indexOfFirst { it.id == slot.id }
         require(index < 0 || list[index].provider == slot.provider) { "Cannot change slot provider" }
@@ -187,7 +192,14 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
     }
 
     fun toggleSlot(id: String, enabled: Boolean): Unit = synchronized(SLOT_LOCK) {
-        saveSlots(loadSlots().map { if (it.id == id) it.copy(enabled = enabled) else it })
+        val next = loadSlots().map { if (it.id == id) it.copy(enabled = enabled) else it }
+        saveSlots(next)
+        val selected = preferences.settings.value.effectiveGeminiKey()
+        if (selected.isBlank() || next.none { it.enabled && it.apiKey == selected }) {
+            val replacement = next.firstOrNull { it.enabled && it.status != SlotStatus.INVALID_AUTH && !it.isCoolingDown() }
+            preferences.update { it.copy(geminiApiKey = replacement?.apiKey.orEmpty(),
+                geminiChatModel = replacement?.preferredModel ?: it.geminiChatModel) }
+        }
     }
 
     fun deleteSlot(id: String): Unit = synchronized(SLOT_LOCK) {
@@ -263,27 +275,13 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
             .thenBy { if (it.apiKey == s.effectiveGeminiKey()) 0 else 1 })
     }
 
-    // Adding a Sarvam slot explicitly authorizes its optional voice service (charges may apply).
-    // Authentication failures may select another configured credential. A quota response is not
-    // an authorization to rotate credentials around provider limits.
-    fun getOrderedSarvamSlots(): List<ApiSlot> {
-        val selected = preferences.settings.value.effectiveSarvamKey()
-        val list = loadSlots().also { _slots.value = it }.filter { it.provider == SlotProvider.SARVAM && it.apiKey.isNotBlank() }
-        if (list.any { it.status == SlotStatus.RATE_LIMITED && it.isCoolingDown() }) return emptyList()
-        return list.filter { it.enabled && it.status != SlotStatus.INVALID_AUTH && !it.isCoolingDown() }
-            .sortedWith(compareBy<ApiSlot> { if (it.apiKey == selected) 0 else 1 }.thenBy { it.priority })
-    }
+    // Legacy voice interfaces remain source-compatible. No Sarvam credential is loaded or stored.
+    fun getOrderedSarvamSlots(): List<ApiSlot> = emptyList()
 
-    fun getActiveSarvamKeyAndUrl(): Pair<String, String> {
-        val selected = getOrderedSarvamSlots().firstOrNull()
-        return selected?.apiKey.orEmpty() to SlotProvider.SARVAM.defaultBaseUrl
-    }
+    fun getActiveSarvamKeyAndUrl(): Pair<String, String> = "" to SlotProvider.SARVAM.defaultBaseUrl
 
-    fun recordSarvamOutcome(key: String, code: Int) {
-        if (code !in setOf(401, 403, 429)) return
-        loadSlots().firstOrNull { it.provider == SlotProvider.SARVAM && it.apiKey == key }
-            ?.let { recordOutcome(it.id, code, 0L) }
-    }
+    @Suppress("UNUSED_PARAMETER")
+    fun recordSarvamOutcome(key: String, code: Int) = Unit
 
     private fun saveSlots(list: List<ApiSlot>) {
         val arr = JSONArray()
@@ -321,7 +319,7 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
             (0 until arr.length()).mapNotNull { i ->
                 val o = arr.optJSONObject(i) ?: return@mapNotNull null
                 // Retired and unknown providers are discarded before decryption; never reinterpret their keys as Gemini.
-                val provider = SlotProvider.fromStored(o.optString("provider")) ?: return@mapNotNull null
+                val provider = SlotProvider.fromStored(o.optString("provider"))?.takeIf { it == SlotProvider.GEMINI } ?: return@mapNotNull null
                 ApiSlot(
                     id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
                     label = o.optString("label"),
@@ -343,7 +341,7 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
     }
 
     companion object {
-        const val MAX_SLOTS = 5
+        const val MAX_SLOTS = 2
         private const val PREFS_NAME = "jarvis_v110_api_slots"
         private const val KEY_SLOTS_JSON = "slots_json"
         private const val KEY_SLOTS_MIGRATED = "gemini_multislot_migrated"

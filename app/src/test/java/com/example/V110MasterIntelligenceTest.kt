@@ -44,7 +44,7 @@ class V110MasterIntelligenceTest {
             ApiSlot(id = "d", label = "Disabled", provider = SlotProvider.GEMINI, apiKey = "disabled", enabled = false),
             ApiSlot(id = "e", label = "Next", provider = SlotProvider.GEMINI, apiKey = "next", priority = 2)
         )
-        assertEquals(5, com.example.data.ApiSlotManager.MAX_SLOTS)
+        assertEquals(2, com.example.data.ApiSlotManager.MAX_SLOTS)
         assertEquals(listOf("b", "e"), ApiSlotSelectionPolicy.selectChatSlots(slots, AiProvider.GEMINI, true, false, now).map { it.id })
         assertEquals("INVALID", slots[0].managementState("primary", now))
         assertEquals("COOLDOWN", slots[2].managementState("primary", now))
@@ -196,18 +196,15 @@ class V110MasterIntelligenceTest {
     }
 
     @Test
-    fun tavilySearchUsesOnlyReturnedHttpsSourcesAndFailsWithoutEvidence() {
-        val json = JSONObject().put("answer", "Current report").put("results", JSONArray()
-            .put(JSONObject().put("url", "https://example.com/report").put("title", "Report").put("content", "Published today"))
-            .put(JSONObject().put("url", "http://example.com/unsafe").put("content", "Reject"))
-            .put(JSONObject().put("url", "https://example.com/empty").put("title", "Empty")))
-        val result = WebResearchClient.parseTavilySearch(json)
-        assertEquals("Current report", result.answerText)
+    fun builtInSearchUsesOnlyPairedHttpsSourcesAndFailsWithoutEvidence() {
+        val html = """<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Freport">Report</a>
+            <a class="result__snippet">A current report with &amp; more than twenty characters.</a>
+            <a class="result__a" href="http://example.com/unsafe">Reject</a>
+            <a class="result__snippet">A long insecure result that must not be accepted.</a>"""
+        val result = WebResearchClient.parseBuiltInSearch(html, false)
         assertEquals(listOf("https://example.com/report"), result.sources.map { it.url })
-        assertTrue(runCatching { WebResearchClient.parseTavilySearch(JSONObject().put("answer", "Unsupported")) }.isFailure)
-        val noAnswer = JSONObject(json.toString()).put("answer", JSONObject.NULL)
-        assertTrue(WebResearchClient.parseTavilySearch(noAnswer).answerText.contains("Published today"))
-        assertFalse(WebResearchClient.searchFailureDetail(java.io.IOException("Tavily Search HTTP 401 tvly-secret-test")).contains("tvly-secret"))
+        assertTrue(result.answerText.contains("& more"))
+        assertTrue(runCatching { WebResearchClient.parseBuiltInSearch("<html>No results</html>", false) }.isFailure)
         assertFalse(com.example.security.DiagnosticRedaction.clean("tvly-secret-test-123").contains("secret-test"))
     }
 
@@ -289,14 +286,14 @@ class V110MasterIntelligenceTest {
         assertTrue(ReleaseVersionPolicy.newer("v111", "V110 MASTER INTELLIGENCE"))
         assertTrue(UpdateTransferPolicy.validRepo("ygupthapawan173-cmd/thanish-ai"))
     }
-    @Test fun exaSearchRequiresHttpsEvidenceAndLabelsCachedResults() {
-        val rows = org.json.JSONArray().put(JSONObject().put("url", "http://invalid.example").put("highlights", org.json.JSONArray().put("Bad")))
-            .put(JSONObject().put("url", "https://valid.example/info").put("title", "Evidence").put("highlights", org.json.JSONArray().put("Example excerpt")))
-        val result = WebResearchClient.parseExaSearch(JSONObject().put("results", rows))
-        assertTrue(result.answerText.contains("freshness not verified"))
+    @Test fun googleFallbackRequiresPairedSourcesAndLabelsUnverifiedExcerpts() {
+        val html = """<a href="/url?q=https%3A%2F%2Fvalid.example%2Finfo"><h3>Evidence</h3></a>
+            <div class="VwiC3b">Example excerpt with enough characters to parse.</div>"""
+        val result = WebResearchClient.parseBuiltInSearch(html, true)
+        assertTrue(result.answerText.contains("not independently verified"))
         assertTrue(result.answerText.contains("Example excerpt"))
-        assertFalse(result.answerText.contains("Bad"))
-        assertTrue(runCatching { WebResearchClient.parseExaSearch(JSONObject()) }.isFailure)
+        assertEquals(listOf("https://valid.example/info"), result.sources.map { it.url })
+        assertTrue(runCatching { WebResearchClient.parseBuiltInSearch("<html>Blocked</html>", true) }.isFailure)
         assertEquals("Yes Boss.", CreatorIdentity.reply("ఏ జార్విస్"))
         assertTrue(CreatorIdentity.reply("Who created JARVIS INFINITY?")!!.contains("V113"))
     }
