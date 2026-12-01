@@ -88,8 +88,16 @@ class PanduAiRepository(
     private fun geminiKeyId(key: String) = java.security.MessageDigest.getInstance("SHA-256").digest(key.trim().toByteArray()).joinToString("") { "%02x".format(it.toInt() and 255) }
     private fun modelsFor(key: String) = geminiCatalogs[geminiKeyId(key)]?.catalog?.chatModels.orEmpty()
     private fun rememberCatalog(key: String, catalog: DiscoveredModelsResult) {
-        if (geminiCatalogs.size >= 16) geminiCatalogs.clear()
-        geminiCatalogs[geminiKeyId(key)] = CachedGeminiCatalog(catalog, android.os.SystemClock.elapsedRealtime())
+        val id = geminiKeyId(key)
+        val now = android.os.SystemClock.elapsedRealtime()
+        synchronized(geminiCatalogs) {
+            if (id !in geminiCatalogs.keys && geminiCatalogs.size >= 16) {
+                geminiCatalogs.entries.minByOrNull { it.value.verifiedAtMs }?.let {
+                    geminiCatalogs.remove(it.key, it.value)
+                }
+            }
+            geminiCatalogs[id] = CachedGeminiCatalog(catalog, now)
+        }
         cachedGeminiModels = catalog.chatModels
         cachedGeminiLiveModels = catalog.liveVoiceModels
     }
@@ -763,7 +771,10 @@ class PanduAiRepository(
                     val (json, model) = postGeminiWithFallback(slot, GeminiModelSelectionPolicy.rankForTask(plan, available),
                         payload, s.freeModelPriority, taskPlan = plan)
                     val answer = extractGeminiText(json).ifBlank { throw IOException("Empty search synthesis") }
-                    val checked = WebResearchClient.validateCitedClaims(answer, evidence.sources) ?: return Result.success(evidence)
+                    val crossDomain = plan.domain == KnowledgeDomain.FACT_VERIFICATION || plan.domain == KnowledgeDomain.MULTI_SOURCE_ANALYSIS
+                    val checked = WebResearchClient.validateCitedClaims(answer, evidence.sources, crossDomain)
+                        ?: return Result.success(if (crossDomain) evidence.copy(answerText =
+                            "Cross-domain evidence insufficient for all claims; verification not established.\n" + evidence.answerText) else evidence)
                     return Result.success(evidence.copy(answerText = checked, engineUsed = evidence.engineUsed + " + " + model))
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) {

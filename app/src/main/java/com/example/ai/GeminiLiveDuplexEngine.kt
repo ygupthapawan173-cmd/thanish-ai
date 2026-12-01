@@ -755,7 +755,12 @@ class GeminiLiveDuplexEngine(
         if (!quota && !unavailable && failedModel.isNotBlank() && retryCount >= 1 && LiveRetryPolicy.mayRetry(message, 0, failedModel, failedModel)) {
             liveCooldown.mark(liveScope, GeminiModelSelectionPolicy.canonical(failedModel), System.currentTimeMillis(), 60_000L)
         }
-        val completed = singleTurnComplete || turnDeviceAttempted || wakeGreetingPending
+        // Retry a different eligible Live model only before the synthetic greeting has been sent.
+        // Once any greeting was sent, local acknowledgement/transcription recovery remains authoritative.
+        val retryGreeting = wakeGreetingPending && !wakeGreetingSent && !wakeGreetingAudioStarted &&
+            authCode == null && (quota || unavailable) && retryCount == 0 &&
+            SystemClock.elapsedRealtime() - wakeStartedAtMs in 0L..18_000L
+        val completed = singleTurnComplete || turnDeviceAttempted || (wakeGreetingPending && !retryGreeting)
         ++session
         closeSession()
         inputTranscript.clear()
@@ -765,6 +770,8 @@ class GeminiLiveDuplexEngine(
             else if (next != null && next != failedModel) LiveRetryPolicy.mayRetry(message, 0, failedModel, next)
             else LiveRetryPolicy.mayRetry(message, retryCount, failedModel, next.orEmpty())
         if (!completed && wanted && isAllowed() && retryable && retryCount < maxOf(2, liveCatalog.size - 1)) {
+            // closeSession clears greeting state. Restore it only for the pre-send retry above.
+            wakeGreetingPending = retryGreeting
             retryCount++
             AgentHudBus.setMainMicBusy(true, this)
             val attempt = retryCount

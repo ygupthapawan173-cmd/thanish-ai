@@ -4,7 +4,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.IOException
@@ -30,7 +29,7 @@ class ModelDiscoveryService {
     private companion object {
         data class CatalogCache(val keyHash: String, val created: Long, val result: DiscoveredModelsResult)
         val cached = java.util.concurrent.ConcurrentHashMap<String, CatalogCache>()
-        val client = OkHttpClient.Builder()
+        val client = ConnectionRecoveryManager.providerBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .callTimeout(35, TimeUnit.SECONDS)

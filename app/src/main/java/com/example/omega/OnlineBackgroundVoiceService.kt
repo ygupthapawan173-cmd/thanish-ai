@@ -643,13 +643,17 @@ class OnlineBackgroundVoiceService : Service() {
                 if (phase in listOf("Thinking", "Speaking", "Live") && replyDeadline != 0L && now >= replyDeadline) returnToWake("Reply timed out — rearming wake")
                 if (wakeMode) {
                     if (phase == "Wake idle") {
-                        if (now - lastIdlePrewarmAtMs >= 240_000L && prefs.settings.value.geminiEnabled &&
-                            prefs.settings.value.cloudAudioConsentGranted && !prefs.settings.value.micPrivacyMuted && hasValidatedInternet()) {
+                        val budget = com.example.ai.MasterIntelligenceCore.currentBudget()
+                        val busy = wakeAudioBusy()
+                        val warmInterval = maxOf(240_000L, com.example.ai.EnergyThermalPolicy.optionalMaintenanceIntervalMs(budget))
+                        if (now - lastIdlePrewarmAtMs >= warmInterval &&
+                            com.example.ai.EnergyThermalPolicy.allowOptionalNetworkWarmup(budget, busy) &&
+                            prefs.settings.value.geminiEnabled && prefs.settings.value.cloudAudioConsentGranted &&
+                            !prefs.settings.value.micPrivacyMuted && hasValidatedInternet()) {
                             lastIdlePrewarmAtMs = now
                             live.prewarmCatalog(slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty())
                         }
                         val hasActiveWake = offlineWake != null
-                        val busy = wakeAudioBusy()
                         if (hasActiveWake && offlineWake?.customPhrase != prefs.settings.value.customWakePhrase) {
                             releaseWake(keepCpuAwake = true)
                             retryAt = now + 250L
@@ -687,7 +691,11 @@ class OnlineBackgroundVoiceService : Service() {
             recovery.edit().putBoolean("sticky_wake", true).apply()
             phase = "Wake idle"
             retryAt = 0L
-            if (prefs.settings.value.cloudAudioConsentGranted && !prefs.settings.value.micPrivacyMuted && hasValidatedInternet()) {
+            if (com.example.ai.EnergyThermalPolicy.allowOptionalNetworkWarmup(
+                    com.example.ai.MasterIntelligenceCore.currentBudget(), wakeAudioBusy()) &&
+                prefs.settings.value.geminiEnabled && prefs.settings.value.cloudAudioConsentGranted &&
+                !prefs.settings.value.micPrivacyMuted && hasValidatedInternet()) {
+                lastIdlePrewarmAtMs = SystemClock.elapsedRealtime()
                 live.prewarmCatalog(slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty())
             }
         } else {

@@ -2,7 +2,8 @@ package com.example.voice
 
 /** One monotonic time budget shared by recognition attempts. No wall-clock dependency. */
 internal object VoiceSessionDeadlinePolicy {
-    fun remaining(deadlineMs: Long, nowMs: Long): Long = (deadlineMs - nowMs).coerceAtLeast(0L)
+    fun remaining(deadlineMs: Long, nowMs: Long): Long =
+        if (nowMs < 0L || deadlineMs <= nowMs) 0L else deadlineMs - nowMs
     fun canRetry(remainingMs: Long, retryDelayMs: Long): Boolean =
         retryDelayMs >= 0L && remainingMs > retryDelayMs
     fun cloudExpired(elapsedMs: Long, budgetMs: Long, captureStarted: Boolean): Boolean =
@@ -16,8 +17,16 @@ internal object VoiceSessionDeadlinePolicy {
         val text = input.optString("text")
         if (text.isNotBlank()) return text.take(2000)
         val parts = input.optJSONArray("parts") ?: return ""
-        return (0 until parts.length()).mapNotNull { parts.optJSONObject(it)?.optString("text")?.takeIf(String::isNotBlank) }
-            .joinToString(" ").take(2000)
+        val joined = StringBuilder()
+        for (i in 0 until minOf(parts.length(), 128)) {
+            val part = parts.optJSONObject(i)?.optString("text").orEmpty()
+            if (part.isBlank()) continue
+            if (joined.isNotEmpty() && joined.length < 2000) joined.append(' ')
+            val room = 2000 - joined.length
+            if (room <= 0) break
+            joined.append(part.take(room))
+        }
+        return joined.toString()
     }
 
     fun mergeTranscript(target: StringBuilder, text: String) {

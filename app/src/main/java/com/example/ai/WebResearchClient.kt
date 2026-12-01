@@ -501,7 +501,7 @@ internal class WebResearchClient {
 
         /** Verify quote provenance and numeric support. Literal cross-domain agreement is
          * only evidence overlap; it does not establish publisher independence or truth. */
-        internal fun validateCitedClaims(raw: String, sources: List<WebSourceReference>): String? {
+        internal fun validateCitedClaims(raw: String, sources: List<WebSourceReference>, requireCrossDomain: Boolean = false): String? {
             if (raw.length > 12_000 || sources.isEmpty()) return null
             return runCatching {
                 val claims = JSONObject(raw).getJSONArray("claims")
@@ -524,6 +524,13 @@ internal class WebResearchClient {
                     // Do not invent a number or combine unrelated numbers from different quotes.
                     val numbers = numericEvidenceTokens(statement)
                     if (numbers.isNotEmpty()) require(matched.any { numericEvidenceTokens(it.second).containsAll(numbers) })
+                    if (requireCrossDomain) {
+                        val supported = matched.filter { numericEvidenceTokens(it.second).containsAll(numbers) }
+                        require(independentHostCount(supported.map { it.first }) >= 2)
+                        // Identical excerpts may be syndicated; do not count them as separate support.
+                        val uniqueQuotes = supported.map { it.second.lowercase(java.util.Locale.ROOT).replace(Regex("\\s+"), " ").trim() }.distinct()
+                        require(uniqueQuotes.size >= 2)
+                    }
                     val references = matched.map { it.first }
                     statement + " " + references.joinToString(" ") { "[" + it.url + "]" }
                 }.joinToString("\n")

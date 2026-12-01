@@ -7,6 +7,7 @@ import com.example.ai.MasterIntelligenceCore
 /** Particle density policy, not a display refresh rate guarantee. */
 enum class RenderQuality(val label: String) {
     ADAPTIVE("Adaptive Smooth"), HIGH("High Detail"), SAVER("Battery Saver");
+    private val lastReportedScale = java.util.concurrent.atomic.AtomicInteger(-1)
     fun reduced(powerSave: Boolean, lowBattery: Boolean, thermalSevere: Boolean = false): Boolean =
         this == SAVER || powerSave || thermalSevere || (this == ADAPTIVE && lowBattery)
 
@@ -16,11 +17,11 @@ enum class RenderQuality(val label: String) {
             SAVER -> 0.45f
             ADAPTIVE -> budget.particleScale
         }
-        MasterIntelligenceCore.recordSuccess(
-            EngineId.UI_RENDERING,
-            0L,
-            "$label • scale=${(scale * 100).toInt()}%"
-        )
+        // Report policy changes, not every recomposition; this is not measured FPS.
+        val percent = (scale * 100).toInt()
+        if (lastReportedScale.getAndSet(percent) != percent) {
+            MasterIntelligenceCore.recordSuccess(EngineId.UI_RENDERING, 0L, "$label • scale=$percent%")
+        }
         return scale
     }
 

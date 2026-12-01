@@ -292,6 +292,19 @@ class V112MasterIntelligenceCoreTest {
         } finally { cache.clear() }
     }
 
+    @Test fun explicitFactCheckRequiresTwoDistinctSupportingDomains() {
+        val a = WebSourceReference("A", "https://example.com/a", "Web", "The report records 42 units in 2026.")
+        val b = WebSourceReference("B", "https://example.org/b", "Web", "Official records show 42 units in 2026.")
+        val same = WebSourceReference("Copy", "https://example.net/c", "Web", a.excerpt)
+        fun claim(vararg refs: WebSourceReference): String = org.json.JSONObject().put("claims", org.json.JSONArray().put(
+            org.json.JSONObject().put("text", "42 units in 2026").put("citations", org.json.JSONArray().apply {
+                refs.forEach { put(org.json.JSONObject().put("url", it.url).put("quote", it.excerpt)) }
+            }))).toString()
+        org.junit.Assert.assertNull(WebResearchClient.validateCitedClaims(claim(a), listOf(a), true))
+        org.junit.Assert.assertNull(WebResearchClient.validateCitedClaims(claim(a, same), listOf(a, same), true))
+        org.junit.Assert.assertNotNull(WebResearchClient.validateCitedClaims(claim(a, b), listOf(a, b), true))
+    }
+
     @Test fun explicitTeluguVolumeDigitsAreBounded() {
         val parser = com.example.ai.DirectDeviceCommand
         assertEquals(com.example.ai.DirectDeviceCommand.Action("set_media_volume", 50), parser.parse("వాల్యూమ్ ౫౦ శాతం"))

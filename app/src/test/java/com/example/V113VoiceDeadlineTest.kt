@@ -31,6 +31,14 @@ class V113VoiceDeadlineTest {
         assertTrue(P.canRetry(601L, 600L))
         assertEquals(0L, P.remaining(20000L, 21000L))
         assertFalse(P.canRetry(0L, 1200L))
+        assertEquals(0L, P.remaining(Long.MAX_VALUE, -1L))
+        assertEquals(0L, P.remaining(Long.MIN_VALUE, Long.MAX_VALUE))
+    }
+    @Test fun transcriptionPartsAreBounded() {
+        val parts = org.json.JSONArray()
+        repeat(200) { parts.put(org.json.JSONObject().put("text", "x".repeat(100))) }
+        val text = P.transcriptionText(org.json.JSONObject().put("parts", parts))
+        assertEquals(2000, text.length)
     }
     @Test fun stalledCloudSetupAndCaptureExpireWithinBudget() {
         assertFalse(P.cloudExpired(7999L, 15000L, false))
