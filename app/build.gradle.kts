@@ -4,9 +4,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// API keys are entered on-device; never embed gateway, Gemini, or GitHub secrets in APKs.
+// API keys are entered on-device; never embed Gemini or GitHub secrets in APKs.
 val geminiApiKey = ""
-val openRouterApiKey = ""
 // Final-branch CI uses a monotonically increasing workflow build number.
 // Re-running the same workflow run retains its code. Local/legacy builds keep the base code.
 val finalRunNumber = System.getenv("JARVIS_FINAL_RUN_NUMBER")?.let { raw ->
@@ -32,7 +31,6 @@ android {
         }
 
         buildConfigField("String", "GEMINI_API_KEY", "\"$geminiApiKey\"")
-        buildConfigField("String", "OPENROUTER_API_KEY", "\"$openRouterApiKey\"")
     }
 
     val ownerKeystorePath = System.getenv("RELEASE_KEYSTORE_PATH")?.trim().orEmpty()

@@ -14,23 +14,9 @@ import java.io.IOException
 import java.util.Locale
 import java.util.UUID
 
-/** Compatibility facade: no model downloads or app-bundled speech JNI. */
+/** Local installed Android speech synthesis. No bundled neural packs or downloads. */
 object OfflineHdVoicePacks {
     const val externalPacksEnabled = false
-    enum class Pack(val id: String) { TELUGU("telugu"), KITTEN("kitten"), KOKORO("kokoro") }
-
-    fun installed(context: Context, pack: Pack): Boolean = false
-    fun choose(context: Context, lang: String, english: String): Pack? = null
-    suspend fun install(context: Context, pack: Pack): Result<Unit> =
-        Result.failure(IOException("External voice downloads are permanently disabled; use Android voice settings."))
-
-    suspend fun remove(context: Context, pack: Pack): Boolean = withContext(Dispatchers.IO) {
-        val root = File(context.filesDir, "hd-voices")
-        val a = File(root, pack.id).deleteRecursively()
-        val b = File(root, pack.id + ".partial").deleteRecursively()
-        a && b
-    }
-
     /** Accept only a locally installed, non-network voice; never silently send text online. */
     suspend fun synthesizeSystem(context: Context, text: String, languageTag: String): Result<ByteArray> {
         val app = context.applicationContext
@@ -78,6 +64,5 @@ object OfflineHdVoicePacks {
         }
     }
 
-    suspend fun synthesize(context: Context, pack: Pack, text: String, sid: Int): Result<ByteArray> =
-        synthesizeSystem(context, text, if (pack == Pack.TELUGU) "te-IN" else "en-IN")
+
 }

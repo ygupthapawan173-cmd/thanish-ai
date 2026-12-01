@@ -65,6 +65,14 @@ assert 'sherpa-onnx' not in gradle
 assert 'porcupine-android' not in gradle
 assert 'android.intent.action.TTS_SERVICE' in manifest
 assert 'externalPacksEnabled = false' in (root / 'java/com/example/voice/OfflineHdVoicePacks.kt').read_text()
+# Retired provider and native wake components must not reappear.
+for removed in ('voice/PorcupineWakeConfig.kt', 'voice/SherpaWakeSession.kt', 'voice/SileroLiveVad.kt', 'ui/components/AiFaceVisualizer.kt', 'ai/GatewayRetryPolicy.kt', 'ai/GatewayStreaming.kt', 'ai/ProviderBudgetPolicy.kt'):
+    assert not (root / 'java/com/example' / removed).exists(), f'Retired source still present: {removed}'
+assert 'OPENROUTER_API_KEY' not in gradle
+assert 'OPENAI_LIVE_TRANSCRIBE' not in (root / 'java/com/example/voice/VoiceEngineSelector.kt').read_text()
+assert 'enum class Pack' not in (root / 'java/com/example/voice/OfflineHdVoicePacks.kt').read_text()
+assert 'KotlinPcmVad' in (root / 'java/com/example/voice/SarvamRealtimeSttClient.kt').read_text()
+assert 'KotlinPcmVad' in (root / 'java/com/example/voice/PcmVadWindow.kt').read_text()
 input_source = (root / 'java/com/example/voice/VoiceInputController.kt').read_text()
 wake_source = (root / 'java/com/example/omega/OnlineBackgroundVoiceService.kt').read_text()
 assert 'createOnDeviceSpeechRecognizer' not in input_source + wake_source

@@ -11,7 +11,7 @@ enum class CatalogVerificationState(val label: String) {
 data class RequestedBrainModelSpec(
     val displayName: String,
     val officialId: String,
-    val provider: String, // "GEMINI" | "OPENAI"
+    val provider: String, // Gemini only
     val fallbackEquivalents: List<String>,
     val specialty: String,
     val freeTierEligible: Boolean
@@ -106,7 +106,7 @@ object ModelCatalogPolicy {
     )
 
     fun isSupportedProviderModel(id: String): Boolean {
-        val low = id.trim().lowercase(Locale.ROOT).removePrefix("google/").removePrefix("openai/")
+        val low = id.trim().lowercase(Locale.ROOT).removePrefix("google/")
         if (low.isBlank()) return false
         if (EXCLUDED_THIRD_PARTY.any { it in low }) return false
         if (GeminiModelSelectionPolicy.isZeroQuota(low)) return false
@@ -122,9 +122,7 @@ object ModelCatalogPolicy {
 
     fun evaluateCatalog(
         discoveredGemini: List<String>,
-        discoveredOpenAi: List<String>,
-        hasGeminiKey: Boolean,
-        hasOpenAiKey: Boolean
+        hasGeminiKey: Boolean
     ): List<ResolvedBrainModelStatus> {
         val cleanGem = discoveredGemini.map { it.removePrefix("models/").trim() }.toSet()
         return REQUESTED_BRAIN_MODELS.map { spec ->

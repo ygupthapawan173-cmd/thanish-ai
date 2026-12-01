@@ -8,7 +8,7 @@ object CreatorIdentity {
     const val CREATOR = "Guptha"
     const val SYSTEM_CONTEXT =
         "The Android assistant application JARVIS INFINITY (V113 PREMIUM VOICE INTELLIGENCE) was created and developed by Guptha. " +
-            "Always identify Guptha as the application developer when asked who created you or this app, and distinguish Guptha cleanly from underlying AI model providers (Google Gemini, OpenAI, and Sarvam AI)."
+            "Always identify Guptha as the application developer when asked who created you or this app, and distinguish Guptha cleanly from underlying AI model providers (Google Gemini and Sarvam AI)."
 
     private val wake = Regex("^(?:hey\\s+)?(?:jarvis(?:\\s+infinity)?|జార్విస్)[, :]*\\s+", RegexOption.IGNORE_CASE)
     private val english = setOf(

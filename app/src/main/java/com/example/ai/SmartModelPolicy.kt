@@ -4,8 +4,8 @@ import com.example.data.IntelligenceMode
 import java.util.Locale
 
 /**
- * Capability & compatibility fallback policy for OpenAI GPT & Gemini models (Section 10).
- * Third-party non-Gemini/OpenAI models are filtered out.
+ * Capability & compatibility fallback policy for Gemini models (Section 10).
+ * Third-party non-Gemini models are filtered out.
  */
 object SmartModelPolicy {
     enum class Task { CHAT, CODE, REASONING, VISION }

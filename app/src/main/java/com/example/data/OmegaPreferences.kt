@@ -10,8 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 
 enum class AiProvider(val displayName: String, val defaultChatModel: String) {
-    GEMINI("Google Gemini Direct", "gemini-3.5-flash-lite"),
-    OPENAI("OpenAI GPT", "gpt-6.2-sol")
+    GEMINI("Google Gemini Direct", "gemini-3.5-flash-lite")
 }
 
 enum class IntelligenceMode(val label: String, val description: String) {
@@ -30,15 +29,11 @@ data class OmegaSettings(
     val assistantName: String = "JARVIS INFINITY",
     val activeProvider: AiProvider = AiProvider.GEMINI,
     val geminiApiKey: String = "",
-    val openAiApiKey: String = "",
     val sarvamApiKey: String = "",
     val sarvamSpeaker: String = "shubh_enhi_ads",
     val sarvamModel: String = "bulbul:v4-flash",
     val geminiChatModel: String = "gemini-3.5-flash-lite",
     val geminiLiveVoiceModel: String = "gemini-3.8-live",
-    val openAiLiveVoiceModel: String = "gpt-live-1.1",
-    val openAiModel: String = "gpt-6.2-sol",
-    val openAiBaseUrl: String = "https://api.openai.com/v1",
     val intelligenceMode: IntelligenceMode = IntelligenceMode.SMART,
     val freeModelPriority: Boolean = true,
     val allowPaidModels: Boolean = false,
@@ -48,8 +43,6 @@ data class OmegaSettings(
     val continuousConversation: Boolean = false,
     val geminiTtsVoice: String = "Puck",
     val offlineVoicePreferred: Boolean = false,
-    val englishVoicePack: String = "kitten",
-    val offlineEnglishSpeaker: Int = 0,
     val languageTag: String = "auto",
     val wakeWordEnabled: Boolean = false,
     val screenLockWakeEnabled: Boolean = true,
@@ -68,14 +61,9 @@ data class OmegaSettings(
     val exaSearchKey: String = ""
 ) {
     fun effectiveGeminiKey(): String = geminiApiKey.trim()
-    // Legacy field retained for compatibility; OpenAI is not an active provider.
-    fun effectiveOpenAiKey(): String = ""
     fun effectiveSarvamKey(): String = sarvamApiKey.trim()
 
-    fun activeChatModel(): String = when (activeProvider) {
-        AiProvider.GEMINI -> geminiChatModel.trim().ifEmpty { AiProvider.GEMINI.defaultChatModel }
-        AiProvider.OPENAI -> openAiModel.trim().ifEmpty { AiProvider.OPENAI.defaultChatModel }
-    }
+    fun activeChatModel(): String = geminiChatModel.trim().ifEmpty { AiProvider.GEMINI.defaultChatModel }
 }
 
 class OmegaPreferences(context: Context) {
@@ -91,7 +79,12 @@ class OmegaPreferences(context: Context) {
     init {
         prefs.edit().remove(KEY_OPENAI_KEY).remove(KEY_LEGACY_OPENROUTER_KEY)
             .remove(KEY_OPENAI_MODEL).remove(KEY_OPENAI_BASE_URL).remove("openai_live_model")
-            .remove("gateway_base_url").apply()
+            .remove("gateway_base_url")
+            .remove("english_voice_pack").remove("offline_english_speaker")
+            .remove("tts_pitch").remove("tts_style").remove("tts_speed")
+            .remove("bt_routing").remove("trig_bt").remove("wake_word")
+            .remove("offline_fast_cmd").remove("local_brain_mode").remove("local_llm_url")
+            .apply()
         prefs.registerOnSharedPreferenceChangeListener(changeListener)
     }
 
@@ -156,7 +149,7 @@ class OmegaPreferences(context: Context) {
     @Synchronized
     fun update(transform: (OmegaSettings) -> OmegaSettings) {
         val old = _settings.value
-        val u = transform(old).copy(assistantName = "JARVIS INFINITY", activeProvider = AiProvider.GEMINI, openAiApiKey = "")
+        val u = transform(old).copy(assistantName = "JARVIS INFINITY", activeProvider = AiProvider.GEMINI)
         val geminiEnc = keepOrProtect(u.geminiApiKey, old.geminiApiKey, KEY_GEMINI_KEY)
         val sarvamEnc = keepOrProtect(u.sarvamApiKey, old.sarvamApiKey, KEY_SARVAM_KEY)
         val searchEnc = keepOrProtect(u.tavilySearchKey, old.tavilySearchKey, KEY_TAVILY_SEARCH_KEY)

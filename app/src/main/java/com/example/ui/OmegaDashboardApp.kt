@@ -161,7 +161,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                 }
 
                 val activeNow = uiState.isListening || uiState.isThinking || uiState.isSpeaking ||
-                    uiState.liveDuplexState.isConnected || uiState.openAiLiveState.isConnected
+                    uiState.liveDuplexState.isConnected
                 if (!activeNow) {
                     Text(if (uiState.internetValidated) "ONLINE" else "OFFLINE", color = if (uiState.internetValidated) OmegaColors.EmeraldLive else OmegaColors.AmberWarn, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.omegaGlassCard(12.dp).padding(horizontal = 10.dp, vertical = 7.dp))

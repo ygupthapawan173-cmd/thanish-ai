@@ -93,7 +93,7 @@ fun HomeTabScreen(
     val reduced = com.example.ui.components.LocalReducedRendering.current
     val active = uiState.isListening || uiState.isThinking || uiState.isSpeaking ||
         uiState.aiActivityState != com.example.ai.AiActivityState.STANDBY ||
-        uiState.liveDuplexState.isConnected || uiState.openAiLiveState.isConnected
+        uiState.liveDuplexState.isConnected
     val title = when {
         uiState.isListening -> uiState.liveTranscript.ifBlank { "నమస్కారం, చెప్పండి..." }
         uiState.isSpeaking -> uiState.streamingReply.ifBlank { uiState.lastAiReply }.ifBlank { "మాట్లాడుతున్నాను..." }
@@ -480,7 +480,7 @@ fun VoiceTabScreen(
                         orbSize = 112.dp, pureOrb = true, onOrbClick = { viewModel.toggleVoiceListening() })
                 }
                 ParticleRibbonWaveform(
-                    isActive = uiState.isListening || uiState.isSpeaking || uiState.liveDuplexState.isConnected || uiState.openAiLiveState.isConnected,
+                    isActive = uiState.isListening || uiState.isSpeaking || uiState.liveDuplexState.isConnected,
                     audioAmplitude = uiState.audioAmplitude, height = 56.dp
                 )
                 val live = uiState.liveDuplexState
@@ -535,7 +535,7 @@ fun VoiceTabScreen(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     Button(
-                        onClick = { viewModel.toggleLiveSession(useOpenAi = false) },
+                        onClick = { viewModel.toggleLiveSession() },
                         colors = ButtonDefaults.buttonColors(containerColor = if (uiState.liveDuplexState.isConnected) OmegaColors.CrimsonErr else OmegaColors.NeonBlue),
                         modifier = Modifier.weight(1f)
                     ) {

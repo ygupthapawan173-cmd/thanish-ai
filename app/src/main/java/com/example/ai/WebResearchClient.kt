@@ -355,40 +355,6 @@ internal class WebResearchClient {
             return out.values.take(6)
         }
 
-        fun parseOpenAiResponsesOutput(json: JSONObject, allowTextUrls: Boolean = true): Pair<String, List<WebSourceReference>> {
-            val directText = json.optString("output_text").trim()
-            val outArr = json.optJSONArray("output")
-            val sb = StringBuilder()
-            val refs = LinkedHashMap<String, WebSourceReference>()
-
-            if (outArr != null) {
-                for (i in 0 until outArr.length()) {
-                    val item = outArr.optJSONObject(i) ?: continue
-                    val content = item.optJSONArray("content") ?: continue
-                    for (j in 0 until content.length()) {
-                        val c = content.optJSONObject(j) ?: continue
-                        val t = c.optString("text")
-                        if (t.isNotBlank()) {
-                            if (sb.isNotEmpty()) sb.append("\n")
-                            sb.append(t)
-                        }
-                        val ann = c.optJSONArray("annotations") ?: continue
-                        for (k in 0 until ann.length()) {
-                            val a = ann.optJSONObject(k) ?: continue
-                            val url = a.optString("url").trim()
-                            val title = a.optString("title").trim().ifBlank { url }
-                            if (url.startsWith("http")) {
-                                refs.putIfAbsent(url, WebSourceReference(title, url, "OpenAI Web Search"))
-                            }
-                        }
-                    }
-                }
-            }
-            val finalText = sb.toString().trim().ifBlank { directText }
-            val mergedRefs = if (refs.isEmpty() && allowTextUrls) extractUrlsAsRefs(finalText, "OpenAI Web Search") else refs.values.take(6)
-            return finalText to mergedRefs
-        }
-
         private fun extractDeepResearchText(res: JSONObject): String {
             val outputs = res.optJSONArray("outputs") ?: return res.optString("output_text").trim()
             val sb = StringBuilder()
@@ -423,7 +389,7 @@ internal class WebResearchClient {
                     var score = 10
                     if (host.endsWith(".gov") || host.endsWith(".edu") || host.endsWith(".org")) score += 4
                     if (ref.title.length > 8) score += 2
-                    if ("google" in ref.provider.lowercase() || "openai" in ref.provider.lowercase()) score += 1
+                    if ("google" in ref.provider.lowercase()) score += 1
                     score
                 }
             val elapsedMs = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L)

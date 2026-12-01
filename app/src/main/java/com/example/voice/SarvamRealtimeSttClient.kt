@@ -47,7 +47,7 @@ data class StreamSttState(
 /**
  * Real-Time Streaming STT & Online Wake Client for Sarvam Saaras V4 (Sections 6, 8, 9):
  * - Endpoint: `wss://api.sarvam.ai/speech-to-text-realtime/ws?model=saaras:v4&language_code=te-IN&mode=codemix`
- * - Integrates Silero VAD + AEC + Noise Suppression + AGC + Mic Stall Recovery
+ * - Integrates Kotlin PCM VAD + AEC + Noise Suppression + AGC + Mic Stall Recovery
  * - Detects "Hey JARVIS" in partial & final transcripts for online wake priority
  */
 class SarvamRealtimeSttClient(
@@ -78,7 +78,7 @@ class SarvamRealtimeSttClient(
     private var ns: NoiseSuppressor? = null
     private var agc: AutomaticGainControl? = null
     private var aec: AcousticEchoCanceler? = null
-    private var vad: SileroLiveVad? = null
+    private var vad: KotlinPcmVad? = null
     private var connectTimeoutJob: Job? = null
     @Volatile private var lastSpeechAt = 0L
     @Volatile private var lastFrameAt = 0L
@@ -208,7 +208,7 @@ class SarvamRealtimeSttClient(
             synchronized(this@SarvamRealtimeSttClient) {
                 if (token != sessionToken || webSocket !== ws || !captureAllowed()) return@synchronized
                 runCatching {
-                    vad = SileroLiveVad.open(appContext)
+                    vad = KotlinPcmVad()
                     startMicCapture(ws, token)
                 }.onFailure { err -> fail(token, err.message ?: "Saaras V4 mic start failed", err) }
             }

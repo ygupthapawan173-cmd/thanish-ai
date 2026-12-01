@@ -429,7 +429,6 @@ class OnlineBackgroundVoiceService : Service() {
             sarvamKeyProvider = { slotManager.getActiveSarvamKeyAndUrl().first },
             onSarvamRejected = { key, code -> slotManager.recordSarvamOutcome(key, code) },
             geminiKeyProvider = { slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty() },
-            openAiKeyProvider = { prefs.settings.value.takeIf { it.openAiBaseUrl.trim().trimEnd('/') == "https://api.openai.com/v1" }?.effectiveOpenAiKey().orEmpty() },
             cloudConsentProvider = { prefs.settings.value.cloudAudioConsentGranted && !prefs.settings.value.micPrivacyMuted }
         ) { text -> accept(text) }
 
@@ -494,8 +493,7 @@ class OnlineBackgroundVoiceService : Service() {
             }
         }
 
-        val ackSettings = prefs.settings.value
-        PreloadedAckPlayer.warmLocalAckCache(this, ackSettings.englishVoicePack, ackSettings.offlineEnglishSpeaker)
+        PreloadedAckPlayer.warmLocalAckCache(this)
 
         scope.launch {
             input.state.collect { st ->

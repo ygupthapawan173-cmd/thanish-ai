@@ -11,12 +11,11 @@ import java.util.UUID
 
 enum class SlotProvider(val label: String, val defaultBaseUrl: String, val defaultModel: String, val defaultPaid: Boolean) {
     GEMINI("Google Gemini Direct", "https://generativelanguage.googleapis.com/v1beta", "gemini-3.5-flash-lite", false),
-    OPENAI("OpenAI GPT", "https://api.openai.com/v1", "gpt-6.2-sol", true),
     SARVAM("Sarvam AI Voice", "https://api.sarvam.ai", "bulbul:v3", true);
 
     companion object {
-        fun fromStored(raw: String?): SlotProvider =
-            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: GEMINI
+        fun fromStored(raw: String?): SlotProvider? =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) }
     }
 }
 
@@ -86,7 +85,7 @@ object ApiSlotSelectionPolicy {
         val eligible = slots.filter { slot ->
             slot.enabled &&
                 slot.apiKey.isNotBlank() &&
-                (slot.provider == SlotProvider.GEMINI || slot.provider == SlotProvider.OPENAI) &&
+                slot.provider == SlotProvider.GEMINI &&
                 slot.status != SlotStatus.INVALID_AUTH &&
                 !slot.isCoolingDown(nowMs) &&
                 (!slot.isPaidTier || allowPaidModels)
@@ -94,10 +93,6 @@ object ApiSlotSelectionPolicy {
         return eligible.sortedWith(
             compareBy<ApiSlot> { slot ->
                 if (freePriority && slot.isPaidTier) 1 else 0
-            }.thenBy { slot ->
-                val matchesActive = (preferredProvider == AiProvider.GEMINI && slot.provider == SlotProvider.GEMINI) ||
-                    (preferredProvider == AiProvider.OPENAI && slot.provider == SlotProvider.OPENAI)
-                if (matchesActive) 0 else 1
             }.thenBy { it.priority }
                 .thenBy { if (it.lastLatencyMs > 0L) it.lastLatencyMs else Long.MAX_VALUE }
         )
@@ -181,7 +176,7 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
 
     fun upsertSlot(slot: ApiSlot): Unit = synchronized(SLOT_LOCK) {
         require(slot.provider in setOf(SlotProvider.GEMINI, SlotProvider.SARVAM) && slot.apiKey.isNotBlank()) { "Configure an eligible provider key" }
-        val list = loadSlots().filter { it.provider != SlotProvider.OPENAI }.toMutableList()
+        val list = loadSlots().toMutableList()
         val index = list.indexOfFirst { it.id == slot.id }
         require(index < 0 || list[index].provider == slot.provider) { "Cannot change slot provider" }
         require(index >= 0 || list.count { it.provider == slot.provider } < MAX_SLOTS) { "Provider slot limit reached" }
@@ -325,11 +320,12 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
             val arr = JSONArray(raw)
             (0 until arr.length()).mapNotNull { i ->
                 val o = arr.optJSONObject(i) ?: return@mapNotNull null
-                if (SlotProvider.fromStored(o.optString("provider")) == SlotProvider.OPENAI) return@mapNotNull null
+                // Retired and unknown providers are discarded before decryption; never reinterpret their keys as Gemini.
+                val provider = SlotProvider.fromStored(o.optString("provider")) ?: return@mapNotNull null
                 ApiSlot(
                     id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
                     label = o.optString("label"),
-                    provider = SlotProvider.fromStored(o.optString("provider")),
+                    provider = provider,
                     baseUrl = o.optString("baseUrl"),
                     apiKey = KeystoreCryptoManager.decrypt(o.optString("apiKey")),
                     preferredModel = o.optString("preferredModel"),

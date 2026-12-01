@@ -17,7 +17,7 @@ internal fun OfflineHdVoiceSettings(uiState: PanduUiState, viewModel: PanduViewM
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Command Reply Audio", color = OmegaColors.IceWhite, fontSize = 16.sp)
         Text("Gemini voice · installed Android fallback", color = OmegaColors.EmeraldLive, fontSize = 13.sp)
-        Text("External neural pack downloads are disabled. Offline Telugu availability depends on the installed Android speech engine and local voice data.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        Text("Offline Telugu availability depends on the installed Android speech engine and local voice data.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
         Text(uiState.ttsStatusNote, color = OmegaColors.NeonCyan, fontSize = 12.sp)
         OutlinedButton(onClick = {
             runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS)) }
@@ -35,14 +35,7 @@ internal fun OfflineHdVoiceSettings(uiState: PanduUiState, viewModel: PanduViewM
         OutlinedButton(onClick = { viewModel.previewOfflineVoice(false) }, modifier = Modifier.fillMaxWidth()) { Text("Test offline English") }
     }
     Text("Cloud audio consent is required for Gemini command reply speech.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-    Text("Gemini cloud voice (API quota applies)", color = OmegaColors.IceWhite, fontSize = 13.sp)
-    com.example.voice.VoiceSpeechPolicy.geminiNaturalVoices.chunked(2).forEach { pair ->
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            pair.forEach { voice ->
-                FilterChip(selected = s.geminiTtsVoice == voice, onClick = { viewModel.updateSettings { it.copy(geminiTtsVoice = voice) } }, label = { Text(voice) })
-            }
-        }
-    }
+    OutlinedButton(onClick = { viewModel.openSettingsPage(1) }, modifier = Modifier.fillMaxWidth()) { Text("Voice & Language settings") }
     if (note.isNotBlank()) Text(note, color = OmegaColors.NeonCyan, fontSize = 12.sp)
     Text(uiState.ttsStatusNote, color = OmegaColors.MutedSlate, fontSize = 11.sp)
     Text("Voice quality and language availability depend on your installed Android speech engine.", color = OmegaColors.MutedSlate, fontSize = 10.sp)

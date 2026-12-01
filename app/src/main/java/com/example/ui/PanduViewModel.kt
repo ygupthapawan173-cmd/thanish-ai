@@ -126,10 +126,8 @@ data class PanduUiState(
     val measuredAckLatencyMs: Long = 0L,
     val ackUsingSarvamCache: Boolean = false,
     val liveDuplexState: LiveDuplexState = LiveDuplexState(),
-    val openAiLiveState: LiveDuplexState = LiveDuplexState(),
     val discoveredGeminiModels: List<String> = emptyList(),
     val discoveredGeminiLiveModels: List<String> = emptyList(),
-    val discoveredOpenAiModels: List<String> = emptyList(),
     val telemetry: ApiTelemetrySnapshot = ApiTelemetrySnapshot(),
     val isTestingConnection: Boolean = false,
     val isDiscoveringModels: Boolean = false,
@@ -191,7 +189,6 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         sarvamKeyProvider = { slotManager.getActiveSarvamKeyAndUrl().first },
         onSarvamRejected = { key, code -> slotManager.recordSarvamOutcome(key, code) },
         geminiKeyProvider = { slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty() },
-        openAiKeyProvider = { directOpenAiVoiceKey() },
         cloudConsentProvider = { preferences.settings.value.cloudAudioConsentGranted && !preferences.settings.value.micPrivacyMuted }
     ) { spokenText ->
         val command = com.example.voice.HandsFreeWakePolicy.commandAfterWake(spokenText)
@@ -270,8 +267,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                     if (com.example.voice.ForegroundFollowUpPolicy.canRearm(
                             enabled = s.continuousConversation, muted = s.micPrivacyMuted,
                             foreground = AgentHudBus.isAppInForeground.value, thinking = cur.isThinking,
-                            liveBusy = cur.liveDuplexState.isConnected || cur.liveDuplexState.isConnecting ||
-                                cur.openAiLiveState.isConnected || cur.openAiLiveState.isConnecting,
+                            liveBusy = cur.liveDuplexState.isConnected || cur.liveDuplexState.isConnecting,
                             micBusy = cur.isListening || AgentHudBus.isMainMicBusy.value,
                             ttsBusy = AgentHudBus.isTtsBusy.value, turnsRemaining = followUpTurns
                         )) {
@@ -321,7 +317,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                     cur.copy(
                         isListening = st.isListening,
                         liveTranscript = st.partialTranscript,
-                        audioAmplitude = maxOf(st.audioAmplitude, cur.liveDuplexState.amplitude, cur.openAiLiveState.amplitude),
+                        audioAmplitude = maxOf(st.audioAmplitude, cur.liveDuplexState.amplitude),
                         voiceDiagNote = st.diagnosticsNote,
                         statusBanner = st.errorMessage ?: cur.statusBanner,
                         aiActivityState = activity
@@ -429,9 +425,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun effectiveGeminiKey(): String = preferences.settings.value.effectiveGeminiKey()
 
-    private fun effectiveOpenAiKey(): String = ""
 
-    private fun directOpenAiVoiceKey(): String = ""
 
     private fun effectiveSarvamKey(): String = slotManager.getActiveSarvamKeyAndUrl().first
 
@@ -476,7 +470,6 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         val s = preferences.settings.value
         return when (provider) {
             SlotProvider.GEMINI -> s.effectiveGeminiKey()
-            SlotProvider.OPENAI -> s.effectiveOpenAiKey()
             SlotProvider.SARVAM -> s.effectiveSarvamKey()
         }
     }
@@ -485,7 +478,6 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         preferences.update { s ->
             when (provider) {
                 SlotProvider.GEMINI -> s.copy(geminiApiKey = slot?.apiKey.orEmpty(), geminiChatModel = slot?.preferredModel ?: s.geminiChatModel)
-                SlotProvider.OPENAI -> s.copy(openAiApiKey = slot?.apiKey.orEmpty(), openAiModel = slot?.preferredModel ?: s.openAiModel, openAiBaseUrl = slot?.baseUrl ?: s.openAiBaseUrl)
                 SlotProvider.SARVAM -> s.copy(sarvamApiKey = slot?.apiKey.orEmpty())
             }
         }
@@ -548,7 +540,6 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                     diagnosticResult = result,
                     discoveredGeminiModels = repository.cachedGeminiModels,
                     discoveredGeminiLiveModels = repository.cachedGeminiLiveModels,
-                    discoveredOpenAiModels = repository.cachedOpenAiModels,
                     statusBanner = result.summary
                 )
             }
@@ -565,7 +556,6 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                     isDiscoveringModels = false,
                     discoveredGeminiModels = repository.cachedGeminiModels,
                     discoveredGeminiLiveModels = repository.cachedGeminiLiveModels,
-                    discoveredOpenAiModels = repository.cachedOpenAiModels,
                     statusBanner = res.fold(
                         onSuccess = { (g, _) ->
                             "Discovered ${g?.chatModels?.size ?: 0} Gemini models"
@@ -776,8 +766,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         else {
             if (wakeAckInProgress) return
             if (current.isThinking || current.isSpeaking || current.liveDuplexState.isConnected ||
-                current.liveDuplexState.isConnecting || current.openAiLiveState.isConnected ||
-                current.openAiLiveState.isConnecting) stopAllActivity()
+                current.liveDuplexState.isConnecting) stopAllActivity()
             startVoiceListening()
         }
     }
@@ -843,18 +832,13 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshLocalAck() {
-        val s = preferences.settings.value
-        PreloadedAckPlayer.warmLocalAckCache(appContext, s.englishVoicePack, s.offlineEnglishSpeaker)
+        PreloadedAckPlayer.warmLocalAckCache(appContext)
     }
 
-    fun toggleLiveSession(useOpenAi: Boolean = false) {
+    fun toggleLiveSession() {
         clearFollowUp()
         if (OnlineBackgroundVoiceService.serviceLiveState.value != null) {
             AgentHudBus.triggerAbort()
-            return
-        }
-        if (useOpenAi) {
-            _uiState.update { it.copy(statusBanner = "OpenAI is disabled. Use Gemini Live.") }
             return
         }
         if (_uiState.value.liveDuplexState.isConnected || _uiState.value.liveDuplexState.isConnecting) {
@@ -1258,13 +1242,10 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         val cur = _uiState.value
         val s = cur.settings
         val hasGem = effectiveGeminiKey().isNotBlank()
-        val hasOai = effectiveOpenAiKey().isNotBlank()
         val hasSarvam = effectiveSarvamKey().isNotBlank()
         val catalog = ModelCatalogPolicy.evaluateCatalog(
             discoveredGemini = cur.discoveredGeminiModels,
-            discoveredOpenAi = cur.discoveredOpenAiModels,
-            hasGeminiKey = hasGem,
-            hasOpenAiKey = hasOai
+            hasGeminiKey = hasGem
         ).filter { it.spec.provider == "GEMINI" }
 
         val locked = runCatching { appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked }.getOrDefault(false)
@@ -1281,14 +1262,14 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         val healthySlots = enabledSlots.count { it.status == SlotStatus.VERIFIED && !it.isCoolingDown(nowMs) }
         val armedSchedules = cur.routines.count { TimeAutomationScheduler.status(appContext, it.name) != null }
         val permsReadyCount = listOf(cur.micPermGranted, cur.notifPermGranted, cur.cameraPermGranted, cur.contactsPermGranted, cur.accessibilityConnected).count { it }
-        val liveConnected = cur.liveDuplexState.isConnected || cur.openAiLiveState.isConnected
+        val liveConnected = cur.liveDuplexState.isConnected
 
         val indicators = listOf(
-            DashboardIndicator("1", "Active Provider", s.activeProvider.displayName, if (healthySlots > 0) "Verified slot available" else if (hasGem || hasOai) "Configured — unverified" else "Add key in Settings", healthySlots > 0, JarvisTab.AI_BRAIN),
+            DashboardIndicator("1", "Active Provider", s.activeProvider.displayName, if (healthySlots > 0) "Verified slot available" else if (hasGem) "Configured — unverified" else "Add key in Settings", healthySlots > 0, JarvisTab.AI_BRAIN),
             DashboardIndicator("2", "Brain Model", s.activeChatModel(), cur.lastModelUsed.ifBlank { "Click Discover to verify" }, true, JarvisTab.AI_BRAIN),
             DashboardIndicator("3", "Discovered Catalog", "${cur.discoveredGeminiModels.size} live", "${cur.discoveredGeminiModels.size} Gemini models", cur.discoveredGeminiModels.isNotEmpty(), JarvisTab.AI_BRAIN),
             DashboardIndicator("4", "Free Model Priority", if (s.freeModelPriority) "Free First" else "Balanced", if (s.allowPaidModels) "Paid tier authorized" else "Paid blocked without consent", true, JarvisTab.SETTINGS, 2),
-            DashboardIndicator("5", "Gemini API", "$healthySlots/1 Ready", "One key • automatic model switching", healthySlots > 0, JarvisTab.SETTINGS, 0),
+            DashboardIndicator("5", "Gemini API", "$healthySlots/${enabledSlots.size} Ready", "Encrypted slots • automatic model switching", healthySlots > 0, JarvisTab.SETTINGS, 0),
             DashboardIndicator("6", "Master Intelligence", "${s.intelligenceMode.label} Mode", cur.lastDomainLabel, true, JarvisTab.AI_BRAIN),
             DashboardIndicator("7", "Live Internet Search", if (s.webSearchGrounding) "Grounding ON" else "Grounding OFF", if (s.deepResearchEnabled) "Deep Research Ready" else "Standard Search", s.webSearchGrounding, JarvisTab.AI_BRAIN),
             DashboardIndicator("8", "Streaming Voice STT", voiceBench.selectedEngine.label, if (voiceBench.sarvamLatencyMs > 0L) "Saaras V4 ${voiceBench.sarvamLatencyMs}ms" else voiceBench.reason, voiceBench.selectedEngine != StreamingVoiceEngineKind.LOCAL_KEYWORD_WAKE || !cur.internetValidated, JarvisTab.VOICE),

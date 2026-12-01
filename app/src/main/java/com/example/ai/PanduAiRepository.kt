@@ -160,8 +160,6 @@ class PanduAiRepository(
         private set
     @Volatile var cachedGeminiLiveModels: List<String> = emptyList()
         private set
-    @Volatile var cachedOpenAiModels: List<String> = emptyList()
-        private set
     @Volatile var lastBrainPlan: BrainTaskPlan? = null
         private set
     @Volatile var lastRouteResult: SmartRouteResult? = null
@@ -258,7 +256,6 @@ class PanduAiRepository(
                     ConnectionDiagnosticResult(false, slot.provider.label, slot.preferredModel, latency, e.message ?: "Gemini test failed", code)
                 }
             }
-            SlotProvider.OPENAI -> ConnectionDiagnosticResult(false, slot.provider.label, slot.preferredModel, 0L, "OpenAI is disabled. Configure Gemini.", 0)
             SlotProvider.SARVAM -> {
                 try {
                     val res = com.example.voice.SarvamVoiceClient.testConnection(slot.apiKey)
@@ -379,11 +376,9 @@ class PanduAiRepository(
             plan = plan,
             activeProvider = s.activeProvider,
             hasGeminiKey = s.effectiveGeminiKey().isNotBlank() || slotManager.getOrderedChatSlots().any { it.provider == SlotProvider.GEMINI },
-            hasOpenAiKey = false,
             freePriority = s.freeModelPriority,
             allowPaidModels = s.allowPaidModels,
             preferredGeminiModel = s.geminiChatModel,
-            preferredOpenAiModel = s.openAiModel,
             isDirectCommand = isDirect
         )
 
@@ -532,7 +527,6 @@ class PanduAiRepository(
                                 onActivityChange(state, detail)
                             }
                         )
-                        SlotProvider.OPENAI -> throw IOException("Retired AI provider")
                         SlotProvider.SARVAM -> throw IOException("Sarvam slot is dedicated to Voice engine")
                     }
                 }.recoverCatching { error ->

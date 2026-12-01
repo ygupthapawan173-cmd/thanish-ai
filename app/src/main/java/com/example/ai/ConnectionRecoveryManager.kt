@@ -1,6 +1,5 @@
 package com.example.ai
 
-import com.example.data.AiProvider
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -147,10 +146,4 @@ object ConnectionRecoveryManager {
         return lastResult
     }
 
-    fun initialProviderLabel(provider: AiProvider, hasGemini: Boolean, hasOpenAi: Boolean): String = when {
-        provider == AiProvider.GEMINI && hasGemini -> "Google Gemini Direct"
-        provider == AiProvider.OPENAI && hasOpenAi -> "OpenAI GPT"
-        hasGemini -> "Google Gemini Direct"
-        else -> "No Key Configured"
-    }
 }

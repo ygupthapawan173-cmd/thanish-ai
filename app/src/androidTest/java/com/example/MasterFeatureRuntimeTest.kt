@@ -27,14 +27,12 @@ class MasterFeatureRuntimeTest {
         val p = OmegaPreferences(context)
         val original = p.settings.value
         try {
-            p.update { it.copy(languageTag="te-IN", englishVoicePack="kokoro", offlineEnglishSpeaker=3,
+            p.update { it.copy(languageTag="te-IN",
                 offlineVoicePreferred=false, geminiTtsVoice="Kore", screenLockWakeEnabled=false, autoSpeak=false) }
             val reopened = OmegaPreferences(context)
             try {
                 val x = reopened.settings.value
                 assertEquals("te-IN", x.languageTag)
-                assertEquals("kokoro", x.englishVoicePack)
-                assertEquals(3, x.offlineEnglishSpeaker)
                 assertFalse(x.offlineVoicePreferred)
                 assertEquals("Kore", x.geminiTtsVoice)
                 assertFalse(x.screenLockWakeEnabled)
@@ -46,7 +44,7 @@ class MasterFeatureRuntimeTest {
         val p = OmegaPreferences(context)
         val slots = ApiSlotManager(context,p)
         val first = ApiSlot(id="ci-gemini",label="CI dummy 1",provider=SlotProvider.GEMINI,apiKey="test-only-not-a-real-key",priority=0,isPaidTier=false)
-        val second = ApiSlot(id="ci-openai",label="CI dummy 2",provider=SlotProvider.OPENAI,apiKey="test-only-not-a-real-key",priority=1,isPaidTier=true)
+        val second = ApiSlot(id="ci-gemini-paid",label="CI dummy 2",provider=SlotProvider.GEMINI,apiKey="test-only-not-a-real-key-2",priority=1,isPaidTier=true)
         try {
             slots.upsertSlot(first); slots.upsertSlot(second)
             val persisted = ApiSlotManager(context,p).slots.value
@@ -89,7 +87,7 @@ class MasterFeatureRuntimeTest {
     }
 
     @Test fun cachedSpokenAckPlayback() = kotlinx.coroutines.runBlocking {
-        PreloadedAckPlayer.warmLocalAckCache(context, "android", 0)
+        PreloadedAckPlayer.warmLocalAckCache(context)
         val end = SystemClock.elapsedRealtime() + 30_000L
         while (!PreloadedAckPlayer.predictiveReady && SystemClock.elapsedRealtime() < end) kotlinx.coroutines.delay(250L)
         val done = CountDownLatch(1)

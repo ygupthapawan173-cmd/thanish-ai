@@ -43,7 +43,6 @@ class VoiceInputController(
     private val sarvamKeyProvider: () -> String = { "" },
     private val geminiKeyProvider: () -> String = { "" },
     private val cloudConsentProvider: () -> Boolean = { false },
-    private val openAiKeyProvider: () -> String = { "" },
     private val onSarvamRejected: (String, Int) -> Unit = { _, _ -> },
     private val onFinalTranscript: (String) -> Unit
 ) {
@@ -123,8 +122,7 @@ class VoiceInputController(
         }
         val engine = VoiceEngineSelector.selectBest(true, false, true,
             sarvamKeyProvider().isNotBlank() && StreamingVoiceEngineKind.SARVAM_SAARAS_V4 !in tried,
-            geminiKeyProvider().isNotBlank() && StreamingVoiceEngineKind.GEMINI_TRANSCRIBE_LIVE !in tried,
-            false).selectedEngine
+            geminiKeyProvider().isNotBlank() && StreamingVoiceEngineKind.GEMINI_TRANSCRIBE_LIVE !in tried).selectedEngine
         if (engine == StreamingVoiceEngineKind.LOCAL_KEYWORD_WAKE) {
             finishError(12, if (tried.isEmpty()) "No configured online speech engine available" else "Configured speech engines exhausted — see diagnostics"); return
         }

@@ -16,10 +16,7 @@ class OfflineVoiceRuntimeTest {
 
     @Test fun externalPacksAreDisabled() = runBlocking {
         assertFalse(OfflineHdVoicePacks.externalPacksEnabled)
-        for (pack in OfflineHdVoicePacks.Pack.entries) {
-            assertFalse(OfflineHdVoicePacks.installed(context, pack))
-            assertTrue(OfflineHdVoicePacks.install(context, pack).isFailure)
-        }
+
     }
 
     private fun verify(locale: String, text: String) = runBlocking {

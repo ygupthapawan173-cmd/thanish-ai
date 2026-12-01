@@ -10,19 +10,17 @@ import org.junit.Test
 class OmegaSupremeUnitTest {
 
     @Test
-    fun onlyTwoCloudProvidersExistGeminiAndOpenAi() {
+    fun onlyGeminiIsRegisteredAsChatProvider() {
         val providers = AiProvider.entries
-        assertEquals(2, providers.size)
+        assertEquals(1, providers.size)
         assertTrue(providers.contains(AiProvider.GEMINI))
-        assertTrue(providers.contains(AiProvider.OPENAI))
     }
 
     @Test
     fun separateChatAndLiveModelsPreserved() {
         val s = OmegaSettings(
             geminiChatModel = "gemini-4-hydrogen",
-            geminiLiveVoiceModel = "gemini-3.8-live",
-            openAiModel = "gpt-6.2-sol"
+            geminiLiveVoiceModel = "gemini-3.8-live"
         )
         assertEquals("gemini-4-hydrogen", s.activeChatModel())
         assertEquals("gemini-3.8-live", s.geminiLiveVoiceModel)

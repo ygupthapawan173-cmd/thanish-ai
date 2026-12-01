@@ -86,7 +86,7 @@ private val SETTINGS_SECTIONS = listOf(
     SettingsSectionMeta(6, "Updates & Integrity", "Signed release information", "update release sha256 apk"),
     SettingsSectionMeta(7, "About", "Version · Developer · Licenses", "about guptha version developer license"),
     SettingsSectionMeta(8, "Wake & Listening", "Offline Hey JARVIS · screen lock", "wake yes boss listening online background"),
-    SettingsSectionMeta(9, "Voice Preview", "Gemini · Android offline fallback · Preview", "offline english telugu voice download"),
+    SettingsSectionMeta(9, "Voice Preview", "Gemini · Android offline fallback · Preview", "offline english telugu voice preview"),
     SettingsSectionMeta(10, "Appearance", "Original liquid palette · rendering quality", "appearance rendering orb colors animation theme"),
     SettingsSectionMeta(11, "Engine Diagnostics", "Live System & Voice Diagnostics", "diagnostic xray error crash logs engine readiness http"),
     SettingsSectionMeta(12, "Export Configuration", "Export non-secret preferences", "backup export share config")
@@ -512,7 +512,7 @@ internal fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduView
         var volume by remember(uiState.mediaVolumePercent) { mutableStateOf(uiState.mediaVolumePercent.toFloat()) }
         Text("Volume: " + volume.toInt() + "%", color = OmegaColors.MutedSlate)
         Slider(value = volume, onValueChange = { volume = it }, valueRange = 0f..100f, onValueChangeFinished = { viewModel.setMediaVolume(volume.toInt()) })
-        OutlinedButton(onClick = { viewModel.toggleLiveSession(useOpenAi = false) }, modifier = Modifier.fillMaxWidth()) { Text(if (uiState.liveDuplexState.isConnected || uiState.liveDuplexState.isConnecting) "Stop Gemini Live" else "Start Gemini Live") }
+        OutlinedButton(onClick = { viewModel.toggleLiveSession() }, modifier = Modifier.fillMaxWidth()) { Text(if (uiState.liveDuplexState.isConnected || uiState.liveDuplexState.isConnecting) "Stop Gemini Live" else "Start Gemini Live") }
         OutlinedButton(onClick = { viewModel.startCommandVoiceListening() }, modifier = Modifier.fillMaxWidth()) { Text("Command Voice (phone / web search)") }
         OutlinedButton(onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) { Text("Voice previews & advanced") }
         Text("Voice engine selection and recovery use existing automatic policies.", color = OmegaColors.MutedSlate, fontSize = 11.sp)

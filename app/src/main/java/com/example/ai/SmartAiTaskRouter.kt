@@ -45,11 +45,9 @@ object SmartAiTaskRouter {
         plan: BrainTaskPlan,
         activeProvider: AiProvider,
         hasGeminiKey: Boolean,
-        hasOpenAiKey: Boolean,
         freePriority: Boolean,
         allowPaidModels: Boolean,
         preferredGeminiModel: String,
-        preferredOpenAiModel: String,
         isDirectCommand: Boolean = false
     ): SmartRouteResult {
         if (plan.releaseAction != null) {

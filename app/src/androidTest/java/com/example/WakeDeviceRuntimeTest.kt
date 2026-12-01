@@ -6,7 +6,6 @@ import android.os.PowerManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.omega.OnlineBackgroundVoiceService
-import com.example.voice.SherpaWakeSession
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -23,17 +22,11 @@ class WakeDeviceRuntimeTest {
         while(SystemClock.elapsedRealtime()<end) { if(predicate()) return; SystemClock.sleep(200) }
         assertTrue(message, predicate())
     }
-    @Test fun retiredWakeEngineFailsWithoutLoadingNativeRuntime() {
-        var ready = false
-        var failed = false
-        val session = SherpaWakeSession(context, { ready = true }, {}, { failed = true })
-        session.start()
-        session.stop()
-        assertFalse(ready)
-        assertTrue(failed)
+    @Test fun retiredNativeWakeEngineIsAbsent() {
+        assertTrue(runCatching { Class.forName("com.example.voice.SherpaWakeSession") }.isFailure)
     }
     @Test fun foregroundServiceSurvivesBackgroundAndScreenOff() {
-        org.junit.Assume.assumeTrue("Device needs an installed on-device speech recognizer", android.os.Build.VERSION.SDK_INT >= 31 && android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
+        org.junit.Assume.assumeTrue("Vosk wake model must be packaged", runCatching { context.assets.open("vosk-wake/am/final.mdl").use { true } }.getOrDefault(false))
         val activity=ins.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         try {
             assertTrue("Foreground service rejected", OnlineBackgroundVoiceService.startWake(context))

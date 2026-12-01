@@ -191,7 +191,7 @@ object PreloadedAckPlayer {
         predictiveReady = runCatching { ramAckCache.size == 1368 }.getOrDefault(false)
     }
 
-    fun warmLocalAckCache(context: Context, english: String, speaker: Int) {
+    fun warmLocalAckCache(context: Context) {
         preparePredictiveReadiness(context)
     }
 

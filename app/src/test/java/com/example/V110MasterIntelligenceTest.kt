@@ -88,9 +88,7 @@ class V110MasterIntelligenceTest {
 
         val resolved = ModelCatalogPolicy.evaluateCatalog(
             discoveredGemini = listOf("models/gemini-4-hydrogen", "models/gemini-2.5-flash", "models/gemini-4-carbon"),
-            discoveredOpenAi = listOf("gpt-6.2-sol", "gpt-4o-mini"),
             hasGeminiKey = true,
-            hasOpenAiKey = true
         )
         val hydrogen = resolved.first { it.spec.officialId == "gemini-4-hydrogen" }
         val lite = resolved.first { it.spec.officialId == "gemini-3.5-flash-lite" }
@@ -104,9 +102,7 @@ class V110MasterIntelligenceTest {
 
         val blockedOnly = ModelCatalogPolicy.evaluateCatalog(
             discoveredGemini = listOf("models/gemini-4-carbon", "models/gemini-2.5-pro"),
-            discoveredOpenAi = emptyList(),
             hasGeminiKey = true,
-            hasOpenAiKey = false
         )
         assertTrue(blockedOnly.all { it.state == CatalogVerificationState.UNVERIFIED_KEY_REQUIRED })
     }
@@ -152,11 +148,9 @@ class V110MasterIntelligenceTest {
                     plan = plan,
                     activeProvider = AiProvider.GEMINI,
                     hasGeminiKey = true,
-                    hasOpenAiKey = false,
                     freePriority = true,
                     allowPaidModels = false,
                     preferredGeminiModel = "gemini-3.5-flash-lite",
-                    preferredOpenAiModel = ""
                 ).target)
                 assertFalse(MasterAiBrain.classifyAndPlan(query, mode, webSearchEnabled = false).requiresWebSearch)
             }
@@ -173,11 +167,9 @@ class V110MasterIntelligenceTest {
             plan = searchPlan,
             activeProvider = AiProvider.GEMINI,
             hasGeminiKey = true,
-            hasOpenAiKey = false,
             freePriority = true,
             allowPaidModels = false,
             preferredGeminiModel = "gemini-4-hydrogen",
-            preferredOpenAiModel = "gpt-6.2-sol"
         )
         assertEquals(RouteTarget.LIVE_WEB_SEARCH, routeSearch.target)
 
@@ -186,11 +178,9 @@ class V110MasterIntelligenceTest {
             plan = deepPlan,
             activeProvider = AiProvider.GEMINI,
             hasGeminiKey = true,
-            hasOpenAiKey = false,
             freePriority = true,
             allowPaidModels = false,
             preferredGeminiModel = "gemini-4-carbon",
-            preferredOpenAiModel = "gpt-6.2-sol"
         )
         assertEquals(RouteTarget.DEEP_RESEARCH_ENGINE, routeDeep.target)
     }
@@ -242,40 +232,25 @@ class V110MasterIntelligenceTest {
         assertEquals(1, gemRefs.size)
         assertEquals("Android 16", gemRefs.first().title)
 
-        val oaiJson = JSONObject().put(
-            "output",
-            JSONArray().put(
-                JSONObject().put(
-                    "content",
-                    JSONArray().put(
-                        JSONObject()
-                            .put("text", "Verified update summary.")
-                            .put("annotations", JSONArray().put(JSONObject().put("title", "OpenAI Docs").put("url", "https://platform.openai.com/docs")))
-                    )
-                )
-            )
-        )
-        val (oaiText, oaiRefs) = WebResearchClient.parseOpenAiResponsesOutput(oaiJson)
-        assertEquals("Verified update summary.", oaiText)
-        assertEquals(1, oaiRefs.size)
-        assertEquals("OpenAI Docs", oaiRefs.first().title)
+        assertNull("Retired providers must not be interpreted as Gemini", SlotProvider.fromStored("OPENAI"))
+        assertNull(SlotProvider.fromStored("unknown"))
     }
 
     @Test
     fun apiSlotSelectionRespectsPaidGateInvalidAuthAndRateLimits() {
         val now = 1_000_000L
         val slots = listOf(
-            ApiSlot(id = "paid_oai", label = "OpenAI", provider = SlotProvider.OPENAI, apiKey = "sk-test", isPaidTier = true, priority = 1),
+            ApiSlot(id = "paid_gem", label = "Paid Gemini", provider = SlotProvider.GEMINI, apiKey = "paid-test", isPaidTier = true, priority = 1),
             ApiSlot(id = "free_gem", label = "Gemini", provider = SlotProvider.GEMINI, apiKey = "AIzaTest", isPaidTier = false, priority = 2),
             ApiSlot(id = "bad_gem", label = "Bad", provider = SlotProvider.GEMINI, apiKey = "bad", status = SlotStatus.INVALID_AUTH, isPaidTier = false, priority = 0),
             ApiSlot(id = "cool_gem", label = "Cool", provider = SlotProvider.GEMINI, apiKey = "cool", cooldownUntilMs = now + 20_000L, isPaidTier = false, priority = 0)
         )
 
-        val freeOnly = ApiSlotSelectionPolicy.selectChatSlots(slots, AiProvider.OPENAI, freePriority = true, allowPaidModels = false, nowMs = now)
+        val freeOnly = ApiSlotSelectionPolicy.selectChatSlots(slots, AiProvider.GEMINI, freePriority = true, allowPaidModels = false, nowMs = now)
         assertEquals(listOf("free_gem"), freeOnly.map { it.id })
 
-        val withPaid = ApiSlotSelectionPolicy.selectChatSlots(slots, AiProvider.OPENAI, freePriority = false, allowPaidModels = true, nowMs = now)
-        assertEquals(listOf("paid_oai", "free_gem"), withPaid.map { it.id })
+        val withPaid = ApiSlotSelectionPolicy.selectChatSlots(slots, AiProvider.GEMINI, freePriority = false, allowPaidModels = true, nowMs = now)
+        assertEquals(listOf("paid_gem", "free_gem"), withPaid.map { it.id })
         assertTrue(ApiSlotSelectionPolicy.backoffMsForHttp(429, 1) >= 45_000L)
     }
 

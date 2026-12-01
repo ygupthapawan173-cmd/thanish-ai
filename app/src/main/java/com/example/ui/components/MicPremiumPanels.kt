@@ -55,7 +55,7 @@ fun MicTelemetryPanels(state: PanduUiState) {
 
 internal fun engineReadiness(id: EngineId, data: EngineTelemetry?, state: PanduUiState, wakeConfigured: Boolean): EngineReadiness {
     val settings = state.settings
-    val aiConfigured = settings.effectiveGeminiKey().isNotBlank() || settings.effectiveOpenAiKey().isNotBlank() ||
+    val aiConfigured = settings.effectiveGeminiKey().isNotBlank() ||
         state.slots.any { it.enabled && it.apiKey.isNotBlank() && it.provider != com.example.data.SlotProvider.SARVAM }
     val configured = when (id) {
         EngineId.AI_BRAIN, EngineId.API -> aiConfigured

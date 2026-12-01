@@ -36,11 +36,9 @@ class V108UltimateMasterTest {
             plan = dailyPlan,
             activeProvider = AiProvider.GEMINI,
             hasGeminiKey = true,
-            hasOpenAiKey = true,
             freePriority = true,
             allowPaidModels = false,
             preferredGeminiModel = "gemini-4-hydrogen",
-            preferredOpenAiModel = "gpt-6.2-sol",
             isDirectCommand = false
         )
         assertEquals(RouteTarget.OFFICIAL_GEMINI_FREE_TIER, geminiFreeRoute.target)
@@ -50,56 +48,48 @@ class V108UltimateMasterTest {
             plan = deepSciencePlan,
             activeProvider = AiProvider.GEMINI,
             hasGeminiKey = true,
-            hasOpenAiKey = true,
             freePriority = true,
             allowPaidModels = false,
             preferredGeminiModel = "gemini-4-carbon",
-            preferredOpenAiModel = "gpt-6.2-sol",
             isDirectCommand = false
         )
         assertEquals(RouteTarget.DEEP_THINKING_ENGINE, deepRoute.target)
 
         val blockedPaid = SmartAiTaskRouter.route(
             plan = dailyPlan,
-            activeProvider = AiProvider.OPENAI,
+            activeProvider = AiProvider.GEMINI,
             hasGeminiKey = false,
-            hasOpenAiKey = true,
             freePriority = true,
             allowPaidModels = false,
             preferredGeminiModel = "",
-            preferredOpenAiModel = "gpt-6.2-sol",
             isDirectCommand = false
         )
         assertEquals(RouteTarget.BLOCKED_ZERO_CREDITS, blockedPaid.target)
 
         val retiredPaid = SmartAiTaskRouter.route(
             plan = dailyPlan,
-            activeProvider = AiProvider.OPENAI,
+            activeProvider = AiProvider.GEMINI,
             hasGeminiKey = false,
-            hasOpenAiKey = true,
             freePriority = false,
             allowPaidModels = true,
             preferredGeminiModel = "",
-            preferredOpenAiModel = "gpt-6.2-sol",
             isDirectCommand = false
         )
-        // Legacy paid authorization must not reactivate a removed provider.
+        // Paid authorization alone cannot create a configured provider.
         assertEquals(RouteTarget.BLOCKED_ZERO_CREDITS, retiredPaid.target)
         assertTrue(retiredPaid.preferredModel.isEmpty())
         assertTrue(retiredPaid.fallbackModels.isEmpty())
-        val geminiWithLegacySettings = SmartAiTaskRouter.route(
+        val geminiWithPaidAuthorization = SmartAiTaskRouter.route(
             plan = dailyPlan,
-            activeProvider = AiProvider.OPENAI,
+            activeProvider = AiProvider.GEMINI,
             hasGeminiKey = true,
-            hasOpenAiKey = true,
             freePriority = false,
             allowPaidModels = true,
             preferredGeminiModel = "gemini-3.5-flash-lite",
-            preferredOpenAiModel = "gpt-6.2-sol"
         )
-        assertEquals(RouteTarget.OFFICIAL_GEMINI_FREE_TIER, geminiWithLegacySettings.target)
-        assertEquals("gemini-3.5-flash-lite", geminiWithLegacySettings.preferredModel)
-        assertTrue(geminiWithLegacySettings.fallbackModels.all { it.startsWith("gemini-") || it.startsWith("gemma-") })
+        assertEquals(RouteTarget.OFFICIAL_GEMINI_FREE_TIER, geminiWithPaidAuthorization.target)
+        assertEquals("gemini-3.5-flash-lite", geminiWithPaidAuthorization.preferredModel)
+        assertTrue(geminiWithPaidAuthorization.fallbackModels.all { it.startsWith("gemini-") || it.startsWith("gemma-") })
     }
 
     @Test

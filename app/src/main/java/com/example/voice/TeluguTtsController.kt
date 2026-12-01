@@ -189,7 +189,7 @@ class TeluguTtsController(
     fun configure(localeTag: String, localOnly: Boolean = false) {
         this.localOnly = localOnly
         this.configuredLocale = AutoLanguageSession.resolveEffectiveLocale(localeTag)
-        cloudSettings?.invoke()?.let { PreloadedAckPlayer.warmLocalAckCache(appContext, it.englishVoicePack, it.offlineEnglishSpeaker) }
+        cloudSettings?.invoke()?.let { PreloadedAckPlayer.warmLocalAckCache(appContext) }
     }
 
     private fun effectiveGeminiKey(s: OmegaSettings): String = if (slotManager != null) slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty() else s.effectiveGeminiKey()
