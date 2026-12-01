@@ -748,7 +748,7 @@ class OnlineBackgroundVoiceService : Service() {
                 returnToWake("Session paused")
                 return@launch
             }
-            if (reply.isNullOrBlank()) {
+            if (reply == null || reply.text.isBlank()) {
                 returnToWake("No AI reply — rearming wake")
                 return@launch
             }
@@ -759,11 +759,15 @@ class OnlineBackgroundVoiceService : Service() {
             val s = prefs.settings.value
             phase = "Speaking"
             publish("Speaking Telugu/English reply")
-            tts.configure(TeluguVoiceReplies.effectiveLocale(s.languageTag, utterance = reply))
-            if (streamStarted) {
-                if (tts.isSentenceStreamActive) tts.offerSentenceStream(reply, final = true)
+            tts.configure(TeluguVoiceReplies.effectiveLocale(s.languageTag, utterance = reply.text))
+            if (reply.nativeWebReply) {
+                if (streamStarted) tts.stop()
+                phase = "Speaking"
+                tts.speak(com.example.ai.formatForSpeech(reply.text), offlinePreview = true)
+            } else if (streamStarted) {
+                if (tts.isSentenceStreamActive) tts.offerSentenceStream(reply.text, final = true)
                 else returnToWake("Voice stream unavailable — rearming wake")
-            } else tts.speak(reply.take(1_500))
+            } else tts.speak(reply.text.take(1_500))
         }
     }
 

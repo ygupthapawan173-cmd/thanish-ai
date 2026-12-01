@@ -4,6 +4,9 @@ import android.content.Context
 import com.example.ai.AgentExecutionPolicy
 import com.example.data.AppDatabase
 import com.example.data.OmegaPreferences
+import com.example.data.VoiceRoutine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -27,13 +30,71 @@ class DeviceActionExecutor(
     fun getBatteryPercent(): Int = phoneControl.getBatteryPercent()
     fun getDeviceContextLine(): String = com.example.ai.DeviceContextProvider.capture(appContext).toPromptLine()
 
+    private fun deviceUnlocked(): Boolean = runCatching {
+        appContext.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked == false
+    }.getOrDefault(false)
+
+    internal fun foregroundActionAllowed(): Boolean = AgentHudBus.isAppInForeground.value && deviceUnlocked()
+
+    private fun blocked(message: String): ToolExecutionOutput = ToolExecutionOutput(
+        JSONObject().put("result", message).put("verified", false).put("status", "blocked")
+    )
+
+    /** Model output is an untrusted proposal, never an authorization token. */
+    internal suspend fun executeAuthorizedModelTool(
+        userRequest: String,
+        name: String,
+        args: JSONObject,
+        webSearchRunner: suspend (String) -> String
+    ): ToolExecutionOutput {
+        if (!AgentExecutionPolicy.modelProposalAllowed(userRequest, name) || !foregroundActionAllowed())
+            return blocked("Action blocked: no eligible unlocked foreground request.")
+        if (name == "live_web_search" && !preferences.settings.value.webSearchGrounding)
+            return blocked("Web search is disabled.")
+        if (name != "live_web_search" && name != "run_routine" && preferences.settings.value.biometricSafetyLock)
+            return blocked("Biometric protection enabled; use the matching foreground control for approval.")
+        val routine = if (name == "run_routine") {
+            withContext(Dispatchers.IO) { database.findRoutineByNameOrTrigger(args.optString("routine_name")) }
+                ?: return blocked("Routine missing or ambiguous.")
+        } else null
+        val proposedArguments = if (routine != null) args.toString() + "\nStored steps: " + routine.stepsJson else args.toString()
+        if (!com.example.MainActivity.confirmModelAction(name, proposedArguments, userRequest))
+            return blocked("Action not approved by user.")
+        coroutineContext.ensureActive()
+        if (!foregroundActionAllowed() || (name != "live_web_search" && name != "run_routine" && preferences.settings.value.biometricSafetyLock) ||
+            (name == "live_web_search" && !preferences.settings.value.webSearchGrounding))
+            return blocked("Action authorization expired or settings changed.")
+        if (routine != null) {
+            val expiry = if (preferences.settings.value.biometricSafetyLock) {
+                if (!com.example.MainActivity.confirmRoutineBiometric(routine.name))
+                    return blocked("Routine cancelled: biometric approval unavailable.")
+                android.os.SystemClock.elapsedRealtime() + 30_000L
+            } else 0L
+            val message = executeRoutineByName(routine.name, approvedRoutine = routine, biometricExpiresAt = expiry)
+            val verified = message.startsWith("Automation '${routine.name}' completed:")
+            return ToolExecutionOutput(JSONObject().put("result", message).put("verified", verified)
+                .put("status", if (verified) "verified" else "unverified"))
+        }
+        return executeToolInternal(name, args, webSearchRunner = webSearchRunner, forceConfirmation = true)
+    }
+
     suspend fun executeTool(
         name: String,
         args: JSONObject,
         webSearchRunner: suspend (String) -> String = { "Web search unavailable." },
         onActionLog: (String) -> Unit = {}
+    ): ToolExecutionOutput = executeToolInternal(name, args, webSearchRunner, onActionLog)
+
+    private suspend fun executeToolInternal(
+        name: String,
+        args: JSONObject,
+        webSearchRunner: suspend (String) -> String = { "Web search unavailable." },
+        onActionLog: (String) -> Unit = {},
+        forceConfirmation: Boolean = false
     ): ToolExecutionOutput {
         coroutineContext.ensureActive()
+        if (name != "live_web_search" && !deviceUnlocked())
+            return blocked("Device locked; action blocked.")
         val statusLabel = when (name) {
             "live_web_search" -> "Searching: ${args.optString("query")}"
             "open_app" -> "Opening ${args.optString("app_name")}"
@@ -66,7 +127,7 @@ class DeviceActionExecutor(
         val startedNs = System.nanoTime()
         coroutineContext.ensureActive()
         var screenshotBase64: String? = null
-        val confirmSensitive = preferences.settings.value.confirmSensitiveActions
+        val confirmSensitive = forceConfirmation || preferences.settings.value.confirmSensitiveActions
         val message = try {
             when (name) {
                 "live_web_search" -> webSearchRunner(args.optString("query"))
@@ -152,8 +213,20 @@ class DeviceActionExecutor(
         return ToolExecutionOutput(JSONObject().put("result", message).put("verified", verifiedOk).put("status", outcome), screenshotBase64)
     }
 
-    suspend fun executeRoutineByName(query: String, onActionLog: (String) -> Unit = {}): String {
-        val routine = database.findRoutineByNameOrTrigger(query) ?: return "No scheduled automation found matching '$query'."
+    suspend fun executeRoutineByName(
+        query: String,
+        onActionLog: (String) -> Unit = {},
+        approvedRoutine: VoiceRoutine? = null,
+        biometricExpiresAt: Long = 0L
+    ): String {
+        if (!foregroundActionAllowed()) return "Routine blocked: unlock and open JARVIS."
+        val routine = withContext(Dispatchers.IO) { database.findRoutineByNameOrTrigger(query) }
+            ?: return "No unique scheduled automation found matching '$query'."
+        if (approvedRoutine != null && approvedRoutine != routine) return "Routine changed; approve again."
+        fun authorized(): Boolean = foregroundActionAllowed() &&
+            (!preferences.settings.value.biometricSafetyLock ||
+                (approvedRoutine == routine && android.os.SystemClock.elapsedRealtime() < biometricExpiresAt))
+        if (!authorized()) return "Routine blocked: biometric approval required."
         val steps = runCatching { JSONArray(routine.stepsJson) }.getOrNull() ?: return "Invalid automation steps."
         if (!AgentExecutionPolicy.routineAllowed(steps.length())) return "Invalid step count; no actions dispatched."
         val validated = (0 until steps.length()).map { i ->
@@ -166,8 +239,11 @@ class DeviceActionExecutor(
         val results = mutableListOf<String>()
         for ((tool, args) in validated) {
             coroutineContext.ensureActive()
+            if (!authorized()) return "Routine paused: authorization expired."
+            val unchanged = withContext(Dispatchers.IO) { database.findRoutineByNameOrTrigger(query) == routine }
+            if (!unchanged || !authorized()) return "Routine changed or authorization expired; approve again."
             if (tool.isNotBlank() && tool != "run_routine") {
-                val out = executeTool(tool, args, onActionLog = onActionLog)
+                val out = executeToolInternal(tool, args, onActionLog = onActionLog, forceConfirmation = true)
                 results.add(out.responseJson.optString("result"))
                 if (!AgentExecutionPolicy.routineMayContinue(out.responseJson.optString("status"))) {
                     return "Automation paused at an unsuccessful or unconfirmed step: " + results.joinToString(" | ")

@@ -42,6 +42,8 @@ data class AgentReplyResult(
     val nativeWebReply: Boolean = false
 )
 
+data class BackgroundSearchReply(val text: String, val nativeWebReply: Boolean = false)
+
 data class ActiveBrainModel(val modelId: String = "", val shiftReason: String = "", val shiftAtMs: Long = 0L)
 
 data class ConnectionDiagnosticResult(
@@ -305,16 +307,16 @@ class PanduAiRepository(
         return result
     }
 
-    suspend fun answerBackgroundQuestion(prompt: String, allowExplicitLocal: () -> Boolean = { false }, onSpeechPartial: (String) -> Unit = {}): Result<String> = withContext(Dispatchers.IO) {
-        CreatorIdentity.reply(prompt)?.let { return@withContext Result.success(it) }
+    suspend fun answerBackgroundQuestion(prompt: String, allowExplicitLocal: () -> Boolean = { false }, onSpeechPartial: (String) -> Unit = {}): Result<BackgroundSearchReply> = withContext(Dispatchers.IO) {
+        CreatorIdentity.reply(prompt)?.let { return@withContext Result.success(BackgroundSearchReply(it)) }
         val explicit = DirectDeviceCommand.parsePlan(prompt)
         if (explicit != null) {
             if (explicit.any { it.tool !in DirectDeviceCommand.liveHardwareTools } || !allowExplicitLocal()) {
-                return@withContext Result.success("Open JARVIS Command Voice to confirm this action.")
+                return@withContext Result.success(BackgroundSearchReply("Open JARVIS Command Voice to confirm this action."))
             }
             coroutineContext.ensureActive()
             if (!allowExplicitLocal()) return@withContext Result.failure(IllegalStateException("Device action no longer authorized"))
-            return@withContext runCatching { requireNotNull(localRouter.executeExplicit(prompt, allowExplicitLocal)).replyText }
+            return@withContext runCatching { BackgroundSearchReply(requireNotNull(localRouter.executeExplicit(prompt, allowExplicitLocal)).replyText) }
                 .onFailure { if (it is CancellationException) throw it }
         }
         val s = settingsProvider()
@@ -333,11 +335,12 @@ class PanduAiRepository(
         val bgInstruction = "${plan.workflowInstruction} No model-generated mobile control tools or private actions run during background Q&A."
         return@withContext runCatching {
             if (plan.requiresWebSearch) {
-                runSearchPipeline(slots, prompt, plan, s) { _, _ -> }
+                val answer = runSearchPipeline(slots, prompt, plan, s) { _, _ -> }
                     .fold(onSuccess = { it.answerText }, onFailure = { liveSearchUnavailable(plan) })
+                BackgroundSearchReply(answer, nativeWebReply = s.zeroQuotaWebSearch)
             } else if (SmartAiTaskRouter.isFastVoiceQuestion(prompt, plan)) {
                 // Background replies remain a single text result; the service itself is unchanged.
-                fastVoiceReply(slots, prompt, plan, s, {}, onSpeechPartial).getOrThrow().replyText
+                BackgroundSearchReply(fastVoiceReply(slots, prompt, plan, s, {}, onSpeechPartial).getOrThrow().replyText)
             } else {
                 val payload = JSONObject()
                     .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", bgInstruction))))
@@ -349,7 +352,7 @@ class PanduAiRepository(
                         val available = geminiQueue(slot, s.geminiChatModel, s.freeModelPriority)
                         val (json, _) = postGeminiWithFallback(slot, GeminiModelSelectionPolicy.rankForTask(plan, available, allowExploration = true), payload, s.freeModelPriority, taskPlan = plan)
                         val reply = extractGeminiText(json).ifBlank { throw IOException("Empty reply") }
-                        return@runCatching reply
+                        return@runCatching BackgroundSearchReply(reply)
                     } catch (error: Exception) {
                         if (error is CancellationException) throw error
                         failure = error
@@ -437,7 +440,7 @@ class PanduAiRepository(
 
         // 3. Direct Android Device Control fast-path (no AI roundtrip latency)
         if (attachedImageBase64.isNullOrBlank()) {
-            localRouter.executeExplicit(userMessage)?.let { hit ->
+            localRouter.executeExplicit(userMessage, actionExecutor::foregroundActionAllowed)?.let { hit ->
                 coroutineContext.ensureActive()
                 onActivityChange(AiActivityState.EXECUTING, "Device command: ${hit.status}")
                 rememberSessionTurn(userMessage, hit.replyText)
@@ -539,6 +542,7 @@ class PanduAiRepository(
                         SlotProvider.GEMINI -> executeGeminiTurn(
                             slot = slot,
                             prompt = effectivePrompt,
+                            originalUserRequest = userMessage,
                             settings = s,
                             plan = plan,
                             imageBase64 = attachedImageBase64,
@@ -805,6 +809,7 @@ class PanduAiRepository(
     private suspend fun executeGeminiTurn(
         slot: ApiSlot,
         prompt: String,
+        originalUserRequest: String,
         settings: OmegaSettings,
         plan: BrainTaskPlan,
         imageBase64: String?,
@@ -902,7 +907,8 @@ class PanduAiRepository(
                         .put("response", JSONObject().put("result", "Duplicate action suppressed; inspect prior outcome.").put("verified", false).put("status", "duplicate"))))
                     continue
                 }
-                val out = actionExecutor.executeTool(
+                val out = actionExecutor.executeAuthorizedModelTool(
+                    userRequest = originalUserRequest,
                     name = toolName,
                     args = args,
                     webSearchRunner = { q ->

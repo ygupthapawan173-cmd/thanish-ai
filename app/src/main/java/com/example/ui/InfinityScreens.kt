@@ -406,6 +406,7 @@ fun ControlTabScreen(
     viewModel: PanduViewModel,
     onOpenCamera: () -> Unit
 ) {
+    val context = LocalContext.current
     var appFilter by remember { mutableStateOf("") }
     var callTarget by remember { mutableStateOf("") }
     var smsBody by remember { mutableStateOf("") }
@@ -612,7 +613,7 @@ fun ControlTabScreen(
                             Text(r.name, color = OmegaColors.IceWhite, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                             Text(r.actionsSummary, color = OmegaColors.MutedSlate, fontSize = 11.sp)
                         }
-                        Text("Run", color = OmegaColors.NeonCyan, fontSize = 12.sp, modifier = Modifier.clickable { viewModel.runRoutineByName(r.name) }.padding(end = 10.dp))
+                        Text("Run", color = OmegaColors.NeonCyan, fontSize = 12.sp, modifier = Modifier.clickable { viewModel.runRoutineByName(r.name, context) }.padding(end = 10.dp))
                         Text("Del", color = OmegaColors.CrimsonErr, fontSize = 12.sp, modifier = Modifier.clickable { viewModel.deleteRoutine(r.id, r.name) })
                     }
                 }

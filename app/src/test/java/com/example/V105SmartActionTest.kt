@@ -98,4 +98,22 @@ class V105SmartActionTest {
             com.example.control.PrivatePriorityAlert.classify("Bank", "Account debited"))
     }
 
+    @Test fun modelActionsRequireEligibleCurrentRequestAndKnownTool() {
+        val p = com.example.ai.AgentExecutionPolicy
+        assertTrue(p.modelProposalAllowed("Open camera", "open_app"))
+        assertFalse(p.modelProposalAllowed("", "open_app"))
+        assertFalse(p.modelProposalAllowed("Do not open camera", "open_app"))
+        assertFalse(p.modelProposalAllowed("Open camera", "arbitrary_tool"))
+        assertFalse(p.modelProposalAllowed("Call someone", "make_phone_call"))
+    }
+
+    @Test fun nativeSpeechFormatterDoesNotSpeakUrlsAndStaysBounded() {
+        val text = com.example.ai.formatForSpeech("Headline. [1] https://example.com/news Next sentence.", 20)
+        assertFalse(text.contains("https://"))
+        assertFalse(text.contains("[1]"))
+        assertTrue(text.length <= 20)
+        assertEquals("Headline.", text)
+        assertEquals("…", com.example.ai.formatForSpeech("abcdef", 1))
+    }
+
 }

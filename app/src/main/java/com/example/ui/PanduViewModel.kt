@@ -783,8 +783,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                         } else if (!AgentHudBus.isTtsBusy.value) {
                             ttsController.configure(TeluguVoiceReplies.effectiveLocale(s.languageTag, utterance = reply.replyText))
                             ttsController.speak(
-                                if (reply.nativeWebReply) com.example.ai.AgentExecutionPolicy.boundedContext(
-                                    reply.replyText.replace(Regex("https://\\S+"), ""), 700) else reply.replyText,
+                                if (reply.nativeWebReply) com.example.ai.formatForSpeech(reply.replyText) else reply.replyText,
                                 offlinePreview = reply.nativeWebReply
                             )
                         } else clearFollowUp()
@@ -1253,11 +1252,35 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         refreshSystemMetrics()
     }
 
-    fun runRoutineByName(name: String) {
+    private var routineAuthorizationPending = false
+
+    fun runRoutineByName(name: String, activityContext: android.content.Context) {
+        if (routineAuthorizationPending) return
+        routineAuthorizationPending = true
         viewModelScope.launch(engineHandler) {
-            val msg = actionExecutor.executeRoutineByName(name)
-            refreshSystemMetrics()
-            _uiState.update { it.copy(statusBanner = msg) }
+            try {
+                val routine = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    database.findRoutineByNameOrTrigger(name)
+                }
+                if (routine == null || !actionExecutor.foregroundActionAllowed()) {
+                    _uiState.update { it.copy(statusBanner = "Routine unavailable or authorization blocked.") }
+                    return@launch
+                }
+                val needsBiometric = preferences.settings.value.biometricSafetyLock
+                val expiry = if (needsBiometric) {
+                    if (!BiometricSafetyGate.authenticateAwait(activityContext,
+                        "JARVIS Routine Authorization", "Verify identity for " + routine.name)) {
+                        _uiState.update { it.copy(statusBanner = "Routine cancelled: biometric approval unavailable.") }
+                        return@launch
+                    }
+                    android.os.SystemClock.elapsedRealtime() + 30_000L
+                } else 0L
+                val msg = actionExecutor.executeRoutineByName(name, approvedRoutine = routine, biometricExpiresAt = expiry)
+                refreshSystemMetrics()
+                _uiState.update { it.copy(statusBanner = msg) }
+            } finally {
+                routineAuthorizationPending = false
+            }
         }
     }
 
@@ -1462,7 +1485,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             DashboardIndicator("4", "Free Model Priority", "Always ON", "Paid models blocked", true, JarvisTab.SETTINGS, 2),
             DashboardIndicator("5", "Gemini API", "$healthySlots/${enabledSlots.size} Ready", "Encrypted slots • automatic model switching", healthySlots > 0, JarvisTab.SETTINGS, 0),
             DashboardIndicator("6", "Master Intelligence", "${s.intelligenceMode.label} Mode", cur.lastDomainLabel, true, JarvisTab.AI_BRAIN),
-            DashboardIndicator("7", "Live Internet Search", if (s.webSearchGrounding) "Keyless search ON" else "Keyless search OFF", if (s.deepResearchEnabled) "Deep Research Ready" else "Standard Search", s.webSearchGrounding, JarvisTab.AI_BRAIN),
+            DashboardIndicator("7", "Live Internet Search", if (s.webSearchGrounding) "Keyless search ON" else "Keyless search OFF", if (s.webSearchGrounding && s.deepResearchEnabled) "Multi-Source Research Enabled" else "Standard Search", s.webSearchGrounding, JarvisTab.AI_BRAIN),
             DashboardIndicator("8", "Streaming Voice STT", voiceBench.selectedEngine.label, if (voiceBench.geminiLatencyMs > 0L) "Gemini ${voiceBench.geminiLatencyMs}ms" else voiceBench.reason, voiceBench.selectedEngine != StreamingVoiceEngineKind.LOCAL_KEYWORD_WAKE || !cur.internetValidated, JarvisTab.VOICE),
             DashboardIndicator("9", "Wake Engine (FGS)", if (s.wakeWordEnabled) "Enabled" else "Off", cur.bgServiceStatus, cur.bgServiceStatus.startsWith("Listening • Offline local wake"), JarvisTab.VOICE),
             DashboardIndicator("10", "Yes Boss Ack Latency", if (PreloadedAckPlayer.lastMeasuredAckMs > 0L) "${PreloadedAckPlayer.lastMeasuredAckMs}ms" else "Tap Test Ack", if (PreloadedAckPlayer.usingCachedLocalAudio) "Preloaded offline voice" else "Instant local tone", PreloadedAckPlayer.lastMeasuredAckMs in 1L..500L, JarvisTab.VOICE),

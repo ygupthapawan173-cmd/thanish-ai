@@ -171,10 +171,11 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
     }
 
     fun findRoutineByNameOrTrigger(query: String): VoiceRoutine? {
-        val q = query.trim().lowercase()
-        return getAllRoutines().firstOrNull { r ->
-            r.name.lowercase() == q || r.triggerPhrase.lowercase() == q || r.name.lowercase().contains(q) || q.contains(r.triggerPhrase.lowercase())
-        }
+        val q = query.trim()
+        if (q.isEmpty()) return null
+        return getAllRoutines().filter { routine ->
+            routine.name.equals(q, ignoreCase = true) || routine.triggerPhrase.equals(q, ignoreCase = true)
+        }.singleOrNull()
     }
 
     fun logAudit(category: String, summary: String, status: String) {

@@ -10,6 +10,18 @@ object AgentExecutionPolicy {
             incoming <= MAX_CALLS_PER_REQUEST - already
     fun routineAllowed(count: Int): Boolean = count in 1..MAX_ROUTINE_STEPS
     fun validRoutineTool(name: String): Boolean = name.isNotBlank() && name != "run_routine"
+    private val modelTools = setOf(
+        "live_web_search", "open_app", "toggle_flashlight", "set_media_volume",
+        "adjust_media_volume", "dial_contact", "tap_ui_text", "tap_screen_coordinates",
+        "type_screen_text", "scroll_screen", "navigate_device", "capture_screen_vision",
+        "read_notifications", "reply_notification", "set_alarm", "set_timer",
+        "get_battery_status", "open_system_settings", "run_routine"
+    )
+
+    /** Eligibility only; executor still requires fresh on-device approval before dispatch. */
+    internal fun modelProposalAllowed(request: String, tool: String): Boolean =
+        tool in modelTools && SmartActionPolicy.permits(request)
+
     fun resultStatus(tool: String, message: String): String {
         val m = message.trim().lowercase(java.util.Locale.ROOT)
         if (m.isBlank() || (m.startsWith("action ") && m.contains(" failed:")) ||

@@ -2,6 +2,13 @@ package com.example
 
 import android.content.Intent
 import android.os.Bundle
+import android.app.AlertDialog
+import java.lang.ref.WeakReference
+import kotlin.coroutines.resume
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -21,6 +28,44 @@ import com.example.ui.theme.OmegaColors
 class MainActivity : ComponentActivity() {
 
     private val viewModel: PanduViewModel by viewModels()
+    private var approvalDialog: AlertDialog? = null
+
+    private fun approvalAvailable(): Boolean =
+        activeHost?.get() === this && AgentHudBus.isAppInForeground.value &&
+            !isFinishing && !isDestroyed &&
+            runCatching { getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked == false }.getOrDefault(false)
+
+    private fun requestApproval(title: String, message: String, result: (Boolean) -> Unit): AlertDialog? {
+        if (!approvalAvailable() || approvalDialog != null) {
+            result(false)
+            return null
+        }
+        var completed = false
+        fun finishApproval(approved: Boolean) {
+            if (completed) return
+            completed = true
+            result(approved && approvalAvailable())
+        }
+        return try {
+            val dialog = AlertDialog.Builder(this)
+                .setTitle(title).setMessage(message)
+                .setPositiveButton("Approve") { _, _ -> finishApproval(true) }
+                .setNegativeButton("Cancel") { _, _ -> finishApproval(false) }
+                .create()
+            dialog.setOnDismissListener {
+                if (approvalDialog === dialog) approvalDialog = null
+                finishApproval(false)
+            }
+            approvalDialog = dialog
+            dialog.show()
+            dialog
+        } catch (e: Exception) {
+            approvalDialog = null
+            com.example.security.CrashRecoveryHandler.reportEngineFailure("Action approval", e)
+            finishApproval(false)
+            null
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -51,6 +96,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        activeHost = WeakReference(this)
         AgentHudBus.setAppInForeground(true)
         viewModel.restoreWakeIfEnabled()
         viewModel.refreshSystemMetrics()
@@ -60,6 +106,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         AgentHudBus.setAppInForeground(false)
+        if (activeHost?.get() === this) activeHost = null
+        approvalDialog?.dismiss()
+        approvalDialog = null
         viewModel.releaseForegroundVoice()
         com.example.omega.OnlineBackgroundVoiceService.foregroundReleased()
         super.onPause()
@@ -86,11 +135,17 @@ class MainActivity : ComponentActivity() {
         }
 
         if (intent.getBooleanExtra(EXTRA_START_LISTENING, false)) {
-            val inlineCommand = intent.getStringExtra(EXTRA_WAKE_COMMAND).orEmpty()
-            if (inlineCommand.isNotBlank()) viewModel.handleInlineWakeCommand(inlineCommand)
-            else viewModel.startVoiceListening()
+            val inlineCommand = intent.getStringExtra(EXTRA_WAKE_COMMAND).orEmpty().trim()
             intent.removeExtra(EXTRA_START_LISTENING)
             intent.removeExtra(EXTRA_WAKE_COMMAND)
+            // An explicit package on an exported intent is not caller authentication.
+            if (inlineCommand.isNotBlank()) {
+                if (inlineCommand.length <= 1_000) {
+                    requestApproval("Confirm incoming command", inlineCommand) { approved ->
+                        if (approved) viewModel.handleInlineWakeCommand(inlineCommand)
+                    }
+                }
+            } else viewModel.startVoiceListening()
         }
 
         if (intent.getBooleanExtra(EXTRA_OPEN_CAMERA, false)) {
@@ -106,6 +161,34 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        private var activeHost: WeakReference<MainActivity>? = null
+
+        internal suspend fun confirmModelAction(tool: String, arguments: String, request: String): Boolean =
+            withContext(Dispatchers.Main.immediate) {
+                val host = activeHost?.get() ?: return@withContext false
+                if (!host.approvalAvailable() || arguments.length > 2_000 || request.length > 1_000) return@withContext false
+                withTimeoutOrNull(30_000L) {
+                    suspendCancellableCoroutine<Boolean> { continuation ->
+                        val dialog = host.requestApproval(
+                            "Approve JARVIS action",
+                            "Your request:\n$request\n\nProposed action: $tool\n$arguments"
+                        ) { approved ->
+                            if (continuation.isActive) continuation.resume(approved)
+                        }
+                        continuation.invokeOnCancellation { host.runOnUiThread { dialog?.dismiss() } }
+                    }
+                } == true
+            }
+
+        internal suspend fun confirmRoutineBiometric(routineName: String): Boolean =
+            withContext(Dispatchers.Main.immediate) {
+                val host = activeHost?.get() ?: return@withContext false
+                if (!host.approvalAvailable()) return@withContext false
+                com.example.control.BiometricSafetyGate.authenticateAwait(
+                    host, "JARVIS Routine Authorization", "Verify identity for " + routineName
+                ) && host.approvalAvailable()
+            }
+
         const val EXTRA_START_LISTENING = "extra_start_listening"
         const val EXTRA_WAKE_COMMAND = "extra_wake_command"
         const val EXTRA_OPEN_CAMERA = "extra_open_camera"
