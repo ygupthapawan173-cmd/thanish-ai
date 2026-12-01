@@ -95,9 +95,14 @@ assert 'SoundPool' in (root / 'java/com/example/voice/PreloadedAckPlayer.kt').re
 assert (root / 'res/raw/yes_boss.wav').is_file()
 for name in ('am/final.mdl', 'graph/HCLr.fst', 'graph/Gr.fst', 'conf/model.conf'):
     assert (root / 'assets/vosk-wake' / name).is_file()
-te = root / "assets/vosk-wake-te"
-assert all((te / name).is_file() for name in ("am/final.mdl", "conf/model.conf"))
-assert (te / "graph/HCLG.fst").is_file() or all((te / name).is_file() for name in ("graph/HCLr.fst", "graph/Gr.fst"))
+# Telugu wake is retired; preserve English offline wake and Gemini Live speech.
+assert not (root / 'assets/vosk-wake-te').exists(), 'Retired Telugu wake assets must not be packaged'
+detector = (root / 'java/com/example/omega/FastWakeDetector.kt').read_text()
+capture_policy = (root / 'java/com/example/voice/AudioCapturePolicy.kt').read_text()
+assert 'teluguRecognizer' not in detector and 'teluguModel' not in detector
+assert 'acceptsTeluguWake' not in capture_policy
+assert 'Recognizer(model, 16000f, grammar)' in detector
+assert 'startNativeLiveIfAllowed(wakeGreeting = true)' in wake_source
 # The voice service must retain microphone ownership and declare its actual audio reply purpose.
 import xml.etree.ElementTree as ET
 ns = '{http://schemas.android.com/apk/res/android}'
