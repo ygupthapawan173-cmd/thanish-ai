@@ -49,7 +49,17 @@ class EliteCamVoiceRestoreTest {
         val p = com.example.voice.AudioCapturePolicy
         assertEquals("hello captain", p.normalizeCustomWake(" HELLO  Captain "))
         assertEquals("", p.normalizeCustomWake("captain"))
-        assertEquals("", p.normalizeCustomWake("హలో కెప్టెన్"))
+        // Telugu is opt-in and must never be accepted through the English recognizer.
+        val telugu = "హలో కెప్టెన్"
+        val teluguWords = listOf("హలో" to 0.90, "కెప్టెన్" to 0.92)
+        assertEquals(telugu, p.normalizeCustomWake(telugu))
+        assertFalse(p.acceptsConfiguredWake(true, telugu, teluguWords, telugu))
+        assertTrue(p.acceptsTeluguWake(true, telugu, teluguWords, telugu))
+        assertFalse(p.acceptsTeluguWake(false, telugu, teluguWords, telugu))
+        assertFalse(p.acceptsTeluguWake(true, telugu, listOf("హలో" to 0.79, "కెప్టెన్" to 0.99), telugu))
+        assertFalse(p.acceptsTeluguWake(true, telugu, teluguWords, "హలో మిత్రమా"))
+        assertEquals("", p.normalizeCustomWake("హలో captain"))
+        assertTrue(p.acceptsConfiguredWake(true, "hey jarvis", listOf("hey" to 0.60, "jarvis" to 0.80), telugu))
         val words = listOf("hello" to 0.90, "captain" to 0.90)
         assertTrue(p.acceptsConfiguredWake(true, "hello captain", words, "hello captain"))
         assertFalse(p.acceptsConfiguredWake(false, "hello captain", words, "hello captain"))
