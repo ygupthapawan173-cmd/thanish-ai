@@ -125,8 +125,6 @@ class OnlineBackgroundVoiceService : Service() {
     private var retryAt = 0L
     private var wakeFailures = 0
     private var ackDeadline = 0L
-    private var nativeWakeGreetingAttempted = false
-    private var nativeWakeDetectedAtMs = 0L
     private var lastIdlePrewarmAtMs = 0L
     private var listenDeadline = 0L
     private var replyDeadline = 0L
@@ -254,7 +252,6 @@ class OnlineBackgroundVoiceService : Service() {
     private fun returnToWake(message: String) {
         if (!wakeMode) { finish(message); return }
         phase = "Wake idle"
-        nativeWakeGreetingAttempted = false
         lockedVoiceSession = false
         forceTranscriptionAfterAck = false
         ackPlaying = false
@@ -381,9 +378,7 @@ class OnlineBackgroundVoiceService : Service() {
         ackPlaying = true
         ackDeadline = SystemClock.elapsedRealtime() + 4_500L
         val token = wakeGeneration
-        nativeWakeDetectedAtMs = wakeDetectedAtMs
         PreloadedAckPlayer.selectVoice(this, settings.geminiTtsVoice)
-        nativeWakeGreetingAttempted = (!locked || lockedVoiceSession) && inlineCommand.isBlank() && startNativeLiveIfAllowed(wakeGreeting = true)
         val finishAck: () -> Unit = {
             main.post {
                 if (closed || !started || token != wakeGeneration) return@post
@@ -397,41 +392,21 @@ class OnlineBackgroundVoiceService : Service() {
                     "Acknowledging" -> {
                         if (!allowedOnlineAction()) {
                             returnToWake("Local wake acknowledged — online voice requires internet and consent")
-                        } else if (inlineCommand.isNotBlank()) accept(inlineCommand) else if (forceTranscriptionAfterAck && nativeWakeGreetingAttempted) fallbackWakeGreeting() else listen(forceTranscriptionAfterAck)
+                        } else if (inlineCommand.isNotBlank()) accept(inlineCommand) else listen(forceTranscriptionAfterAck)
                     }
                 }
             }
         }
-        if (nativeWakeGreetingAttempted) {
-            PreloadedAckPlayer.playWakeChime(this, wakeDetectedAtMs, finishAck)
-        } else {
-            PreloadedAckPlayer.playImmediateAck(this, settings.languageTag, wakeDetectedAtMs, finishAck)
-            publish(if (locked) "Local voice acknowledgement" else "Acknowledging")
-        }
-    }
-
-    private fun fallbackWakeGreeting() {
-        if (!allowedOnlineAction()) { returnToWake("Online voice unavailable"); return }
-        val needsSpokenFallback = nativeWakeGreetingAttempted && !live.wakeGreetingAudioStarted
-        nativeWakeGreetingAttempted = false
-        if (!needsSpokenFallback) { listen(forceTranscription = true); return }
-        val token = wakeGeneration
-        ackPlaying = true
-        ackDeadline = SystemClock.elapsedRealtime() + 4_500L
-        PreloadedAckPlayer.playImmediateAck(this, prefs.settings.value.languageTag, nativeWakeDetectedAtMs) {
-            main.post {
-                if (!closed && started && token == wakeGeneration && phase == "Acknowledging") {
-                    ackPlaying = false
-                    ackDeadline = 0L
-                    listen(forceTranscription = true)
-                }
-            }
-        }
+        // Speak once from the preloaded local cache. Network setup runs in parallel,
+        // but the existing capture gate keeps the mic closed until acknowledgement ends.
+        publish(if (locked) "Local voice acknowledgement" else "Acknowledging")
+        PreloadedAckPlayer.playImmediateAck(this, settings.languageTag, wakeDetectedAtMs, finishAck)
+        if ((!locked || lockedVoiceSession) && inlineCommand.isBlank()) startNativeLiveIfAllowed()
     }
 
     // One wake-triggered conversation owner across foreground, background and offline transitions.
     // Manual in-app microphone actions retain their existing explicit handoff.
-    private fun startNativeLiveIfAllowed(wakeGreeting: Boolean = false): Boolean {
+    private fun startNativeLiveIfAllowed(): Boolean {
         val settings = prefs.settings.value
         if (!wakeMode || !allowedOnlineAction() || !settings.useLiveSessionAudio || !settings.autoSpeak) return false
         liveKey = slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty()
@@ -444,7 +419,7 @@ class OnlineBackgroundVoiceService : Service() {
         replyDeadline = if (continuous) 0L else SystemClock.elapsedRealtime() + HandsFreeWakePolicy.REPLY_DEADLINE_MS
         _serviceLiveState.value = LiveDuplexState(isConnecting = true, statusText = "Connecting Gemini Live")
         publish("Connecting Gemini Live native audio")
-        live.connect(singleTurnMode = !continuous, wakeGreeting = wakeGreeting)
+        live.connect(singleTurnMode = !continuous)
         return true
     }
 
@@ -537,7 +512,7 @@ class OnlineBackgroundVoiceService : Service() {
                             live.disconnect()
                             _serviceLiveState.value = null
                             liveKey = ""
-                            if (!ackPlaying) fallbackWakeGreeting()
+                            if (!ackPlaying) listen(forceTranscription = true)
                         }
                     }
                     else {

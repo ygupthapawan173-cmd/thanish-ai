@@ -102,7 +102,15 @@ capture_policy = (root / 'java/com/example/voice/AudioCapturePolicy.kt').read_te
 assert 'teluguRecognizer' not in detector and 'teluguModel' not in detector
 assert 'acceptsTeluguWake' not in capture_policy
 assert 'Recognizer(model, 16000f, grammar)' in detector
-assert 'startNativeLiveIfAllowed(wakeGreeting = true)' in wake_source
+# The wake service uses one cached spoken acknowledgement, not a network-generated greeting.
+assert 'startNativeLiveIfAllowed(wakeGreeting = true)' not in wake_source
+assert 'live.connect(singleTurnMode = !continuous)' in wake_source
+assert 'captureStartAllowed = { !ackPlaying }' in wake_source
+ack_handler = wake_source.split('private fun handleWakeTriggered', 1)[1].split('private fun startNativeLiveIfAllowed', 1)[0]
+assert ack_handler.count('PreloadedAckPlayer.playImmediateAck(') == 1
+assert 'PreloadedAckPlayer.playWakeChime(' not in ack_handler
+assert ack_handler.index('PreloadedAckPlayer.playImmediateAck(') < ack_handler.index('startNativeLiveIfAllowed()')
+assert 'if (!ackPlaying) listen(forceTranscription = true)' in wake_source
 # The voice service must retain microphone ownership and declare its actual audio reply purpose.
 import xml.etree.ElementTree as ET
 ns = '{http://schemas.android.com/apk/res/android}'
