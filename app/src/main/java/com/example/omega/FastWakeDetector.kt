@@ -117,7 +117,9 @@ internal class OfflineWakeSession(private val bank: ModelBank, requestedPhrase: 
     private val englishCustom = customPhrase.takeUnless { teluguSelected }.orEmpty()
     private val grammar = JSONArray((AudioCapturePolicy.eliteWakePhrases + listOf(englishCustom).filter { it.isNotBlank() } + "[unk]").distinct()).toString()
     data class Metrics(val score: Float = 0f, val peak: Float = 0f, val vad: Float = 0f,
-        val rms: Int = 0, val inferenceMs: Long = 0, val hits: Long = 0, val loads: Int = 0)
+        val rms: Int = 0, val inferenceMs: Long = 0, val hits: Long = 0, val loads: Int = 0,
+        val capturedFrames: Long = 0, val lastFrameAtMs: Long = 0, val captureActive: Boolean = false,
+        val androidSilenced: Boolean = false)
     companion object {
         private val _metrics = kotlinx.coroutines.flow.MutableStateFlow(Metrics())
         val metrics: kotlinx.coroutines.flow.StateFlow<Metrics> = _metrics
@@ -200,7 +202,11 @@ internal class OfflineWakeSession(private val bank: ModelBank, requestedPhrase: 
 
     private val gate = Any()
     @Volatile private var stopped = false
+    @Volatile private var lastReadAtMs = 0L
     private var recorder: AudioRecord? = null
+
+    fun captureStalled(now: Long): Boolean = !stopped &&
+        AudioCapturePolicy.wakeCaptureStalled(lastReadAtMs, now)
 
     @SuppressLint("MissingPermission")
     private fun openMic(): Boolean = synchronized(gate) {
@@ -214,16 +220,32 @@ internal class OfflineWakeSession(private val bank: ModelBank, requestedPhrase: 
         check(rec.state == AudioRecord.STATE_INITIALIZED) { "Wake microphone initialization failed" }
         rec.startRecording()
         check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Wake microphone not recording" }
+        lastReadAtMs = SystemClock.elapsedRealtime()
+        _metrics.value = _metrics.value.copy(captureActive = true, androidSilenced = false)
         true
     }
 
+    // Stop wakes a blocking AudioRecord read. Only the capture worker releases
+    // the recorder and lease, after the read returns; no read/release race.
     fun stop() = synchronized(gate) {
+        if (!stopped) {
+            stopped = true
+            runCatching { recorder?.stop() }
+        }
+    }
+
+    private fun closeMic() = synchronized(gate) {
         stopped = true
         val rec = recorder
         recorder = null
-        runCatching { rec?.stop() }
-        runCatching { rec?.release() }
-        VoiceMic.lease.release(this)
+        if (rec != null) {
+            runCatching { rec.stop() }
+            runCatching { rec.release() }
+        }
+        if (VoiceMic.lease.owns(this)) {
+            _metrics.value = _metrics.value.copy(captureActive = false)
+            VoiceMic.lease.release(this)
+        }
     }
 
     suspend fun capture(allowed: () -> Boolean, onReady: () -> Unit, onWake: (Long) -> Unit) {
@@ -248,11 +270,11 @@ internal class OfflineWakeSession(private val bank: ModelBank, requestedPhrase: 
                         }
                     }
                     if (!allowed() || !openMic()) return@capture
-                    // Same 200 ms recognition window as Vosk SpeechService, while retaining
-                    // guarded recorder reads and Android capture-silencing diagnostics.
+                    // ELITE CAM's Vosk SpeechService capture contract: blocking 200 ms
+                    // PCM frames, no speech/standby timeout, one service-owned microphone.
                     val frame = ShortArray(3200)
                     var filled = 0
-                    var lastRead = SystemClock.elapsedRealtime()
+                    var capturedFrames = _metrics.value.capturedFrames
                     var lastSilenceCheck = 0L
                     var silencedAt = 0L
                     var lastMetric = 0L
@@ -261,9 +283,10 @@ internal class OfflineWakeSession(private val bank: ModelBank, requestedPhrase: 
                     var ready = false
                     while (!stopped && allowed()) {
                         currentCoroutineContext().ensureActive()
-                        val n = synchronized(gate) {
-                            recorder?.read(frame, filled, frame.size - filled, AudioRecord.READ_NON_BLOCKING) ?: 0
-                        }
+                        // Do not hold the lifecycle lock across a blocking native read.
+                        // The stop signal may interrupt recording, but only this worker releases it.
+                        val rec = synchronized(gate) { recorder } ?: return@capture
+                        val n = rec.read(frame, filled, frame.size - filled, AudioRecord.READ_BLOCKING)
                         if (stopped) return@capture
                         val now = SystemClock.elapsedRealtime()
                         if (Build.VERSION.SDK_INT >= 29 && now - lastSilenceCheck >= 500L) {
@@ -272,7 +295,10 @@ internal class OfflineWakeSession(private val bank: ModelBank, requestedPhrase: 
                                 runCatching { recorder?.activeRecordingConfiguration?.isClientSilenced == true }.getOrDefault(false)
                             }
                             if (silenced) {
-                                if (silencedAt == 0L) silencedAt = now
+                                if (silencedAt == 0L) {
+                                    silencedAt = now
+                                    _metrics.value = _metrics.value.copy(androidSilenced = true)
+                                }
                                 check(now - silencedAt < 15_000L) { "Android wake microphone silenced for 15 seconds" }
                             } else if (silencedAt != 0L) {
                                 recognizer.reset()
@@ -284,21 +310,23 @@ internal class OfflineWakeSession(private val bank: ModelBank, requestedPhrase: 
                                 }
                                 filled = 0
                                 silencedAt = 0L
-                                lastRead = now
+                                lastReadAtMs = now
+                                _metrics.value = _metrics.value.copy(androidSilenced = false)
                                 continue
                             }
                         }
                         check(n >= 0 && n <= frame.size - filled) { "Wake microphone read failed ($n)" }
                         if (n == 0) {
-                            check(now - lastRead < 3500L) { "Wake microphone stalled" }
+                            check(!AudioCapturePolicy.wakeCaptureStalled(lastReadAtMs, now)) { "Wake microphone stalled" }
                             delay(8)
                             continue
                         }
-                        lastRead = now
+                        lastReadAtMs = now
                         filled += n
                         if (filled < frame.size) continue
                         filled = 0
                         if (silencedAt != 0L) continue
+                        capturedFrames++
                         val startedAt = SystemClock.elapsedRealtime()
                         val final = recognizer.acceptWaveForm(frame, frame.size)
                         val json = JSONObject(if (final) recognizer.result else recognizer.partialResult)
@@ -344,12 +372,13 @@ internal class OfflineWakeSession(private val bank: ModelBank, requestedPhrase: 
                             val rms = kotlin.math.sqrt(frame.sumOf { it.toDouble() * it } / frame.size).toInt()
                             val old = _metrics.value
                             _metrics.value = old.copy(score = finalConfidence, peak = peak, rms = rms,
-                                inferenceMs = finishedAt - startedAt, hits = old.hits + if (hit) 1 else 0)
+                                inferenceMs = finishedAt - startedAt, hits = old.hits + if (hit) 1 else 0,
+                                capturedFrames = capturedFrames, lastFrameAtMs = now, captureActive = true)
                             lastMetric = finishedAt
                         }
                         if (hit && !stopped && allowed()) {
                             val detectedAt = SystemClock.elapsedRealtime()
-                            stop()
+                            closeMic()
                             onWake(detectedAt)
                             return@capture
                         }
@@ -359,7 +388,7 @@ internal class OfflineWakeSession(private val bank: ModelBank, requestedPhrase: 
                 }
             }
         } finally {
-            stop()
+            closeMic()
         }
     }
 }

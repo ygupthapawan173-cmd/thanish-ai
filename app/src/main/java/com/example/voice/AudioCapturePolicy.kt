@@ -8,6 +8,10 @@ internal object AudioCapturePolicy {
     fun nextNoiseFloor(rms: Double, floor: Double): Double = if (rms.isFinite()) (floor * 0.95 + rms * 0.05).coerceIn(20.0, 600.0) else floor
     const val MAX_EMPTY_READS = 100
     const val EMPTY_READ_DELAY_MS = 20L
+    // Standby silence is normal. Recover only a recorder that stops delivering PCM.
+    const val WAKE_PCM_STALL_MS = 8_000L
+    fun wakeCaptureStalled(lastReadAtMs: Long, now: Long): Boolean =
+        lastReadAtMs > 0L && now >= lastReadAtMs && now - lastReadAtMs >= WAKE_PCM_STALL_MS
     fun validPcmRead(read: Int, capacity: Int) = read > 0 && read <= capacity && read % 2 == 0
     fun emptyReadLimit(count: Int) = count >= MAX_EMPTY_READS
     fun wakeThreshold(sensitivity: Float): Double {

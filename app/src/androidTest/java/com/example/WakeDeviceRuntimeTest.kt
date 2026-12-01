@@ -6,6 +6,8 @@ import android.os.PowerManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.omega.OnlineBackgroundVoiceService
+import com.example.omega.OfflineWakeSession
+import com.example.data.OmegaPreferences
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,6 +29,9 @@ class WakeDeviceRuntimeTest {
     }
     @Test fun foregroundServiceSurvivesBackgroundAndScreenOff() {
         org.junit.Assume.assumeTrue("Vosk wake model must be packaged", runCatching { context.assets.open("vosk-wake/am/final.mdl").use { true } }.getOrDefault(false))
+        val prefs = OmegaPreferences(context)
+        val original = prefs.settings.value
+        prefs.update { it.copy(onlineWakePriority = true, screenLockWakeEnabled = true, micPrivacyMuted = false) }
         val activity=ins.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         try {
             assertTrue("Foreground service rejected", OnlineBackgroundVoiceService.startWake(context))
@@ -37,12 +42,24 @@ class WakeDeviceRuntimeTest {
             shell("input keyevent 223")
             val pm=context.getSystemService(PowerManager::class.java)
             await("Screen did not turn off") { !pm.isInteractive }
-            SystemClock.sleep(3000)
+            val offFrames = OfflineWakeSession.metrics.value.capturedFrames
+            await("No actual PCM frames while screen off") {
+                OfflineWakeSession.metrics.value.let { it.captureActive && !it.androidSilenced && it.capturedFrames > offFrames }
+            }
             assertTrue("Local wake service lost on screen-off",OnlineBackgroundVoiceService.status.value.contains("Listening • Offline local wake"))
+            // Remove the task without force-stopping the app. Verify actual ongoing capture.
+            shell("input keyevent 224")
+            ins.runOnMainSync { activity.finishAndRemoveTask() }
+            val removedFrames = OfflineWakeSession.metrics.value.capturedFrames
+            await("No actual PCM frames after task removal") {
+                OfflineWakeSession.metrics.value.let { it.captureActive && !it.androidSilenced && it.capturedFrames > removedFrames }
+            }
         } finally {
             shell("input keyevent 224"); shell("input keyevent 82")
             OnlineBackgroundVoiceService.stop(context)
-            ins.runOnMainSync { activity.finish() }
+            ins.runOnMainSync { if (!activity.isFinishing) activity.finish() }
+            prefs.update { original }
+            prefs.close()
         }
         await("Wake service did not stop") { OnlineBackgroundVoiceService.status.value in setOf("Stopped","Idle") }
     }

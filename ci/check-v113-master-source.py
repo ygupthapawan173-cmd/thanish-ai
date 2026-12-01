@@ -98,7 +98,16 @@ for name in ('am/final.mdl', 'graph/HCLr.fst', 'graph/Gr.fst', 'conf/model.conf'
 te = root / "assets/vosk-wake-te"
 assert all((te / name).is_file() for name in ("am/final.mdl", "conf/model.conf"))
 assert (te / "graph/HCLG.fst").is_file() or all((te / name).is_file() for name in ("graph/HCLr.fst", "graph/Gr.fst"))
-assert 'foregroundServiceType="microphone"' in manifest
+# The voice service must retain microphone ownership and declare its actual audio reply purpose.
+import xml.etree.ElementTree as ET
+ns = '{http://schemas.android.com/apk/res/android}'
+voice_service = next(n for n in ET.fromstring(manifest).iter('service')
+                     if n.get(ns + 'name') == '.omega.OnlineBackgroundVoiceService')
+assert set(voice_service.get(ns + 'foregroundServiceType', '').split('|')) == {'microphone', 'mediaPlayback'}
+assert voice_service.get(ns + 'stopWithTask') == 'false'
+assert 'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK' in manifest
+assert 'AudioRecord.READ_BLOCKING' in (root / 'java/com/example/omega/FastWakeDetector.kt').read_text()
+assert 'FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK' in wake_source
 assert 'android:showWhenLocked="true"' in manifest and 'android:turnScreenOn="true"' in manifest
 assert 'armSherpaWake' not in (root / 'java/com/example/omega/OnlineBackgroundVoiceService.kt').read_text()
 

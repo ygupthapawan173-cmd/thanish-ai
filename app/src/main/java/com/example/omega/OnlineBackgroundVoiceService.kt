@@ -82,6 +82,9 @@ class OnlineBackgroundVoiceService : Service() {
             if (intent?.action == Intent.ACTION_SCREEN_OFF && !lockedVoiceSession && phase !in setOf("Wake idle", "Locked acknowledgement")) {
                 returnToWake("Screen off — restoring offline wake")
             }
+            // A screen transition must not stop an already armed offline recognizer.
+            // Reassert the service-owned CPU lease even during a transient audio handoff.
+            if (wakeAllowed() && (screenReady() || prefs.settings.value.screenLockWakeEnabled)) holdWakeCpu()
             if (phase == "Wake idle" && offlineWake == null) resumeAfterForeground()
         }
     }
@@ -176,8 +179,7 @@ class OnlineBackgroundVoiceService : Service() {
     private fun resumeAfterForeground() {
         if (!started || !wakeMode || phase != "Wake idle") return
         if (offlineWake == null) {
-            retryAt = minOf(retryAt, SystemClock.elapsedRealtime())
-            if (offlineWakeAllowed()) armWake()
+            if (SystemClock.elapsedRealtime() >= retryAt && offlineWakeAllowed()) armWake()
         }
     }
 
@@ -200,8 +202,10 @@ class OnlineBackgroundVoiceService : Service() {
         wifiCheckAt = SystemClock.elapsedRealtime() + 10_000L
         runCatching {
             val wifi = applicationContext.getSystemService(WifiManager::class.java)
-            if (wifi == null || !wifi.isWifiEnabled || (Build.VERSION.SDK_INT >= 29 && !screenReady())) releaseWifiLock()
+            if (wifi == null || !wifi.isWifiEnabled) releaseWifiLock()
             else {
+                // ELITE CAM retains its best-effort Wi-Fi lock across screen-off.
+                // Android may ignore low-latency Wi-Fi locks in the background; offline wake is independent.
                 val lock = listeningWifiLock ?: wifi.createWifiLock(if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF, "$packageName:voice-wifi").apply {
                     setReferenceCounted(false)
                     listeningWifiLock = this
@@ -539,6 +543,10 @@ class OnlineBackgroundVoiceService : Service() {
 
     }
 
+    private fun voiceForegroundTypes(): Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+    else 0
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val recovery = getSharedPreferences("wake_recovery_guard", MODE_PRIVATE)
         val stickyRestart = intent == null && recovery.getBoolean("sticky_wake", false) && !recovery.getBoolean("pending", false)
@@ -559,8 +567,7 @@ class OnlineBackgroundVoiceService : Service() {
         if (wakeMode) recovery.edit().putBoolean("pending", true).commit()
         started = true
         try {
-            val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
-            ServiceCompat.startForeground(this, ID, notification("Starting JARVIS Voice Engine"), fgsType)
+            ServiceCompat.startForeground(this, ID, notification("Starting JARVIS Voice Engine"), voiceForegroundTypes())
             initializeVoice()
             if (!wakeAllowed() || (stickyRestart && !prefs.settings.value.wakeWordEnabled)) {
                 finish("Grant Microphone, Notification & local wake consent first")
@@ -593,7 +600,8 @@ class OnlineBackgroundVoiceService : Service() {
                 if (lockedVoiceSession && !lockedConversationAllowed()) returnToWake("Locked voice consent revoked — wake rearmed")
                 val now = SystemClock.elapsedRealtime()
                 if (!screenReady() && !prefs.settings.value.screenLockWakeEnabled) releasePowerLocks()
-                if (listeningWakeLock != null && (now >= powerRenewAt || now >= wifiCheckAt)) holdWakeCpu()
+                if (wakeMode && (screenReady() || prefs.settings.value.screenLockWakeEnabled) &&
+                    (listeningWakeLock?.isHeld != true || now >= powerRenewAt || now >= wifiCheckAt)) holdWakeCpu()
                 if (ackPlaying && ackDeadline != 0L && now >= ackDeadline) {
                     returnToWake("Acknowledgement timed out — rearming wake")
                 }
@@ -623,6 +631,11 @@ class OnlineBackgroundVoiceService : Service() {
                                 else -> "audio mode ${runCatching { getSystemService(AudioManager::class.java)?.mode }.getOrNull() ?: -1} or privacy restriction"
                             }
                             publish("Offline wake paused — " + reason)
+                        } else if (offlineWake?.captureStalled(now) == true) {
+                            wakeFailures = (wakeFailures + 1).coerceAtMost(10)
+                            val error = IllegalStateException("Offline wake PCM stopped arriving")
+                            com.example.security.CrashRecoveryHandler.reportEngineFailure("Offline wake watchdog", error)
+                            retryOfflineWake(HandsFreeWakePolicy.retryDelay(wakeFailures), "Wake PCM stalled — recovering microphone")
                         } else if (hasActiveWake && wakeSessionDeadline != 0L && now >= wakeSessionDeadline) {
                             // Renew the bounded lock without restarting audio or inference.
                              wakeSessionDeadline = now + WAKE_CPU_RENEW_MS
@@ -655,9 +668,8 @@ class OnlineBackgroundVoiceService : Service() {
         if (started && wakeMode && !closed && wakeAllowed()) {
             holdWakeCpu()
             runCatching {
-                val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
                 // Reassert only this already-running, permitted foreground service. Never resurrect a stopped process.
-                ServiceCompat.startForeground(this, ID, notification(_status.value), fgsType)
+                ServiceCompat.startForeground(this, ID, notification(_status.value), voiceForegroundTypes())
             }.onFailure { error ->
                 com.example.security.CrashRecoveryHandler.reportEngineFailure("Foreground notification refresh", error)
             }
@@ -853,7 +865,12 @@ class OnlineBackgroundVoiceService : Service() {
         }
 
         fun startWake(context: Context): Boolean {
-            if (instance?.let { it.started && it.wakeMode } == true) return true
+            if (instance?.let { it.started && it.wakeMode } == true) {
+                // Re-enabling an already healthy service must not leave a false crash-start marker.
+                if (OfflineWakeSession.metrics.value.captureActive) context.getSharedPreferences("wake_recovery_guard", Context.MODE_PRIVATE)
+                    .edit().putBoolean("pending", false).apply()
+                return true
+            }
             if (!AgentHudBus.isAppInForeground.value) return false
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false
             if (context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() != true) return false

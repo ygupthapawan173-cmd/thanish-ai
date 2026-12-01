@@ -67,6 +67,15 @@ class EliteCamVoiceRestoreTest {
         assertFalse(p.acceptsConfiguredWake(true, "hello captain", words, ""))
         assertTrue(p.acceptsConfiguredWake(true, "hey jarvis", listOf("hey" to 0.60, "jarvis" to 0.80), "hello captain"))
     }
+    @Test fun continuousWakeOnlyRecoversActualPcmStall() {
+        val p = com.example.voice.AudioCapturePolicy
+        assertFalse(p.wakeCaptureStalled(0L, 90_000L))
+        assertFalse(p.wakeCaptureStalled(20_000L, 19_000L))
+        assertFalse(p.wakeCaptureStalled(20_000L, 27_999L))
+        assertTrue(p.wakeCaptureStalled(20_000L, 28_000L))
+        // Ten minutes of continuous silent frames are still valid PCM.
+        assertFalse(p.wakeCaptureStalled(619_900L, 620_000L))
+    }
     @Test fun zeroFramesAndDeadRecorderAreDetected() {
         assertFalse(VoiceHealthPolicy.stalled(12000,11900,0))
         assertTrue(VoiceHealthPolicy.stalled(12001,11900,0))

@@ -295,7 +295,8 @@ private fun LiveDiagnosticXRay(uiState: PanduUiState, viewModel: PanduViewModel)
         Text("Vosk final confidence: ${(neural.score * 100).toInt()}% · peak: ${(neural.peak * 100).toInt()}%", color = OmegaColors.IceWhite, fontSize = 12.sp)
         Text("PCM RMS: ${neural.rms} · inference: ${neural.inferenceMs}ms · hits: ${neural.hits} · model loads: ${neural.loads}", color = OmegaColors.MutedSlate, fontSize = 12.sp)
         Text(DiagnosticRedaction.clean("Wake: " + wakeConfig + " · " + uiState.bgServiceStatus), color = OmegaColors.IceWhite, fontSize = 12.sp)
-        Text("Vosk wake: local grammar recognition; no neural wake classifier", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        Text("PCM frames: ${neural.capturedFrames} · recorder active: ${neural.captureActive} · Android silenced: ${neural.androidSilenced}", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        Text("Vosk wake: continuous local grammar recognition; no standby timeout", color = OmegaColors.MutedSlate, fontSize = 12.sp)
         Text("Mic lease: " + if (!uiState.micPermGranted || s.micPrivacyMuted) "Blocked" else if (micLeaseBusy || micBusy) "Busy" else "Free", color = OmegaColors.IceWhite, fontSize = 12.sp)
         Text("TTS activity: " + if (ttsBusy) "Busy" else "Idle", color = OmegaColors.IceWhite, fontSize = 12.sp)
         Text("TTS audio focus (last event): " + audioFocus, color = OmegaColors.IceWhite, fontSize = 12.sp)
@@ -338,6 +339,8 @@ private fun LiveDiagnosticXRay(uiState: PanduUiState, viewModel: PanduViewModel)
                     val wakeMetrics = com.example.omega.OfflineWakeSession.metrics.value
                     append("Vosk final confidence: " + wakeMetrics.score + " · peak: " + wakeMetrics.peak + "\n")
                     append("PCM RMS: " + wakeMetrics.rms + " · inference ms: " + wakeMetrics.inferenceMs + " · hits: " + wakeMetrics.hits + " · model loads: " + wakeMetrics.loads + "\n")
+                    append("PCM frames: " + wakeMetrics.capturedFrames + " · last frame elapsed ms: " + wakeMetrics.lastFrameAtMs + " · recorder active: " + wakeMetrics.captureActive + " · Android silenced: " + wakeMetrics.androidSilenced + "\n")
+                    append("Lock conversation consent: " + s.lockedVoiceConversationEnabled + " · cloud consent: " + s.cloudAudioConsentGranted + "\n")
                     append("Mic permission: " + uiState.micPermGranted + " · Battery unrestricted: " + uiState.batteryOptIgnored + " · Lock wake: " + s.screenLockWakeEnabled + "\n")
                     latest?.let { append("\nLAST EXCEPTION\n" + it.timestamp + "\n" + it.summary + "\n" + it.stackTrace + "\n") }
                     attempts.forEach { append("\n" + it.timestampMs + " " + it.chainId + " " + it.provider + " HTTP " + it.httpStatus + "\n" + it.message + "\n") }
