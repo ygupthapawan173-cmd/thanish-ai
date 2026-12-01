@@ -100,6 +100,21 @@ internal object HandsFreeWakePolicy {
     const val COMMAND_CAPTURE_MS = 15_000L
     const val COMMAND_DEADLINE_MS = 17_000L
     const val REPLY_DEADLINE_MS = 90_000L
+    // Discovery and websocket setup share one monotonic budget. Background fallback
+    // gets enough time for both handshake and the spoken utterance.
+    const val BACKGROUND_COMMAND_CAPTURE_MS = 25_000L
+    const val BACKGROUND_COMMAND_DEADLINE_MS = 27_000L
+
+    fun lockedConversationAllowed(wakeMode: Boolean, lockWake: Boolean, lockCloudConsent: Boolean,
+        cloudConsent: Boolean, localConsent: Boolean, micMuted: Boolean): Boolean =
+        wakeMode && lockWake && lockCloudConsent && cloudConsent && localConsent && !micMuted
+
+    fun onlineConversationAllowed(screenReady: Boolean, lockedWakeSession: Boolean, lockedOptIn: Boolean): Boolean =
+        if (lockedWakeSession) lockedOptIn else screenReady
+
+    // A new locked wake can answer public questions; it never authorizes device actions.
+    fun localActionAllowed(screenReady: Boolean, lockedWakeSession: Boolean, biometricLock: Boolean): Boolean =
+        screenReady && !lockedWakeSession && !biometricLock
     fun wakeCandidate(interim: String, final: String): String? = when {
         matchesOnlineWake(final) -> final.trim()
         final.isNotBlank() -> null

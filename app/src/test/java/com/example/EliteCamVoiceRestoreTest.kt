@@ -4,6 +4,28 @@ import com.example.ai.GeminiCompatibility
 import org.junit.Test
 import org.junit.Assert.*
 class EliteCamVoiceRestoreTest {
+    @Test fun lockedVoiceNeedsSeparateConsentAndFreshWake() {
+        val p = com.example.voice.HandsFreeWakePolicy
+        assertTrue(p.lockedConversationAllowed(true, true, true, true, true, false))
+        assertFalse(p.lockedConversationAllowed(true, true, false, true, true, false))
+        assertFalse(p.lockedConversationAllowed(false, true, true, true, true, false))
+        assertFalse(p.lockedConversationAllowed(true, false, true, true, true, false))
+        assertFalse(p.lockedConversationAllowed(true, true, true, false, true, false))
+        assertFalse(p.lockedConversationAllowed(true, true, true, true, false, false))
+        assertFalse(p.lockedConversationAllowed(true, true, true, true, true, true))
+        assertFalse(p.onlineConversationAllowed(false, false, true))
+        assertTrue(p.onlineConversationAllowed(false, true, true))
+        assertFalse(p.onlineConversationAllowed(false, true, false))
+        assertFalse(p.onlineConversationAllowed(true, true, false))
+        assertTrue(p.onlineConversationAllowed(true, false, false))
+        assertFalse(p.localActionAllowed(false, true, false))
+        assertFalse(p.localActionAllowed(true, true, false))
+        assertFalse(p.localActionAllowed(true, false, true))
+        assertTrue(p.localActionAllowed(true, false, false))
+        assertTrue(p.BACKGROUND_COMMAND_CAPTURE_MS > p.COMMAND_CAPTURE_MS)
+        assertTrue(p.BACKGROUND_COMMAND_DEADLINE_MS > p.BACKGROUND_COMMAND_CAPTURE_MS)
+    }
+
     @Test fun voskFinalWakeRejectsPartialAndWeakJarvisWords() {
         assertFalse(com.example.voice.AudioCapturePolicy.acceptsFinalJarvisWord(false, 0.99))
         assertFalse(com.example.voice.AudioCapturePolicy.acceptsFinalJarvisWord(true, 0.69))

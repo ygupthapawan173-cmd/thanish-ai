@@ -62,8 +62,8 @@ object PreloadedAckPlayer {
             premiumAckReady
         }
     }
-    private const val ACK_PLAYBACK_RATE = 0.85f
-    private const val ACK_HANDOFF_MS = 1120L
+    private const val ACK_PLAYBACK_RATE = 1f
+    private const val ACK_HANDOFF_MS = 900L
     private val ackAttributes = AudioAttributes.Builder()
         .setUsage(if (Build.VERSION.SDK_INT >= 26) AudioAttributes.USAGE_ASSISTANT else AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
@@ -110,7 +110,7 @@ object PreloadedAckPlayer {
     }
 
     // SoundPool has no completion callback. CI verifies the clip is <=800ms.
-    // Allow the slower local clip to finish before handing the microphone back.
+    // Allow the verified <=800ms clip and 100ms output drain margin before mic handoff.
     @Suppress("DEPRECATION")
     private fun playPreloaded(context: Context, detectedAt: Long, onDone: () -> Unit, retryFocus: Boolean = true): Boolean {
         val pool = soundPool ?: return false

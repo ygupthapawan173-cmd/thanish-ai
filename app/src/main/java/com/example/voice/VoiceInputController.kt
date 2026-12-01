@@ -41,6 +41,7 @@ class VoiceInputController(
     private val owner: String = "manual",
     private val geminiKeyProvider: () -> String = { "" },
     private val cloudConsentProvider: () -> Boolean = { false },
+    private val lockedSessionAllowed: () -> Boolean = { false },
     private val onFinalTranscript: (String) -> Unit
 ) {
     private val appContext = context.applicationContext
@@ -179,9 +180,9 @@ class VoiceInputController(
     }
 
     private fun privacyRestricted(): Boolean {
-        val km = runCatching { appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked }.getOrDefault(false)
-        val pm = runCatching { !appContext.getSystemService(PowerManager::class.java).isInteractive }.getOrDefault(false)
-        return km || pm
+        val km = runCatching { appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked }.getOrDefault(true)
+        val pm = runCatching { !appContext.getSystemService(PowerManager::class.java).isInteractive }.getOrDefault(true)
+        return (km || pm) && !(owner == "background-capture" && runCatching { lockedSessionAllowed() }.getOrDefault(false))
     }
 
     private fun finishError(code: Int, message: String) {

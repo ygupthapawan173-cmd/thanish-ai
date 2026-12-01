@@ -487,7 +487,26 @@ internal fun WakeSettingsSection(uiState: PanduUiState, viewModel: PanduViewMode
         BrainToggleRow("Allow cloud audio", s.cloudAudioConsentGranted) { checked -> viewModel.updateSettings { it.copy(cloudAudioConsentGranted = checked) } }
         BrainToggleRow("Consent to local wake microphone", s.onlineWakePriority) { checked -> viewModel.updateSettings { it.copy(onlineWakePriority = checked) } }
         BrainToggleRow("Hey JARVIS offline listening", s.wakeWordEnabled) { viewModel.toggleBackgroundWake(it) }
-        BrainToggleRow("Screen-lock wake", s.screenLockWakeEnabled) { checked -> viewModel.updateSettings { it.copy(screenLockWakeEnabled = checked) } }
+        BrainToggleRow("Screen-lock wake", s.screenLockWakeEnabled) { checked ->
+            viewModel.updateSettings { it.copy(screenLockWakeEnabled = checked, lockedVoiceConversationEnabled = checked && it.lockedVoiceConversationEnabled) }
+        }
+        var lockConsentDialog by rememberSaveable { mutableStateOf(false) }
+        BrainToggleRow("Voice conversation while locked", s.lockedVoiceConversationEnabled) { checked ->
+            if (checked) lockConsentDialog = true
+            else viewModel.updateSettings { it.copy(lockedVoiceConversationEnabled = false) }
+        }
+        Text("Optional: after a local wake, send command audio to Gemini and speak public answers while locked. Device actions still require unlock.",
+            color = OmegaColors.MutedSlate, fontSize = 11.sp)
+        if (lockConsentDialog) androidx.compose.material3.AlertDialog(
+            onDismissRequest = { lockConsentDialog = false },
+            title = { Text("Allow voice while locked?") },
+            text = { Text("Anyone near this phone can trigger Hey JARVIS. After wake, your question is sent to Gemini and the answer may be heard aloud. This does not unlock the phone. Requires local wake and cloud audio consent. You can turn it off at any time.") },
+            confirmButton = { Button(onClick = {
+                viewModel.updateSettings { it.copy(lockedVoiceConversationEnabled = true, screenLockWakeEnabled = true) }
+                lockConsentDialog = false
+            }) { Text("Allow") } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { lockConsentDialog = false }) { Text("Cancel") } }
+        )
         Text(uiState.bgServiceStatus, color = OmegaColors.MutedSlate, fontSize = 11.sp)
         OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.testYesBossAck() },
             enabled = !uiState.isPreparingAck, modifier = Modifier.fillMaxWidth()) { Text(if (uiState.isPreparingAck) "Preparing voice…" else "Test Yes Boss") }

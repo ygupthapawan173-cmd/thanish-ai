@@ -3,6 +3,8 @@ package com.example.ai
 import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
@@ -28,6 +30,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.asCoroutineDispatcher
+import java.util.concurrent.Executors
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -149,6 +153,15 @@ class GeminiLiveDuplexEngine(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO +
         com.example.security.CrashRecoveryHandler.engineExceptionHandler("Gemini Live") { error -> fail(session, "Live coroutine failed", error) })
+    // Separate audio workers keep PCM I/O independent of network discovery and web tools.
+    private fun audioDispatcher(name: String) = Executors.newSingleThreadExecutor { task ->
+        Thread({
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO) }
+            task.run()
+        }, name)
+    }.asCoroutineDispatcher()
+    private val captureDispatcher = audioDispatcher("JARVIS-Live-Capture")
+    private val playbackDispatcher = audioDispatcher("JARVIS-Live-Playback")
     @Volatile private var webSocket: WebSocket? = null
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var session = 0L
@@ -416,7 +429,7 @@ class GeminiLiveDuplexEngine(
             val captureSocket = checkNotNull(webSocket)
             // Start the socket while the local acknowledgement is playing. Only open
             // the user microphone after its completion; never upload the wake clip.
-            captureStartupJob = scope.launch {
+            captureStartupJob = scope.launch(captureDispatcher) {
                 val deadline = SystemClock.elapsedRealtime() + 5_000L
                 while (isActive && token == session && wanted && !captureStartAllowed() &&
                     SystemClock.elapsedRealtime() < deadline) delay(20L)
@@ -702,6 +715,20 @@ class GeminiLiveDuplexEngine(
         }
     }
 
+    private fun applySpeakerPreference(track: AudioTrack) {
+        runCatching {
+            val manager = appContext.getSystemService(AudioManager::class.java) ?: return
+            if (manager.mode != AudioManager.MODE_NORMAL) return
+            val outputs = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            // Do not displace wired, Bluetooth, USB, HDMI, hearing-aid or other external routes.
+            if (outputs.any { it.type != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER &&
+                    it.type != AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }) return
+            outputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }?.let {
+                track.setPreferredDevice(it)
+            }
+        }
+    }
+
     private fun createPlaybackTrack(): AudioTrack {
         val rate = 24000
         val minimum = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -715,6 +742,7 @@ class GeminiLiveDuplexEngine(
             .build()
         try {
             check(track.state == AudioTrack.STATE_INITIALIZED) { "AudioTrack not initialized" }
+            applySpeakerPreference(track)
             track.play()
             check(track.playState == AudioTrack.PLAYSTATE_PLAYING) { "AudioTrack failed to start" }
             return track
@@ -730,12 +758,13 @@ class GeminiLiveDuplexEngine(
         val queue = Channel<Pair<Long, ByteArray>>(32)
         playbackQueue = queue
         val playbackSession = session
-        playbackJob = scope.launch {
+        playbackJob = scope.launch(playbackDispatcher) {
             var writtenFrames = 0L
             var countedEpoch = playbackEpoch
             var recoveryAttempts = 0
             for ((epoch, pcm) in queue) {
                 if (epoch != playbackEpoch || playbackSession != session) continue
+                if (!isAllowed()) { fail(playbackSession, "Live session paused by privacy policy"); break }
                 if (epoch != countedEpoch) {
                     countedEpoch = epoch
                     writtenFrames = 0L
@@ -775,6 +804,7 @@ class GeminiLiveDuplexEngine(
                 var offset = 0
                 var lastWriteAt = SystemClock.elapsedRealtime()
                 while (isActive && playbackSession == session && epoch == playbackEpoch && offset < pcm.size) {
+                    if (!isAllowed()) { fail(playbackSession, "Live session paused by privacy policy"); break }
                     val n = try { track.write(pcm, offset, pcm.size - offset, AudioTrack.WRITE_NON_BLOCKING) } catch (e: Exception) {
                         if (epoch == playbackEpoch) com.example.security.CrashRecoveryHandler.reportEngineFailure("Gemini playback", e)
                         -1
@@ -887,7 +917,7 @@ class GeminiLiveDuplexEngine(
             }
         }
 
-        captureJob = scope.launch {
+        captureJob = scope.launch(captureDispatcher) {
             val buf = ByteArray(640)
             var emptyReads = 0
             var recoveryAttempts = 0
@@ -1028,6 +1058,9 @@ class GeminiLiveDuplexEngine(
 
     fun release() {
         disconnect()
+        prewarmJob?.cancel(); prewarmJob = null
         scope.cancel()
+        captureDispatcher.close()
+        playbackDispatcher.close()
     }
 }

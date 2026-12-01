@@ -195,7 +195,9 @@ class TeluguTtsController(
         val locked = runCatching {
             appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked
         }.getOrDefault(true)
-        if ((cloud && (localOnly || !s.cloudAudioConsentGranted)) || s.micPrivacyMuted || locked) return true
+        if ((cloud && (localOnly || !s.cloudAudioConsentGranted)) || s.micPrivacyMuted) return true
+        // Only the already running service may authorize a fresh lock-screen wake session.
+        if (locked && !(backgroundOwned && s.lockedVoiceConversationEnabled && runCatching { backgroundCloudAllowed() }.getOrDefault(false))) return true
         val ownerAllowed = (!backgroundOwned && AgentHudBus.isAppInForeground.value) ||
             (backgroundOwned && backgroundCloudAllowed())
         return !ownerAllowed || AgentHudBus.isMainMicBusy.value

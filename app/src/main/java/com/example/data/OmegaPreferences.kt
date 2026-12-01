@@ -43,6 +43,7 @@ data class OmegaSettings(
     val languageTag: String = "auto",
     val wakeWordEnabled: Boolean = false,
     val screenLockWakeEnabled: Boolean = true,
+    val lockedVoiceConversationEnabled: Boolean = false,
     val onlineWakePriority: Boolean = false,
     val cloudAudioConsentGranted: Boolean = false,
     val useLiveSessionAudio: Boolean = true,
@@ -110,6 +111,7 @@ class OmegaPreferences(context: Context) {
             languageTag = prefs.getString(KEY_LANGUAGE, "auto") ?: "auto",
             wakeWordEnabled = prefs.getBoolean(KEY_WAKE_ENABLED, false),
             screenLockWakeEnabled = prefs.getBoolean(KEY_LOCK_WAKE_ENABLED, true),
+            lockedVoiceConversationEnabled = prefs.getBoolean(KEY_LOCK_VOICE_CONSENT, false),
             onlineWakePriority = prefs.getBoolean("v113_online_wake_consent", false),
             cloudAudioConsentGranted = prefs.getBoolean(KEY_CLOUD_CONSENT, false),
             useLiveSessionAudio = prefs.getBoolean(KEY_LIVE_AUDIO, true),
@@ -169,6 +171,7 @@ class OmegaPreferences(context: Context) {
             .putString(KEY_LANGUAGE, u.languageTag)
             .putBoolean(KEY_WAKE_ENABLED, u.wakeWordEnabled)
             .putBoolean(KEY_LOCK_WAKE_ENABLED, u.screenLockWakeEnabled)
+            .putBoolean(KEY_LOCK_VOICE_CONSENT, u.lockedVoiceConversationEnabled)
             .putBoolean("v113_online_wake_consent", u.onlineWakePriority)
             .remove(KEY_ONLINE_WAKE_PRIORITY)
             .putBoolean(KEY_CLOUD_CONSENT, u.cloudAudioConsentGranted)
@@ -240,6 +243,7 @@ class OmegaPreferences(context: Context) {
         private const val KEY_LANGUAGE = "language_tag"
         private const val KEY_WAKE_ENABLED = "wake_word_enabled"
         private const val KEY_LOCK_WAKE_ENABLED = "screen_lock_wake_enabled"
+        private const val KEY_LOCK_VOICE_CONSENT = "locked_voice_conversation_consent"
         private const val KEY_ONLINE_WAKE_PRIORITY = "online_wake_priority"
         private const val KEY_CLOUD_CONSENT = "cloud_audio_consent"
         private const val KEY_LIVE_AUDIO = "use_live_audio"

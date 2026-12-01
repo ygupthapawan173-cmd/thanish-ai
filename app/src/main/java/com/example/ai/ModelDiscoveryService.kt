@@ -29,7 +29,7 @@ class ModelDiscoveryService {
 
     private companion object {
         data class CatalogCache(val keyHash: String, val created: Long, val result: DiscoveredModelsResult)
-        @Volatile var cached: CatalogCache? = null
+        val cached = java.util.concurrent.ConcurrentHashMap<String, CatalogCache>()
         val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
@@ -44,7 +44,7 @@ class ModelDiscoveryService {
         val digest = java.security.MessageDigest.getInstance("SHA-256")
             .digest(apiKey.trim().toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it.toInt() and 255) }
-        cached?.takeIf { it.keyHash == digest && System.nanoTime() - it.created in 0L..300_000_000_000L }
+        cached[digest]?.takeIf { it.keyHash == digest && System.nanoTime() - it.created in 0L..300_000_000_000L }
             ?.let { return@withContext Result.success(it.result) }
         try {
             val chatList = mutableListOf<String>()
@@ -87,7 +87,14 @@ class ModelDiscoveryService {
             val result = DiscoveredModelsResult(sortedChat, sortedLive,
                 GeminiModelSelectionPolicy.freeQueue(sortedChat).size,
                 "Discovered ${sortedChat.size} chat and ${sortedLive.size} live models. Free eligibility is not account billing verification.", GeminiModelSelectionPolicy.ttsQueue(ttsList), GeminiModelSelectionPolicy.transcriptionQueue(transcriptionList))
-            cached = CatalogCache(digest, System.nanoTime(), result)
+            synchronized(cached) {
+                val now = System.nanoTime()
+                cached.entries.removeIf { now - it.value.created !in 0L..300_000_000_000L }
+                if (cached.size >= 4 && !cached.containsKey(digest)) {
+                    cached.entries.minByOrNull { it.value.created }?.let { cached.remove(it.key, it.value) }
+                }
+                cached[digest] = CatalogCache(digest, now, result)
+            }
             Result.success(result)
         } catch (e: Exception) {
             if (e is CancellationException) throw e

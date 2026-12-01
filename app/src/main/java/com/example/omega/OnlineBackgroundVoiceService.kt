@@ -63,7 +63,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * V110 Unified Native Microphone Foreground Service (Sections 6, 7, 8, 9, 11):
  * - Offline Vosk inference; online speech begins after wake
  * - Preloaded instant "Yes Boss" response measuring actual device latency (`PreloadedAckPlayer`)
- * - Explicit local microphone consent and screen-lock opt-in; commands still require unlock
+ * - Explicit local wake and separate locked conversation opt-in; device actions still require unlock
  * - Stops microphone capture immediately when listening is disabled or privacy muted
  */
 class OnlineBackgroundVoiceService : Service() {
@@ -79,7 +79,7 @@ class OnlineBackgroundVoiceService : Service() {
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (!started || closed || !wakeMode) return
-            if (intent?.action == Intent.ACTION_SCREEN_OFF && phase !in setOf("Wake idle", "Locked acknowledgement")) {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF && !lockedVoiceSession && phase !in setOf("Wake idle", "Locked acknowledgement")) {
                 returnToWake("Screen off — restoring offline wake")
             }
             if (phase == "Wake idle" && offlineWake == null) resumeAfterForeground()
@@ -97,6 +97,7 @@ class OnlineBackgroundVoiceService : Service() {
     private var liveLanguageAtStart = "auto"
     private var liveVoiceAtStart = ""
     @Volatile private var ackPlaying = false
+    @Volatile private var lockedVoiceSession = false
 
     private var offlineWake: OfflineWakeSession? = null
     private val wakeModelBank by lazy { OfflineWakeSession.ModelBank(applicationContext) }
@@ -155,7 +156,15 @@ class OnlineBackgroundVoiceService : Service() {
             (!wakeMode || s.onlineWakePriority)
     }
 
-    private fun allowedOnlineAction(): Boolean = wakeAllowed() && screenReady() && prefs.settings.value.cloudAudioConsentGranted && hasValidatedInternet()
+    private fun lockedConversationAllowed(): Boolean {
+        val s = prefs.settings.value
+        return HandsFreeWakePolicy.lockedConversationAllowed(wakeMode, s.screenLockWakeEnabled,
+            s.lockedVoiceConversationEnabled, s.cloudAudioConsentGranted, s.onlineWakePriority, s.micPrivacyMuted)
+    }
+
+    private fun allowedOnlineAction(): Boolean = wakeAllowed() &&
+        HandsFreeWakePolicy.onlineConversationAllowed(screenReady(), lockedVoiceSession, lockedConversationAllowed()) &&
+        prefs.settings.value.cloudAudioConsentGranted && hasValidatedInternet()
 
     private fun offlineWakeAllowed(): Boolean {
         val s = prefs.settings.value
@@ -238,6 +247,7 @@ class OnlineBackgroundVoiceService : Service() {
     private fun returnToWake(message: String) {
         if (!wakeMode) { finish(message); return }
         phase = "Wake idle"
+        lockedVoiceSession = false
         forceTranscriptionAfterAck = false
         ackPlaying = false
         ackDeadline = 0L
@@ -349,12 +359,13 @@ class OnlineBackgroundVoiceService : Service() {
     private fun handleWakeTriggered(wakeDetectedAtMs: Long, inlineCommand: String) {
         val settings = prefs.settings.value
         val locked = !screenReady()
+        lockedVoiceSession = locked && lockedConversationAllowed()
         forceTranscriptionAfterAck = false
         if (Build.VERSION.SDK_INT >= 26) runCatching {
             val vibrator = getSystemService(Vibrator::class.java)
             if (vibrator?.hasVibrator() == true) vibrator.vibrate(VibrationEffect.createOneShot(40L, VibrationEffect.DEFAULT_AMPLITUDE))
         }
-        phase = if (locked) "Locked acknowledgement" else "Acknowledging"
+        phase = if (locked && !lockedVoiceSession) "Locked acknowledgement" else "Acknowledging"
         ackPlaying = true
         ackDeadline = SystemClock.elapsedRealtime() + 4_500L
         val token = wakeGeneration
@@ -371,14 +382,14 @@ class OnlineBackgroundVoiceService : Service() {
                     "Locked acknowledgement" -> returnToWake("Listening for Hey JARVIS")
                     "Acknowledging" -> {
                         if (!allowedOnlineAction()) {
-                            returnToWake("Local wake acknowledged — online commands require internet, consent and unlock")
+                            returnToWake("Local wake acknowledged — online voice requires internet and consent")
                         } else if (inlineCommand.isNotBlank()) accept(inlineCommand) else listen(forceTranscriptionAfterAck)
                     }
                 }
             }
         }
         publish(if (locked) "Local voice acknowledgement" else "Acknowledging")
-        if (!locked && inlineCommand.isBlank()) startNativeLiveIfAllowed()
+        if ((!locked || lockedVoiceSession) && inlineCommand.isBlank()) startNativeLiveIfAllowed()
     }
 
     // One wake-triggered conversation owner across foreground, background and offline transitions.
@@ -392,10 +403,11 @@ class OnlineBackgroundVoiceService : Service() {
         liveLanguageAtStart = settings.languageTag
         liveVoiceAtStart = settings.geminiTtsVoice
         listenDeadline = 0L
-        replyDeadline = if (settings.continuousConversation) 0L else SystemClock.elapsedRealtime() + HandsFreeWakePolicy.REPLY_DEADLINE_MS
+        val continuous = settings.continuousConversation && !lockedVoiceSession
+        replyDeadline = if (continuous) 0L else SystemClock.elapsedRealtime() + HandsFreeWakePolicy.REPLY_DEADLINE_MS
         _serviceLiveState.value = LiveDuplexState(isConnecting = true, statusText = "Connecting Gemini Live")
         publish("Connecting Gemini Live native audio")
-        live.connect(singleTurnMode = !settings.continuousConversation)
+        live.connect(singleTurnMode = !continuous)
         return true
     }
 
@@ -427,7 +439,8 @@ class OnlineBackgroundVoiceService : Service() {
             context = this,
             owner = "background-capture",
             geminiKeyProvider = { slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty() },
-            cloudConsentProvider = { prefs.settings.value.cloudAudioConsentGranted && !prefs.settings.value.micPrivacyMuted }
+            cloudConsentProvider = { prefs.settings.value.cloudAudioConsentGranted && !prefs.settings.value.micPrivacyMuted },
+            lockedSessionAllowed = { lockedVoiceSession && allowedOnlineAction() }
         ) { text -> accept(text) }
 
         tts = TeluguTtsController(
@@ -563,13 +576,14 @@ class OnlineBackgroundVoiceService : Service() {
                     finish("Stopped by privacy / permission setting")
                     break
                 }
-                if (!screenReady() && (!wakeMode || phase !in listOf("Wake idle", "Wake loading", "Locked acknowledgement"))) {
+                if (!screenReady() && !(lockedVoiceSession && lockedConversationAllowed()) && (!wakeMode || phase !in listOf("Wake idle", "Wake loading", "Locked acknowledgement"))) {
                     if (!wakeMode) {
                         finish("Stopped on screen lock")
                         break
                     }
                     returnToWake("Screen locked — offline wake standby")
                 }
+                if (lockedVoiceSession && !lockedConversationAllowed()) returnToWake("Locked voice consent revoked — wake rearmed")
                 val now = SystemClock.elapsedRealtime()
                 if (!screenReady() && !prefs.settings.value.screenLockWakeEnabled) releasePowerLocks()
                 if (listeningWakeLock != null && (now >= powerRenewAt || now >= wifiCheckAt)) holdWakeCpu()
@@ -613,6 +627,9 @@ class OnlineBackgroundVoiceService : Service() {
             recovery.edit().putBoolean("sticky_wake", true).apply()
             phase = "Wake idle"
             retryAt = 0L
+            if (prefs.settings.value.cloudAudioConsentGranted && !prefs.settings.value.micPrivacyMuted && hasValidatedInternet()) {
+                live.prewarmCatalog(slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty())
+            }
         } else {
             listen()
         }
@@ -633,15 +650,15 @@ class OnlineBackgroundVoiceService : Service() {
 
     private fun listen(forceTranscription: Boolean = false) {
         if (!allowedOnlineAction()) {
-            returnToWake("Online command requires internet, cloud consent and unlock")
+            returnToWake("Online command requires internet and permitted voice consent")
             return
         }
         releaseWake(keepCpuAwake = true)
         if (!forceTranscription && startNativeLiveIfAllowed()) return
         phase = "Listening"
-        listenDeadline = SystemClock.elapsedRealtime() + HandsFreeWakePolicy.COMMAND_DEADLINE_MS
+        listenDeadline = SystemClock.elapsedRealtime() + HandsFreeWakePolicy.BACKGROUND_COMMAND_DEADLINE_MS
         publish("Listening for command...")
-        input.startListening(prefs.settings.value.languageTag, preferOffline = false, timeoutMs = HandsFreeWakePolicy.COMMAND_CAPTURE_MS)
+        input.startListening(prefs.settings.value.languageTag, preferOffline = false, timeoutMs = HandsFreeWakePolicy.BACKGROUND_COMMAND_CAPTURE_MS)
     }
 
     private fun accept(text: String) {
@@ -661,7 +678,7 @@ class OnlineBackgroundVoiceService : Service() {
             var streamStarted = false
             var streamFinalized = false
             val reply = withTimeoutOrNull(45_000L) {
-                repository.answerBackgroundQuestion(command.take(1_000), allowExplicitLocal = { allowedOnlineAction() && !prefs.settings.value.biometricSafetyLock }) { partial ->
+                repository.answerBackgroundQuestion(command.take(1_000), allowExplicitLocal = { allowedOnlineAction() && HandsFreeWakePolicy.localActionAllowed(screenReady(), lockedVoiceSession, prefs.settings.value.biometricSafetyLock) }) { partial ->
                     main.post {
                         if (responseToken == responseGeneration && !streamFinalized && allowedOnlineAction() &&
                             prefs.settings.value.autoSpeak && phase in listOf("Thinking", "Speaking")) {
@@ -688,7 +705,7 @@ class OnlineBackgroundVoiceService : Service() {
                 return@launch
             }
             if (!prefs.settings.value.autoSpeak) {
-                returnToWake("Completed • ${reply.take(64)}")
+                returnToWake("Completed")
                 return@launch
             }
             val s = prefs.settings.value
@@ -746,6 +763,7 @@ class OnlineBackgroundVoiceService : Service() {
         if (::prefs.isInitialized && wakeMode && disablePreference) runCatching { prefs.update { it.copy(wakeWordEnabled = false) } }
         started = false
         ackPlaying = false
+        lockedVoiceSession = false
         phase = "Idle"
         _serviceLiveState.value = null
         _status.value = message
@@ -764,6 +782,7 @@ class OnlineBackgroundVoiceService : Service() {
     override fun onDestroy() {
         started = false
         ackPlaying = false
+        lockedVoiceSession = false
         closed = true
         _serviceLiveState.value = null
         if (screenReceiverRegistered) {
