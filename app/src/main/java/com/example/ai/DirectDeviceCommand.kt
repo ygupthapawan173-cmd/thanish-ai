@@ -8,7 +8,7 @@ internal object DirectDeviceCommand {
     fun parsePlan(raw: String): List<Action>? {
         if (raw.length > 400) return null
         parse(raw)?.let { return listOf(it) }
-        val parts = raw.trim().split(Regex("(?i)\\s+(?:and then|then|and|తర్వాత|తరువాత)\\s+"))
+        val parts = raw.trim().split(Regex("(?i)\\s+(?:and then|then|and|తర్వాత|తరువాత|ఆ తర్వాత)\\s+"))
         if (parts.size !in 2..4) return null
         val actions = parts.map { parse(it) ?: return null }
         if (actions.any { it.tool !in liveHardwareTools }) return null
@@ -39,7 +39,7 @@ internal object DirectDeviceCommand {
         if (volume != null) return volume.groupValues[1].toIntOrNull()?.takeIf { it in 0..100 }?.let { Action("set_media_volume", it) }
         if (core in setOf("mute", "mute volume", "volume mute", "volume zero", "volume silent")) return Action("set_media_volume", 0)
         if (core in setOf("volume max", "volume full", "maximum volume")) return Action("set_media_volume", 100)
-        if (core in setOf("volume half", "volume medium", "వాల్యూమ్ సగం పెట్టు", "సౌండ్ సగం పెట్టు")) return Action("set_media_volume", 50)
+        if (core in setOf("volume half", "volume medium", "half volume", "set volume to half", "వాల్యూమ్ సగం పెట్టు", "సౌండ్ సగం పెట్టు", "సౌండ్ సగం చేయి")) return Action("set_media_volume", 50)
         if (core in setOf("volume up", "increase volume", "increase the volume", "turn up the volume", "వాల్యూమ్ పెంచు", "వాల్యూమ్ పెంచండి", "వాల్యూమ్ కొంచెం పెంచు", "సౌండ్ పెంచు", "సౌండ్ కొంచెం పెంచు", "volume penchu")) return Action("adjust_media_volume", "up")
         if (core in setOf("volume down", "decrease volume", "decrease the volume", "turn down the volume", "వాల్యూమ్ తగ్గించు", "వాల్యూమ్ తగ్గించండి", "వాల్యూమ్ కొంచెం తగ్గించు", "సౌండ్ తగ్గించు", "సౌండ్ కొంచెం తగ్గించు", "volume tagginchu")) return Action("adjust_media_volume", "down")
         if (core.trimEnd('?') in setOf("battery", "battery level", "battery percentage", "how much battery is left", "what is my battery percentage", "బ్యాటరీ", "బ్యాటరీ ఎంత", "బ్యాటరీ ఎంత ఉంది", "బ్యాటరీ శాతం", "battery entha", "బ్యాటరీ ఎంత మిగిలింది")) return Action("get_battery_status")

@@ -116,7 +116,10 @@ object CrashRecoveryHandler {
         val safeChain = DiagnosticRedaction.clean(chainId).take(160)
         val safeProvider = DiagnosticRedaction.clean(provider).take(160)
         val event = ProviderAttemptError(safeChain, safeProvider, now, httpStatus ?: http.find(message)?.groupValues?.get(1)?.toIntOrNull(), message, trace)
-        if (_attempts.value.lastOrNull()?.let { it.chainId == safeChain && it.provider == safeProvider && it.message == message } == true && throwable == null) return
+        if (_attempts.value.lastOrNull()?.let {
+                it.provider == safeProvider && it.message == message && it.httpStatus == event.httpStatus &&
+                    it.chainId == safeChain && now - it.timestampMs in 0L..5_000L
+            } == true && throwable == null) return
         _attempts.value = (_attempts.value + event).takeLast(64)
         event.httpStatus?.let { recordHttpStatus(safeProvider, it) }
         val entry = CrashLogEntry(stamp(now), safeProvider, message.replace('\n', ' '), trace)

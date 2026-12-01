@@ -34,6 +34,10 @@ class LocalCommandRouter(
             executed.add(action.tool)
             messages.add(out.responseJson.optString("result"))
             if (!out.responseJson.optBoolean("verified")) {
+                if (status != "pending_confirmation") {
+                    com.example.security.CrashRecoveryHandler.recordProviderFailure(
+                        "native-device", "Device command", "${action.tool}: $status")
+                }
                 if (plan.size > 1) messages.add("Remaining actions stopped; previous outcome not verified.")
                 break
             }

@@ -54,6 +54,24 @@ object VerifiedApkUpdater {
         context.startActivity(intent)
         return "Checksum, package and signing identity verified; Android installer opened for approval."
     }
+    /** Run off the main thread. Never remove an incoming newer installer. */
+    internal fun cleanupInstalledUpdates(context: Context): Int {
+        val root = context.cacheDir.canonicalFile
+        val dir = File(root, "updates")
+        if (!dir.isDirectory || dir.canonicalFile != dir.absoluteFile) return 0
+        val pm = context.packageManager
+        val installed = version(pm.getPackageInfo(context.packageName, 0))
+        return dir.listFiles().orEmpty().take(256).count { file ->
+            runCatching {
+                if (!file.isFile || file.canonicalFile != file.absoluteFile ||
+                    file.parentFile != dir || !file.name.startsWith("infinity-update-") ||
+                    !file.name.endsWith(".apk")) return@runCatching false
+                val incoming = pm.getPackageArchiveInfo(file.absolutePath, 0) ?: return@runCatching false
+                incoming.packageName == context.packageName && version(incoming) <= installed && file.delete()
+            }.getOrDefault(false)
+        }
+    }
+
     @Suppress("DEPRECATION")
     private fun version(info: PackageInfo): Long = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
 

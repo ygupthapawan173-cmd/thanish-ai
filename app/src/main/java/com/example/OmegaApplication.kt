@@ -9,10 +9,25 @@ class OmegaApplication : Application() {
         CrashRecoveryHandler.install(this)
         com.example.data.ApiQuotaTracker.attach(com.example.data.PersistentApiTelemetry(this))
         com.example.data.ApiQuotaTracker.attachModelBudget(this)
-        if (com.example.data.OmegaPreferences.smartOptimizationEnabled(this)) {
-            Thread({ runCatching { com.example.autonomous.UpdateTransferPolicy.maintainCache(cacheDir) } },
-                "jarvis-cache-maintenance").apply { isDaemon = true; start() }
-        }
+        Thread({
+            runCatching {
+                // Only the retired coding integration's own credential storage.
+                if (!getSharedPreferences("jarvis_chatgpt_connection", MODE_PRIVATE).edit().clear().commit()) {
+                    error("Retired credential preferences could not be cleared")
+                }
+                deleteSharedPreferences("jarvis_chatgpt_connection")
+                java.security.KeyStore.getInstance("AndroidKeyStore").apply {
+                    load(null)
+                    if (containsAlias("jarvis_chatgpt_session_v1")) deleteEntry("jarvis_chatgpt_session_v1")
+                }
+            }.onFailure { CrashRecoveryHandler.reportEngineFailure("Retired credential cleanup", it) }
+            runCatching { com.example.security.VerifiedApkUpdater.cleanupInstalledUpdates(this) }
+                .onFailure { CrashRecoveryHandler.reportEngineFailure("Update cache cleanup", it) }
+            if (com.example.data.OmegaPreferences.smartOptimizationEnabled(this)) {
+                runCatching { com.example.autonomous.UpdateTransferPolicy.maintainCache(cacheDir) }
+                    .onFailure { CrashRecoveryHandler.reportEngineFailure("Cache maintenance", it) }
+            }
+        }, "jarvis-cache-maintenance").apply { isDaemon = true; start() }
     }
 
     @Suppress("DEPRECATION")

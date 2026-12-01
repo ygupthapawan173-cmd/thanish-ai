@@ -306,7 +306,7 @@ class PanduAiRepository(
         CreatorIdentity.reply(prompt)?.let { return@withContext Result.success(it) }
         val explicit = DirectDeviceCommand.parsePlan(prompt)
         if (explicit != null) {
-            if (explicit.any { it.tool !in setOf("toggle_flashlight", "set_media_volume", "get_battery_status") } || !allowExplicitLocal()) {
+            if (explicit.any { it.tool !in DirectDeviceCommand.liveHardwareTools } || !allowExplicitLocal()) {
                 return@withContext Result.success("Open JARVIS Command Voice to confirm this action.")
             }
             coroutineContext.ensureActive()
@@ -323,8 +323,9 @@ class PanduAiRepository(
             webSearchEnabled = s.webSearchGrounding,
             deepResearchEnabled = s.deepResearchEnabled
         )
-        val slots = slotManager.getOrderedChatSlots()
-        if (slots.isEmpty()) return@withContext Result.failure(IllegalStateException("Configure an eligible Gemini API key first."))
+        val slots = if (s.geminiEnabled) slotManager.getOrderedChatSlots() else emptyList()
+        // Public web evidence can be retrieved without a configured model or API key.
+        if (slots.isEmpty() && !plan.requiresWebSearch) return@withContext Result.failure(IllegalStateException("Configure an eligible Gemini API key first."))
 
         val bgInstruction = "${plan.workflowInstruction} No model-generated mobile control tools or private actions run during background Q&A."
         return@withContext runCatching {
@@ -435,7 +436,7 @@ class PanduAiRepository(
         if (attachedImageBase64.isNullOrBlank()) {
             localRouter.executeExplicit(userMessage)?.let { hit ->
                 coroutineContext.ensureActive()
-                onActivityChange(AiActivityState.EXECUTING, "Executed: ${hit.executedTool}")
+                onActivityChange(AiActivityState.EXECUTING, "Device command: ${hit.status}")
                 rememberSessionTurn(userMessage, hit.replyText)
                 return@withContext Result.success(
                     AgentReplyResult(
@@ -459,12 +460,13 @@ class PanduAiRepository(
             providerBudgetUsd = 0.0,
             isFreeMode = !s.allowPaidModels || s.freeModelPriority
         )
-        if (!costGuard.allowed) {
+        val keylessSearch = attachedImageBase64.isNullOrBlank() && plan.requiresWebSearch && plan.extractedUrl == null
+        if (!costGuard.allowed && !keylessSearch) {
             return@withContext Result.failure(IllegalStateException(costGuard.reason ?: "Request quota cap reached"))
         }
 
-        val orderedSlots = slotManager.getOrderedChatSlots()
-        if (orderedSlots.isEmpty()) {
+        val orderedSlots = if (costGuard.allowed && s.geminiEnabled) slotManager.getOrderedChatSlots() else emptyList()
+        if (orderedSlots.isEmpty() && !keylessSearch) {
             return@withContext Result.failure(IllegalStateException("Configure an eligible Gemini API key in Settings. Check key status and quota."))
         }
 
@@ -791,31 +793,6 @@ class PanduAiRepository(
         val detail = WebResearchClient.searchFailureDetail(failure)
         MasterIntelligenceCore.recordFailure(EngineId.INTERNET_SEARCH, detail)
         return Result.failure(failure)
-    }
-
-    /** Coding fallback is text-only: no device actions, voice, history or web tools. */
-    internal suspend fun codingFallback(prompt: String): String = withContext(Dispatchers.IO) {
-        require(prompt.isNotBlank() && prompt.length <= 24_000)
-        val s = settingsProvider()
-        if (!s.geminiEnabled) throw IOException("Gemini disabled")
-        val slots = slotManager.getOrderedChatSlots().filter { it.provider == SlotProvider.GEMINI && !it.isPaidTier }.take(2)
-        val payload = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user")
-            .put("parts", JSONArray().put(JSONObject().put("text", "Coding assistance only. Return code and explanation; do not claim to execute actions.\n$prompt")))))
-        var last: IOException? = null
-        for (slot in slots) {
-            coroutineContext.ensureActive()
-            try {
-                val chain = geminiQueue(slot, s.geminiChatModel.ifBlank { slot.preferredModel }, true)
-                val (result, _) = postGeminiWithFallback(slot, chain, payload, true, reportActive = false)
-                val parts = result.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
-                    ?: throw IOException("Empty Gemini coding response")
-                val text = (0 until parts.length()).mapNotNull { parts.optJSONObject(it) }
-                    .filterNot { it.optBoolean("thought", false) }.joinToString("\n") { it.optString("text") }.trim()
-                if (text.isBlank()) throw IOException("Empty Gemini coding response")
-                return@withContext text
-            } catch (e: IOException) { last = e }
-        }
-        throw last ?: IOException("No eligible free Gemini slot")
     }
 
     private suspend fun executeGeminiTurn(

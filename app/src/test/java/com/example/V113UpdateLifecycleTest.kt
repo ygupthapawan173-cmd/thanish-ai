@@ -62,6 +62,12 @@ class V113UpdateLifecycleTest {
             assertEquals(1, result.removedFiles)
             assertEquals(60L * 1024 * 1024, result.protectedUpdateBytes)
             assertTrue(result.withinTarget)
+            assertTrue(result.withinIdleTarget)
+            java.io.RandomAccessFile(unknown, "rw").use { it.setLength(15L * 1024 * 1024) }
+            val idleOverTarget = com.example.autonomous.UpdateTransferPolicy.maintainCache(cache, now)
+            assertTrue(idleOverTarget.withinTarget)
+            assertFalse(idleOverTarget.withinIdleTarget)
+            assertTrue(unknown.exists())
             java.io.RandomAccessFile(unknown, "rw").use { it.setLength(55L * 1024 * 1024) }
             val overTarget = com.example.autonomous.UpdateTransferPolicy.maintainCache(cache, now)
             assertFalse(overTarget.withinTarget)
@@ -109,6 +115,7 @@ class V113UpdateLifecycleTest {
                 active.writeText("active")
                 val result = policy.maintainCache(cache, now)
                 assertTrue(result.withinTarget)
+                assertFalse(result.withinIdleTarget)
                 assertTrue(active.exists())
             } finally { policy.releaseVoiceScratch(active) }
         } finally { cache.deleteRecursively() }

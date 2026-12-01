@@ -18,6 +18,7 @@ internal object UpdateTransferPolicy {
         }
     }
     const val NORMAL_CACHE_LIMIT_BYTES = 50L * 1024 * 1024
+    const val IDLE_CACHE_TARGET_BYTES = 10L * 1024 * 1024
     private const val STALE_AUDIO_AGE_MS = 10L * 60L * 1000L
     private const val PRESSURE_AUDIO_GRACE_MS = 30_000L
     const val MAX_VOICE_SCRATCH_BYTES = 8_000_000L
@@ -44,6 +45,7 @@ internal object UpdateTransferPolicy {
     }
     data class CacheMaintenance(val normalBytes: Long, val protectedUpdateBytes: Long, val removedFiles: Int, val scanComplete: Boolean) {
         val withinTarget: Boolean get() = scanComplete && normalBytes <= NORMAL_CACHE_LIMIT_BYTES
+        val withinIdleTarget: Boolean get() = scanComplete && normalBytes <= IDLE_CACHE_TARGET_BYTES
     }
 
     /** Reclaim owned abandoned audio oldest-first under pressure. Never delete active audio,
@@ -51,7 +53,8 @@ internal object UpdateTransferPolicy {
     @Synchronized
     fun maintainCache(cacheDir: java.io.File, nowMs: Long = System.currentTimeMillis(), reserveBytes: Long = 0L): CacheMaintenance {
         require(reserveBytes in 0L..NORMAL_CACHE_LIMIT_BYTES)
-        val targetBytes = NORMAL_CACHE_LIMIT_BYTES - reserveBytes
+        // The idle target must not reduce the existing safe active speech reservation.
+        val targetBytes = if (reserveBytes == 0L) IDLE_CACHE_TARGET_BYTES else NORMAL_CACHE_LIMIT_BYTES - reserveBytes
         var removed = pruneStaleUpdates(cacheDir, nowMs)
         val root = cacheDir.canonicalFile
         var normal = 0L

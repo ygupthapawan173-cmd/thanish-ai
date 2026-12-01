@@ -93,8 +93,7 @@ private val SETTINGS_SECTIONS = listOf(
     SettingsSectionMeta(9, "Voice Preview", "Gemini · Android offline fallback · Preview", "offline english telugu voice preview"),
     SettingsSectionMeta(10, "Appearance", "Original liquid palette · rendering quality", "appearance rendering orb colors animation theme"),
     SettingsSectionMeta(11, "Engine Diagnostics", "Live System & Voice Diagnostics", "diagnostic xray error crash logs engine readiness http"),
-    SettingsSectionMeta(12, "Export Configuration", "Export non-secret preferences", "backup export share config"),
-    SettingsSectionMeta(13, "ChatGPT Coding", "Account connection · Code generation", "chatgpt gpt coding login code programming")
+    SettingsSectionMeta(12, "Export Configuration", "Export non-secret preferences", "backup export share config")
 )
 
 @Composable
@@ -219,7 +218,6 @@ fun SettingsTabScreen(
                 }
             }
             item { CompactSettingsRow("Gemini API Slots", Icons.Rounded.Memory) { viewModel.openSettingsPage(0) } }
-            item { CompactSettingsRow("ChatGPT Coding", Icons.Rounded.AutoAwesome) { viewModel.openSettingsPage(13) } }
             item { CompactSettingsRow("Device Control", Icons.Rounded.Tune) { viewModel.navigateTo(JarvisTab.CONTROL) } }
             item { CompactSettingsRow("Accessibility & Permissions", Icons.Rounded.Notifications) { viewModel.openSettingsPage(4) } }
             item { CompactSettingsRow("Voice & Language", Icons.Rounded.GraphicEq) { viewModel.openSettingsPage(1) } }
@@ -246,7 +244,6 @@ fun SettingsTabScreen(
             9 -> item { VoicePreferencesSection(uiState, viewModel) }
             11 -> item { LiveDiagnosticXRay(uiState, viewModel) }
             12 -> item { ExportConfigSection(uiState) }
-            13 -> item { ChatGptCodingPanel(viewModel) }
             10 -> item {
                 Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Orb rendering", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
@@ -284,6 +281,8 @@ private fun LiveDiagnosticXRay(uiState: PanduUiState, viewModel: PanduViewModel)
     val s = uiState.settings
     var micLeaseBusy by remember { mutableStateOf(false) }
     var copyStatus by remember { mutableStateOf("") }
+    var cacheStatus by remember { mutableStateOf("Cache not measured") }
+    var cacheBusy by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         while (true) {
             micLeaseBusy = com.example.voice.VoiceMic.lease.isBusy()
@@ -324,7 +323,7 @@ private fun LiveDiagnosticXRay(uiState: PanduUiState, viewModel: PanduViewModel)
                 Text(DiagnosticRedaction.clean(latest.stackTrace), color = OmegaColors.MutedSlate, fontSize = 11.sp)
             }
         }
-        Text("Provider fallback history (latest 64 events)", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold)
+        Text("Provider & engine failure history (latest 64 events)", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold)
         if (attempts.isEmpty()) Text("No recorded provider failures this session", color = OmegaColors.MutedSlate, fontSize = 12.sp)
         attempts.takeLast(16).forEach { e ->
             val time = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(e.timestampMs))
@@ -332,6 +331,28 @@ private fun LiveDiagnosticXRay(uiState: PanduUiState, viewModel: PanduViewModel)
                 "\nAttempt " + e.chainId.take(8) + " · " + e.message), color = OmegaColors.IceWhite, fontSize = 11.sp)
         }
         val scope = rememberCoroutineScope()
+        Text(cacheStatus, color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        OutlinedButton(enabled = !cacheBusy, onClick = {
+            cacheBusy = true
+            scope.launch {
+                try {
+                    cacheStatus = withContext(Dispatchers.IO) {
+                        val installedRemoved = com.example.security.VerifiedApkUpdater.cleanupInstalledUpdates(context)
+                        val result = com.example.autonomous.UpdateTransferPolicy.maintainCache(context.cacheDir)
+                        val normalMiB = result.normalBytes / (1024.0 * 1024.0)
+                        val updateMiB = result.protectedUpdateBytes / (1024.0 * 1024.0)
+                        java.lang.String.format(java.util.Locale.ROOT,
+                            "Normal: %.2f MiB · protected updates: %.2f MiB · removed: %d · %s",
+                            normalMiB, updateMiB, result.removedFiles + installedRemoved,
+                            if (!result.scanComplete) "scan incomplete" else if (result.withinIdleTarget) "within idle target" else "protected files retained")
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) {
+                    CrashRecoveryHandler.reportEngineFailure("Cache maintenance", e)
+                    cacheStatus = "Cache maintenance failed; see diagnostics"
+                } finally { cacheBusy = false }
+            }
+        }, modifier = Modifier.fillMaxWidth()) { Text("Measure & safely clean cache") }
         OutlinedButton(onClick = {
             scope.launch {
                 val logs = withContext(Dispatchers.IO) { CrashRecoveryHandler.readLogs(context) }

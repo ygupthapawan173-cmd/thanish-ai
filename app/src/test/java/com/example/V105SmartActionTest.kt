@@ -19,6 +19,10 @@ class V105SmartActionTest {
     @Test fun nativeDeviceToolRequiresMatchingExplicitTranscript() {
         val protocol = com.example.ai.LiveSearchProtocol
         assertTrue(protocol.safeDevicePlan("flashlight on", "turn on flashlight"))
+        assertTrue(protocol.safeDevicePlan("set volume to half", "volume 50"))
+        assertTrue(protocol.safeDevicePlan("సౌండ్ సగం చేయి", "volume 50"))
+        assertTrue(protocol.safeDevicePlan("flashlight on ఆ తర్వాత volume 30", "flashlight on then volume 30"))
+        assertFalse(protocol.safeDevicePlan("flashlight on ఆ తర్వాత call boss", "flashlight on"))
         assertTrue(protocol.safeDevicePlan("turn flashlight on", "flashlight on"))
         assertTrue(protocol.safeDevicePlan("can you turn on the flash lite?", "flashlight on"))
         assertTrue(protocol.safeDevicePlan("torch jalao", "flashlight on"))
