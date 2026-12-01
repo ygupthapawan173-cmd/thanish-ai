@@ -205,4 +205,25 @@ class V112MasterIntelligenceCoreTest {
         )
         org.junit.Assert.assertEquals(2, com.example.ai.WebResearchClient.independentHostCount(refs))
     }
+    @org.junit.Test fun quoteValidationRejectsInventedCitations() {
+        val source = com.example.ai.WebSourceReference("A", "https://example.org/story", "test", "The documented event took place on Monday.")
+        val evidence = listOf(source)
+        fun answer(url: String, quote: String): String = org.json.JSONObject().put("claims", org.json.JSONArray().put(
+            org.json.JSONObject().put("text", "The event was on Monday.").put("citations", org.json.JSONArray().put(
+                org.json.JSONObject().put("url", url).put("quote", quote))))).toString()
+        org.junit.Assert.assertNotNull(com.example.ai.WebResearchClient.validateCitedClaims(answer(source.url, "took place on Monday"), evidence))
+        org.junit.Assert.assertNull(com.example.ai.WebResearchClient.validateCitedClaims(answer(source.url, "took place on Tuesday"), evidence))
+        org.junit.Assert.assertNull(com.example.ai.WebResearchClient.validateCitedClaims(answer("https://other.org/story", "took place on Monday"), evidence))
+    }
+    @org.junit.Test fun teluguWakeRequiresExactFinalPhraseAndConfidence() {
+        val policy = com.example.voice.AudioCapturePolicy
+        val phrase = "హలో మిత్రమా"
+        val tokens = listOf("హలో" to 0.90, "మిత్రమా" to 0.92)
+        org.junit.Assert.assertEquals(phrase, policy.normalizeCustomWake(phrase))
+        org.junit.Assert.assertTrue(policy.acceptsTeluguWake(true, phrase, tokens, phrase))
+        org.junit.Assert.assertFalse(policy.acceptsTeluguWake(false, phrase, tokens, phrase))
+        org.junit.Assert.assertFalse(policy.acceptsTeluguWake(true, phrase, listOf("హలో" to 0.4, "మిత్రమా" to 0.95), phrase))
+        org.junit.Assert.assertFalse(policy.acceptsConfiguredWake(true, phrase, tokens, phrase))
+        org.junit.Assert.assertEquals("", policy.normalizeCustomWake("హలో jarvis"))
+    }
 }

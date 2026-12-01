@@ -113,7 +113,9 @@ internal class FastWakeDetector(
  */
 internal class OfflineWakeSession(private val bank: ModelBank, requestedPhrase: String = "") {
     val customPhrase = AudioCapturePolicy.normalizeCustomWake(requestedPhrase)
-    private val grammar = JSONArray((AudioCapturePolicy.eliteWakePhrases + listOf(customPhrase).filter { it.isNotBlank() } + "[unk]").distinct()).toString()
+    private val teluguSelected = AudioCapturePolicy.isTeluguWake(customPhrase)
+    private val englishCustom = customPhrase.takeUnless { teluguSelected }.orEmpty()
+    private val grammar = JSONArray((AudioCapturePolicy.eliteWakePhrases + listOf(englishCustom).filter { it.isNotBlank() } + "[unk]").distinct()).toString()
     data class Metrics(val score: Float = 0f, val peak: Float = 0f, val vad: Float = 0f,
         val rms: Int = 0, val inferenceMs: Long = 0, val hits: Long = 0, val loads: Int = 0)
     companion object {
@@ -124,6 +126,8 @@ internal class OfflineWakeSession(private val bank: ModelBank, requestedPhrase: 
     internal class ModelBank(private val context: Context) {
         private val lock = Mutex()
         private var model: Model? = null
+        private var teluguModel: Model? = null
+        private var teluguLoadFailed = false
         private var loads = 0
         private var retired = false
 
@@ -138,17 +142,21 @@ internal class OfflineWakeSession(private val bank: ModelBank, requestedPhrase: 
             }
         }
 
-        private fun modelDir(): File {
-            val dir = File(context.noBackupFilesDir, "vosk-wake-en-us-0.15")
+        private fun modelFilesReady(dir: File): Boolean =
+            listOf("am/final.mdl", "conf/model.conf").all { File(dir, it).let { f -> f.isFile && f.length() > 0L } } &&
+                (File(dir, "graph/HCLG.fst").let { it.isFile && it.length() > 0L } ||
+                    listOf("graph/HCLr.fst", "graph/Gr.fst").all { File(dir, it).let { f -> f.isFile && f.length() > 0L } })
+
+        private fun modelDir(asset: String, version: String): File {
+            val dir = File(context.noBackupFilesDir, version)
             val marker = File(dir, ".complete")
-            if (marker.isFile && listOf("am/final.mdl", "graph/HCLr.fst", "graph/Gr.fst", "conf/model.conf").all { File(dir, it).let { f -> f.isFile && f.length() > 0L } }) return dir
-            val staging = File(context.noBackupFilesDir, "vosk-wake-en-us-0.15-staging")
+            if (marker.isFile && modelFilesReady(dir)) return dir
+            val staging = File(context.noBackupFilesDir, "$version-staging")
             staging.deleteRecursively()
             try {
-                copyAsset("vosk-wake", staging)
-                check(File(staging, "am/final.mdl").isFile && File(staging, "graph/HCLr.fst").isFile &&
-                    File(staging, "graph/Gr.fst").isFile) { "Vosk wake model incomplete" }
-                File(staging, ".complete").writeText("0.15")
+                copyAsset(asset, staging)
+                check(modelFilesReady(staging)) { "Vosk wake model incomplete" }
+                File(staging, ".complete").writeText(version)
                 if (dir.exists()) check(dir.deleteRecursively()) { "Cannot replace incomplete Vosk model" }
                 check(staging.renameTo(dir)) { "Cannot install Vosk model" }
                 return dir
@@ -157,20 +165,36 @@ internal class OfflineWakeSession(private val bank: ModelBank, requestedPhrase: 
             }
         }
 
-        suspend fun capture(block: suspend (Model) -> Unit) = lock.withLock {
+        suspend fun capture(includeTelugu: Boolean, block: suspend (Model, Model?) -> Unit) = lock.withLock {
             check(!retired) { "Offline model bank closed" }
-            val m = model ?: Model(modelDir().absolutePath).also {
+            val m = model ?: Model(modelDir("vosk-wake", "vosk-wake-en-us-0.15").absolutePath).also {
                 model = it
                 loads++
                 _metrics.value = Metrics(loads = loads)
             }
-            block(m)
+            if (!includeTelugu) {
+                teluguModel?.close()
+                teluguModel = null
+            } else if (teluguModel == null && !teluguLoadFailed) {
+                try {
+                    teluguModel = Model(modelDir("vosk-wake-te", "vosk-wake-te-0.42").absolutePath)
+                    loads++
+                    _metrics.value = _metrics.value.copy(loads = loads)
+                } catch (e: Exception) {
+                    teluguLoadFailed = true
+                    android.util.Log.w("JarvisWake", "Optional Telugu model unavailable; English wake retained", e)
+                }
+            }
+            block(m, teluguModel)
         }
 
         suspend fun close() = lock.withLock {
             retired = true
-            model?.close()
-            model = null
+            try { model?.close() } finally {
+                model = null
+                teluguModel?.close()
+                teluguModel = null
+            }
         }
     }
 
@@ -205,12 +229,24 @@ internal class OfflineWakeSession(private val bank: ModelBank, requestedPhrase: 
     suspend fun capture(allowed: () -> Boolean, onReady: () -> Unit, onWake: (Long) -> Unit) {
         try {
             if (stopped || !allowed()) return
-            bank.capture { model ->
+            bank.capture(teluguSelected) { model, localTeluguModel ->
                 currentCoroutineContext().ensureActive()
                 if (!allowed() || stopped) return@capture
                 val recognizer = Recognizer(model, 16000f, grammar)
+                var teluguRecognizer: Recognizer? = null
                 try {
                     recognizer.setWords(true)
+                    if (localTeluguModel != null) {
+                        try {
+                            val te = Recognizer(localTeluguModel, 16000f)
+                            teluguRecognizer = te
+                            te.setWords(true)
+                        } catch (e: Exception) {
+                            runCatching { teluguRecognizer?.close() }
+                            teluguRecognizer = null
+                            android.util.Log.w("JarvisWake", "Optional Telugu recognizer unavailable; English wake retained", e)
+                        }
+                    }
                     if (!allowed() || !openMic()) return@capture
                     // Same 200 ms recognition window as Vosk SpeechService, while retaining
                     // guarded recorder reads and Android capture-silencing diagnostics.
@@ -240,6 +276,12 @@ internal class OfflineWakeSession(private val bank: ModelBank, requestedPhrase: 
                                 check(now - silencedAt < 15_000L) { "Android wake microphone silenced for 15 seconds" }
                             } else if (silencedAt != 0L) {
                                 recognizer.reset()
+                                teluguRecognizer?.let { te ->
+                                    try { te.reset() } catch (e: Exception) {
+                                        runCatching { te.close() }
+                                        teluguRecognizer = null
+                                    }
+                                }
                                 filled = 0
                                 silencedAt = 0L
                                 lastRead = now
@@ -268,10 +310,33 @@ internal class OfflineWakeSession(private val bank: ModelBank, requestedPhrase: 
                         } else emptyList()
                         val confidence = scored.filter { it.first.equals("jarvis", true) || (customPhrase.isNotBlank() && phrase.equals(customPhrase, true)) }
                             .maxOfOrNull { it.second }?.takeIf { it.isFinite() && it in 0.0..1.0 }?.toFloat() ?: 0f
-                        val hit = AudioCapturePolicy.acceptsConfiguredWake(final, phrase, scored, customPhrase)
+                        val englishHit = AudioCapturePolicy.acceptsConfiguredWake(final, phrase, scored, englishCustom)
+                        var teluguHit = false
+                        if (!englishHit) teluguRecognizer?.let { te ->
+                            try {
+                                if (te.acceptWaveForm(frame, frame.size)) {
+                                    val result = JSONObject(te.result)
+                                    val array = result.optJSONArray("result")
+                                    val tokens = if (array != null) (0 until array.length()).map { i ->
+                                        val word = array.optJSONObject(i)
+                                        word?.optString("word").orEmpty() to (word?.optDouble("conf", Double.NaN) ?: Double.NaN)
+                                    } else emptyList()
+                                    teluguHit = AudioCapturePolicy.acceptsTeluguWake(true, result.optString("text"), tokens, customPhrase)
+                                    if (teluguHit) {
+                                        finalConfidence = tokens.map { it.second }.average().toFloat()
+                                        peak = maxOf(peak, finalConfidence)
+                                    }
+                                }
+                            } catch (e: Exception) {
+                                runCatching { te.close() }
+                                teluguRecognizer = null
+                                android.util.Log.w("JarvisWake", "Optional Telugu recognition stopped; English wake retained", e)
+                            }
+                        }
+                        val hit = englishHit || teluguHit
                         if (!ready) { ready = true; onReady() }
                         val finishedAt = SystemClock.elapsedRealtime()
-                        if (final && phrase.isNotBlank()) {
+                        if (!teluguHit && final && phrase.isNotBlank()) {
                             finalConfidence = confidence
                             peak = maxOf(peak, confidence)
                         }
@@ -290,7 +355,7 @@ internal class OfflineWakeSession(private val bank: ModelBank, requestedPhrase: 
                         }
                     }
                 } finally {
-                    recognizer.close()
+                    try { teluguRecognizer?.close() } finally { recognizer.close() }
                 }
             }
         } finally {

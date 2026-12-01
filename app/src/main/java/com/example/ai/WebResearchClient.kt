@@ -25,7 +25,8 @@ import java.util.concurrent.TimeUnit
 data class WebSourceReference(
     val title: String,
     val url: String,
-    val provider: String
+    val provider: String,
+    val excerpt: String = ""
 )
 
 data class WebResearchResult(
@@ -284,7 +285,7 @@ internal class WebResearchClient {
             val excerpt = searchPlain(description).take(700)
             if (name.isBlank() || excerpt.isBlank()) return
             if (evidence.none { it.first.url == parsed.toString() }) {
-                evidence.add(WebSourceReference(name, parsed.toString(), engine) to excerpt)
+                evidence.add(WebSourceReference(name, parsed.toString(), engine, excerpt) to excerpt)
             }
         }
         when (engine) {
@@ -442,6 +443,31 @@ internal class WebResearchClient {
                 url.topPrivateDomain()
             }.distinct().size
 
+        /** Verifies that cited quotations really occur in retrieved excerpts, not that the claims are true. */
+        internal fun validateCitedClaims(raw: String, sources: List<WebSourceReference>): String? {
+            if (raw.length > 12_000 || sources.isEmpty()) return null
+            return runCatching {
+                val claims = JSONObject(raw).getJSONArray("claims")
+                require(claims.length() in 1..6)
+                val byUrl = sources.associateBy { it.url }
+                (0 until claims.length()).map { index ->
+                    val claim = claims.getJSONObject(index)
+                    val statement = claim.getString("text").trim()
+                    require(statement.length in 1..500 && !statement.contains("://"))
+                    val citations = claim.getJSONArray("citations")
+                    require(citations.length() in 1..3)
+                    val matched = (0 until citations.length()).map { i ->
+                        val citation = citations.getJSONObject(i)
+                        val source = requireNotNull(byUrl[citation.getString("url")])
+                        val quote = citation.getString("quote").trim()
+                        require(quote.length in 12..300 && source.excerpt.contains(quote, ignoreCase = true))
+                        source
+                    }.distinctBy { it.url }
+                    statement + " " + matched.joinToString(" ") { "[" + it.url + "]" }
+                }.joinToString("\n")
+            }.getOrNull()
+        }
+
         internal fun weatherCity(query: String): String? {
             val clean = query.trim().trimEnd('?', '.', '!').trim()
             val match = Regex("(?i)^(?:(?:what is|tell me) )?(?:the )?(?:current )?(?:weather|temperature)(?: today)? (?:in|at|for) ([\\p{L}][\\p{L} .'-]{1,59})(?: today| now)?$").matchEntire(clean)
@@ -530,8 +556,8 @@ internal class WebResearchClient {
                 val snippet = snippetPattern.find(block)?.groupValues?.get(1)?.let(::searchPlain)?.take(500).orEmpty()
                 if (snippet.length <= 20) continue
                 val title = searchPlain(anchor.groupValues[2]).take(180).ifBlank { url.host }
-                sources[url.toString()] = WebSourceReference(title, url.toString(), provider)
-                snippets.add(title + ": " + snippet)
+                sources[url.toString()] = WebSourceReference(title, url.toString(), provider, snippet)
+                snippets.add(title + ": " + snippet + " [" + url + "]")
                 if (sources.size == 4) break
             }
             if (sources.isEmpty()) throw IOException("Search returned no grounding sources")

@@ -136,7 +136,7 @@ internal object LiveSearchProtocol {
         if (valid) {
             payload.put("sources", JSONArray().apply {
                 evidence!!.sources.take(4).forEach { source ->
-                    put(JSONObject().put("title", source.title).put("url", source.url))
+                    put(JSONObject().put("title", source.title).put("url", source.url).put("excerpt", source.excerpt.take(700)))
                 }
             })
             payload.put("distinctSourceDomains", WebResearchClient.independentHostCount(evidence!!.sources.take(4)))

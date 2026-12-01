@@ -95,6 +95,9 @@ assert 'SoundPool' in (root / 'java/com/example/voice/PreloadedAckPlayer.kt').re
 assert (root / 'res/raw/yes_boss.wav').is_file()
 for name in ('am/final.mdl', 'graph/HCLr.fst', 'graph/Gr.fst', 'conf/model.conf'):
     assert (root / 'assets/vosk-wake' / name).is_file()
+te = root / "assets/vosk-wake-te"
+assert all((te / name).is_file() for name in ("am/final.mdl", "conf/model.conf"))
+assert (te / "graph/HCLG.fst").is_file() or all((te / name).is_file() for name in ("graph/HCLr.fst", "graph/Gr.fst"))
 assert 'foregroundServiceType="microphone"' in manifest
 assert 'android:showWhenLocked="true"' in manifest and 'android:turnScreenOn="true"' in manifest
 assert 'armSherpaWake' not in (root / 'java/com/example/omega/OnlineBackgroundVoiceService.kt').read_text()

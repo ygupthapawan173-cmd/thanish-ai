@@ -22,8 +22,74 @@ class ReviewResponseTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "not authorized"):
                 run_codex_json("test", {})
             run.assert_not_called()
+    def test_api_key_login_is_rejected(self):
+        from subprocess import CompletedProcess
+        with patch.dict("os.environ", {"JARVIS_CODEX_RUNNER": "true"}), patch("shutil.which", return_value="/usr/bin/codex"), patch("subprocess.run", return_value=CompletedProcess([], 0, "Logged in using an API key", "")) as run:
+            with self.assertRaisesRegex(RuntimeError, "ChatGPT-authenticated"):
+                run_codex_json("test", {})
+            self.assertEqual(run.call_count, 1)
     def test_limit(self):
         self.assertEqual(len(parse_findings([self.finding] * 6)), 5)
+
+class RepairGuardTest(unittest.TestCase):
+    def exercise(self, file_name, patches):
+        import os
+        import pathlib
+        import runpy
+        import sys
+        import tempfile
+        from subprocess import CompletedProcess
+        script = pathlib.Path(__file__).resolve().with_name("immediate-qa-repair.py")
+        old_cwd = pathlib.Path.cwd()
+        with tempfile.TemporaryDirectory() as directory:
+            try:
+                os.chdir(directory)
+                source = pathlib.Path("app/src/main/java/com/example/ai") / file_name
+                source.parent.mkdir(parents=True)
+                original = 'fun answer(): Int = "42"\n'
+                source.write_text(original)
+                log = pathlib.Path("build.log")
+                log.write_text("e: file:///checkout/" + source.as_posix() + ":1: Type mismatch\n")
+                result_path = pathlib.Path("repair-output.txt")
+                result_path.touch()
+                with patch.dict(os.environ, {
+                    "JARVIS_CODEX_RUNNER": "true", "JARVIS_CODEX_REPAIR": "true",
+                    "JARVIS_REPAIR_NARROW_SCOPE": "false",
+                    "GITHUB_STEP_SUMMARY": os.devnull, "GITHUB_OUTPUT": str(result_path)
+                }), patch.object(sys, "argv", [str(script), str(log)]), patch(
+                    "upgrade_review_response.run_codex_json", return_value={"patches": patches}
+                ) as provider, patch("subprocess.run", return_value=CompletedProcess([], 0)):
+                    try:
+                        runpy.run_path(str(script), run_name="__main__")
+                    except SystemExit as exc:
+                        self.assertEqual(exc.code, 0)
+                    return source.read_text(), result_path.read_text(), provider.call_count
+            finally:
+                os.chdir(old_cwd)
+
+    def test_bounded_repair_changes_only_exact_source(self):
+        path = "app/src/main/java/com/example/ai/Example.kt"
+        source, output, calls = self.exercise("Example.kt", [{
+            "path": path, "old": 'fun answer(): Int = "42"', "new": "fun answer(): Int = 42"
+        }])
+        self.assertEqual(source, "fun answer(): Int = 42\n")
+        self.assertIn("changed=true", output)
+        self.assertEqual(calls, 1)
+
+    def test_protected_file_never_reaches_provider(self):
+        source, output, calls = self.exercise("MicLease.kt", [])
+        self.assertEqual(source, 'fun answer(): Int = "42"\n')
+        self.assertEqual(output, "")
+        self.assertEqual(calls, 0)
+
+    def test_nonmatching_patch_cannot_change_source(self):
+        source, output, calls = self.exercise("Example.kt", [{
+            "path": "app/src/main/java/com/example/ai/Example.kt",
+            "old": "not present", "new": "fun answer(): Int = 42"
+        }])
+        self.assertEqual(source, 'fun answer(): Int = "42"\n')
+        self.assertEqual(output, "")
+        self.assertEqual(calls, 1)
 
 if __name__ == "__main__":
     unittest.main()
