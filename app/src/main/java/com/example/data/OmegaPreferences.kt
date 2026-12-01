@@ -46,7 +46,7 @@ data class OmegaSettings(
     val deepResearchEnabled: Boolean = true,
     val autoSpeak: Boolean = true,
     val continuousConversation: Boolean = false,
-    val geminiTtsVoice: String = "Charon",
+    val geminiTtsVoice: String = "Puck",
     val offlineVoicePreferred: Boolean = false,
     val englishVoicePack: String = "kitten",
     val offlineEnglishSpeaker: Int = 0,
@@ -70,7 +70,7 @@ data class OmegaSettings(
     fun effectiveGeminiKey(): String = geminiApiKey.trim()
     // Legacy field retained for compatibility; OpenAI is not an active provider.
     fun effectiveOpenAiKey(): String = ""
-    fun effectiveSarvamKey(): String = ""
+    fun effectiveSarvamKey(): String = sarvamApiKey.trim()
 
     fun activeChatModel(): String = when (activeProvider) {
         AiProvider.GEMINI -> geminiChatModel.trim().ifEmpty { AiProvider.GEMINI.defaultChatModel }
@@ -91,7 +91,7 @@ class OmegaPreferences(context: Context) {
     init {
         prefs.edit().remove(KEY_OPENAI_KEY).remove(KEY_LEGACY_OPENROUTER_KEY)
             .remove(KEY_OPENAI_MODEL).remove(KEY_OPENAI_BASE_URL).remove("openai_live_model")
-            .remove("gateway_base_url").remove(KEY_SARVAM_KEY).apply()
+            .remove("gateway_base_url").apply()
         prefs.registerOnSharedPreferenceChangeListener(changeListener)
     }
 
@@ -106,7 +106,7 @@ class OmegaPreferences(context: Context) {
             assistantName = "JARVIS INFINITY",
             activeProvider = provider,
             geminiApiKey = KeystoreCryptoManager.decrypt(prefs.getString(KEY_GEMINI_KEY, "").orEmpty()),
-            sarvamApiKey = "",
+            sarvamApiKey = KeystoreCryptoManager.decrypt(prefs.getString(KEY_SARVAM_KEY, "").orEmpty()),
             tavilySearchKey = KeystoreCryptoManager.decrypt(prefs.getString(KEY_TAVILY_SEARCH_KEY, "").orEmpty()),
             exaSearchKey = KeystoreCryptoManager.decrypt(prefs.getString(KEY_EXA_SEARCH_KEY, "").orEmpty()),
             sarvamSpeaker = prefs.getString(KEY_SARVAM_SPEAKER, "shubh_enhi_ads")?.ifBlank { "shubh_enhi_ads" } ?: "shubh_enhi_ads",
@@ -121,7 +121,7 @@ class OmegaPreferences(context: Context) {
             autoSpeak = prefs.getBoolean(KEY_AUTO_SPEAK, true),
             voicePlaybackSpeed = prefs.getFloat("voice_playback_speed", 1f).takeIf { it.isFinite() }?.coerceIn(0.8f, 1.2f) ?: 1f,
             continuousConversation = prefs.getBoolean("v113_continuous_conversation", false),
-            geminiTtsVoice = com.example.voice.VoiceSpeechPolicy.geminiVoice(prefs.getString("gemini_tts_voice", "Charon").orEmpty()),
+            geminiTtsVoice = com.example.voice.VoiceSpeechPolicy.geminiVoice(prefs.getString("gemini_tts_voice", "Puck").orEmpty()),
             offlineVoicePreferred = prefs.getBoolean("offline_voice_preferred", false),
             englishVoicePack = prefs.getString("english_voice_pack", "kitten").orEmpty().takeIf { it in setOf("kitten", "kokoro") } ?: "kitten",
             offlineEnglishSpeaker = prefs.getInt("offline_english_speaker", 0).coerceIn(0, 7),
@@ -157,7 +157,7 @@ class OmegaPreferences(context: Context) {
     @Synchronized
     fun update(transform: (OmegaSettings) -> OmegaSettings) {
         val old = _settings.value
-        val u = transform(old).copy(assistantName = "JARVIS INFINITY", activeProvider = AiProvider.GEMINI, openAiApiKey = "", sarvamApiKey = "")
+        val u = transform(old).copy(assistantName = "JARVIS INFINITY", activeProvider = AiProvider.GEMINI, openAiApiKey = "")
         val geminiEnc = keepOrProtect(u.geminiApiKey, old.geminiApiKey, KEY_GEMINI_KEY)
         val sarvamEnc = keepOrProtect(u.sarvamApiKey, old.sarvamApiKey, KEY_SARVAM_KEY)
         val searchEnc = keepOrProtect(u.tavilySearchKey, old.tavilySearchKey, KEY_TAVILY_SEARCH_KEY)

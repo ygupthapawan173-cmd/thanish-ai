@@ -82,7 +82,7 @@ class TeluguTtsController(
 
     fun offerSentenceStream(cumulative: String, final: Boolean = false) {
         if (!streamActive || streamFinal || released) return
-        if (cumulative.startsWith(streamText)) {
+        if (cumulative.startsWith(streamText) || (final && cumulative.startsWith(streamText.substring(0, streamCursor)))) {
             streamText = cumulative
             while (streamCursor < streamText.length) {
                 val match = sentenceEnd.find(streamText, streamCursor) ?: break
@@ -135,7 +135,7 @@ class TeluguTtsController(
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
 
-    private val _ttsStatus = MutableStateFlow("Gemini / Android command reply voice")
+    private val _ttsStatus = MutableStateFlow("Sarvam / Gemini / Android command reply voice")
     val ttsStatus: StateFlow<String> = _ttsStatus.asStateFlow()
 
     fun setOnSpeechFinished(callback: (() -> Unit)?) {
@@ -177,6 +177,7 @@ class TeluguTtsController(
             return
         }
         val geminiKey = effectiveGeminiKey(s)
+        val sarvamKey = if (!cloudPreview) s.effectiveSarvamKey() else ""
         if (cloudPreview && geminiKey.isBlank()) {
             _ttsStatus.value = "Add a Gemini API key for voice preview"
             notifySpeechFinished()
@@ -187,7 +188,7 @@ class TeluguTtsController(
             val cm = appContext.getSystemService(android.net.ConnectivityManager::class.java)
             cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
         }.getOrDefault(false)
-        val useLocal = !cloudPreview && (s.offlineVoicePreferred || localOnly || offlinePreview || !online || !s.cloudAudioConsentGranted || geminiKey.isBlank() || cooling)
+        val useLocal = !cloudPreview && (s.offlineVoicePreferred || localOnly || offlinePreview || !online || !s.cloudAudioConsentGranted || (geminiKey.isBlank() && sarvamKey.isBlank()) || cooling)
         if (privacyBlocked(s, cloud = !useLocal)) {
             lastSpeechSucceeded = false
             _ttsStatus.value = "Speech paused for privacy / lock-screen policy"
@@ -244,6 +245,13 @@ class TeluguTtsController(
                 }
                 if (result.isFailure && !offlinePreview && !localOnly && online && SystemClock.elapsedRealtime() >= cooldownUntil && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s)) {
                     cloudInUse = true
+                    if (sarvamKey.isNotBlank() && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s)) {
+                        voiceProvider = "Sarvam"
+                        speaker = s.sarvamSpeaker
+                        result = withTimeoutOrNull(timeoutMs) { SarvamVoiceClient.synthesize(sarvamKey, clean, langCode, s.sarvamSpeaker, s.sarvamModel) }
+                            ?: Result.failure(java.io.IOException("Sarvam voice timed out"))
+                        result.exceptionOrNull()?.let { CrashRecoveryHandler.recordProviderFailure(diagnosticChain, "Sarvam TTS", it.message ?: "Sarvam voice failed", it) }
+                    }
                     if (result.isFailure && geminiKey.isNotBlank() && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s)) {
                         voiceProvider = "Gemini"
                         speaker = VoiceSpeechPolicy.geminiVoice(s.geminiTtsVoice)

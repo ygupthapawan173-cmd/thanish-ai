@@ -16,6 +16,9 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -95,6 +98,10 @@ class OnlineBackgroundVoiceService : Service() {
     private val wakeModelBank by lazy { OfflineWakeSession.ModelBank(applicationContext) }
     private var wakeCollector: Job? = null
     private var listeningWakeLock: PowerManager.WakeLock? = null
+    private var listeningWifiLock: WifiManager.WifiLock? = null
+    private var forceTranscriptionAfterAck = false
+    private var powerRenewAt = 0L
+    private var wifiCheckAt = 0L
     private var wakeSessionDeadline = 0L
 
     @Volatile private var started = false
@@ -155,7 +162,8 @@ class OnlineBackgroundVoiceService : Service() {
         }
     }
 
-    private fun holdWakeCpu(timeoutMs: Long) {
+    @Suppress("DEPRECATION")
+    private fun holdWakeCpu() {
         if (!started || closed || !wakeMode || !wakeAllowed() ||
             (!screenReady() && !prefs.settings.value.screenLockWakeEnabled)) return
         runCatching {
@@ -164,8 +172,30 @@ class OnlineBackgroundVoiceService : Service() {
                     setReferenceCounted(false)
                     listeningWakeLock = this
                 }
-            lock.acquire(timeoutMs)
+            val now = SystemClock.elapsedRealtime()
+            if (!lock.isHeld || now >= powerRenewAt) {
+                lock.acquire(WAKE_CPU_LEASE_MS)
+                powerRenewAt = now + WAKE_CPU_RENEW_MS
+            }
         }.onFailure { Log.w("OmegaWake", "Unable to hold bounded wake CPU lock", it) }
+        wifiCheckAt = SystemClock.elapsedRealtime() + 10_000L
+        runCatching {
+            val wifi = applicationContext.getSystemService(WifiManager::class.java)
+            if (wifi == null || !wifi.isWifiEnabled) releaseWifiLock()
+            else {
+                val lock = listeningWifiLock ?: wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "$packageName:voice-wifi").apply {
+                    setReferenceCounted(false)
+                    listeningWifiLock = this
+                }
+                if (!lock.isHeld) lock.acquire()
+            }
+        }.onFailure { Log.w("OmegaWake", "Unable to hold voice Wi-Fi lock", it) }
+    }
+
+    private fun releaseWifiLock() {
+        val lock = listeningWifiLock
+        listeningWifiLock = null
+        runCatching { if (lock?.isHeld == true) lock.release() }
     }
 
     private fun releaseWake(keepCpuAwake: Boolean = false) {
@@ -180,10 +210,12 @@ class OnlineBackgroundVoiceService : Service() {
         // Keep the CPU available across a short, bounded handoff / reconnect gap.
         if (keepCpuAwake && started && !closed && wakeMode && wakeAllowed() &&
             (screenReady() || prefs.settings.value.screenLockWakeEnabled)) {
-            holdWakeCpu(75_000L)
+            holdWakeCpu()
         } else {
             val lock = listeningWakeLock
             listeningWakeLock = null
+            powerRenewAt = 0L
+            releaseWifiLock()
             runCatching { if (lock?.isHeld == true) lock.release() }
         }
     }
@@ -191,6 +223,7 @@ class OnlineBackgroundVoiceService : Service() {
     private fun returnToWake(message: String) {
         if (!wakeMode) { finish(message); return }
         phase = "Wake idle"
+        forceTranscriptionAfterAck = false
         ackPlaying = false
         ackDeadline = 0L
         listenDeadline = 0L
@@ -236,8 +269,8 @@ class OnlineBackgroundVoiceService : Service() {
         fun current() = started && !closed && wakeMode && token == wakeGeneration && phase == "Wake idle"
         val session = OfflineWakeSession(wakeModelBank)
         offlineWake = session
-        wakeSessionDeadline = now + 310_000L
-        holdWakeCpu(320_000L)
+        wakeSessionDeadline = now + WAKE_CPU_RENEW_MS
+        holdWakeCpu()
         publish("Loading • Offline Vosk")
         wakeCollector = scope.launch(Dispatchers.IO) {
             try {
@@ -301,6 +334,12 @@ class OnlineBackgroundVoiceService : Service() {
     private fun handleWakeTriggered(wakeDetectedAtMs: Long, inlineCommand: String) {
         val settings = prefs.settings.value
         val locked = !screenReady()
+        forceTranscriptionAfterAck = false
+        if (Build.VERSION.SDK_INT >= 26) runCatching {
+            val vibrator = getSystemService(Vibrator::class.java)
+            if (vibrator?.hasVibrator() == true) vibrator.vibrate(VibrationEffect.createOneShot(40L, VibrationEffect.DEFAULT_AMPLITUDE))
+        }
+        if (locked) showLockedWakeNotification()
         phase = if (locked) "Locked acknowledgement" else "Acknowledging"
         ackPlaying = true
         ackDeadline = SystemClock.elapsedRealtime() + 4_500L
@@ -319,7 +358,7 @@ class OnlineBackgroundVoiceService : Service() {
                     "Acknowledging" -> {
                         if (!allowedOnlineAction()) {
                             returnToWake("Local wake acknowledged — online commands require internet, consent and unlock")
-                        } else if (inlineCommand.isNotBlank()) accept(inlineCommand) else listen()
+                        } else if (inlineCommand.isNotBlank()) accept(inlineCommand) else listen(forceTranscriptionAfterAck)
                     }
                 }
             }
@@ -359,6 +398,9 @@ class OnlineBackgroundVoiceService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             getSystemService(NotificationManager::class.java).createNotificationChannel(
                 NotificationChannel(CHANNEL, "JARVIS Voice Background Service", NotificationManager.IMPORTANCE_LOW)
+            )
+            getSystemService(NotificationManager::class.java).createNotificationChannel(
+                NotificationChannel(WAKE_ALERT_CHANNEL, "JARVIS lock-screen wake", NotificationManager.IMPORTANCE_HIGH)
             )
         }
     }
@@ -410,7 +452,17 @@ class OnlineBackgroundVoiceService : Service() {
         scope.launch {
             live.state.collect { state ->
                 if (started && phase == "Live") {
-                    if (state.error != null) returnToWake("Gemini Live unavailable — " + com.example.security.DiagnosticRedaction.clean(state.error).take(160))
+                    if (state.error != null) {
+                        if (!allowedOnlineAction()) returnToWake("Live session paused — wake rearmed")
+                        else {
+                            forceTranscriptionAfterAck = true
+                            phase = "Acknowledging"
+                            live.disconnect()
+                            _serviceLiveState.value = null
+                            liveKey = ""
+                            if (!ackPlaying) listen(forceTranscription = true)
+                        }
+                    }
                     else {
                         _serviceLiveState.value = state
                         publish(state.statusText)
@@ -496,6 +548,7 @@ class OnlineBackgroundVoiceService : Service() {
                     returnToWake("Screen locked — offline wake standby")
                 }
                 val now = SystemClock.elapsedRealtime()
+                if (listeningWakeLock != null && (now >= powerRenewAt || now >= wifiCheckAt)) holdWakeCpu()
                 if (ackPlaying && ackDeadline != 0L && now >= ackDeadline) {
                     returnToWake("Acknowledgement timed out — rearming wake")
                 }
@@ -520,8 +573,8 @@ class OnlineBackgroundVoiceService : Service() {
                             publish("Offline wake paused — " + reason)
                         } else if (hasActiveWake && wakeSessionDeadline != 0L && now >= wakeSessionDeadline) {
                             // Renew the bounded lock without restarting audio or inference.
-                             wakeSessionDeadline = now + 310_000L
-                             holdWakeCpu(320_000L)
+                             wakeSessionDeadline = now + WAKE_CPU_RENEW_MS
+                             holdWakeCpu()
                         } else if (!busy && !hasActiveWake && now >= retryAt) {
                             armWake()
                         }
@@ -545,19 +598,19 @@ class OnlineBackgroundVoiceService : Service() {
         // Never launch a new microphone FGS from an alarm or a killed process.
         super.onTaskRemoved(rootIntent)
         if (started && wakeMode && !closed && wakeAllowed()) {
-            holdWakeCpu(320_000L)
+            holdWakeCpu()
             runCatching { getSystemService(NotificationManager::class.java).notify(ID, notification(_status.value)) }
             resumeAfterForeground()
         }
     }
 
-    private fun listen() {
+    private fun listen(forceTranscription: Boolean = false) {
         if (!allowedOnlineAction()) {
             returnToWake("Online command requires internet, cloud consent and unlock")
             return
         }
         releaseWake(keepCpuAwake = true)
-        if (startNativeLiveIfAllowed()) return
+        if (!forceTranscription && startNativeLiveIfAllowed()) return
         phase = "Listening"
         listenDeadline = SystemClock.elapsedRealtime() + HandsFreeWakePolicy.COMMAND_DEADLINE_MS
         publish("Listening for command...")
@@ -622,6 +675,22 @@ class OnlineBackgroundVoiceService : Service() {
         }
     }
 
+    private fun showLockedWakeNotification() {
+        val open = PendingIntent.getActivity(this, 1073,
+            Intent(this, com.example.WakeOrbActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        @Suppress("DEPRECATION")
+        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, WAKE_ALERT_CHANNEL) else Notification.Builder(this)
+        runCatching {
+            getSystemService(NotificationManager::class.java).notify(WAKE_ALERT_ID, builder
+                .setSmallIcon(com.example.R.drawable.mic_ic_jarvis_helmet)
+                .setContentTitle("Hey JARVIS detected")
+                .setContentText("Tap to unlock and continue")
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setContentIntent(open).setAutoCancel(true).build())
+        }
+    }
+
     private fun notification(message: String): Notification {
         val open = PendingIntent.getActivity(
             this,
@@ -669,6 +738,7 @@ class OnlineBackgroundVoiceService : Service() {
         phase = "Idle"
         _serviceLiveState.value = null
         _status.value = message
+        runCatching { getSystemService(NotificationManager::class.java).cancel(WAKE_ALERT_ID) }
         releaseWake()
         ++responseGeneration
         responseJob?.cancel()
@@ -709,6 +779,9 @@ class OnlineBackgroundVoiceService : Service() {
 
     companion object {
         private const val CHANNEL = "jarvis_online_voice"
+        private const val WAKE_ALERT_CHANNEL = "jarvis_locked_wake"
+        private const val WAKE_CPU_LEASE_MS = 6L * 60L * 60L * 1000L
+        private const val WAKE_CPU_RENEW_MS = WAKE_CPU_LEASE_MS - 60_000L
         private const val ID = 10701
         private const val WAKE_ALERT_ID = 10702
         private var instance: OnlineBackgroundVoiceService? = null

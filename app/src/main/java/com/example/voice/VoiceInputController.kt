@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -52,6 +53,8 @@ class VoiceInputController(
         com.example.security.CrashRecoveryHandler.engineExceptionHandler("Voice recognition") { error -> main.post { if (!released) finishError(8, "Voice engine failed — see Diagnostics") } })
 
     private var cloudClient: CloudTranscribeClient? = null
+    private var sarvamClient: SarvamRealtimeSttClient? = null
+    private var engineDeadlineJob: Job? = null
     private val tried = mutableSetOf<StreamingVoiceEngineKind>()
     private var cloudCollectorJob: Job? = null
 
@@ -118,7 +121,7 @@ class VoiceInputController(
             return
         }
         val engine = VoiceEngineSelector.selectBest(true, false, true,
-            false,
+            sarvamKeyProvider().isNotBlank() && StreamingVoiceEngineKind.SARVAM_SAARAS_V4 !in tried,
             geminiKeyProvider().isNotBlank() && StreamingVoiceEngineKind.GEMINI_TRANSCRIBE_LIVE !in tried,
             false).selectedEngine
         if (engine == StreamingVoiceEngineKind.LOCAL_KEYWORD_WAKE) {
@@ -131,8 +134,7 @@ class VoiceInputController(
 
     private fun startCloudStreaming(engine: StreamingVoiceEngineKind) {
         val token = ++generation
-        val key = geminiKeyProvider()
-        val client = CloudTranscribeClient(engine, key, ::cloudAllowed) { transcript ->
+        val finalTranscript: (String) -> Unit = { transcript ->
             main.post {
                 if (token != generation || !cloudAllowed()) return@post
                 val locale = AutoLanguageSession.recordRecognizedText(transcript)
@@ -150,13 +152,29 @@ class VoiceInputController(
                 onFinalTranscript(transcript)
             }
         }
-        cloudClient = client
+        val states: StateFlow<StreamSttState>
+        val start: () -> Unit
+        if (engine == StreamingVoiceEngineKind.SARVAM_SAARAS_V4) {
+            val client = SarvamRealtimeSttClient(context = appContext, apiKeyProvider = sarvamKeyProvider,
+                captureAllowed = ::cloudAllowed, diagnosticChainId = { diagnosticChain },
+                captureBlockReason = ::cloudBlockReason, onFinalTranscript = finalTranscript)
+            sarvamClient = client
+            states = client.state
+            start = { client.start(language) }
+        } else {
+            val client = CloudTranscribeClient(engine, geminiKeyProvider(), ::cloudAllowed, onFinal = finalTranscript)
+            cloudClient = client
+            states = client.state
+            start = { client.start(language, remainingSessionMs()) }
+        }
         cloudCollectorJob = scope.launch {
-            client.state.collect { st ->
+            states.collect { st ->
                 if (token != generation || released) return@collect
                 if (st.error != null) {
                     CrashRecoveryHandler.recordProviderFailure(diagnosticChain, engine.label, st.error)
+                    engineDeadlineJob?.cancel(); engineDeadlineJob = null
                     cloudClient?.release(); cloudClient = null
+                    sarvamClient?.release(); sarvamClient = null
                     cloudCollectorJob?.cancel(); cloudCollectorJob = null
                     val blocked = cloudBlockReason()
                     if (blocked != null || st.error.startsWith("Cloud audio stopped") || st.error.startsWith("Cloud audio not permitted")) finishError(8, blocked ?: st.error)
@@ -169,7 +187,13 @@ class VoiceInputController(
                 }
             }
         }
-        client.start(language, remainingSessionMs())
+        if (engine == StreamingVoiceEngineKind.SARVAM_SAARAS_V4) {
+            engineDeadlineJob = scope.launch {
+                delay(remainingSessionMs())
+                if (token == generation && !released) finishError(6, "Speech session timed out")
+            }
+        }
+        start()
     }
 
     private fun hasValidatedInternet(): Boolean {
@@ -214,6 +238,10 @@ class VoiceInputController(
         cloudCollectorJob = null
         cloudClient?.release()
         cloudClient = null
+        sarvamClient?.release()
+        sarvamClient = null
+        engineDeadlineJob?.cancel()
+        engineDeadlineJob = null
         VoiceMic.lease.release(this)
         AgentHudBus.setMainMicBusy(false, this)
         _state.value = _state.value.copy(isListening = false, audioAmplitude = 0f)

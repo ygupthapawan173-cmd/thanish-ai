@@ -479,6 +479,17 @@ internal fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduView
         BrainToggleRow("Speak replies", s.autoSpeak) { checked -> viewModel.updateSettings { it.copy(autoSpeak = checked) } }
         BrainToggleRow("Gemini Live native voice (Orb & wake)", s.useLiveSessionAudio) { checked -> viewModel.updateSettings { it.copy(useLiveSessionAudio = checked) } }
         Text("Orb and Hey JARVIS use direct audio for general conversation. Use Command Voice below for phone controls and verified web research. Requires cloud consent and an unlocked device.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        Text("Sarvam Telugu voice (optional)", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
+        var sarvamDraft by remember(s.sarvamApiKey) { mutableStateOf("") }
+        var sarvamError by remember { mutableStateOf("") }
+        Text(if (s.sarvamApiKey.isBlank()) "No Sarvam key configured" else "Encrypted Sarvam key configured", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        Text("Adding a Sarvam key enables command recognition and speech synthesis under cloud audio consent. Sarvam usage may incur charges.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        OutlinedTextField(value = sarvamDraft, onValueChange = { sarvamDraft = it.take(256); sarvamError = "" }, label = { Text("Sarvam API key") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { runCatching { viewModel.updateSettings { it.copy(sarvamApiKey = sarvamDraft.trim()) } }.onSuccess { sarvamDraft = ""; sarvamError = "" }.onFailure { sarvamError = "Could not securely store Sarvam key" } }, enabled = sarvamDraft.isNotBlank()) { Text("Apply key") }
+            OutlinedButton(onClick = { runCatching { viewModel.updateSettings { it.copy(sarvamApiKey = "") } }.onSuccess { sarvamDraft = ""; sarvamError = "" }.onFailure { sarvamError = "Could not remove Sarvam key" } }, enabled = s.sarvamApiKey.isNotBlank()) { Text("Remove") }
+        }
+        if (sarvamError.isNotBlank()) Text(sarvamError, color = OmegaColors.CrimsonErr, fontSize = 12.sp)
         Text("Gemini natural voice", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
         com.example.voice.VoiceSpeechPolicy.geminiNaturalVoices.chunked(2).forEach { voices ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
