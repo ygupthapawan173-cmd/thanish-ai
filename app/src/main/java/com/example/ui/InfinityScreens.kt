@@ -409,6 +409,14 @@ fun AiBrainTabScreen(
                 }
             }
         }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { viewModel.stopAllActivity(); viewModel.clearSessionContext(); promptDraft = "" }, modifier = Modifier.weight(1f)) { Text("New chat") }
+                OutlinedButton(onClick = {
+                    context.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText("JARVIS reply", uiState.lastAiReply))
+                }, enabled = uiState.lastAiReply.isNotBlank(), modifier = Modifier.weight(1f)) { Text("Copy reply") }
+            }
+        }
         conversationItems(uiState, viewModel, onOpenCamera, context, promptDraft) { promptDraft = it }
         item {
             Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -484,92 +492,18 @@ fun VoiceTabScreen(
                 }
             }
         }
-        // Gemini Live voice preferences
         item {
-            Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(18.dp, highlighted = uiState.isSpeaking).padding(14.dp)) {
-                Text("Voice Engine Preferences", color = OmegaColors.IceWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text(uiState.ttsStatusNote, color = OmegaColors.NeonCyan, fontSize = 12.sp)
-                Spacer(Modifier.height(10.dp))
-
-                Text("Language Mode", color = OmegaColors.MutedSlate, fontSize = 12.sp)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                    listOf("auto" to "TE + EN Auto", "te-IN" to "Telugu", "en-IN" to "English").forEach { (tag, label) ->
-                        FilterChip(
-                            selected = s.languageTag == tag,
-                            onClick = { viewModel.updateSettings { it.copy(languageTag = tag) } },
-                            label = { Text(label) },
-                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = OmegaColors.NeonBlue, selectedLabelColor = OmegaColors.IceWhite)
-                        )
-                    }
-                }
-
-                BrainToggleRow("Cloud audio consent", s.cloudAudioConsentGranted) { checked -> viewModel.updateSettings { it.copy(cloudAudioConsentGranted = checked) } }
-                BrainToggleRow("Microphone privacy mute", s.micPrivacyMuted) { checked -> viewModel.updateSettings { it.copy(micPrivacyMuted = checked) } }
-                BrainToggleRow("Live session audio", s.useLiveSessionAudio) { checked -> viewModel.updateSettings { it.copy(useLiveSessionAudio = checked) } }
-                OutlinedButton(onClick = { viewModel.openSettingsPage(1) }, modifier = Modifier.fillMaxWidth()) { Text("Voice preferences") }
-            }
-        }
-        item {
-            Column(Modifier.fillMaxWidth().omegaGlassCard(20.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Continuous Listening", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
-                BrainToggleRow("Continue conversation", s.continuousConversation) { checked -> viewModel.updateSettings { it.copy(continuousConversation = checked) } }
-                Text("Up to five follow-ups; stops on silence, privacy mute or leaving the app.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-            }
-        }
-        item {
-            Column(Modifier.fillMaxWidth().omegaGlassCard(20.dp).padding(14.dp)) {
-                Text("Audio Output & Speed", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
-                BrainToggleRow("Speak Replies Automatically", s.autoSpeak) { checked -> viewModel.updateSettings { it.copy(autoSpeak = checked) } }
-                var speed by remember(s.voicePlaybackSpeed) { mutableFloatStateOf(s.voicePlaybackSpeed) }
-                Text("Reply playback speed: " + String.format(java.util.Locale.US, "%.1f×", speed), color = OmegaColors.MutedSlate, fontSize = 12.sp)
-                Slider(value = speed, onValueChange = { speed = it }, valueRange = 0.8f..1.2f, steps = 3,
-                    onValueChangeFinished = { viewModel.updateSettings { it.copy(voicePlaybackSpeed = speed) } },
-                    colors = SliderDefaults.colors(thumbColor = OmegaColors.NeonCyan, activeTrackColor = OmegaColors.NeonCyan))
-                var volume by remember(uiState.mediaVolumePercent) { mutableFloatStateOf(uiState.mediaVolumePercent.toFloat()) }
-                Text("Media volume: " + volume.toInt() + "%", color = OmegaColors.MutedSlate, fontSize = 12.sp)
-                Slider(value = volume, onValueChange = { volume = it }, valueRange = 0f..100f,
-                    onValueChangeFinished = { viewModel.setMediaVolume(volume.toInt()) },
-                    colors = SliderDefaults.colors(thumbColor = OmegaColors.NeonCyan, activeTrackColor = OmegaColors.NeonCyan))
-            }
-        }
-        item {
-            OutlinedButton(onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) {
-                Text("Command reply audio & previews")
-            }
-        }
-
-        // Online wake and Yes Boss latency
-        item {
-            Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp)) {
-                Text("Wake & Listening", color = OmegaColors.IceWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Column(Modifier.fillMaxWidth().omegaGlassCard(22.dp).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Voice & Neural Intelligence", color = OmegaColors.IceWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(uiState.ttsStatusNote, color = OmegaColors.MutedSlate, fontSize = 12.sp)
                 Text("Wake: ${uiState.bgServiceStatus}", color = OmegaColors.NeonCyan, fontSize = 12.sp)
-                Spacer(Modifier.height(6.dp))
-
-                BrainToggleRow("Hey JARVIS Wake Service", s.wakeWordEnabled) { checked ->
-                    viewModel.toggleBackgroundWake(checked)
-                }
-                Text("Offline Vosk wake · Gemini Live conversation requires internet and cloud consent", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-                OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.openSettingsPage(8) }, modifier = Modifier.fillMaxWidth()) { Text("Wake & Listening Settings") }
-
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "Ack playback start: ${if (uiState.measuredAckLatencyMs > 0) "${uiState.measuredAckLatencyMs}ms" else "Not measured yet"} • ${if (uiState.ackUsingSarvamCache) "Spoken offline audio" else "Chime fallback"}",
-                    color = OmegaColors.MutedSlate,
-                    fontSize = 11.sp
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.testYesBossAck() }, modifier = Modifier.weight(1f)) {
-                        Text("Test Yes Boss", color = OmegaColors.NeonCyan, maxLines = 1)
-                    }
-                    Button(
-                        onClick = { if (s.wakeWordEnabled) viewModel.startBackgroundWakeService() else viewModel.toggleBackgroundWake(true) },
-                        colors = ButtonDefaults.buttonColors(containerColor = OmegaColors.NeonBlue),
-                        modifier = Modifier.weight(1f)
-                    ) { Text("Start Service", maxLines = 1) }
-                }
-                Spacer(Modifier.height(4.dp))
-                Text("Background FGS: ${uiState.bgServiceStatus}", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+                OutlinedButton(onClick = { viewModel.openSettingsPage(1) }, modifier = Modifier.fillMaxWidth()) { Text("Voice & Language") }
+                OutlinedButton(onClick = { viewModel.openSettingsPage(8) }, modifier = Modifier.fillMaxWidth()) { Text("Wake & Listening") }
+                OutlinedButton(onClick = { viewModel.openSettingsPage(9) }, modifier = Modifier.fillMaxWidth()) { Text("Voice Preview") }
+                OutlinedButton(onClick = { viewModel.openSettingsPage(5) }, modifier = Modifier.fillMaxWidth()) { Text("Privacy & Data Shield") }
+                OutlinedButton(onClick = { viewModel.openSettingsPage(3) }, modifier = Modifier.fillMaxWidth()) { Text("Background Service") }
+                OutlinedButton(onClick = { viewModel.navigateTo(JarvisTab.CONTROL) }, modifier = Modifier.fillMaxWidth()) { Text("Supported Device Commands") }
+                Text("Examples: Turn on flashlight • Set volume to 50% • Open camera • Search the web", color = OmegaColors.MutedSlate, fontSize = 12.sp)
             }
         }
 

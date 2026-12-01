@@ -34,16 +34,16 @@ import androidx.compose.ui.unit.dp
 
 /** V111 Liquid Sapphire palette. Frosted gradient surfaces, no expensive live blur. */
 object OmegaColors {
-    val DeepNavy = Color(0xFF050102)
-    val SurfaceNavy = Color(0xFF120407)
-    val ElevatedNavy = Color(0xFF220B12)
-    val BorderBlue = Color(0xFF773040)
+    val DeepNavy = Color(0xFF070914)
+    val SurfaceNavy = Color(0xFF141B3D)
+    val ElevatedNavy = Color(0xFF1E2858)
+    val BorderBlue = Color(0xFF5B8CFF)
 
-    val NeonBlue = Color(0xFFC51336)
-    val VioletAccent = Color(0xFFFF7582)
-    val NeonCyan = Color(0xFFFFB300)
-    val IceWhite = Color(0xFFFFF6F7)
-    val MutedSlate = Color(0xFFC4A1A7)
+    val NeonBlue = Color(0xFF5B8CFF)
+    val VioletAccent = Color(0xFFA78BFA)
+    val NeonCyan = Color(0xFF22D3EE)
+    val IceWhite = Color(0xFFF8FAFC)
+    val MutedSlate = Color(0xFF94A3B8)
 
     val EmeraldLive = Color(0xFF42E5AD)
     val AmberWarn = Color(0xFFFFC467)
@@ -51,8 +51,8 @@ object OmegaColors {
 }
 
 private val LocalCosmicGlass = staticCompositionLocalOf { false }
-private val cosmicBackdrop = Brush.verticalGradient(listOf(Color(0xFF050102), Color(0xFF1B050A), Color(0xFF100305), Color(0xFF050102)))
-private val cosmicBorder = Brush.linearGradient(listOf(Color(0x88FF1744), Color(0x44FFB300), Color(0x66FF5252)))
+private val cosmicBackdrop = Brush.verticalGradient(listOf(Color(0xFF070914), Color(0xFF111633), Color(0xFF0B1028), Color(0xFF070914)))
+private val cosmicBorder = Brush.linearGradient(listOf(Color(0x4D5B8CFF), Color(0x3322D3EE), Color(0x4DA78BFA)))
 
 @Composable
 fun CosmicSecondaryStyle(content: @Composable () -> Unit) {
@@ -62,7 +62,7 @@ fun CosmicSecondaryStyle(content: @Composable () -> Unit) {
 @Composable
 fun omegaSwitchColors(): SwitchColors = SwitchDefaults.colors(
     checkedThumbColor = OmegaColors.IceWhite,
-    checkedTrackColor = if (LocalCosmicGlass.current) Color(0xFFD71942) else OmegaColors.NeonBlue,
+    checkedTrackColor = if (LocalCosmicGlass.current) Color(0xFF5B8CFF) else OmegaColors.NeonBlue,
     checkedBorderColor = OmegaColors.NeonCyan,
     uncheckedThumbColor = OmegaColors.MutedSlate,
     uncheckedTrackColor = OmegaColors.ElevatedNavy,
@@ -118,7 +118,7 @@ fun OmegaNavyBackdrop(
             .fillMaxSize()
             .background(
                 if (cosmic) cosmicBackdrop else Brush.verticalGradient(
-                    colors = listOf(Color.Black, Color.Black, Color(0xFF020610), Color.Black)
+                    colors = listOf(Color(0xFF070914), Color(0xFF070914), Color(0xFF0B1028), Color(0xFF070914))
                 )
             )
     ) {
@@ -131,9 +131,9 @@ fun Modifier.omegaGlassCard(
     highlighted: Boolean = false
 ): Modifier = composed {
     if (LocalCosmicGlass.current) {
-        Modifier.clip(RoundedCornerShape(20.dp))
-            .background(Color(0xEE120407))
-            .border(1.dp, cosmicBorder, RoundedCornerShape(20.dp))
+        Modifier.clip(RoundedCornerShape(cornerRadius))
+            .background(Brush.linearGradient(listOf(Color(0x4D1B2654), Color(0x1A0F1733))))
+            .border(1.2.dp, Color(0x4D5B8CFF), RoundedCornerShape(cornerRadius))
     } else legacyGlassCard(cornerRadius, highlighted)
 }
 

@@ -18,6 +18,9 @@ import com.example.security.CrashRecoveryHandler
 import com.example.data.ApiSlotManager
 import com.example.data.OmegaSettings
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -67,6 +70,8 @@ class TeluguTtsController(
 
     // Main-thread owned sentence queue. A new query or stop invalidates the entire stream.
     private val streamQueue = ArrayDeque<String>()
+    private data class PreparedSentence(val clean: String, val locale: String, val key: String, val speaker: String, val model: String, val audio: Deferred<Result<ByteArray>>)
+    private var preparedSentence: PreparedSentence? = null
     private var streamActive = false
     val isSentenceStreamActive: Boolean get() = streamActive
     private var streamPlaying = false
@@ -101,6 +106,42 @@ class TeluguTtsController(
             streamFinal = true
         }
         pumpSentenceStream()
+        prepareNextSentence()
+    }
+
+    private fun clearPreparedSentence() {
+        preparedSentence?.audio?.cancel()
+        preparedSentence = null
+    }
+
+    // Prepare at most one queued sentence while the current one is actually playing.
+    // Only a currently authorized Sarvam slot is used; the result is consumed once,
+    // and the ordinary Gemini/local fallback runs if the request fails.
+    private fun prepareNextSentence() {
+        if (!streamActive || !streamPlaying || released || preparedSentence != null ||
+            !runCatching { mediaPlayer?.isPlaying == true }.getOrDefault(false)) return
+        val raw = streamQueue.firstOrNull() ?: return
+        val s = cloudSettings?.invoke() ?: return
+        if (s.offlineVoicePreferred || localOnly || privacyBlocked(s) ||
+            SystemClock.elapsedRealtime() < sarvamCooldownUntil) return
+        val online = runCatching {
+            val cm = appContext.getSystemService(android.net.ConnectivityManager::class.java)
+            cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        }.getOrDefault(false)
+        if (!online) return
+        val key = if (slotManager != null) slotManager.getActiveSarvamKeyAndUrl().first else s.effectiveSarvamKey()
+        if (key.isBlank()) return
+        val locale = VoiceSpeechPolicy.language(raw, configuredLocale, null)
+        val clean = SarvamVoiceClient.normalizeForSarvamSpeech(raw, locale == "te-IN")
+        if (clean.isBlank()) return
+        val timeout = if (effectiveGeminiKey(s).isNotBlank()) 8_000L else 24_000L
+        val audio = scope.async(start = CoroutineStart.LAZY) {
+            if (privacyBlocked(cloudSettings?.invoke() ?: s)) Result.failure<ByteArray>(java.io.IOException("Speech preparation paused for privacy"))
+            else withTimeoutOrNull(timeout) { SarvamVoiceClient.synthesize(key, clean, locale, s.sarvamSpeaker, s.sarvamModel) }
+                ?: Result.failure<ByteArray>(java.io.IOException("Sarvam voice timed out"))
+        }
+        preparedSentence = PreparedSentence(clean, locale, key, s.sarvamSpeaker, s.sarvamModel, audio)
+        audio.start()
     }
 
     private fun pumpSentenceStream() {
@@ -110,6 +151,7 @@ class TeluguTtsController(
             streamPlaying = true
             speakChunk(next)
         } else if (streamFinal) {
+            clearPreparedSentence()
             streamActive = false
             AgentHudBus.setTtsBusy(this, false)
             onSpeechFinishedCallback?.invoke()
@@ -126,6 +168,7 @@ class TeluguTtsController(
         }
         streamPlaying = false
         if (!lastSpeechSucceeded) {
+            clearPreparedSentence()
             streamActive = false
             streamQueue.clear()
             AgentHudBus.setTtsBusy(this, false)
@@ -206,6 +249,11 @@ class TeluguTtsController(
             return
         }
 
+        val prefetched = preparedSentence?.takeIf {
+            !useLocal && !offlinePreview && !cloudPreview && it.key == sarvamKey &&
+                it.clean == clean && it.locale == langCode && it.speaker == s.sarvamSpeaker && it.model == s.sarvamModel
+        }
+        if (prefetched == null) clearPreparedSentence()
         val token = ++generation
         val diagnosticChain = java.util.UUID.randomUUID().toString()
         lastSpeechSucceeded = false
@@ -251,8 +299,14 @@ class TeluguTtsController(
                     if (sarvamKey.isNotBlank() && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s)) {
                         voiceProvider = "Sarvam"
                         speaker = s.sarvamSpeaker
-                        result = withTimeoutOrNull(if (geminiKey.isNotBlank()) 8_000L else timeoutMs) { SarvamVoiceClient.synthesize(sarvamKey, clean, langCode, s.sarvamSpeaker, s.sarvamModel) }
-                            ?: Result.failure(java.io.IOException("Sarvam voice timed out"))
+                        result = if (prefetched != null) {
+                            try { prefetched.audio.await() } finally {
+                                if (preparedSentence === prefetched) clearPreparedSentence()
+                                else prefetched.audio.cancel()
+                            }
+                        } else withTimeoutOrNull(if (geminiKey.isNotBlank()) 8_000L else timeoutMs) {
+                            SarvamVoiceClient.synthesize(sarvamKey, clean, langCode, s.sarvamSpeaker, s.sarvamModel)
+                        } ?: Result.failure(java.io.IOException("Sarvam voice timed out"))
                         result.exceptionOrNull()?.let {
                             val message = it.message.orEmpty()
                             listOf(401, 403, 429).firstOrNull { code -> message.contains("HTTP $code", true) }
@@ -339,6 +393,7 @@ class TeluguTtsController(
                         if (speed != 1f) runCatching { player.playbackParams = player.playbackParams.setSpeed(speed) }
                             .onFailure { com.example.security.CrashRecoveryHandler.reportEngineFailure("Voice playback speed", it) }
                         player.start()
+                        prepareNextSentence()
                         spectrumTap = runCatching {
                             val effect = Visualizer(player.audioSessionId)
                             try {
@@ -391,6 +446,7 @@ class TeluguTtsController(
         ++generation
         cleanupPlayback()
         lastSpeechSucceeded = success
+        if (!success) clearPreparedSentence()
         if (success) com.example.ai.MasterIntelligenceCore.recordVerified(com.example.ai.EngineId.VOICE)
         else com.example.ai.MasterIntelligenceCore.recordFailure(com.example.ai.EngineId.VOICE, status)
         _isSpeaking.value = false
@@ -400,6 +456,7 @@ class TeluguTtsController(
     }
 
     fun stop() {
+        clearPreparedSentence()
         streamActive = false
         streamPlaying = false
         streamFinal = false

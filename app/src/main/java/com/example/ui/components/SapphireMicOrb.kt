@@ -3,19 +3,31 @@ package com.example.ui.components
 import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.viewinterop.AndroidView
+import android.annotation.SuppressLint
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebResourceError
+import android.webkit.RenderProcessGoneDetail
+import android.widget.FrameLayout
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -30,42 +42,19 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.ai.AiActivityState
 import com.example.ai.MasterIntelligenceCore
 import com.example.control.AgentHudBus
 import androidx.compose.runtime.collectAsState
-import com.example.ui.theme.JarvisColors
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-private data class EnergyParticle(
-    val orbitRadiusFactor: Float,
-    val baseAngleDeg: Float,
-    val speedDegPerSec: Float,
-    val sizeDp: Float,
-    val isViolet: Boolean,
-    val phase: Float
-)
-
-/**
- * 3D Animated Sapphire MIC Orb with:
- *  - Native AGSL RuntimeShader volumetric sapphire plasma & Fresnel core (Android 13+/16)
- *  - Automatic Compose Canvas volumetric fallback on Android 10-12
- *  - Counter-rotating segmented holographic HUD rings & cardinal markers
- *  - Dynamic orbital energy particles scaled by adaptive GPU tier
- *  - Holographic light pedestal base
- *  - Real voice amplitude reactivity and lifecycle-aware FPS pacing
- */
+/** Original local ELITE CAM WebGL renderer with native AGSL/Canvas fallback. */
 @Composable
 fun SapphireMicOrb(
     rawAmplitude: Float,
@@ -101,11 +90,27 @@ fun SapphireMicOrb(
     val frameMs = if (reduced) 66L else maxOf(LocalRenderFrameMs.current, core.budget.targetFrameMs).coerceIn(16L, 100L)
     val particleScale = minOf(LocalParticleScale.current, if (reduced) 0.15f else core.budget.particleScale.coerceIn(0f, 1f))
     val shaderQuality = if (reduced) 0.35f else particleScale
+    val speed = when (listeningState.label.lowercase()) { "thinking" -> 2.2f; "speaking" -> 1.4f; else -> 0.65f }
     val isActive = listeningState != AiActivityState.STANDBY
+    var rendererFailed by remember { androidx.compose.runtime.mutableStateOf(false) }
+    val currentClick by rememberUpdatedState(onOrbClick)
+    if (!rendererFailed) {
+        OriginalEliteOrb(
+            modifier = modifier.size(orbSize),
+            state = when (listeningState.label.lowercase()) { "listening" -> "listening"; "thinking" -> "thinking"; "speaking" -> "speaking"; else -> "idle" },
+            amplitude = amplitude,
+            running = foreground && screenInteractive && (isActive || !reduced),
+            frameMs = if (isActive) frameMs else maxOf(33L, frameMs),
+            reduced = reduced,
+            onClick = { currentClick() },
+            onFailure = { rendererFailed = true }
+        )
+        return
+    }
 
     // Load AGSL RuntimeShader once on API 33+
     val orbShader = remember(pureOrb) {
-        if (!pureOrb && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             runCatching {
                 val src = context.resources.openRawResource(R.raw.mic_sapphire_orb)
                     .bufferedReader().use { it.readText() }
@@ -116,24 +121,13 @@ fun SapphireMicOrb(
         }
     }
 
-    // Deterministic orbital particles (zero allocation during draw)
     val shaderBrush = remember(orbShader) { orbShader?.let { ShaderBrush(it) } }
-    val particles = remember {
-        List(36) { idx ->
-            EnergyParticle(
-                orbitRadiusFactor = 0.36f + (idx % 7) * 0.022f,
-                baseAngleDeg = (idx * 37.5f) % 360f,
-                speedDegPerSec = (if (idx % 2 == 0) 1f else -1f) * (14f + (idx % 5) * 9f),
-                sizeDp = 1.4f + (idx % 3) * 0.9f,
-                isViolet = idx % 3 == 0,
-                phase = idx * 0.7f
-            )
-        }
-    }
+    var dragX by remember { mutableFloatStateOf(0f) }
+    var dragY by remember { mutableFloatStateOf(0f) }
 
     // Adaptive FPS animation clock: pauses completely when backgrounded to save battery & GPU
     var timeSeconds by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(frameMs, foreground, screenInteractive, isActive, reduced) {
+    LaunchedEffect(frameMs, foreground, screenInteractive, isActive, reduced, speed) {
         if (!foreground || !screenInteractive || (!isActive && reduced)) return@LaunchedEffect
         val minFrameNanos = (if (isActive) frameMs else maxOf(frameMs, 66L)) * 1_000_000L
         var lastTick = 0L
@@ -145,7 +139,7 @@ fun SapphireMicOrb(
                     lastEmit = frameNanos
                 } else if (frameNanos - lastEmit >= minFrameNanos) {
                     val dt = ((frameNanos - lastTick) / 1_000_000_000f).coerceIn(0f, 0.1f)
-                    timeSeconds += dt
+                    timeSeconds = (timeSeconds + dt * speed) % 10000f
                     lastTick = frameNanos
                     lastEmit = frameNanos
                 }
@@ -157,6 +151,13 @@ fun SapphireMicOrb(
     Box(
         modifier = modifier
             .size(orbSize)
+            .pointerInput(Unit) {
+                detectDragGestures { change, delta ->
+                    change.consume()
+                    dragX = (dragX + delta.y * 0.008f) % (2f * PI.toFloat())
+                    dragY = (dragY + delta.x * 0.008f) % (2f * PI.toFloat())
+                }
+            }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -165,105 +166,161 @@ fun SapphireMicOrb(
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val center = Offset(size.width * 0.5f, size.height * (if (pureOrb) 0.5f else 0.46f))
+            val center = Offset(size.width * 0.5f, size.height * 0.5f)
             val minDim = size.minDimension
-
-            // 1. Holographic Pedestal Base beneath the Orb
-            if (!pureOrb) drawHolographicPedestal(center, minDim, amplitude, timeSeconds)
-
-            // 2. Rotating Holographic HUD Rings & Segmented Radar Ticks
-            if (!pureOrb) drawHolographicRings(center, minDim, timeSeconds, amplitude, isActive)
-
-            // 3. 3D Volumetric Sapphire Core (AGSL on API 33+ or Canvas Fallback)
-            if (pureOrb) {
-                drawMinimalGlassOrb(center, minDim * 0.39f, amplitude, timeSeconds, isActive, listeningState)
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && orbShader != null) {
+            val haloRadius = minDim * 0.425f * (1f + amplitude * 0.18f)
+            val haloHeight = haloRadius * cos(1.1f)
+            val haloTop = Offset(center.x - haloRadius, center.y - haloHeight)
+            drawOval(Color(0xFF38BDF8).copy(alpha = 0.35f), topLeft = haloTop,
+                size = Size(haloRadius * 2f, haloHeight * 2f), style = Stroke(width = (minDim * 0.006f).coerceAtLeast(1f)))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && orbShader != null) {
                 orbShader.setFloatUniform("iResolution", size.width, size.height)
                 orbShader.setFloatUniform("iTime", timeSeconds)
                 orbShader.setFloatUniform("iAmplitude", amplitude)
                 orbShader.setFloatUniform("iQuality", shaderQuality)
-                orbShader.setFloatUniform("iActive", if (isActive) 1.0f else 0.25f)
-                orbShader.setFloatUniform("iPure", if (pureOrb) 1f else 0f)
+                orbShader.setFloatUniform("iActive", if (isActive) 1f else 0f)
+                orbShader.setFloatUniform("iPure", 1f)
+                orbShader.setFloatUniform("iRotation", dragX, dragY)
                 shaderBrush?.let { drawRect(brush = it) }
             } else {
-                drawCanvasFallbackSapphireOrb(center, minDim * (if (pureOrb) 0.40f else 0.33f), timeSeconds, amplitude)
+                drawMinimalGlassOrb(center, minDim * 0.324f, amplitude, timeSeconds, isActive, listeningState)
             }
-
-            // State-specific aura, independent of shader fallback. Real activity and amplitude only.
-            val aura = when (listeningState.label.lowercase()) {
-                "thinking" -> JarvisColors.NeonViolet
-                "speaking" -> Color(0xFF8FFFE7)
-                "listening" -> JarvisColors.BrightCyan
-                else -> Color(0xFF3D8BFF)
-            }
-            val pulse = if (reduced) 0f else sin(timeSeconds * (if (isActive) 4f else 1.5f)) * 0.012f
-            if (!pureOrb) {
-            drawCircle(color = aura.copy(alpha = if (isActive) 0.42f else 0.16f), radius = minDim * (0.36f + pulse + amplitude * 0.025f), center = center, style = Stroke(width = 1.8.dp.toPx()))
-            drawCircle(color = aura.copy(alpha = if (isActive) 0.18f else 0.06f), radius = minDim * (0.39f + pulse), center = center, style = Stroke(width = 5.dp.toPx()))
-            if (!reduced) {
-                drawCircle(brush = Brush.sweepGradient(listOf(aura.copy(alpha = 0.04f), aura.copy(alpha = 0.6f), JarvisColors.SoftViolet.copy(alpha = 0.42f), aura.copy(alpha = 0.04f)), center = center), radius = minDim * (0.415f + pulse), center = center, style = Stroke(width = 1.2.dp.toPx()))
-            }
-
-            }
-
-            // 4. Adaptive Orbital Energy Particles
-            val activeParticles = if (pureOrb) 0 else (particles.size * particleScale).toInt().coerceIn(0, particles.size)
-            for (i in 0 until activeParticles) {
-                val p = particles[i]
-                val angleRad = Math.toRadians((p.baseAngleDeg + timeSeconds * p.speedDegPerSec).toDouble())
-                val wobble = sin(timeSeconds * 2.2f + p.phase) * minDim * 0.014f
-                val rad = minDim * p.orbitRadiusFactor + wobble + amplitude * minDim * 0.03f
-                val px = center.x + cos(angleRad).toFloat() * rad
-                val py = center.y + sin(angleRad).toFloat() * rad * 0.96f
-                val alpha = (0.45f + 0.55f * sin(timeSeconds * 3f + p.phase).coerceAtLeast(0f))
-                    .coerceIn(0.2f, 1f)
-                val pColor = if (p.isViolet) JarvisColors.SoftViolet else JarvisColors.BrightCyan
-                drawCircle(
-                    color = pColor.copy(alpha = alpha * 0.35f),
-                    radius = p.sizeDp.dp.toPx() * 2.4f,
-                    center = Offset(px, py)
-                )
-                drawCircle(
-                    color = Color.White.copy(alpha = alpha),
-                    radius = p.sizeDp.dp.toPx(),
-                    center = Offset(px, py)
-                )
-            }
-        }
-
-        // Preserve existing labelled orb elsewhere, but keep the flagship Home sphere pure.
-        if (!pureOrb) Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.offset(y = (-6).dp)
-        ) {
-            Text(
-                text = "JARVIS",
-                style = TextStyle(
-                    brush = Brush.verticalGradient(
-                        listOf(Color.White, JarvisColors.BrightCyan, JarvisColors.ElectricCyan)
-                    ),
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 3.sp
-                )
-            )
-            Text(
-                text = "ARC CORE",
-                color = JarvisColors.BrightCyan.copy(alpha = 0.92f),
-                fontSize = 7.5.sp,
-                lineHeight = 9.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.4.sp,
-                textAlign = TextAlign.Center
-            )
         }
     }
 }
 
-/** Pure Orb Home: liquid sapphire glass, layered cyan/violet silk waves,
- * no face, lettering, bitmap or fake voice meter. Idle motion is decorative;
- * active displacement is controlled by the actual voice amplitude.
- */
+/** This renderer loads exactly two bundled assets. No remote URLs, JS bridge or device APIs. */
+@SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
+@Composable
+private fun OriginalEliteOrb(
+    modifier: Modifier,
+    state: String,
+    amplitude: Float,
+    running: Boolean,
+    frameMs: Long,
+    reduced: Boolean,
+    onClick: () -> Unit,
+    onFailure: () -> Unit
+) {
+    val click by rememberUpdatedState(onClick)
+    val fail by rememberUpdatedState(onFailure)
+    var ready by remember { androidx.compose.runtime.mutableStateOf(false) }
+    val safeAmp = amplitude.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
+    val command = "window.JarvisOrb && window.JarvisOrb.update('$state', $safeAmp, $running, ${frameMs.coerceIn(16L, 100L)}, ${if (reduced) 1 else 2});"
+    AndroidView(
+        modifier = modifier,
+        factory = { context ->
+            val host = FrameLayout(context)
+            var created: WebView? = null
+            runCatching {
+                val web = WebView(context)
+                created = web
+                web.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                web.isVerticalScrollBarEnabled = false
+                web.isHorizontalScrollBarEnabled = false
+                web.overScrollMode = android.view.View.OVER_SCROLL_NEVER
+                web.contentDescription = "JARVIS voice orb. Tap to speak; drag to rotate."
+                web.isFocusable = true
+                web.settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = false
+                    allowFileAccess = false
+                    allowContentAccess = false
+                    @Suppress("DEPRECATION")
+                    allowFileAccessFromFileURLs = false
+                    @Suppress("DEPRECATION")
+                    allowUniversalAccessFromFileURLs = false
+                    blockNetworkLoads = true
+                    javaScriptCanOpenWindowsAutomatically = false
+                    setSupportMultipleWindows(false)
+                    setSupportZoom(false)
+                }
+                web.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                        request.url.toString() != "file:///android_asset/orb.html"
+                    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                        val url = request.url.toString()
+                        if (url == "file:///android_asset/orb.html" || url == "file:///android_asset/three.min.js") return null
+                        return WebResourceResponse("text/plain", "UTF-8", java.io.ByteArrayInputStream(ByteArray(0)))
+                    }
+                    override fun onPageFinished(view: WebView, url: String) {
+                        if (url == "file:///android_asset/orb.html") {
+                            view.evaluateJavascript("typeof window.JarvisOrb === 'object'") { result ->
+                                if (result == "true") ready = true else fail()
+                            }
+                        }
+                    }
+                    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                        if (request.isForMainFrame || request.url.toString().endsWith("/three.min.js")) fail()
+                    }
+                    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                        host.removeView(view)
+                        runCatching { view.destroy() }
+                        fail()
+                        return true
+                    }
+                }
+                web.webChromeClient = object : WebChromeClient() {
+                    override fun onReceivedTitle(view: WebView, title: String?) {
+                        if (title == "JARVIS_ORB_FAILED") fail()
+                    }
+                }
+                val slop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+                var downX = 0f
+                var downY = 0f
+                var dragged = false
+                var downAt = 0L
+                var lastClick = 0L
+                web.setOnClickListener {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (now - lastClick >= 350L) {
+                        lastClick = now
+                        click()
+                    }
+                }
+                web.setOnTouchListener { view, event ->
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            downX = event.x; downY = event.y; downAt = event.eventTime; dragged = false
+                            view.parent?.requestDisallowInterceptTouchEvent(true)
+                        }
+                        MotionEvent.ACTION_MOVE -> if (kotlin.math.abs(event.x - downX) > slop || kotlin.math.abs(event.y - downY) > slop) dragged = true
+                        MotionEvent.ACTION_POINTER_DOWN -> dragged = true
+                        MotionEvent.ACTION_UP -> {
+                            view.parent?.requestDisallowInterceptTouchEvent(false)
+                            if (!dragged && event.eventTime - downAt < 500L) view.performClick()
+                        }
+                        MotionEvent.ACTION_CANCEL -> view.parent?.requestDisallowInterceptTouchEvent(false)
+                    }
+                    false
+                }
+                host.addView(web, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+                web.loadUrl("file:///android_asset/orb.html")
+            }.onFailure {
+                created?.let { web -> host.removeView(web); runCatching { web.destroy() } }
+                fail()
+            }
+            host
+        },
+        onReset = null,
+        onRelease = { host ->
+            (host.getChildAt(0) as? WebView)?.let { web ->
+                host.removeView(web)
+                runCatching { web.stopLoading() }
+                runCatching { web.destroy() }
+            }
+        },
+        update = { host ->
+            val web = host.getChildAt(0) as? WebView
+            if (ready && web != null && web.tag != command) {
+                web.tag = command
+                runCatching { web.evaluateJavascript(command, null) }.onFailure { fail() }
+            }
+        }
+    )
+}
+
+/** Native Canvas fallback for devices without RuntimeShader. */
 private fun DrawScope.drawMinimalGlassOrb(center: Offset, baseRadius: Float, amplitude: Float, time: Float, active: Boolean, state: AiActivityState) {
     val energy = amplitude.coerceIn(0f, 1f)
     val breath = if (active) 0.008f else 0.012f * sin(time * 1.4f)
@@ -324,215 +381,4 @@ private fun DrawScope.drawMinimalGlassOrb(center: Offset, baseRadius: Float, amp
         radius = r, center = center, style = Stroke(width = (1.6f + energy).dp.toPx()))
     if (active) drawCircle(accent.copy(alpha = 0.14f + energy * 0.22f), radius = r * (1.07f + energy * 0.05f),
         center = center, style = Stroke(width = 1.4.dp.toPx()))
-}
-
-private fun DrawScope.drawHolographicPedestal(
-    orbCenter: Offset,
-    minDim: Float,
-    amplitude: Float,
-    timeSec: Float
-) {
-    val pedestalCenter = Offset(orbCenter.x, size.height * 0.88f)
-    val glowPulse = 0.72f + 0.18f * sin(timeSec * 3f) + amplitude * 0.25f
-
-    // Upward vertical holographic emitter beam
-    val beamWidth = minDim * 0.34f
-    val beamPath = Path().apply {
-        moveTo(pedestalCenter.x - beamWidth * 0.55f, pedestalCenter.y)
-        lineTo(orbCenter.x - beamWidth * 0.72f, orbCenter.y + minDim * 0.24f)
-        lineTo(orbCenter.x + beamWidth * 0.72f, orbCenter.y + minDim * 0.24f)
-        lineTo(pedestalCenter.x + beamWidth * 0.55f, pedestalCenter.y)
-        close()
-    }
-    drawPath(
-        path = beamPath,
-        brush = Brush.verticalGradient(
-            colors = listOf(
-                Color.Transparent,
-                JarvisColors.ElectricCyan.copy(alpha = 0.22f * glowPulse),
-                JarvisColors.BrightCyan.copy(alpha = 0.45f * glowPulse)
-            ),
-            startY = orbCenter.y + minDim * 0.22f,
-            endY = pedestalCenter.y
-        )
-    )
-
-    // Concentric elliptical glowing pedestal rings
-    val ringWidths = listOf(0.84f, 0.62f, 0.38f)
-    val ringHeights = listOf(0.14f, 0.095f, 0.055f)
-    ringWidths.forEachIndexed { idx, wf ->
-        val w = minDim * wf
-        val h = minDim * ringHeights[idx]
-        drawOval(
-            color = if (idx == 2) JarvisColors.BrightCyan.copy(alpha = 0.85f)
-            else JarvisColors.ElectricCyan.copy(alpha = 0.42f + idx * 0.14f),
-            topLeft = Offset(pedestalCenter.x - w / 2f, pedestalCenter.y - h / 2f),
-            size = Size(w, h),
-            style = Stroke(width = (2.2f - idx * 0.4f).dp.toPx())
-        )
-    }
-}
-
-private fun DrawScope.drawHolographicRings(
-    center: Offset,
-    minDim: Float,
-    timeSec: Float,
-    amplitude: Float,
-    isActive: Boolean
-) {
-    val speedMult = if (isActive) 1.35f + amplitude * 0.8f else 0.75f
-    val outerRadius = minDim * 0.455f
-    val midRadius = minDim * 0.415f
-    val innerRadius = minDim * 0.378f
-
-    // Outer segmented cyan/violet arc ring (clockwise)
-    rotate(degrees = timeSec * 18f * speedMult, pivot = center) {
-        val rectTopLeft = Offset(center.x - outerRadius, center.y - outerRadius)
-        val rectSize = Size(outerRadius * 2, outerRadius * 2)
-        val strokeOuter = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round)
-        drawArc(
-            color = JarvisColors.ElectricCyan.copy(alpha = 0.85f),
-            startAngle = 15f,
-            sweepAngle = 72f,
-            useCenter = false,
-            topLeft = rectTopLeft,
-            size = rectSize,
-            style = strokeOuter
-        )
-        drawArc(
-            color = JarvisColors.NeonViolet.copy(alpha = 0.88f),
-            startAngle = 115f,
-            sweepAngle = 82f,
-            useCenter = false,
-            topLeft = rectTopLeft,
-            size = rectSize,
-            style = strokeOuter
-        )
-        drawArc(
-            color = JarvisColors.ElectricCyan.copy(alpha = 0.78f),
-            startAngle = 220f,
-            sweepAngle = 68f,
-            useCenter = false,
-            topLeft = rectTopLeft,
-            size = rectSize,
-            style = strokeOuter
-        )
-        drawArc(
-            color = JarvisColors.SoftViolet.copy(alpha = 0.75f),
-            startAngle = 310f,
-            sweepAngle = 48f,
-            useCenter = false,
-            topLeft = rectTopLeft,
-            size = rectSize,
-            style = strokeOuter
-        )
-    }
-
-    // Middle calibrated HUD tick marks (counter-clockwise)
-    rotate(degrees = -timeSec * 12f * speedMult, pivot = center) {
-        val tickCount = 60
-        for (i in 0 until tickCount) {
-            val angle = (i * 360f / tickCount) * (PI / 180.0)
-            val isMajor = i % 5 == 0
-            val rStart = midRadius - if (isMajor) 5.dp.toPx() else 2.5.dp.toPx()
-            val rEnd = midRadius + if (isMajor) 2.5.dp.toPx() else 1.dp.toPx()
-            val tickColor = if (i % 15 < 7) JarvisColors.ElectricCyan else JarvisColors.NeonViolet
-            drawLine(
-                color = tickColor.copy(alpha = if (isMajor) 0.78f else 0.34f),
-                start = Offset(
-                    center.x + cos(angle).toFloat() * rStart,
-                    center.y + sin(angle).toFloat() * rStart
-                ),
-                end = Offset(
-                    center.x + cos(angle).toFloat() * rEnd,
-                    center.y + sin(angle).toFloat() * rEnd
-                ),
-                strokeWidth = if (isMajor) 1.5.dp.toPx() else 0.9.dp.toPx()
-            )
-        }
-    }
-
-    // Inner glowing orbital energy ring (fast clockwise)
-    rotate(degrees = timeSec * 32f * speedMult, pivot = center) {
-        val rectTopLeft = Offset(center.x - innerRadius, center.y - innerRadius)
-        val rectSize = Size(innerRadius * 2, innerRadius * 2)
-        drawArc(
-            brush = Brush.sweepGradient(
-                colors = listOf(
-                    Color.Transparent,
-                    JarvisColors.BrightCyan,
-                    JarvisColors.NeonViolet,
-                    Color.Transparent
-                ),
-                center = center
-            ),
-            startAngle = 0f,
-            sweepAngle = 290f,
-            useCenter = false,
-            topLeft = rectTopLeft,
-            size = rectSize,
-            style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
-        )
-    }
-}
-
-private fun DrawScope.drawCanvasFallbackSapphireOrb(
-    center: Offset,
-    radius: Float,
-    timeSec: Float,
-    amplitude: Float
-) {
-    val r = radius * (1f + amplitude * 0.06f)
-    // Outer halo
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(
-                JarvisColors.ElectricCyan.copy(alpha = 0.50f),
-                JarvisColors.NeonViolet.copy(alpha = 0.25f),
-                Color.Transparent
-            ),
-            center = center,
-            radius = r * 1.48f
-        ),
-        radius = r * 1.48f,
-        center = center
-    )
-    // Volumetric sapphire sphere
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(
-                Color(0xFF0A2463),
-                Color(0xFF0D44B8),
-                JarvisColors.ElectricCyan
-            ),
-            center = Offset(center.x - r * 0.18f, center.y - r * 0.2f),
-            radius = r * 1.05f
-        ),
-        radius = r,
-        center = center
-    )
-    // Animated neural arcs inside sphere
-    rotate(degrees = timeSec * 28f, pivot = center) {
-        drawOval(
-            color = JarvisColors.BrightCyan.copy(alpha = 0.45f),
-            topLeft = Offset(center.x - r * 0.86f, center.y - r * 0.42f),
-            size = Size(r * 1.72f, r * 0.84f),
-            style = Stroke(width = 1.4.dp.toPx())
-        )
-    }
-    rotate(degrees = -timeSec * 22f + 55f, pivot = center) {
-        drawOval(
-            color = JarvisColors.SoftViolet.copy(alpha = 0.45f),
-            topLeft = Offset(center.x - r * 0.82f, center.y - r * 0.36f),
-            size = Size(r * 1.64f, r * 0.72f),
-            style = Stroke(width = 1.2.dp.toPx())
-        )
-    }
-    // Crisp specular glass rim
-    drawCircle(
-        color = JarvisColors.BrightCyan.copy(alpha = 0.88f),
-        radius = r,
-        center = center,
-        style = Stroke(width = 2.dp.toPx())
-    )
 }

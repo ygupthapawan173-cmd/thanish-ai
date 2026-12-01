@@ -220,6 +220,7 @@ internal class OfflineWakeSession(private val bank: ModelBank) {
                     var silencedAt = 0L
                     var lastMetric = 0L
                     var peak = 0f
+                    var finalConfidence = 0f
                     var ready = false
                     while (!stopped && allowed()) {
                         currentCoroutineContext().ensureActive()
@@ -269,11 +270,14 @@ internal class OfflineWakeSession(private val bank: ModelBank) {
                         val hit = AudioCapturePolicy.acceptsEliteWake(final, phrase, scored)
                         if (!ready) { ready = true; onReady() }
                         val finishedAt = SystemClock.elapsedRealtime()
-                        peak = maxOf(peak, confidence)
+                        if (final && phrase.isNotBlank()) {
+                            finalConfidence = confidence
+                            peak = maxOf(peak, confidence)
+                        }
                         if (hit || final || finishedAt - lastMetric >= 250L) {
                             val rms = kotlin.math.sqrt(frame.sumOf { it.toDouble() * it } / frame.size).toInt()
                             val old = _metrics.value
-                            _metrics.value = old.copy(score = confidence, peak = peak, rms = rms,
+                            _metrics.value = old.copy(score = finalConfidence, peak = peak, rms = rms,
                                 inferenceMs = finishedAt - startedAt, hits = old.hits + if (hit) 1 else 0)
                             lastMetric = finishedAt
                         }

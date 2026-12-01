@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JARVIS Liquid Plasma Orb</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: transparent; }
+  #stage { position: relative; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+  #stage:active { cursor: grabbing; }
+  canvas { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c"></canvas></div>
+<script src="three.min.js"></script>
+<script>
+(function(){
+  "use strict";
+  try {
+  const canvas = document.getElementById("c");
+  const stage = document.getElementById("stage");
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  renderer.setClearColor(0x000000, 0);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 50);
+  camera.position.z = 5.2;
+  const U = {
+    uTime: { value: 0 },
+    uAmp: { value: 0.0 },
+    uSpeed: { value: 0.6 },
+    uSpike: { value: 0.22 },
+    uColorA: { value: new THREE.Color(0x0ea5e9) },
+    uColorB: { value: new THREE.Color(0x8b5cf6) },
+    uColorCore: { value: new THREE.Color(0x090d16) }
+  };
+  const vertexShader = `
+    uniform float uTime;
+    uniform float uAmp;
+    uniform float uSpike;
+    varying vec3 vNormal;
+    varying vec3 vViewPosition;
+    varying float vNoise;
+    float snoise(vec3 p) {
+      return sin(p.x * 2.1 + uTime) * cos(p.y * 2.3 - uTime * 0.8) * sin(p.z * 2.2 + uTime * 0.6)
+           + 0.5 * sin(p.x * 4.5 - uTime * 1.4) * cos(p.y * 4.2 + uTime * 1.1) * sin(p.z * 4.8);
+    }
+    void main() {
+      float n = snoise(position * 1.4);
+      float detail = snoise(position * 3.5 + uTime * 0.5) * 0.35;
+      float disp = (n + detail) * (uSpike + uAmp * 0.65);
+      vNoise = n;
+      vec3 newPos = position + normal * disp;
+      vec4 mvPosition = modelViewMatrix * vec4(newPos, 1.0);
+      vViewPosition = -mvPosition.xyz;
+      vNormal = normalize(normalMatrix * normal);
+      gl_Position = projectionMatrix * mvPosition;
+    }
+  `;
+  const fragmentShader = `
+    uniform vec3 uColorA;
+    uniform vec3 uColorB;
+    uniform vec3 uColorCore;
+    uniform float uAmp;
+    varying vec3 vNormal;
+    varying vec3 vViewPosition;
+    varying float vNoise;
+    void main() {
+      vec3 normal = normalize(vNormal);
+      vec3 viewDir = normalize(vViewPosition);
+      float fresnel = pow(1.0 - abs(dot(normal, viewDir)), 2.4);
+      vec3 energyCol = mix(uColorA, uColorB, smoothstep(-0.6, 0.8, vNoise));
+      vec3 col = mix(uColorCore, energyCol, fresnel * (1.25 + uAmp));
+      col += energyCol * pow(fresnel, 4.0) * (0.9 + uAmp * 1.5);
+      gl_FragColor = vec4(col, clamp(0.88 + fresnel * 0.12, 0.0, 1.0));
+    }
+  `;
+  const geo = new THREE.IcosahedronGeometry(1.35, 32);
+  const mat = new THREE.ShaderMaterial({
+    vertexShader, fragmentShader, uniforms: U, transparent: true
+  });
+  const sphere = new THREE.Mesh(geo, mat);
+  scene.add(sphere);
+  const haloGeo = new THREE.RingGeometry(1.75, 1.78, 128);
+  const haloMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8, transparent: true, opacity: 0.35, side: THREE.DoubleSide, blending: THREE.AdditiveBlending
+  });
+  const halo = new THREE.Mesh(haloGeo, haloMat);
+  halo.rotation.x = 1.1;
+  scene.add(halo);
+  let state = "idle", extAudio = 0, extTime = 0, velX = 0, velY = 0, drag = false, px = 0, py = 0;
+  let running = false, frameBudget = 33, dprLimit = 2, raf = 0, last = 0, disposed = false;
+  stage.addEventListener("pointerdown", e => { drag = true; px = e.clientX; py = e.clientY; });
+  window.addEventListener("pointermove", e => {
+    if (!drag) return;
+    velY += (e.clientX - px) * 0.008;
+    velX += (e.clientY - py) * 0.008;
+    px = e.clientX; py = e.clientY;
+  });
+  window.addEventListener("pointerup", () => drag = false);
+  window.addEventListener("pointercancel", () => drag = false);
+  function renderOnce() {
+    if (!disposed) renderer.render(scene, camera);
+  }
+  function resize() {
+    const w = stage.clientWidth || 300, h = stage.clientHeight || 300;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprLimit));
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    renderOnce();
+  }
+  function schedule() {
+    if (!raf && running && !disposed && !document.hidden) raf = requestAnimationFrame(animate);
+  }
+  function pause() {
+    if (raf) cancelAnimationFrame(raf);
+    raf = 0; last = 0;
+  }
+  function animate(now) {
+    raf = 0;
+    if (!running || disposed || document.hidden) return;
+    schedule();
+    if (last && now - last < frameBudget - 1) return;
+    const dt = last ? Math.min((now - last) / 1000, 0.1) : 0.016;
+    last = now;
+    // The original shape and shader remain unchanged; only actual microphone/playback
+    // amplitude is used. Never fabricate speech-driven movement on stale PCM.
+    const activeAudio = now - extTime < 250 ? extAudio : 0;
+    const targetSpeed = state === "thinking" ? 2.2 : state === "speaking" ? 1.4 : 0.65;
+    U.uSpeed.value += (targetSpeed - U.uSpeed.value) * Math.min(1, dt * 4);
+    U.uTime.value += dt * U.uSpeed.value;
+    U.uAmp.value += (activeAudio - U.uAmp.value) * Math.min(1, dt * 10);
+    sphere.rotation.y += dt * 0.25 + velY;
+    sphere.rotation.x += velX;
+    velX *= 0.92; velY *= 0.92;
+    halo.rotation.z -= dt * 0.4;
+    halo.scale.setScalar(1 + U.uAmp.value * 0.18);
+    renderOnce();
+  }
+  window.addEventListener("resize", resize);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) pause(); else schedule(); });
+  canvas.addEventListener("webglcontextlost", e => { e.preventDefault(); pause(); document.title = "JARVIS_ORB_FAILED"; });
+  window.addEventListener("pagehide", () => {
+    pause(); disposed = true;
+    geo.dispose(); mat.dispose(); haloGeo.dispose(); haloMat.dispose(); renderer.dispose();
+  });
+  resize();
+  window.JarvisOrb = {
+    update: function(nextState, lvl, active, budget, pixelLimit) {
+      state = nextState;
+      extAudio = Math.max(0, Math.min(1, Number(lvl) || 0));
+      extTime = performance.now();
+      frameBudget = Math.max(16, Math.min(100, Number(budget) || 33));
+      const cap = Math.max(1, Math.min(2, Number(pixelLimit) || 2));
+      if (cap !== dprLimit) { dprLimit = cap; resize(); }
+      running = Boolean(active);
+      if (running) schedule(); else { pause(); U.uAmp.value = 0; renderOnce(); }
+    }
+  };
+  } catch (e) {
+    document.title = "JARVIS_ORB_FAILED";
+  }
+})();
+</script>
+</body>
+</html>

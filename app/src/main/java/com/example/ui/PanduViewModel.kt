@@ -435,12 +435,30 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun effectiveSarvamKey(): String = slotManager.getActiveSarvamKeyAndUrl().first
 
+    private val navigationHistory = java.util.ArrayDeque<Pair<JarvisTab, Int>>()
+
     fun navigateTo(tab: JarvisTab, settingsCategory: Int = -1) {
+        navigationHistory.clear()
         _uiState.update { it.copy(currentTab = tab, settingsCategoryPage = settingsCategory) }
     }
 
     fun openSettingsPage(pageIndex: Int) {
+        val current = _uiState.value
+        if (current.currentTab == JarvisTab.SETTINGS && current.settingsCategoryPage == pageIndex) return
+        if (pageIndex >= 0) {
+            if (navigationHistory.size >= 24) navigationHistory.removeFirst()
+            navigationHistory.addLast(current.currentTab to current.settingsCategoryPage)
+        }
         _uiState.update { it.copy(currentTab = JarvisTab.SETTINGS, settingsCategoryPage = pageIndex) }
+    }
+
+    fun navigateBack() {
+        val current = _uiState.value
+        val prior = navigationHistory.pollLast()
+        val destination = prior ?: if (current.currentTab == JarvisTab.SETTINGS && current.settingsCategoryPage >= 0)
+            JarvisTab.SETTINGS to -1 else if (current.currentTab == JarvisTab.VOICE && current.settingsCategoryPage >= 0)
+            JarvisTab.VOICE to -1 else JarvisTab.HOME to -1
+        _uiState.update { it.copy(currentTab = destination.first, settingsCategoryPage = destination.second) }
     }
 
     fun clearBanner() {
