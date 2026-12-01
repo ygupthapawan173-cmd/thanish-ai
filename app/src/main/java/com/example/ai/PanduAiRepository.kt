@@ -296,8 +296,7 @@ class PanduAiRepository(
             deepResearchEnabled = false
         )
         val slots = slotManager.getOrderedChatSlots()
-        val first = slots.firstOrNull()
-            ?: return@withContext Result.failure(IllegalStateException("Configure a Gemini API key first."))
+        if (slots.isEmpty()) return@withContext Result.failure(IllegalStateException("Configure an eligible Gemini API key first."))
 
         val bgInstruction = "${plan.workflowInstruction} No mobile control tools or private actions run during background Q&A."
         return@withContext runCatching {
@@ -311,8 +310,21 @@ class PanduAiRepository(
                 val payload = JSONObject()
                     .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", bgInstruction))))
                     .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
-                val (json, _) = postGeminiWithFallback(first, GeminiModelSelectionPolicy.buildCandidates(s.geminiChatModel, modelsFor(first.apiKey)), payload, s.freeModelPriority)
-                extractGeminiText(json).ifBlank { throw IOException("Empty reply") }
+                var failure: Throwable = IOException("No eligible Gemini response")
+                for (slot in slots) {
+                    coroutineContext.ensureActive()
+                    try {
+                        val (json, _) = postGeminiWithFallback(slot, GeminiModelSelectionPolicy.buildCandidates(s.geminiChatModel, modelsFor(slot.apiKey)), payload, s.freeModelPriority)
+                        val reply = extractGeminiText(json).ifBlank { throw IOException("Empty reply") }
+                        return@runCatching reply
+                    } catch (error: Exception) {
+                        if (error is CancellationException) throw error
+                        failure = error
+                        val code = parseHttpCode(error.message)
+                        if (code == 401 || code == 403) slotManager.recordOutcome(slot.id, code, 0L)
+                    }
+                }
+                throw failure
             }
         }.onFailure { if (it is CancellationException) throw it }
     }

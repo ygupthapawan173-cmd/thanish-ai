@@ -278,7 +278,7 @@ object PreloadedAckPlayer {
                             lastMeasuredAckMs = elapsed
                             com.example.ai.MasterIntelligenceCore.recordSuccess(
                                 com.example.ai.EngineId.VOICE, elapsed,
-                                if (allowChimeFallback) "Fixed Yes Boss (${elapsed}ms)" else "Instant Chime (${elapsed}ms)"
+                                if (allowChimeFallback) "Yes Boss playback scheduled (${elapsed}ms)" else "Chime playback scheduled (${elapsed}ms)"
                             )
                         }.onFailure { doneOnce(true) }
                     }

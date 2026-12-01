@@ -140,7 +140,7 @@ internal class OfflineWakeSession(private val bank: ModelBank) {
         private fun modelDir(): File {
             val dir = File(context.noBackupFilesDir, "vosk-wake-en-us-0.15")
             val marker = File(dir, ".complete")
-            if (marker.isFile && File(dir, "am/final.mdl").isFile && File(dir, "graph/HCLr.fst").isFile) return dir
+            if (marker.isFile && listOf("am/final.mdl", "graph/HCLr.fst", "graph/Gr.fst", "conf/model.conf").all { File(dir, it).let { f -> f.isFile && f.length() > 0L } }) return dir
             val staging = File(context.noBackupFilesDir, "vosk-wake-en-us-0.15-staging")
             staging.deleteRecursively()
             try {

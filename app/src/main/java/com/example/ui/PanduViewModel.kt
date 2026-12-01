@@ -189,7 +189,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         context = appContext,
         owner = "foreground-main",
         sarvamKeyProvider = { preferences.settings.value.effectiveSarvamKey() },
-        geminiKeyProvider = { effectiveGeminiKey() },
+        geminiKeyProvider = { slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty() },
         openAiKeyProvider = { directOpenAiVoiceKey() },
         cloudConsentProvider = { preferences.settings.value.cloudAudioConsentGranted && !preferences.settings.value.micPrivacyMuted }
     ) { spokenText ->
@@ -1300,7 +1300,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         activeQueryJob?.cancel()
         metricsJob?.cancel()
         listOf<() -> Unit>({ voiceInputController.release() }, { ttsController.release() },
-            { geminiLiveEngine.release() }, { preferences.close() }, { database.close() })
+            { geminiLiveEngine.release() }, { slotManager.close() }, { preferences.close() }, { database.close() })
             .forEach { cleanup ->
                 runCatching { cleanup() }.onFailure { com.example.security.CrashRecoveryHandler.reportEngineFailure("Lifecycle cleanup", it) }
             }

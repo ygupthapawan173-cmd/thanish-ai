@@ -77,7 +77,7 @@ import androidx.compose.foundation.layout.Box
 private data class SettingsSectionMeta(val index: Int, val title: String, val subtitle: String, val aliases: String)
 
 private val SETTINGS_SECTIONS = listOf(
-    SettingsSectionMeta(0, "Gemini API", "One encrypted key · automatic model discovery", "api key gemini"),
+    SettingsSectionMeta(0, "Gemini API", "Encrypted Gemini slots · automatic model discovery", "api key gemini"),
     SettingsSectionMeta(1, "Voice & Natural Audio", "Gemini Live · Telugu / English · voice selection", "voice offline wake lock telugu live audio"),
     SettingsSectionMeta(2, "Model Discovery & Health", "Free priority, paid authorization & catalog discovery", "models discover health free paid"),
     SettingsSectionMeta(3, "Background Wake Service", "Foreground microphone service & battery optimization", "battery background service ram"),
@@ -373,47 +373,54 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
     var searchKeyError by remember { mutableStateOf("") }
     var exaDraft by remember { mutableStateOf("") }
     var exaError by remember { mutableStateOf("") }
-    var keyDraft by remember(s.geminiApiKey) { mutableStateOf("") }
+    var keyDraft by remember { mutableStateOf("") }
+    var labelDraft by remember { mutableStateOf("") }
+    var editingId by remember { mutableStateOf<String?>(null) }
     var keyError by remember { mutableStateOf("") }
-    var confirmRemove by remember { mutableStateOf(false) }
-    var editKey by remember { mutableStateOf(s.geminiApiKey.isBlank()) }
-    val slot = uiState.slots.firstOrNull { it.provider == SlotProvider.GEMINI }
+    var removeId by remember { mutableStateOf<String?>(null) }
+    val geminiSlots = uiState.slots.filter { it.provider == SlotProvider.GEMINI }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(Modifier.fillMaxWidth().omegaGlassCard(20.dp, highlighted = true).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("GEMINI • SECURE CONNECTION", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            Text(if (s.geminiApiKey.isNotBlank()) "One key configured" else "Connect Gemini", color = OmegaColors.IceWhite, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Text(slot?.let { "${it.maskedKey()} • ${it.status.label}" } ?: "No verified connection", color = OmegaColors.MutedSlate, fontSize = 12.sp)
-            if (editKey || s.geminiApiKey.isBlank()) {
-                OutlinedTextField(value = keyDraft, onValueChange = { keyDraft = it.take(256); keyError = "" },
-                    label = { Text("Gemini API key") }, visualTransformation = PasswordVisualTransformation(),
-                    colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth(), singleLine = true)
+            Text("GEMINI • SECURE API SLOTS", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text("${geminiSlots.size}/${com.example.data.ApiSlotManager.MAX_SLOTS} configured", color = OmegaColors.IceWhite, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            geminiSlots.forEach { slot ->
+                Column(Modifier.fillMaxWidth().omegaGlassCard(14.dp).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(slot.label + " • " + slot.managementState(s.effectiveGeminiKey()), color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
+                    Text(slot.maskedKey() + " • " + slot.status.label, color = OmegaColors.MutedSlate, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        OutlinedButton(onClick = { viewModel.selectSlot(slot.id) }, enabled = !slot.isCoolingDown() && slot.status != SlotStatus.INVALID_AUTH, modifier = Modifier.weight(1f)) { Text("Use") }
+                        OutlinedButton(onClick = { viewModel.testSlotConnection(slot) }, enabled = !uiState.isTestingConnection, modifier = Modifier.weight(1f)) { Text("Test") }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        OutlinedButton(onClick = { editingId = slot.id; labelDraft = slot.label; keyDraft = ""; keyError = "" }, modifier = Modifier.weight(1f)) { Text("Edit") }
+                        OutlinedButton(onClick = { removeId = slot.id }, modifier = Modifier.weight(1f)) { Text("Remove") }
+                    }
+                    BrainToggleRow("Enabled", slot.enabled) { viewModel.toggleSlot(slot.id, it) }
+                }
+            }
+            if (editingId != null || geminiSlots.size < com.example.data.ApiSlotManager.MAX_SLOTS) {
+                OutlinedTextField(value = labelDraft, onValueChange = { labelDraft = it.take(40) }, label = { Text("Slot label") }, singleLine = true, colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = keyDraft, onValueChange = { keyDraft = it.take(256); keyError = "" }, label = { Text(if (editingId == null) "Gemini API key" else "New key (blank keeps current)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
                 Button(onClick = {
-                    runCatching { viewModel.updateSettings { it.copy(geminiApiKey = keyDraft.trim()) } }
-                        .onSuccess { keyDraft = ""; keyError = ""; editKey = false }
-                        .onFailure { keyError = "Could not securely store Gemini key" }
-                }, enabled = keyDraft.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Apply key") }
+                    val old = geminiSlots.firstOrNull { it.id == editingId }
+                    val key = keyDraft.trim().ifBlank { old?.apiKey.orEmpty() }
+                    val slot = (old ?: com.example.data.ApiSlot(label = "", provider = SlotProvider.GEMINI, priority = geminiSlots.size))
+                        .copy(label = labelDraft.trim().ifBlank { old?.label ?: "Gemini ${geminiSlots.size + 1}" }, apiKey = key)
+                    if (viewModel.upsertSlot(slot)) { editingId = null; labelDraft = ""; keyDraft = ""; keyError = "" }
+                    else keyError = "Could not save slot. Check duplicate keys and secure storage."
+                }, enabled = keyDraft.isNotBlank() || editingId != null, modifier = Modifier.fillMaxWidth()) { Text(if (editingId == null) "Add Gemini key" else "Apply changes") }
+                if (editingId != null) OutlinedButton(onClick = { editingId = null; keyDraft = ""; labelDraft = "" }) { Text("Cancel edit") }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { editKey = !editKey }, modifier = Modifier.weight(1f)) { Text("Edit") }
-                OutlinedButton(onClick = { slot?.let { viewModel.testSlotConnection(it) } },
-                    enabled = slot != null && !uiState.isTestingConnection, modifier = Modifier.weight(1f)) { Text("Test") }
-                OutlinedButton(onClick = { confirmRemove = true }, enabled = s.geminiApiKey.isNotBlank(), modifier = Modifier.weight(1f)) { Text("Remove") }
-            }
-            Text("Automatic model discovery and switching use this key. Project quotas still apply.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+            Text("Keys are encrypted. Model and project quotas still apply; fallback never bypasses shared quota limits.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
             if (keyError.isNotBlank()) Text(keyError, color = OmegaColors.CrimsonErr, fontSize = 12.sp)
         }
-        if (confirmRemove) androidx.compose.material3.AlertDialog(onDismissRequest = { confirmRemove = false },
-            containerColor = OmegaColors.SurfaceNavy, shape = RoundedCornerShape(28.dp),
-            title = { Text("Remove Gemini key?") },
-            text = { Text("Cloud AI and voice will stop until a new key is configured. Offline wake remains available.") },
-            confirmButton = { Button(onClick = {
-                runCatching { viewModel.updateSettings { it.copy(geminiApiKey = "") } }
-                    .onSuccess { editKey = true; keyDraft = "" }
-                    .onFailure { keyError = "Could not remove key" }
-                confirmRemove = false
-            }) { Text("Remove") } },
-            dismissButton = { OutlinedButton(onClick = { confirmRemove = false }) { Text("Cancel") } })
+        removeId?.let { id ->
+            androidx.compose.material3.AlertDialog(onDismissRequest = { removeId = null }, title = { Text("Remove API slot?") },
+                text = { Text("Only the selected credential is removed. Offline wake remains available.") },
+                confirmButton = { Button(onClick = { if (!viewModel.deleteSlot(id)) keyError = "Could not remove slot"; removeId = null }) { Text("Remove") } },
+                dismissButton = { OutlinedButton(onClick = { removeId = null }) { Text("Cancel") } })
+        }
         Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Live Web Search • Tavily", color = OmegaColors.NeonCyan, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             Text(if (s.tavilySearchKey.isNotBlank()) "Key configured • verify with a live query" else "Free search key required if Google grounding is unavailable",

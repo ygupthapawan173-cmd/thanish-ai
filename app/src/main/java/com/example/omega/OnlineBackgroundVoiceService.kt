@@ -49,6 +49,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import java.util.concurrent.Executors
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -97,6 +99,12 @@ class OnlineBackgroundVoiceService : Service() {
     private var offlineWake: OfflineWakeSession? = null
     private val wakeModelBank by lazy { OfflineWakeSession.ModelBank(applicationContext) }
     private var wakeCollector: Job? = null
+    private val wakeDispatcher = Executors.newSingleThreadExecutor { task ->
+        Thread({
+            runCatching { android.os.Process.setThreadPriority(-19) }
+            task.run()
+        }, "JARVIS-Vosk-Wake")
+    }.asCoroutineDispatcher()
     private var listeningWakeLock: PowerManager.WakeLock? = null
     private var listeningWifiLock: WifiManager.WifiLock? = null
     private var forceTranscriptionAfterAck = false
@@ -212,12 +220,17 @@ class OnlineBackgroundVoiceService : Service() {
             (screenReady() || prefs.settings.value.screenLockWakeEnabled)) {
             holdWakeCpu()
         } else {
-            val lock = listeningWakeLock
-            listeningWakeLock = null
-            powerRenewAt = 0L
-            releaseWifiLock()
-            runCatching { if (lock?.isHeld == true) lock.release() }
+            releasePowerLocks()
         }
+    }
+
+    private fun releasePowerLocks() {
+        val lock = listeningWakeLock
+        listeningWakeLock = null
+        powerRenewAt = 0L
+        wifiCheckAt = 0L
+        releaseWifiLock()
+        runCatching { if (lock?.isHeld == true) lock.release() }
     }
 
     private fun returnToWake(message: String) {
@@ -272,7 +285,7 @@ class OnlineBackgroundVoiceService : Service() {
         wakeSessionDeadline = now + WAKE_CPU_RENEW_MS
         holdWakeCpu()
         publish("Loading • Offline Vosk")
-        wakeCollector = scope.launch(Dispatchers.IO) {
+        wakeCollector = scope.launch(wakeDispatcher) {
             try {
                 session.capture(
                     allowed = { current() && offlineWakeAllowed() },
@@ -414,7 +427,7 @@ class OnlineBackgroundVoiceService : Service() {
             context = this,
             owner = "background-capture",
             sarvamKeyProvider = { prefs.settings.value.effectiveSarvamKey() },
-            geminiKeyProvider = { prefs.settings.value.effectiveGeminiKey() },
+            geminiKeyProvider = { slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty() },
             openAiKeyProvider = { prefs.settings.value.takeIf { it.openAiBaseUrl.trim().trimEnd('/') == "https://api.openai.com/v1" }?.effectiveOpenAiKey().orEmpty() },
             cloudConsentProvider = { prefs.settings.value.cloudAudioConsentGranted && !prefs.settings.value.micPrivacyMuted }
         ) { text -> accept(text) }
@@ -439,7 +452,7 @@ class OnlineBackgroundVoiceService : Service() {
             backgroundOwned = true,
             allowedProvider = { started && !closed && phase == "Live" && allowedOnlineAction() &&
                 prefs.settings.value.useLiveSessionAudio && prefs.settings.value.autoSpeak &&
-                prefs.settings.value.effectiveGeminiKey() == liveKey },
+                slotManager.slots.value.any { it.provider == com.example.data.SlotProvider.GEMINI && it.enabled && it.apiKey == liveKey && it.status != com.example.data.SlotStatus.INVALID_AUTH } },
             captureStartAllowed = { !ackPlaying },
             voiceNameProvider = { prefs.settings.value.geminiTtsVoice },
             singleTurn = true,
@@ -548,6 +561,7 @@ class OnlineBackgroundVoiceService : Service() {
                     returnToWake("Screen locked — offline wake standby")
                 }
                 val now = SystemClock.elapsedRealtime()
+                if (!screenReady() && !prefs.settings.value.screenLockWakeEnabled) releasePowerLocks()
                 if (listeningWakeLock != null && (now >= powerRenewAt || now >= wifiCheckAt)) holdWakeCpu()
                 if (ackPlaying && ackDeadline != 0L && now >= ackDeadline) {
                     returnToWake("Acknowledgement timed out — rearming wake")
@@ -762,12 +776,14 @@ class OnlineBackgroundVoiceService : Service() {
         releaseWake()
         if (instance === this) instance = null
         scope.cancel()
+        wakeDispatcher.close()
         // Bank shutdown waits for the cancelled inference worker, never closes an active native session.
         CoroutineScope(Dispatchers.IO + exceptionHandler).launch { wakeModelBank.close() }
         if (::live.isInitialized) runCatching { live.release() }
         liveKey = ""
         if (::input.isInitialized) runCatching { input.release() }
         if (::tts.isInitialized) runCatching { tts.release() }
+        if (::slotManager.isInitialized) runCatching { slotManager.close() }
         if (::prefs.isInitialized) runCatching { prefs.close() }
         if (::db.isInitialized) runCatching { db.close() }
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }

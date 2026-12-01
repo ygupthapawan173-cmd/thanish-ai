@@ -35,6 +35,25 @@ import org.junit.Test
 class V110MasterIntelligenceTest {
 
     @Test
+    fun restoredGeminiSlotsExcludeInvalidDisabledAndCoolingCredentials() {
+        val now = 10_000L
+        val slots = listOf(
+            ApiSlot(id = "a", label = "Primary", provider = SlotProvider.GEMINI, apiKey = "primary", status = SlotStatus.INVALID_AUTH),
+            ApiSlot(id = "b", label = "Standby", provider = SlotProvider.GEMINI, apiKey = "standby", priority = 1),
+            ApiSlot(id = "c", label = "Cooling", provider = SlotProvider.GEMINI, apiKey = "cooling", cooldownUntilMs = now + 60_000L),
+            ApiSlot(id = "d", label = "Disabled", provider = SlotProvider.GEMINI, apiKey = "disabled", enabled = false),
+            ApiSlot(id = "e", label = "Next", provider = SlotProvider.GEMINI, apiKey = "next", priority = 2)
+        )
+        assertEquals(5, com.example.data.ApiSlotManager.MAX_SLOTS)
+        assertEquals(listOf("b", "e"), ApiSlotSelectionPolicy.selectChatSlots(slots, AiProvider.GEMINI, true, false, now).map { it.id })
+        assertEquals("INVALID", slots[0].managementState("primary", now))
+        assertEquals("COOLDOWN", slots[2].managementState("primary", now))
+        assertEquals("DISABLED", slots[3].managementState("primary", now))
+        assertEquals(60_000L, ApiSlotSelectionPolicy.backoffMsForHttp(429, 1))
+    }
+
+
+    @Test
     fun requestedFreeBrainAndVoiceModelsMapCleanlyAndExcludeBlockedModels() {
         val freeGemini = listOf(
             "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemma-4-31b-it", "gemma-4-26b-a4b-it",

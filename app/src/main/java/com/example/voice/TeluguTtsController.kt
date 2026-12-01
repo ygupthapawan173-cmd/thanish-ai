@@ -52,6 +52,7 @@ class TeluguTtsController(
     private var privacyMonitor: Runnable? = null
     private var generation = 0L
     private var cooldownUntil = 0L
+    private var sarvamCooldownUntil = 0L
     private var localOnly = false
     private var configuredLocale = AutoLanguageSession.DEFAULT_AUTO_LOCALE
 
@@ -148,7 +149,7 @@ class TeluguTtsController(
         cloudSettings?.invoke()?.let { PreloadedAckPlayer.warmLocalAckCache(appContext, it.englishVoicePack, it.offlineEnglishSpeaker) }
     }
 
-    private fun effectiveGeminiKey(s: OmegaSettings): String = s.effectiveGeminiKey()
+    private fun effectiveGeminiKey(s: OmegaSettings): String = if (slotManager != null) slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty() else s.effectiveGeminiKey()
 
     private fun privacyBlocked(s: OmegaSettings, cloud: Boolean = true): Boolean {
         val locked = runCatching {
@@ -177,13 +178,13 @@ class TeluguTtsController(
             return
         }
         val geminiKey = effectiveGeminiKey(s)
-        val sarvamKey = if (!cloudPreview) s.effectiveSarvamKey() else ""
+        val sarvamKey = if (!cloudPreview && SystemClock.elapsedRealtime() >= sarvamCooldownUntil) s.effectiveSarvamKey() else ""
         if (cloudPreview && geminiKey.isBlank()) {
             _ttsStatus.value = "Add a Gemini API key for voice preview"
             notifySpeechFinished()
             return
         }
-        val cooling = SystemClock.elapsedRealtime() < cooldownUntil
+        val cooling = SystemClock.elapsedRealtime() < cooldownUntil && sarvamKey.isBlank()
         val online = runCatching {
             val cm = appContext.getSystemService(android.net.ConnectivityManager::class.java)
             cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
@@ -196,7 +197,7 @@ class TeluguTtsController(
             return
         }
         val now = SystemClock.elapsedRealtime()
-        if (!useLocal && now < cooldownUntil) {
+        if (!useLocal && now < cooldownUntil && sarvamKey.isBlank()) {
             lastSpeechSucceeded = false
             _ttsStatus.value = "Cloud voice cooling down for ${(cooldownUntil - now) / 1000L + 1L}s. Android local speech is available when installed."
             notifySpeechFinished()
@@ -243,16 +244,21 @@ class TeluguTtsController(
                         _ttsStatus.value = "Offline voice unavailable; checking permitted fallback"
                     }
                 }
-                if (result.isFailure && !offlinePreview && !localOnly && online && SystemClock.elapsedRealtime() >= cooldownUntil && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s)) {
+                if (result.isFailure && !offlinePreview && !localOnly && online && (SystemClock.elapsedRealtime() >= cooldownUntil || sarvamKey.isNotBlank()) && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s)) {
                     cloudInUse = true
                     if (sarvamKey.isNotBlank() && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s)) {
                         voiceProvider = "Sarvam"
                         speaker = s.sarvamSpeaker
-                        result = withTimeoutOrNull(timeoutMs) { SarvamVoiceClient.synthesize(sarvamKey, clean, langCode, s.sarvamSpeaker, s.sarvamModel) }
+                        result = withTimeoutOrNull(if (geminiKey.isNotBlank()) 8_000L else timeoutMs) { SarvamVoiceClient.synthesize(sarvamKey, clean, langCode, s.sarvamSpeaker, s.sarvamModel) }
                             ?: Result.failure(java.io.IOException("Sarvam voice timed out"))
-                        result.exceptionOrNull()?.let { CrashRecoveryHandler.recordProviderFailure(diagnosticChain, "Sarvam TTS", it.message ?: "Sarvam voice failed", it) }
+                        result.exceptionOrNull()?.let {
+                            val message = it.message.orEmpty()
+                            if ("HTTP 429" in message) sarvamCooldownUntil = SystemClock.elapsedRealtime() + 60_000L
+                            else if ("timed out" in message.lowercase()) sarvamCooldownUntil = SystemClock.elapsedRealtime() + 8_000L
+                            CrashRecoveryHandler.recordProviderFailure(diagnosticChain, "Sarvam TTS", message.ifBlank { "Sarvam voice failed" }, it)
+                        }
                     }
-                    if (result.isFailure && geminiKey.isNotBlank() && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s)) {
+                    if (result.isFailure && geminiKey.isNotBlank() && SystemClock.elapsedRealtime() >= cooldownUntil && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s)) {
                         voiceProvider = "Gemini"
                         speaker = VoiceSpeechPolicy.geminiVoice(s.geminiTtsVoice)
                         result = withTimeoutOrNull(timeoutMs) { GeminiSpeechOutput.synthesize(geminiKey, clean, speaker, langCode) }

@@ -188,9 +188,21 @@ class VoiceInputController(
             }
         }
         if (engine == StreamingVoiceEngineKind.SARVAM_SAARAS_V4) {
+            val remaining = remainingSessionMs()
+            val fallbackAvailable = geminiKeyProvider().isNotBlank() && StreamingVoiceEngineKind.GEMINI_TRANSCRIBE_LIVE !in tried
             engineDeadlineJob = scope.launch {
-                delay(remainingSessionMs())
-                if (token == generation && !released) finishError(6, "Speech session timed out")
+                delay(if (fallbackAvailable && remaining > 8_000L) remaining - 8_000L else remaining)
+                if (token == generation && !released) {
+                    if (_state.value.partialTranscript.isBlank() && fallbackAvailable && remainingSessionMs() >= 2_000L) {
+                        cloudCollectorJob?.cancel(); cloudCollectorJob = null
+                        sarvamClient?.release(); sarvamClient = null
+                        engineDeadlineJob = null
+                        tryNextCloudEngine()
+                    } else {
+                        delay(remainingSessionMs())
+                        if (token == generation && !released) finishError(6, "Speech session timed out")
+                    }
+                }
             }
         }
         start()
