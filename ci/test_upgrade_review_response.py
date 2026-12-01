@@ -1,5 +1,5 @@
 import unittest
-from upgrade_review_response import parse_findings, run_codex_json
+from upgrade_review_response import parse_findings, run_codex_json, authorized_codex
 from unittest.mock import patch
 
 class ReviewResponseTest(unittest.TestCase):
@@ -28,6 +28,15 @@ class ReviewResponseTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "ChatGPT-authenticated"):
                 run_codex_json("test", {})
             self.assertEqual(run.call_count, 1)
+    def test_auth_probe_does_not_execute_generation_or_pass_secret_env(self):
+        from subprocess import CompletedProcess
+        with patch.dict("os.environ", {"JARVIS_CODEX_RUNNER": "true", "OPENAI_API_KEY": "test-only", "GH_TOKEN": "test-only"}), patch("shutil.which", return_value="/usr/bin/codex"), patch("subprocess.run", return_value=CompletedProcess([], 0, "Logged in using ChatGPT", "")) as run:
+            cli, env = authorized_codex()
+            self.assertEqual(cli, "/usr/bin/codex")
+            self.assertNotIn("OPENAI_API_KEY", env)
+            self.assertNotIn("GH_TOKEN", env)
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(run.call_args.args[0], [cli, "login", "status"])
     def test_limit(self):
         self.assertEqual(len(parse_findings([self.finding] * 6)), 5)
 

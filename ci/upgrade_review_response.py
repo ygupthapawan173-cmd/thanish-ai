@@ -18,17 +18,11 @@ def parse_findings(answer):
 
 
 
-def run_codex_json(prompt, schema):
-    """Explicitly authorized, ChatGPT-authenticated external runner.
-    Run only on a dedicated trusted development host, without signing or repository
-    credentials available to the subprocess. No model-directed write access.
-    """
-    import json
+def authorized_codex():
+    """Check authorization without logging in or exposing any credential."""
     import os
-    import pathlib
     import shutil
     import subprocess
-    import tempfile
 
     if os.environ.get("JARVIS_CODEX_RUNNER") != "true":
         raise RuntimeError("Codex runner not authorized")
@@ -46,6 +40,16 @@ def run_codex_json(prompt, schema):
     login_status = (status.stdout + status.stderr).lower()
     if status.returncode != 0 or "chatgpt" not in login_status or "api key" in login_status:
         raise RuntimeError("ChatGPT-authenticated Codex CLI required")
+    return cli, env
+
+
+def run_codex_json(prompt, schema):
+    """Explicitly authorized ChatGPT runner on an isolated trusted host."""
+    import json
+    import pathlib
+    import subprocess
+    import tempfile
+    cli, env = authorized_codex()
     # Only supplied snippets/diff are passed to the model. No working repository is
     # mounted in the temporary working directory; no API-key fallback or retries.
     with tempfile.TemporaryDirectory(prefix="jarvis-codex-") as tmp:
@@ -63,3 +67,26 @@ def run_codex_json(prompt, schema):
         if result.returncode != 0 or not answer_file.is_file() or answer_file.stat().st_size > 128000:
             raise RuntimeError("Codex unavailable, limited or invalid output")
         return json.loads(answer_file.read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    import argparse
+    import subprocess
+    parser = argparse.ArgumentParser(description="Opt-in external Codex verification; no repository modifications.")
+    parser.add_argument("mode", choices=("check-auth", "check-live"))
+    args = parser.parse_args()
+    try:
+        if args.mode == "check-auth":
+            authorized_codex()
+            print("PASS: ChatGPT-authenticated Codex CLI detected. Live generation not tested.")
+        else:
+            answer = run_codex_json("Return only a JSON object with ok set to true.", {
+                "type": "object", "properties": {"ok": {"type": "boolean"}},
+                "required": ["ok"], "additionalProperties": False
+            })
+            if not isinstance(answer, dict) or set(answer) != {"ok"} or answer["ok"] is not True:
+                raise ValueError("Unexpected live probe output")
+            print("PASS: authenticated Codex JSON probe. Automatic source repair not tested.")
+    except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired):
+        print("NOT_TESTED: authorized ChatGPT Codex CLI or live probe unavailable.")
+        raise SystemExit(1)

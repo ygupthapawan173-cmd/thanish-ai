@@ -215,6 +215,21 @@ class V112MasterIntelligenceCoreTest {
         org.junit.Assert.assertNull(com.example.ai.WebResearchClient.validateCitedClaims(answer(source.url, "took place on Tuesday"), evidence))
         org.junit.Assert.assertNull(com.example.ai.WebResearchClient.validateCitedClaims(answer("https://other.org/story", "took place on Monday"), evidence))
     }
+    @org.junit.Test fun webNumericClaimsRequireActualQuotedEvidence() {
+        val source = com.example.ai.WebSourceReference("Report", "https://example.org/report", "test",
+            "The reported total in 2026 was 42 units.")
+        val other = com.example.ai.WebSourceReference("Other", "https://example.net/report", "test",
+            "The reported total was 17 units.")
+        val evidence = listOf(source, other)
+        fun claim(statement: String, quote: String): String = org.json.JSONObject().put("claims", org.json.JSONArray().put(
+            org.json.JSONObject().put("text", statement).put("citations", org.json.JSONArray().put(
+                org.json.JSONObject().put("url", source.url).put("quote", quote))))).toString()
+        val validate = com.example.ai.WebResearchClient.Companion
+        org.junit.Assert.assertNotNull(validate.validateCitedClaims(claim("In 2026: 42 units", source.excerpt), evidence))
+        org.junit.Assert.assertNull(validate.validateCitedClaims(claim("In 2026: 43 units", source.excerpt), evidence))
+        org.junit.Assert.assertNull(validate.validateCitedClaims(claim("In 2027: 42 units", source.excerpt), evidence))
+        org.junit.Assert.assertEquals(setOf("42", "2026"), validate.numericEvidenceTokens("తెలుగు ౪౨ ౨౦౨౬"))
+    }
     @org.junit.Test fun teluguWakeRequiresExactFinalPhraseAndConfidence() {
         val policy = com.example.voice.AudioCapturePolicy
         val phrase = "హలో మిత్రమా"

@@ -19,6 +19,7 @@ internal object UpdateTransferPolicy {
     }
     const val NORMAL_CACHE_LIMIT_BYTES = 50L * 1024 * 1024
     private const val STALE_AUDIO_AGE_MS = 10L * 60L * 1000L
+    private const val PRESSURE_AUDIO_GRACE_MS = 30_000L
     const val MAX_VOICE_SCRATCH_BYTES = 8_000_000L
     private val activeVoiceScratch = mutableSetOf<java.io.File>()
 
@@ -27,9 +28,10 @@ internal object UpdateTransferPolicy {
     fun createVoiceScratch(cacheDir: java.io.File): java.io.File {
         val root = cacheDir.canonicalFile
         check(root.isDirectory || root.mkdirs()) { "Voice cache directory unavailable" }
-        val snapshot = maintainCache(root)
         val reserved = activeVoiceScratch.count { it.parentFile == root }.toLong() * MAX_VOICE_SCRATCH_BYTES
-        check(snapshot.scanComplete && reserved <= NORMAL_CACHE_LIMIT_BYTES - MAX_VOICE_SCRATCH_BYTES &&
+        check(reserved <= NORMAL_CACHE_LIMIT_BYTES - MAX_VOICE_SCRATCH_BYTES) { "Voice cache reservations exhausted" }
+        val snapshot = maintainCache(root, reserveBytes = reserved + MAX_VOICE_SCRATCH_BYTES)
+        check(snapshot.scanComplete &&
             snapshot.normalBytes <= NORMAL_CACHE_LIMIT_BYTES - reserved - MAX_VOICE_SCRATCH_BYTES) {
             "Voice cache budget exhausted; protected files retained"
         }
@@ -44,15 +46,19 @@ internal object UpdateTransferPolicy {
         val withinTarget: Boolean get() = scanComplete && normalBytes <= NORMAL_CACHE_LIMIT_BYTES
     }
 
-    /** Only remove app-owned stale artifacts; active/recent installers and unknown data stay intact. */
+    /** Reclaim owned abandoned audio oldest-first under pressure. Never delete active audio,
+     * recent installers, unknown files, models, or files outside the cache directory. */
     @Synchronized
-    fun maintainCache(cacheDir: java.io.File, nowMs: Long = System.currentTimeMillis()): CacheMaintenance {
+    fun maintainCache(cacheDir: java.io.File, nowMs: Long = System.currentTimeMillis(), reserveBytes: Long = 0L): CacheMaintenance {
+        require(reserveBytes in 0L..NORMAL_CACHE_LIMIT_BYTES)
+        val targetBytes = NORMAL_CACHE_LIMIT_BYTES - reserveBytes
         var removed = pruneStaleUpdates(cacheDir, nowMs)
         val root = cacheDir.canonicalFile
         var normal = 0L
         var protectedBytes = 0L
         var visited = 0
         var complete = true
+        val reclaimable = mutableListOf<Pair<java.io.File, Long>>()
         fun scan(dir: java.io.File, depth: Int) {
             if (depth > 12 || visited >= 4096) { complete = false; return }
             val files = dir.listFiles() ?: run { complete = false; return }
@@ -68,6 +74,8 @@ internal object UpdateTransferPolicy {
                         if (file.delete()) { removed++; continue }
                     }
                     val length = file.length().coerceAtLeast(0L)
+                    if (isAudio && file !in activeVoiceScratch && modified > 0L && nowMs >= modified &&
+                        nowMs - modified >= PRESSURE_AUDIO_GRACE_MS) reclaimable.add(file to modified)
                     val update = dir.parentFile == root && dir.name == "updates" &&
                         file.name.startsWith("infinity-update-") && file.name.endsWith(".apk")
                     if (update) protectedBytes = (protectedBytes + length).coerceAtLeast(protectedBytes)
@@ -76,6 +84,22 @@ internal object UpdateTransferPolicy {
             }
         }
         scan(root, 0)
+        if (complete && normal > targetBytes) {
+            for ((file, _) in reclaimable.sortedBy { it.second }) {
+                if (normal <= targetBytes) break
+                try {
+                    if (file in activeVoiceScratch || !file.isFile || file.canonicalFile != file.absoluteFile ||
+                        file.parentFile != root) continue
+                    val modified = file.lastModified()
+                    if (modified <= 0L || nowMs < modified || nowMs - modified < PRESSURE_AUDIO_GRACE_MS) continue
+                    val length = file.length().coerceAtLeast(0L)
+                    if (file.delete()) {
+                        normal = (normal - length).coerceAtLeast(0L)
+                        removed++
+                    }
+                } catch (_: Exception) { complete = false }
+            }
+        }
         return CacheMaintenance(normal, protectedBytes, removed, complete)
     }
 

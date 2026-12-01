@@ -443,7 +443,17 @@ internal class WebResearchClient {
                 url.topPrivateDomain()
             }.distinct().size
 
-        /** Verifies that cited quotations really occur in retrieved excerpts, not that the claims are true. */
+        // Unicode decimal digits are normalized without guessing units or decimal separators.
+        internal fun numericEvidenceTokens(text: String): Set<String> =
+            Regex("""\p{Nd}+(?:[.,]\p{Nd}+)*""").findAll(text).map { match ->
+                match.value.map { ch ->
+                    val digit = Character.digit(ch, 10)
+                    if (digit >= 0) ('0'.code + digit).toChar() else ch
+                }.joinToString("")
+            }.toSet()
+
+        /** Verify quote provenance and numeric support. Literal cross-domain agreement is
+         * only evidence overlap; it does not establish publisher independence or truth. */
         internal fun validateCitedClaims(raw: String, sources: List<WebSourceReference>): String? {
             if (raw.length > 12_000 || sources.isEmpty()) return null
             return runCatching {
@@ -461,9 +471,14 @@ internal class WebResearchClient {
                         val source = requireNotNull(byUrl[citation.getString("url")])
                         val quote = citation.getString("quote").trim()
                         require(quote.length in 12..300 && source.excerpt.contains(quote, ignoreCase = true))
-                        source
-                    }.distinctBy { it.url }
-                    statement + " " + matched.joinToString(" ") { "[" + it.url + "]" }
+                        source to quote
+                    }.distinctBy { it.first.url }
+                    require(independentHostCount(matched.map { it.first }) > 0)
+                    // Do not invent a number or combine unrelated numbers from different quotes.
+                    val numbers = numericEvidenceTokens(statement)
+                    if (numbers.isNotEmpty()) require(matched.any { numericEvidenceTokens(it.second).containsAll(numbers) })
+                    val references = matched.map { it.first }
+                    statement + " " + references.joinToString(" ") { "[" + it.url + "]" }
                 }.joinToString("\n")
             }.getOrNull()
         }

@@ -27,6 +27,57 @@ class WakeDeviceRuntimeTest {
     @Test fun retiredNativeWakeEngineIsAbsent() {
         assertTrue(runCatching { Class.forName("com.example.voice.SherpaWakeSession") }.isFailure)
     }
+    @Test fun packagedTeluguModelLoadsWithoutReplacingEnglish() = kotlinx.coroutines.runBlocking {
+        val bank = OfflineWakeSession.ModelBank(context)
+        try {
+            bank.capture(true) { english, telugu ->
+                assertNotNull("English model missing", english)
+                assertNotNull("Packaged Telugu model failed to load", telugu)
+                // This is a native model load check, NOT an acoustic accuracy test.
+            }
+        } finally { bank.close() }
+    }
+
+    @Test fun screenOffPcmContinuityForTenMinutes() {
+        val prefs = OmegaPreferences(context)
+        val original = prefs.settings.value
+        prefs.update { it.copy(onlineWakePriority = true, screenLockWakeEnabled = true,
+            lockedVoiceConversationEnabled = false, cloudAudioConsentGranted = false,
+            customWakePhrase = "", micPrivacyMuted = false) }
+        val activity = ins.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        try {
+            assertTrue("Wake service start rejected", OnlineBackgroundVoiceService.startWake(context))
+            await("Wake capture not armed") { OfflineWakeSession.metrics.value.captureActive }
+            shell("input keyevent KEYCODE_HOME")
+            shell("input keyevent 223")
+            val pm = context.getSystemService(PowerManager::class.java)
+            await("Screen did not turn off") { !pm.isInteractive }
+            var lastFrames = OfflineWakeSession.metrics.value.capturedFrames
+            val deadline = SystemClock.elapsedRealtime() + 600_000L
+            while (SystemClock.elapsedRealtime() < deadline) {
+                val remaining = deadline - SystemClock.elapsedRealtime()
+                if (remaining <= 0L) break
+                SystemClock.sleep(minOf(5_000L, remaining))
+                val current = OfflineWakeSession.metrics.value
+                assertFalse("Screen unexpectedly turned on", pm.isInteractive)
+                assertTrue("Recorder stopped during locked standby", current.captureActive)
+                assertFalse("Android silenced capture", current.androidSilenced)
+                // Last sample may occur less than one frame after the preceding sample.
+                assertTrue("No recent PCM while screen off",
+                    current.lastFrameAtMs > 0L && SystemClock.elapsedRealtime() - current.lastFrameAtMs <= 5_000L)
+                if (remaining >= 5_000L) assertTrue("PCM frame counter stalled", current.capturedFrames > lastFrames)
+                lastFrames = current.capturedFrames
+            }
+        } finally {
+            shell("input keyevent 224")
+            shell("input keyevent 82")
+            OnlineBackgroundVoiceService.stop(context)
+            ins.runOnMainSync { if (!activity.isFinishing) activity.finish() }
+            prefs.update { original }
+            prefs.close()
+        }
+    }
+
     @Test fun foregroundServiceSurvivesBackgroundAndScreenOff() {
         org.junit.Assume.assumeTrue("Vosk wake model must be packaged", runCatching { context.assets.open("vosk-wake/am/final.mdl").use { true } }.getOrDefault(false))
         val prefs = OmegaPreferences(context)

@@ -133,6 +133,7 @@ run_test retired-wake 'com.example.WakeDeviceRuntimeTest#retiredNativeWakeEngine
 # Natural Telugu/English synthesis needs an owner-provisioned offline male voice;
 # absent installed voice is not acoustic success. Test those on the target phone.
 run_test wake-lifecycle 'com.example.WakeDeviceRuntimeTest#foregroundServiceSurvivesBackgroundAndScreenOff'
+run_test telugu-model-load 'com.example.WakeDeviceRuntimeTest#packagedTeluguModelLoadsWithoutReplacingEnglish'
 run_test settings-persistence 'com.example.MasterFeatureRuntimeTest#settingsPersistence'
 run_test slot-policy 'com.example.MasterFeatureRuntimeTest#apiSlotRecoveryPolicy'
 run_test ack-chime 'com.example.MasterFeatureRuntimeTest#ackChimeReaction'

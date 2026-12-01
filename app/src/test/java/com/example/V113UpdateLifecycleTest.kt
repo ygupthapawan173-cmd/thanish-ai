@@ -90,6 +90,29 @@ class V113UpdateLifecycleTest {
             assertFalse(active.exists())
         } finally { cache.deleteRecursively() }
     }
+    @Test fun cachePressureReclaimsOnlyAbandonedOwnedAudio() {
+        val cache = java.nio.file.Files.createTempDirectory("jarvis-pressure-test").toFile()
+        val policy = com.example.autonomous.UpdateTransferPolicy
+        try {
+            val now = System.currentTimeMillis()
+            val abandoned = java.io.File(cache, "system-voice-abandoned.wav").apply {
+                java.io.RandomAccessFile(this, "rw").use { it.setLength(12L * 1024 * 1024) }
+                check(setLastModified(now - 60_000L))
+            }
+            val unknown = java.io.File(cache, "other.bin").apply {
+                java.io.RandomAccessFile(this, "rw").use { it.setLength(37L * 1024 * 1024) }
+            }
+            val active = policy.createVoiceScratch(cache)
+            try {
+                assertFalse(abandoned.exists())
+                assertTrue(unknown.exists())
+                active.writeText("active")
+                val result = policy.maintainCache(cache, now)
+                assertTrue(result.withinTarget)
+                assertTrue(active.exists())
+            } finally { policy.releaseVoiceScratch(active) }
+        } finally { cache.deleteRecursively() }
+    }
     @Test fun optedInOnlineIdleChecksAreBounded() {
         assertTrue(P.shouldCheck(true,true,false,null,100L))
         assertFalse(P.shouldCheck(false,true,false,null,100L))
