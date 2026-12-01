@@ -21,7 +21,7 @@ object JarvisColors {
     val NeonViolet = Color(0xFF8C45FF)
     val SoftViolet = Color(0xFFB37BFF)
 
-    val StatusGreen = Color(0xFF2EF284)
+    val StatusGreen = Color(0xFF1A6BFF)
     val StatusAmber = Color(0xFFFFB830)
     val StatusCrimson = Color(0xFFFF4D6D)
 

@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">JARVIS INFINITY</string>
     <string name="jarvis_header_title">JARVIS INFINITY</string>
-    <string name="jarvis_header_subtitle">V110 MASTER INTELLIGENCE</string>
+    <string name="jarvis_header_subtitle">V113 PREMIUM VOICE INTELLIGENCE</string>
     <string name="status_online">ONLINE</string>
     <string name="status_listening">వింటున్నాను...</string>
     <string name="status_thinking">ఆలోచిస్తున్నాను...</string>

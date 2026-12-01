@@ -10,8 +10,7 @@ import org.json.JSONObject
 import java.util.UUID
 
 enum class SlotProvider(val label: String, val defaultBaseUrl: String, val defaultModel: String, val defaultPaid: Boolean) {
-    GEMINI("Google Gemini Direct", "https://generativelanguage.googleapis.com/v1beta", "gemini-3.5-flash-lite", false),
-    SARVAM("Sarvam AI Voice", "https://api.sarvam.ai", "bulbul:v3", true);
+    GEMINI("Google Gemini Direct", "https://generativelanguage.googleapis.com/v1beta", "gemini-3.5-flash-lite", false);
 
     companion object {
         fun fromStored(raw: String?): SlotProvider? =
@@ -97,19 +96,6 @@ object ApiSlotSelectionPolicy {
                 .thenBy { if (it.lastLatencyMs > 0L) it.lastLatencyMs else Long.MAX_VALUE }
         )
     }
-
-    fun selectSarvamSlot(
-        slots: List<ApiSlot>,
-        allowPaidModels: Boolean,
-        nowMs: Long = System.currentTimeMillis()
-    ): ApiSlot? = slots.filter { slot ->
-        slot.enabled &&
-            slot.apiKey.isNotBlank() &&
-            slot.provider == SlotProvider.SARVAM &&
-            slot.status != SlotStatus.INVALID_AUTH &&
-            !slot.isCoolingDown(nowMs) &&
-            (!slot.isPaidTier || allowPaidModels)
-    }.minByOrNull { it.priority }
 
     fun backoffMsForHttp(code: Int, attempt: Int): Long = when (code) {
         429 -> 60_000L * (attempt.coerceIn(1, 3))
@@ -204,16 +190,15 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
 
     fun deleteSlot(id: String): Unit = synchronized(SLOT_LOCK) {
         val current = loadSlots()
-        val removed = current.firstOrNull { it.id == id } ?: return@synchronized
+        if (current.none { it.id == id }) return@synchronized
         val next = current.filterNot { it.id == id }
         saveSlots(next)
         val s = preferences.settings.value
-        val selected = if (removed.provider == SlotProvider.SARVAM) s.effectiveSarvamKey() else s.effectiveGeminiKey()
-        if (selected.isBlank() || next.none { it.provider == removed.provider && it.apiKey == selected }) {
-            val replacement = next.firstOrNull { it.provider == removed.provider && it.enabled && it.status != SlotStatus.INVALID_AUTH && !it.isCoolingDown() }
+        val selected = s.effectiveGeminiKey()
+        if (selected.isBlank() || next.none { it.apiKey == selected }) {
+            val replacement = next.firstOrNull { it.enabled && it.status != SlotStatus.INVALID_AUTH && !it.isCoolingDown() }
             preferences.update {
-                if (removed.provider == SlotProvider.SARVAM) it.copy(sarvamApiKey = replacement?.apiKey.orEmpty())
-                else it.copy(geminiApiKey = replacement?.apiKey.orEmpty(), geminiChatModel = replacement?.preferredModel ?: it.geminiChatModel)
+                it.copy(geminiApiKey = replacement?.apiKey.orEmpty(), geminiChatModel = replacement?.preferredModel ?: it.geminiChatModel)
             }
         }
     }
@@ -274,14 +259,6 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
         ).sortedWith(compareBy<ApiSlot> { if (s.freeModelPriority && it.isPaidTier) 1 else 0 }
             .thenBy { if (it.apiKey == s.effectiveGeminiKey()) 0 else 1 })
     }
-
-    // Legacy voice interfaces remain source-compatible. No Sarvam credential is loaded or stored.
-    fun getOrderedSarvamSlots(): List<ApiSlot> = emptyList()
-
-    fun getActiveSarvamKeyAndUrl(): Pair<String, String> = "" to SlotProvider.SARVAM.defaultBaseUrl
-
-    @Suppress("UNUSED_PARAMETER")
-    fun recordSarvamOutcome(key: String, code: Int) = Unit
 
     private fun saveSlots(list: List<ApiSlot>) {
         val arr = JSONArray()

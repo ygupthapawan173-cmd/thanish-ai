@@ -28,7 +28,7 @@ internal object GeminiSpeechOutput {
     private val policy = com.example.ai.GeminiModelSelectionPolicy
     private data class Catalog(val hash: String, val models: List<String>, val time: Long)
     @Volatile private var catalog: Catalog? = null
-    suspend fun synthesize(key: String, text: String, voice: String = "Charon", language: String = VoiceSpeechPolicy.language(text, "auto")): Result<ByteArray> = withContext(Dispatchers.IO) {
+    suspend fun synthesize(key: String, text: String, voice: String = "Puck", language: String = VoiceSpeechPolicy.language(text, "auto")): Result<ByteArray> = withContext(Dispatchers.IO) {
         val hash = java.security.MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 255) }
         val now = System.currentTimeMillis()
         val cached = catalog?.takeIf { it.hash == hash && now - it.time in 0L..300_000L }

@@ -6,10 +6,10 @@ import org.junit.Test
 
 class VoiceSpeechPolicyTest {
     @Test fun naturalVoiceSelectionUsesOneSharedAllowlist() {
-        assertEquals(listOf("Charon", "Fenrir", "Puck", "Kore", "Aoede"), VoiceSpeechPolicy.geminiNaturalVoices)
+        assertEquals(listOf("Aoede", "Charon", "Kore", "Fenrir", "Puck", "Leda", "Orus", "Zephyr"), VoiceSpeechPolicy.geminiNaturalVoices)
         VoiceSpeechPolicy.geminiNaturalVoices.forEach { assertEquals(it, VoiceSpeechPolicy.geminiVoice(it)) }
-        assertEquals("Charon", VoiceSpeechPolicy.geminiVoice(""))
-        assertEquals("Charon", VoiceSpeechPolicy.geminiVoice("unknown"))
+        assertEquals("Puck", VoiceSpeechPolicy.geminiVoice(""))
+        assertEquals("Puck", VoiceSpeechPolicy.geminiVoice("unknown"))
     }
 
     @org.junit.Test
@@ -38,6 +38,6 @@ class VoiceSpeechPolicyTest {
         assertEquals("en-IN", VoiceSpeechPolicy.responseLocale("Open camera", "auto"))
         assertTrue(VoiceSpeechPolicy.liveLanguageInstruction("te-IN").contains("must be in Telugu"))
         assertTrue(VoiceSpeechPolicy.transcriptionInstruction("auto").contains("Never translate"))
-        assertEquals("Charon", VoiceSpeechPolicy.premiumMaleVoice("Kore"))
+        assertEquals("Puck", VoiceSpeechPolicy.premiumMaleVoice("Kore"))
     }
 }

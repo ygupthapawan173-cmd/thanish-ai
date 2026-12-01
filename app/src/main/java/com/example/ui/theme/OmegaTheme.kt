@@ -45,7 +45,7 @@ object OmegaColors {
     val IceWhite = Color(0xFFF8FAFC)
     val MutedSlate = Color(0xFF94A3B8)
 
-    val EmeraldLive = Color(0xFF42E5AD)
+    val EmeraldLive = Color(0xFF5B8CFF)
     val AmberWarn = Color(0xFFFFC467)
     val CrimsonErr = Color(0xFFFF738D)
 }

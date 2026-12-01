@@ -29,9 +29,6 @@ data class OmegaSettings(
     val assistantName: String = "JARVIS INFINITY",
     val activeProvider: AiProvider = AiProvider.GEMINI,
     val geminiApiKey: String = "",
-    val sarvamApiKey: String = "",
-    val sarvamSpeaker: String = "shubh_enhi_ads",
-    val sarvamModel: String = "bulbul:v4-flash",
     val geminiChatModel: String = "gemini-3.5-flash-lite",
     val geminiLiveVoiceModel: String = "gemini-3.8-live",
     val intelligenceMode: IntelligenceMode = IntelligenceMode.SMART,
@@ -59,7 +56,6 @@ data class OmegaSettings(
     val voicePlaybackSpeed: Float = 1f
 ) {
     fun effectiveGeminiKey(): String = geminiApiKey.trim()
-    fun effectiveSarvamKey(): String = sarvamApiKey.trim()
 
     fun activeChatModel(): String = geminiChatModel.trim().ifEmpty { AiProvider.GEMINI.defaultChatModel }
 }
@@ -77,7 +73,7 @@ class OmegaPreferences(context: Context) {
     init {
         prefs.edit().remove(KEY_OPENAI_KEY).remove(KEY_LEGACY_OPENROUTER_KEY)
             .remove(KEY_OPENAI_MODEL).remove(KEY_OPENAI_BASE_URL).remove("openai_live_model")
-            .remove(KEY_SARVAM_KEY).remove(KEY_TAVILY_SEARCH_KEY).remove(KEY_EXA_SEARCH_KEY)
+            .remove(KEY_SARVAM_KEY).remove(KEY_SARVAM_SPEAKER).remove(KEY_SARVAM_MODEL).remove(KEY_TAVILY_SEARCH_KEY).remove(KEY_EXA_SEARCH_KEY)
             .remove("gateway_base_url")
             .remove("english_voice_pack").remove("offline_english_speaker")
             .remove("tts_pitch").remove("tts_style").remove("tts_speed")
@@ -98,8 +94,6 @@ class OmegaPreferences(context: Context) {
             assistantName = "JARVIS INFINITY",
             activeProvider = provider,
             geminiApiKey = KeystoreCryptoManager.decrypt(prefs.getString(KEY_GEMINI_KEY, "").orEmpty()),
-            sarvamSpeaker = prefs.getString(KEY_SARVAM_SPEAKER, "shubh_enhi_ads")?.ifBlank { "shubh_enhi_ads" } ?: "shubh_enhi_ads",
-            sarvamModel = prefs.getString(KEY_SARVAM_MODEL, "bulbul:v4-flash")?.ifBlank { "bulbul:v4-flash" } ?: "bulbul:v4-flash",
             geminiChatModel = prefs.getString(KEY_GEMINI_CHAT_MODEL, "gemini-3.5-flash-lite")?.ifBlank { "gemini-3.5-flash-lite" } ?: "gemini-3.5-flash-lite",
             geminiLiveVoiceModel = prefs.getString(KEY_GEMINI_LIVE_MODEL, "gemini-3.8-live")?.ifBlank { "gemini-3.8-live" } ?: "gemini-3.8-live",
             intelligenceMode = IntelligenceMode.fromStored(prefs.getString(KEY_INTEL_MODE, null)),
@@ -145,8 +139,7 @@ class OmegaPreferences(context: Context) {
     @Synchronized
     fun update(transform: (OmegaSettings) -> OmegaSettings) {
         val old = _settings.value
-        val u = transform(old).copy(assistantName = "JARVIS INFINITY", activeProvider = AiProvider.GEMINI,
-            sarvamApiKey = "")
+        val u = transform(old).copy(assistantName = "JARVIS INFINITY", activeProvider = AiProvider.GEMINI)
         val geminiEnc = keepOrProtect(u.geminiApiKey, old.geminiApiKey, KEY_GEMINI_KEY)
         val releaseTokEnc = keepOrProtect(u.releaseAuthToken, old.releaseAuthToken, KEY_RELEASE_TOKEN)
 
@@ -155,10 +148,10 @@ class OmegaPreferences(context: Context) {
             .putString(KEY_PROVIDER, u.activeProvider.name)
             .putString(KEY_GEMINI_KEY, geminiEnc)
             .remove(KEY_SARVAM_KEY)
+            .remove(KEY_SARVAM_SPEAKER)
+            .remove(KEY_SARVAM_MODEL)
             .remove(KEY_TAVILY_SEARCH_KEY)
             .remove(KEY_EXA_SEARCH_KEY)
-            .putString(KEY_SARVAM_SPEAKER, u.sarvamSpeaker.trim().ifEmpty { "shubh_enhi_ads" })
-            .putString(KEY_SARVAM_MODEL, u.sarvamModel.trim().ifEmpty { "bulbul:v4-flash" })
             .putString(KEY_GEMINI_CHAT_MODEL, u.geminiChatModel.trim().ifEmpty { "gemini-3.5-flash-lite" })
             .putString(KEY_GEMINI_LIVE_MODEL, u.geminiLiveVoiceModel.trim().ifEmpty { "gemini-3.8-live" })
             .putString(KEY_INTEL_MODE, u.intelligenceMode.name)
@@ -214,8 +207,6 @@ class OmegaPreferences(context: Context) {
             put("activeProvider", s.activeProvider.name)
             put("geminiChatModel", s.geminiChatModel)
             put("geminiLiveVoiceModel", s.geminiLiveVoiceModel)
-            put("sarvamSpeaker", s.sarvamSpeaker)
-            put("sarvamModel", s.sarvamModel)
             put("intelligenceMode", s.intelligenceMode.name)
             put("releaseRepoSlug", s.releaseRepoSlug)
             put("autoCheckVerifiedUpdates", s.autoCheckVerifiedUpdates)

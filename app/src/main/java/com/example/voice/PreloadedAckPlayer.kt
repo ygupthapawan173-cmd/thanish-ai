@@ -151,7 +151,7 @@ object PreloadedAckPlayer {
             } else audio.requestAudioFocus(listener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
             if (granted != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
                 com.example.security.CrashRecoveryHandler.recordAudioFocus("Wake acknowledgement: audio focus denied" + if (retryFocus) " — retrying once" else " — skipped safely")
-                usingCachedSarvamAudio = false
+                usingCachedLocalAudio = false
                 if (retryFocus) {
                     done = true
                     clear()
@@ -175,7 +175,7 @@ object PreloadedAckPlayer {
                     clear()
                     false
                 } else {
-                    usingCachedSarvamAudio = true
+                    usingCachedLocalAudio = true
                     lastMeasuredAckMs = (SystemClock.elapsedRealtime() - detectedAt).coerceAtLeast(1L)
                     com.example.security.CrashRecoveryHandler.recordAudioFocus("Wake acknowledgement: SoundPool audio focus granted")
                     com.example.ai.MasterIntelligenceCore.recordSuccess(com.example.ai.EngineId.VOICE,
@@ -196,7 +196,7 @@ object PreloadedAckPlayer {
     @Volatile var lastMeasuredAckMs: Long = 0L
         private set
 
-    @Volatile var usingCachedSarvamAudio: Boolean = false
+    @Volatile var usingCachedLocalAudio: Boolean = false
         private set
 
     // Fixed, locally generated English "Yes boss." (eSpeak, 0.684s mono MP3).
@@ -258,7 +258,7 @@ object PreloadedAckPlayer {
         val play = Runnable {
             lastMeasuredAckMs = 0L
             preparePredictiveReadiness(context)
-            usingCachedSarvamAudio = predictiveReady
+            usingCachedLocalAudio = predictiveReady
             if (playPreloaded(context, wakeDetectedAtElapsedMs, onDone)) return@Runnable
             // Fixed local audio fallback if SoundPool is still loading.
             if (predictiveReady) playCachedMp3(context, ramAckCache, wakeDetectedAtElapsedMs, onDone)
@@ -270,7 +270,7 @@ object PreloadedAckPlayer {
     private fun playCachedMp3(context: Context, bytes: ByteArray, wakeDetectedAtMs: Long, onDone: () -> Unit, allowChimeFallback: Boolean = true) {
         main.post {
             val player = runCatching { MediaPlayer() }.getOrElse {
-                usingCachedSarvamAudio = false
+                usingCachedLocalAudio = false
                 if (allowChimeFallback) playInstantChime(context, wakeDetectedAtMs, onDone) else onDone()
                 return@post
             }
@@ -294,7 +294,7 @@ object PreloadedAckPlayer {
                 legacyListener = null
                 com.example.control.AgentHudBus.setTtsBusy(player, false)
                 if (failed && !started) {
-                    usingCachedSarvamAudio = false
+                    usingCachedLocalAudio = false
                     if (allowChimeFallback) {
                         playInstantChime(context, wakeDetectedAtMs, onDone)
                         return
@@ -319,7 +319,7 @@ object PreloadedAckPlayer {
                 }
                 if (granted != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
                     com.example.security.CrashRecoveryHandler.recordAudioFocus("Wake acknowledgement: audio focus denied")
-                    usingCachedSarvamAudio = false
+                    usingCachedLocalAudio = false
                     doneOnce(); return@post
                 }
                 com.example.security.CrashRecoveryHandler.recordAudioFocus("Wake acknowledgement: audio focus granted")
@@ -369,7 +369,7 @@ object PreloadedAckPlayer {
 
     private fun playInstantChime(context: Context, wakeDetectedAtMs: Long, onDone: () -> Unit) {
         main.post {
-            usingCachedSarvamAudio = false
+            usingCachedLocalAudio = false
             val audio = context.applicationContext.getSystemService(AudioManager::class.java) ?: run { onDone(); return@post }
             var track: AudioTrack? = null
             var request: AudioFocusRequest? = null

@@ -124,7 +124,7 @@ data class PanduUiState(
     val bgServiceStatus: String = "Idle",
     val voiceBenchmark: VoiceEngineBenchmark = VoiceEngineBenchmark(),
     val measuredAckLatencyMs: Long = 0L,
-    val ackUsingSarvamCache: Boolean = false,
+    val ackUsingLocalCache: Boolean = false,
     val liveDuplexState: LiveDuplexState = LiveDuplexState(),
     val discoveredGeminiModels: List<String> = emptyList(),
     val discoveredGeminiLiveModels: List<String> = emptyList(),
@@ -187,8 +187,6 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     private val voiceInputController = VoiceInputController(
         context = appContext,
         owner = "foreground-main",
-        sarvamKeyProvider = { slotManager.getActiveSarvamKeyAndUrl().first },
-        onSarvamRejected = { key, code -> slotManager.recordSarvamOutcome(key, code) },
         geminiKeyProvider = { slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty() },
         cloudConsentProvider = { preferences.settings.value.cloudAudioConsentGranted && !preferences.settings.value.micPrivacyMuted }
     ) { spokenText ->
@@ -414,7 +412,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch(engineHandler) {
             OnlineBackgroundVoiceService.wakeAckResult.collect { (ms, spoken) ->
-                _uiState.update { it.copy(measuredAckLatencyMs = ms, ackUsingSarvamCache = spoken) }
+                _uiState.update { it.copy(measuredAckLatencyMs = ms, ackUsingLocalCache = spoken) }
             }
         }
         viewModelScope.launch(engineHandler) {
@@ -430,7 +428,6 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
 
 
 
-    private fun effectiveSarvamKey(): String = slotManager.getActiveSarvamKeyAndUrl().first
 
     private val navigationHistory = java.util.ArrayDeque<Pair<JarvisTab, Int>>()
 
@@ -482,7 +479,6 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         val s = preferences.settings.value
         return when (provider) {
             SlotProvider.GEMINI -> s.effectiveGeminiKey()
-            SlotProvider.SARVAM -> s.effectiveSarvamKey()
         }
     }
 
@@ -490,7 +486,6 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         preferences.update { s ->
             when (provider) {
                 SlotProvider.GEMINI -> s.copy(geminiApiKey = slot?.apiKey.orEmpty(), geminiChatModel = slot?.preferredModel ?: s.geminiChatModel)
-                SlotProvider.SARVAM -> s.copy(sarvamApiKey = slot?.apiKey.orEmpty())
             }
         }
     }
@@ -800,7 +795,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     measuredAckLatencyMs = PreloadedAckPlayer.lastMeasuredAckMs,
-                    ackUsingSarvamCache = PreloadedAckPlayer.usingCachedSarvamAudio
+                    ackUsingLocalCache = PreloadedAckPlayer.usingCachedLocalAudio
                 )
             }
             wakeAckInProgress = false
@@ -864,10 +859,10 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     measuredAckLatencyMs = PreloadedAckPlayer.lastMeasuredAckMs,
-                    ackUsingSarvamCache = PreloadedAckPlayer.usingCachedSarvamAudio,
+                    ackUsingLocalCache = PreloadedAckPlayer.usingCachedLocalAudio,
                     voiceTestStatus = when {
                         PreloadedAckPlayer.lastMeasuredAckMs <= 0L -> "Acknowledgement playback not verified"
-                        PreloadedAckPlayer.usingCachedSarvamAudio -> "Spoken ack started in ${PreloadedAckPlayer.lastMeasuredAckMs}ms"
+                        PreloadedAckPlayer.usingCachedLocalAudio -> "Spoken ack started in ${PreloadedAckPlayer.lastMeasuredAckMs}ms"
                         else -> "Local spoken acknowledgement unavailable — chime fallback"
                     }
                 )
@@ -1297,7 +1292,6 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         val cur = _uiState.value
         val s = cur.settings
         val hasGem = effectiveGeminiKey().isNotBlank()
-        val hasSarvam = effectiveSarvamKey().isNotBlank()
         val catalog = ModelCatalogPolicy.evaluateCatalog(
             discoveredGemini = cur.discoveredGeminiModels,
             hasGeminiKey = hasGem
@@ -1308,7 +1302,6 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             hasInternet = cur.internetValidated,
             isLocked = locked,
             cloudConsentGranted = s.cloudAudioConsentGranted,
-            hasSarvamKey = hasSarvam,
             hasGeminiKey = hasGem
         )
 
@@ -1327,10 +1320,10 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             DashboardIndicator("5", "Gemini API", "$healthySlots/${enabledSlots.size} Ready", "Encrypted slots • automatic model switching", healthySlots > 0, JarvisTab.SETTINGS, 0),
             DashboardIndicator("6", "Master Intelligence", "${s.intelligenceMode.label} Mode", cur.lastDomainLabel, true, JarvisTab.AI_BRAIN),
             DashboardIndicator("7", "Live Internet Search", if (s.webSearchGrounding) "Grounding ON" else "Grounding OFF", if (s.deepResearchEnabled) "Deep Research Ready" else "Standard Search", s.webSearchGrounding, JarvisTab.AI_BRAIN),
-            DashboardIndicator("8", "Streaming Voice STT", voiceBench.selectedEngine.label, if (voiceBench.sarvamLatencyMs > 0L) "Saaras V4 ${voiceBench.sarvamLatencyMs}ms" else voiceBench.reason, voiceBench.selectedEngine != StreamingVoiceEngineKind.LOCAL_KEYWORD_WAKE || !cur.internetValidated, JarvisTab.VOICE),
+            DashboardIndicator("8", "Streaming Voice STT", voiceBench.selectedEngine.label, if (voiceBench.geminiLatencyMs > 0L) "Gemini ${voiceBench.geminiLatencyMs}ms" else voiceBench.reason, voiceBench.selectedEngine != StreamingVoiceEngineKind.LOCAL_KEYWORD_WAKE || !cur.internetValidated, JarvisTab.VOICE),
             DashboardIndicator("9", "Wake Engine (FGS)", if (s.wakeWordEnabled) "Enabled" else "Off", cur.bgServiceStatus, cur.bgServiceStatus.startsWith("Listening • Offline local wake"), JarvisTab.VOICE),
-            DashboardIndicator("10", "Yes Boss Ack Latency", if (PreloadedAckPlayer.lastMeasuredAckMs > 0L) "${PreloadedAckPlayer.lastMeasuredAckMs}ms" else "Tap Test Ack", if (PreloadedAckPlayer.usingCachedSarvamAudio) "Preloaded offline voice" else "Instant local tone", PreloadedAckPlayer.lastMeasuredAckMs in 1L..500L, JarvisTab.VOICE),
-            DashboardIndicator("11", "Telugu Voice", if (hasSarvam || hasGem) "Cloud configured" else "Android offline fallback", cur.ttsStatusNote, com.example.ai.MasterIntelligenceCore.snapshot.value.engines[com.example.ai.EngineId.VOICE]?.verifiedAtMs?.let { it > 0L } == true, JarvisTab.VOICE),
+            DashboardIndicator("10", "Yes Boss Ack Latency", if (PreloadedAckPlayer.lastMeasuredAckMs > 0L) "${PreloadedAckPlayer.lastMeasuredAckMs}ms" else "Tap Test Ack", if (PreloadedAckPlayer.usingCachedLocalAudio) "Preloaded offline voice" else "Instant local tone", PreloadedAckPlayer.lastMeasuredAckMs in 1L..500L, JarvisTab.VOICE),
+            DashboardIndicator("11", "Telugu Voice", if (hasGem) "Cloud configured" else "Android offline fallback", cur.ttsStatusNote, com.example.ai.MasterIntelligenceCore.snapshot.value.engines[com.example.ai.EngineId.VOICE]?.verifiedAtMs?.let { it > 0L } == true, JarvisTab.VOICE),
             DashboardIndicator("12", "Live Duplex Audio", if (liveConnected) "Connected" else "Standby", if (cur.liveDuplexState.isConnected) cur.liveDuplexState.activeModel else s.geminiLiveVoiceModel, liveConnected, JarvisTab.VOICE),
             DashboardIndicator("13", "Internet Health", cur.networkLabel, if (cur.internetValidated) "Ready for live research" else "Offline fallback mode", cur.internetValidated, JarvisTab.SETTINGS, 2),
             DashboardIndicator("14", "Battery Telemetry", "${cur.batteryPercent}%", if (cur.isCharging) "Charging now" else "Discharging", cur.batteryPercent > 20 || cur.isCharging, JarvisTab.CONTROL),
@@ -1347,7 +1340,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                 catalogStatuses = catalog,
                 voiceBenchmark = voiceBench,
                 measuredAckLatencyMs = PreloadedAckPlayer.lastMeasuredAckMs,
-                ackUsingSarvamCache = PreloadedAckPlayer.usingCachedSarvamAudio,
+                ackUsingLocalCache = PreloadedAckPlayer.usingCachedLocalAudio,
                 indicators = indicators
             )
         }

@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "OmegaPanduV18Supreme"
+rootProject.name = "JARVIS-INFINITY"
 include(":app")

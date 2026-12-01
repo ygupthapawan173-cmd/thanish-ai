@@ -20,7 +20,7 @@ import com.example.data.IntelligenceMode
 import com.example.data.SlotProvider
 import com.example.data.SlotStatus
 import com.example.voice.HandsFreeWakePolicy
-import com.example.voice.SarvamVoiceClient
+import com.example.voice.VoiceSpeechPolicy
 import com.example.voice.StreamingVoiceEngineKind
 import com.example.voice.VoiceEngineSelector
 import org.json.JSONArray
@@ -66,7 +66,7 @@ class V110MasterIntelligenceTest {
         assertEquals(freeGemini, brain.filter { it.provider == "GEMINI" && it.freeTierEligible }.map { it.officialId })
         assertTrue(brain.none { it.provider == "OPENAI" })
         assertEquals(listOf(
-            "saaras:v4", "gemini-3.8-live", "gemini-3-flash-live", "gemini-2.5-flash-native-audio-dialog",
+            "gemini-3.8-live", "gemini-3-flash-live", "gemini-2.5-flash-native-audio-dialog",
             "gemini-3.8-live-extended-thinking", "gemini-3.5-transcribe-live"
         ), ModelCatalogPolicy.REQUESTED_VOICE_MODELS.map { it.officialId })
         assertEquals(20, KnowledgeDomain.entries.size)
@@ -252,28 +252,24 @@ class V110MasterIntelligenceTest {
     }
 
     @Test
-    fun sarvamVoiceVoiceEngineSelectorWakeAndSelfUpgradePoliciesWork() {
-        assertEquals(4, SarvamVoiceClient.MALE_SPEAKERS.size)
-        assertEquals(4, SarvamVoiceClient.MALE_SPEAKERS.map { it.id }.distinct().size)
-        assertEquals(2, SarvamVoiceClient.MALE_SPEAKERS.count { it.model == "bulbul:v4-flash" })
-        assertEquals("te-IN", SarvamVoiceClient.detectLanguageCode("ఈరోజు వార్తలు", "auto"))
-        assertEquals("en-IN", SarvamVoiceClient.detectLanguageCode("Hello Boss", "auto"))
-        val normTe = SarvamVoiceClient.normalizeForSarvamSpeech("32°C & 50%```val x=1```", true)
+    fun geminiVoiceEngineSelectorWakeAndSelfUpgradePoliciesWork() {
+        assertEquals("te-IN", VoiceSpeechPolicy.responseLocale("ఈరోజు వార్తలు", "auto"))
+        assertEquals("en-IN", VoiceSpeechPolicy.responseLocale("Hello Boss", "auto"))
+        val normTe = VoiceSpeechPolicy.normalizeForSpeech("32°C & 50%```val x=1```", true)
         assertTrue(normTe.contains("డిగ్రీల") && normTe.contains("శాతం"))
 
-        VoiceEngineSelector.recordLatency(StreamingVoiceEngineKind.SARVAM_SAARAS_V4, 240L)
         VoiceEngineSelector.recordLatency(StreamingVoiceEngineKind.GEMINI_TRANSCRIBE_LIVE, 510L)
         assertEquals(
             StreamingVoiceEngineKind.LOCAL_KEYWORD_WAKE,
-            VoiceEngineSelector.selectBest(hasInternet = true, isLocked = true, cloudConsentGranted = true, hasSarvamKey = true, hasGeminiKey = true).selectedEngine
+            VoiceEngineSelector.selectBest(hasInternet = true, isLocked = true, cloudConsentGranted = true, hasGeminiKey = true).selectedEngine
         )
         assertEquals(
             StreamingVoiceEngineKind.LOCAL_KEYWORD_WAKE,
-            VoiceEngineSelector.selectBest(hasInternet = true, isLocked = false, cloudConsentGranted = false, hasSarvamKey = true, hasGeminiKey = true).selectedEngine
+            VoiceEngineSelector.selectBest(hasInternet = true, isLocked = false, cloudConsentGranted = false, hasGeminiKey = true).selectedEngine
         )
         assertEquals(
-            StreamingVoiceEngineKind.SARVAM_SAARAS_V4,
-            VoiceEngineSelector.selectBest(hasInternet = true, isLocked = false, cloudConsentGranted = true, hasSarvamKey = true, hasGeminiKey = true).selectedEngine
+            StreamingVoiceEngineKind.GEMINI_TRANSCRIBE_LIVE,
+            VoiceEngineSelector.selectBest(hasInternet = true, isLocked = false, cloudConsentGranted = true, hasGeminiKey = true).selectedEngine
         )
 
         assertTrue(HandsFreeWakePolicy.matchesPartialWake("Hey JARVIS what time is it"))

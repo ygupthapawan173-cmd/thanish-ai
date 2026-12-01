@@ -65,7 +65,7 @@ class GeminiLiveDuplexEngine(
     private val liveModelProvider: () -> String,
     private val backgroundOwned: Boolean = false,
     private val allowedProvider: () -> Boolean = { true },
-    private val voiceNameProvider: () -> String = { "Charon" },
+    private val voiceNameProvider: () -> String = { "Puck" },
     private val singleTurn: Boolean = false,
     private val onTurnFinished: () -> Unit = {},
     private val onAuthRejected: (String, Int) -> Unit = { _, _ -> },

@@ -71,7 +71,16 @@ for removed in ('voice/PorcupineWakeConfig.kt', 'voice/SherpaWakeSession.kt', 'v
 assert 'OPENROUTER_API_KEY' not in gradle
 assert 'OPENAI_LIVE_TRANSCRIBE' not in (root / 'java/com/example/voice/VoiceEngineSelector.kt').read_text()
 assert 'enum class Pack' not in (root / 'java/com/example/voice/OfflineHdVoicePacks.kt').read_text()
-assert 'KotlinPcmVad' in (root / 'java/com/example/voice/SarvamRealtimeSttClient.kt').read_text()
+# Retired provider code must not reappear. Shared STT state and speech normalization are Gemini-owned.
+for retired in ('voice/SarvamRealtimeSttClient.kt', 'voice/SarvamVoiceClient.kt'):
+    assert not (root / 'java/com/example' / retired).exists(), f'Retired source: {retired}'
+assert 'data class StreamSttState' in (root / 'java/com/example/voice/CloudTranscribeClient.kt').read_text()
+assert 'normalizeForSpeech' in (root / 'java/com/example/voice/VoiceSpeechPolicy.kt').read_text()
+assert 'const val MAX_SLOTS = 2' in (root / 'java/com/example/data/ApiSlotManager.kt').read_text()
+assert 'searchKeyless' in (root / 'java/com/example/ai/WebResearchClient.kt').read_text()
+for p in root.rglob('*.kt'):
+    text = p.read_text()
+    assert 'api.sarvam.ai' not in text and 'api.tavily.com' not in text and 'api.exa.ai' not in text, f'Retired provider endpoint in {p}'
 assert 'KotlinPcmVad' in (root / 'java/com/example/voice/PcmVadWindow.kt').read_text()
 input_source = (root / 'java/com/example/voice/VoiceInputController.kt').read_text()
 wake_source = (root / 'java/com/example/omega/OnlineBackgroundVoiceService.kt').read_text()

@@ -35,7 +35,7 @@ data class RequestedVoiceModelSpec(
 
 /**
  * Official 2026 Model Catalog Policy (Sections 3, 6, 16):
- * - Includes ONLY Google Gemini and Sarvam AI models.
+ * - Includes ONLY Google Gemini models.
  * - Excludes removed third-party families (Claude, DeepSeek, Qwen, Grok, Kimi, Mistral, Llama, GPT-OSS).
  * - Never fabricates availability: resolves requested targets strictly against authenticated catalog discovery.
  */
@@ -55,14 +55,6 @@ object ModelCatalogPolicy {
         }
 
     val REQUESTED_VOICE_MODELS: List<RequestedVoiceModelSpec> = listOf(
-        RequestedVoiceModelSpec(
-            displayName = "Sarvam Saaras V4",
-            officialId = "saaras:v4",
-            provider = "SARVAM",
-            endpoint = "wss://api.sarvam.ai/speech-to-text-realtime/ws",
-            fallbackIds = listOf("saarika:v2.5"),
-            verifiedRole = "Streaming TE+EN mixed STT & Online Wake"
-        ),
         RequestedVoiceModelSpec(
             displayName = "Gemini 3.8 Live",
             officialId = "gemini-3.8-live",

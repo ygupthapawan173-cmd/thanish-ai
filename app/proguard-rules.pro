@@ -14,5 +14,3 @@
 -dontwarn java.awt.HeadlessException
 -dontwarn java.awt.Window
 
-# WorkManager instantiates this worker by class name.
--keep class com.example.omega.DailyRoutineWorker { public <init>(android.content.Context, androidx.work.WorkerParameters); }

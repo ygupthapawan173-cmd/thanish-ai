@@ -60,7 +60,7 @@ class MasterFeatureRuntimeTest {
         val done=CountDownLatch(1)
         PreloadedAckPlayer.playImmediateAck(context,"en-IN",SystemClock.elapsedRealtime()){done.countDown()}
         assertTrue("Ack completion timeout",done.await(5,TimeUnit.SECONDS))
-        assertFalse("Expected uncached local chime in clean test device",PreloadedAckPlayer.usingCachedSarvamAudio)
+        assertFalse("Expected uncached local chime in clean test device",PreloadedAckPlayer.usingCachedLocalAudio)
         val ms=PreloadedAckPlayer.lastMeasuredAckMs
         Log.i("JarvisMaster","ack local playback start ms=$ms (excludes wake detection)")
         assertTrue("Ack playback did not start or took more than 2 seconds",ms in 1L..2000L)

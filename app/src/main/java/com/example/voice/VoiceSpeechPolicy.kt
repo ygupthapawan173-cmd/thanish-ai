@@ -2,8 +2,8 @@ package com.example.voice
 
 internal object VoiceSpeechPolicy {
     // Shared selection for Live, persisted preferences and Gemini speech synthesis.
-    val geminiNaturalVoices = listOf("Charon", "Fenrir", "Puck", "Kore", "Aoede")
-    fun geminiVoice(name: String): String = name.takeIf { it in geminiNaturalVoices } ?: "Charon"
+    val geminiNaturalVoices = listOf("Aoede", "Charon", "Kore", "Fenrir", "Puck", "Leda", "Orus", "Zephyr")
+    fun geminiVoice(name: String): String = name.takeIf { it in geminiNaturalVoices } ?: "Puck"
 
     // Central language policy. Response language and literal speech pronunciation
     // are distinct: never reinterpret a literal Telugu string as English audio.
@@ -36,7 +36,7 @@ internal object VoiceSpeechPolicy {
     } + " Transcribe exactly what was spoken in the original languages. Never translate, paraphrase or invent words."
 
     fun premiumMaleVoice(configured: String): String =
-        configured.takeIf { it in listOf("Charon", "Fenrir", "Puck") } ?: "Charon"
+        configured.takeIf { it in listOf("Charon", "Fenrir", "Puck") } ?: "Puck"
 
     // Android Voice has no gender field. Never infer male from a substring of "female".
     fun isMaleVoiceName(name: String): Boolean {
@@ -50,6 +50,22 @@ internal object VoiceSpeechPolicy {
         if (preview == "te-IN" || preview == "en-IN") return preview
         return recognizedLocale(text, if (configured == "en-IN") "en-IN" else "te-IN")
     }
+    fun normalizeForSpeech(rawText: String, isTelugu: Boolean): String {
+        return rawText
+            .replace(Regex("```[\\s\\S]*?```"), if (isTelugu) " కోడ్ వివరాలు స్క్రీన్‌పై ఉన్నాయి. " else " Code shown on screen. ")
+            .replace(Regex("https?://\\S+"), if (isTelugu) " లింక్ " else " link ")
+            .replace("*", "")
+            .replace("#", "")
+            .replace("`", "")
+            .replace("•", ", ")
+            .replace("°C", if (isTelugu) " డిగ్రీల సెల్సియస్" else " degrees Celsius")
+            .replace("%", if (isTelugu) " శాతం" else " percent")
+            .replace("&", if (isTelugu) " మరియు " else " and ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(2400)
+    }
+
     fun geminiPrompt(text: String, language: String): String {
         val style = if (language == "te-IN")
             "Speak naturally in conversational Andhra Telugu, with relaxed normal speaking pace and brief natural pauses. Pronounce Telugu words clearly and preserve English words with natural English pronunciation. Avoid rushed or robotic syllable timing."

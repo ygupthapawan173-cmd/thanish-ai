@@ -111,7 +111,7 @@ object MasterAiBrain {
         RegexOption.IGNORE_CASE
     )
     private val TECH = Regex(
-        "\\b(?:ai|llm|gpu|npu|semiconductor|robotics|quantum computing|satellite|android 16|gemini|openai|sarvam)\\b",
+        "\\b(?:ai|llm|gpu|npu|semiconductor|robotics|quantum computing|satellite|android 16|gemini|openai)\\b",
         RegexOption.IGNORE_CASE
     )
     private val LOGIC = Regex(

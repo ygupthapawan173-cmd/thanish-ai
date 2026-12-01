@@ -365,7 +365,7 @@ class OnlineBackgroundVoiceService : Service() {
                 ackPlaying = false
                 ackDeadline = 0L
                 _wakeAckResult.value = PreloadedAckPlayer.lastMeasuredAckMs to
-                    (PreloadedAckPlayer.usingCachedSarvamAudio && PreloadedAckPlayer.lastMeasuredAckMs > 0L)
+                    (PreloadedAckPlayer.usingCachedLocalAudio && PreloadedAckPlayer.lastMeasuredAckMs > 0L)
                 when (phase) {
                     "Live" -> Unit // The socket is already opening; capture gate is now open.
                     "Locked acknowledgement" -> returnToWake("Listening for Hey JARVIS")
@@ -426,8 +426,6 @@ class OnlineBackgroundVoiceService : Service() {
         input = VoiceInputController(
             context = this,
             owner = "background-capture",
-            sarvamKeyProvider = { slotManager.getActiveSarvamKeyAndUrl().first },
-            onSarvamRejected = { key, code -> slotManager.recordSarvamOutcome(key, code) },
             geminiKeyProvider = { slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty() },
             cloudConsentProvider = { prefs.settings.value.cloudAudioConsentGranted && !prefs.settings.value.micPrivacyMuted }
         ) { text -> accept(text) }

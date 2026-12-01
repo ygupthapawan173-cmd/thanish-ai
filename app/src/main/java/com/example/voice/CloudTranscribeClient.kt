@@ -20,6 +20,16 @@ import org.json.JSONArray
 import java.util.concurrent.TimeUnit
 import kotlin.math.sqrt
 
+data class StreamSttState(
+    val isListening: Boolean = false,
+    val partialTranscript: String = "",
+    val amplitude: Float = 0f,
+    val measuredConnectLatencyMs: Long = 0L,
+    val engineName: String = "Gemini Live transcription",
+    val diagnosticsNote: String = "Ready",
+    val error: String? = null
+)
+
 /** One microphone lease, one provider; supports bounded continuous online wake sessions. No cloud audio before consent. */
 internal class CloudTranscribeClient(
     private val engine: StreamingVoiceEngineKind,

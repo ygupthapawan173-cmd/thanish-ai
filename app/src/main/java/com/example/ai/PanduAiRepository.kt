@@ -173,7 +173,6 @@ class PanduAiRepository(
         val urls = slotManager.getOrderedChatSlots().map { slot ->
             if (slot.provider == SlotProvider.GEMINI) "https://generativelanguage.googleapis.com" else slot.baseUrl
         }.toMutableList()
-        if (s.cloudAudioConsentGranted && s.effectiveSarvamKey().isNotBlank()) urls.add("https://api.sarvam.ai")
         urls.distinct().take(3).forEach { url -> launch { ConnectionRecoveryManager.prewarm(url) } }
     }
 
@@ -254,28 +253,6 @@ class PanduAiRepository(
                     // A single model's failure is not proof that this key is invalid.
                     if (code == 401) slotManager.recordOutcome(slot.id, code, latency, e.message)
                     ConnectionDiagnosticResult(false, slot.provider.label, slot.preferredModel, latency, e.message ?: "Gemini test failed", code)
-                }
-            }
-            SlotProvider.SARVAM -> {
-                try {
-                    val res = com.example.voice.SarvamVoiceClient.testConnection(slot.apiKey)
-                    val latency = (System.currentTimeMillis() - started).coerceAtLeast(1L)
-                    res.fold(
-                        onSuccess = { info ->
-                            slotManager.recordOutcome(slot.id, 200, latency, null)
-                            ConnectionDiagnosticResult(true, slot.provider.label, slot.preferredModel, latency, "CONNECTED (${latency}ms) • $info", 200)
-                        },
-                        onFailure = { err ->
-                            val code = parseHttpCode(err.message)
-                            slotManager.recordOutcome(slot.id, code, latency, err.message)
-                            ConnectionDiagnosticResult(false, slot.provider.label, slot.preferredModel, latency, err.message ?: "Sarvam connection failed", code)
-                        }
-                    )
-                } catch (e: Exception) {
-                    if (e is CancellationException) throw e
-                    val latency = (System.currentTimeMillis() - started).coerceAtLeast(1L)
-                    slotManager.recordOutcome(slot.id, 0, latency, e.message)
-                    ConnectionDiagnosticResult(false, slot.provider.label, slot.preferredModel, latency, e.message ?: "Sarvam test failed", 0)
                 }
             }
         }
@@ -527,7 +504,6 @@ class PanduAiRepository(
                                 onActivityChange(state, detail)
                             }
                         )
-                        SlotProvider.SARVAM -> throw IOException("Sarvam slot is dedicated to Voice engine")
                     }
                 }.recoverCatching { error ->
                     if (error is CancellationException) throw error
