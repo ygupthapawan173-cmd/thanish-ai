@@ -5,6 +5,14 @@ import java.nio.ByteOrder
 
 /** Validate the canonical PCM WAV emitted by the local neural voice engine before caching. */
 internal object AckCachePolicy {
+    // Maximum 2 seconds of canonical mono PCM. Preserve bounded wake handoff.
+    fun premiumDurationMs(bytes: ByteArray?): Long? {
+        if (!validWav(bytes) || bytes == null) return null
+        val rate = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(24)
+        val duration = (bytes.size - 44L) * 1000L / (rate * 2L)
+        return duration.takeIf { it in 250L..2000L }
+    }
+
     fun validWav(bytes: ByteArray?): Boolean {
         if (bytes == null || bytes.size !in 46..2_000_000 || bytes.size % 2 != 0) return false
         val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)

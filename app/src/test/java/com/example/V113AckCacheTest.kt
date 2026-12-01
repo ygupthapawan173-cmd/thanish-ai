@@ -26,4 +26,11 @@ class V113AckCacheTest {
         assertNull(policy.useLocal(true, true, false, 0))
         assertEquals(false, policy.useLocal(false, true, true, 0))
     }
+
+    @Test fun premiumAckRequiresBoundedCanonicalPcm() {
+        assertEquals(1000L, AckCachePolicy.premiumDurationMs(GeminiSpeechOutput.wav(ByteArray(48000), 24000)))
+        assertNull(AckCachePolicy.premiumDurationMs(GeminiSpeechOutput.wav(ByteArray(4), 24000)))
+        assertNull(AckCachePolicy.premiumDurationMs(GeminiSpeechOutput.wav(ByteArray(144000), 24000)))
+        assertNull(AckCachePolicy.premiumDurationMs(ByteArray(48044)))
+    }
 }

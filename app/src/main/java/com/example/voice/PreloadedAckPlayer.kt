@@ -22,6 +22,46 @@ object PreloadedAckPlayer {
     private var soundPool: SoundPool? = null
     private var soundId = 0
     private var soundReady = false
+    private var premiumId = 0
+    @Volatile var premiumAckReady = false
+        private set
+    private var premiumDurationMs = 0L
+    private fun premiumFile(context: Context) = java.io.File(context.applicationContext.noBackupFilesDir, "premium_yes_boss.wav")
+
+    private fun loadPremium(context: Context, pool: SoundPool) {
+        if (premiumId != 0) return
+        val file = premiumFile(context)
+        val bytes = runCatching { file.takeIf { it.length() in 46L..192_044L }?.readBytes() }.getOrNull()
+        val duration = AckCachePolicy.premiumDurationMs(bytes) ?: return
+        premiumDurationMs = duration
+        premiumId = runCatching { pool.load(file.absolutePath, 1) }.getOrDefault(0)
+    }
+
+    /** Explicit user action only. Fixed phrase audio is non-secret and never contains microphone input. */
+    suspend fun installPremiumAck(context: Context, bytes: ByteArray): Boolean {
+        if (AckCachePolicy.premiumDurationMs(bytes) == null) return false
+        val stored = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val atomic = android.util.AtomicFile(premiumFile(context))
+                val stream = atomic.startWrite()
+                try { stream.write(bytes); atomic.finishWrite(stream) }
+                catch (e: Exception) { atomic.failWrite(stream); throw e }
+                true
+            }.getOrDefault(false)
+        }
+        if (!stored) return false
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+            prepareSoundPool(context)
+            val pool = soundPool ?: return@withContext false
+            // Never unload an active acknowledgement; this first premium clip is loaded alongside it.
+            if (premiumId == 0) loadPremium(context, pool)
+            repeat(20) {
+                if (premiumAckReady) return@withContext true
+                kotlinx.coroutines.delay(50L)
+            }
+            premiumAckReady
+        }
+    }
     private const val ACK_PLAYBACK_RATE = 0.85f
     private const val ACK_HANDOFF_MS = 1120L
     private val ackAttributes = AudioAttributes.Builder()
@@ -39,7 +79,10 @@ object PreloadedAckPlayer {
             val pool = SoundPool.Builder().setMaxStreams(1).setAudioAttributes(ackAttributes).build()
             soundPool = pool
             pool.setOnLoadCompleteListener { loadedPool, id, status ->
-                if (loadedPool === soundPool && id == soundId) {
+                if (loadedPool === soundPool && id == premiumId && premiumId != 0) {
+                    premiumAckReady = status == 0
+                    if (!premiumAckReady) premiumId = 0
+                } else if (loadedPool === soundPool && id == soundId) {
                     soundReady = status == 0
                     if (!soundReady) {
                         com.example.security.CrashRecoveryHandler.recordAudioFocus("Wake acknowledgement: preload failed ($status)")
@@ -47,6 +90,8 @@ object PreloadedAckPlayer {
                             if (soundPool === loadedPool) {
                                 runCatching { loadedPool.release() }
                                 soundPool = null
+                                premiumId = 0
+                                premiumAckReady = false
                             }
                         }
                     }
@@ -54,10 +99,13 @@ object PreloadedAckPlayer {
             }
             soundId = pool.load(context.applicationContext, com.example.R.raw.yes_boss, 1)
             check(soundId != 0) { "SoundPool failed to queue local acknowledgement" }
+            loadPremium(context, pool)
         }.onFailure {
             runCatching { soundPool?.release() }
             soundPool = null
             soundReady = false
+            premiumId = 0
+            premiumAckReady = false
         }
     }
 
@@ -66,7 +114,11 @@ object PreloadedAckPlayer {
     @Suppress("DEPRECATION")
     private fun playPreloaded(context: Context, detectedAt: Long, onDone: () -> Unit, retryFocus: Boolean = true): Boolean {
         val pool = soundPool ?: return false
-        if (!soundReady) return false
+        val premium = premiumAckReady && premiumId != 0
+        if (!premium && !soundReady) return false
+        val clipId = if (premium) premiumId else soundId
+        val playbackRate = if (premium) 1f else ACK_PLAYBACK_RATE
+        val handoffMs = if (premium) premiumDurationMs + 150L else ACK_HANDOFF_MS
         val audio = context.applicationContext.getSystemService(AudioManager::class.java) ?: return false
         val owner = Any()
         var stream = 0
@@ -117,7 +169,7 @@ object PreloadedAckPlayer {
                 true
             } else {
                 com.example.control.AgentHudBus.setTtsBusy(owner, true)
-                stream = pool.play(soundId, 1f, 1f, 1, 0, ACK_PLAYBACK_RATE)
+                stream = pool.play(clipId, 1f, 1f, 1, 0, playbackRate)
                 if (stream == 0) {
                     done = true
                     clear()
@@ -127,8 +179,8 @@ object PreloadedAckPlayer {
                     lastMeasuredAckMs = (SystemClock.elapsedRealtime() - detectedAt).coerceAtLeast(1L)
                     com.example.security.CrashRecoveryHandler.recordAudioFocus("Wake acknowledgement: SoundPool audio focus granted")
                     com.example.ai.MasterIntelligenceCore.recordSuccess(com.example.ai.EngineId.VOICE,
-                        lastMeasuredAckMs, "Preloaded Yes Boss scheduled (${lastMeasuredAckMs}ms)")
-                    completion = Runnable { finish() }.also { main.postDelayed(it, ACK_HANDOFF_MS) }
+                        lastMeasuredAckMs, "${if (premium) "Premium cached" else "Bundled"} Yes Boss scheduled (${lastMeasuredAckMs}ms)")
+                    completion = Runnable { finish() }.also { main.postDelayed(it, handoffMs) }
                     true
                 }
             }

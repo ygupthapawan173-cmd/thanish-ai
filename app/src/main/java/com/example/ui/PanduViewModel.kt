@@ -133,6 +133,7 @@ data class PanduUiState(
     val isDiscoveringModels: Boolean = false,
     val diagnosticResult: ConnectionDiagnosticResult? = null,
     val voiceTestStatus: String? = null,
+    val isPreparingAck: Boolean = false,
     val isCheckingUpdate: Boolean = false,
     val availableRelease: ReleaseUpdateInfo? = null,
     val updateStatusMessage: String? = null,
@@ -213,6 +214,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             runCatching { appContext.getSystemService(PowerManager::class.java).isInteractive &&
                 !appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked }.getOrDefault(false) },
         voiceNameProvider = { preferences.settings.value.geminiTtsVoice },
+        languageProvider = { preferences.settings.value.languageTag },
         onTurnFinished = { OnlineBackgroundVoiceService.foregroundReleased() },
         shouldRouteConfirmedInput = { repository.requiresCommandRouting(it) },
         onRoutedInput = { command -> askAssistant(command, voiceTurn = true, acknowledge = false) },
@@ -283,7 +285,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                 val previous = _uiState.value.settings
                 if ((previous.geminiApiKey != s.geminiApiKey && previous.geminiApiKey.isNotBlank()) ||
                     (!previous.micPrivacyMuted && s.micPrivacyMuted) ||
-                    (previous.cloudAudioConsentGranted && !s.cloudAudioConsentGranted)) releaseForegroundVoice()
+                    (previous.cloudAudioConsentGranted && !s.cloudAudioConsentGranted) ||
+                    previous.languageTag != s.languageTag || previous.geminiTtsVoice != s.geminiTtsVoice) releaseForegroundVoice()
                 _uiState.update { it.copy(settings = s) }
                 refreshDerivedMetrics()
             }
@@ -812,15 +815,57 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private var ackPrepareJob: Job? = null
+
+    private fun mayPrepareAck(): Boolean {
+        val settings = preferences.settings.value
+        return settings.cloudAudioConsentGranted && !settings.micPrivacyMuted &&
+            AgentHudBus.isAppInForeground.value && runCatching {
+                appContext.getSystemService(PowerManager::class.java).isInteractive &&
+                    !appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked &&
+                    appContext.getSystemService(ConnectivityManager::class.java).let { cm ->
+                        cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+                    }
+            }.getOrDefault(false)
+    }
+
     fun testYesBossAck() {
-        if (wakeAckInProgress || AgentHudBus.isMainMicBusy.value || AgentHudBus.isTtsBusy.value) return
+        if (wakeAckInProgress || ackPrepareJob?.isActive == true || AgentHudBus.isMainMicBusy.value || AgentHudBus.isTtsBusy.value) return
+        PreloadedAckPlayer.warmLocalAckCache(appContext)
+        val key = slotManager.getOrderedChatSlots().firstOrNull { !it.isPaidTier }?.apiKey.orEmpty()
+        if (!PreloadedAckPlayer.premiumAckReady && mayPrepareAck() && key.isNotBlank()) {
+            val voice = com.example.voice.VoiceSpeechPolicy.premiumMaleVoice(preferences.settings.value.geminiTtsVoice)
+            _uiState.update { it.copy(isPreparingAck = true, voiceTestStatus = "Preparing local premium Yes Boss audio…") }
+            ackPrepareJob = viewModelScope.launch(engineHandler) {
+                try {
+                    // A short wait lets an existing cached clip finish preloading without a new API request.
+                    delay(350L)
+                    if (!PreloadedAckPlayer.premiumAckReady && mayPrepareAck()) {
+                        val result = withTimeoutOrNull(24_000L) {
+                            com.example.voice.GeminiSpeechOutput.synthesize(key, "Yes Boss.", voice, "en-IN")
+                        }
+                        if (mayPrepareAck()) {
+                            val bytes = result?.getOrNull()
+                            if (bytes != null) PreloadedAckPlayer.installPremiumAck(appContext, bytes)
+                        }
+                    }
+                    if (mayPrepareAck() && !wakeAckInProgress && !AgentHudBus.isMainMicBusy.value && !AgentHudBus.isTtsBusy.value) playAckTest()
+                } finally {
+                    _uiState.update { it.copy(isPreparingAck = false, voiceTestStatus = if (PreloadedAckPlayer.premiumAckReady)
+                        "Premium acknowledgement cached for offline wake" else "Premium clip unavailable; local fallback retained") }
+                }
+            }
+        } else playAckTest()
+    }
+
+    private fun playAckTest() {
         val started = android.os.SystemClock.elapsedRealtime()
         PreloadedAckPlayer.playImmediateAck(appContext, preferences.settings.value.languageTag, started) {
             _uiState.update {
                 it.copy(
                     measuredAckLatencyMs = PreloadedAckPlayer.lastMeasuredAckMs,
                     ackUsingSarvamCache = PreloadedAckPlayer.usingCachedSarvamAudio,
-                    statusBanner = when {
+                    voiceTestStatus = when {
                         PreloadedAckPlayer.lastMeasuredAckMs <= 0L -> "Acknowledgement playback not verified"
                         PreloadedAckPlayer.usingCachedSarvamAudio -> "Spoken ack started in ${PreloadedAckPlayer.lastMeasuredAckMs}ms"
                         else -> "Local spoken acknowledgement unavailable — chime fallback"
@@ -911,6 +956,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun releaseForegroundVoice() {
+        ackPrepareJob?.cancel()
+        ackPrepareJob = null
         ++wakeAckGeneration
         wakeAckInProgress = false
         wakeCommandPending = false

@@ -94,6 +94,8 @@ class OnlineBackgroundVoiceService : Service() {
     private lateinit var tts: TeluguTtsController
     private lateinit var live: GeminiLiveDuplexEngine
     @Volatile private var liveKey = ""
+    private var liveLanguageAtStart = "auto"
+    private var liveVoiceAtStart = ""
     @Volatile private var ackPlaying = false
 
     private var offlineWake: OfflineWakeSession? = null
@@ -387,6 +389,8 @@ class OnlineBackgroundVoiceService : Service() {
         liveKey = slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty()
         if (liveKey.isBlank()) return false
         phase = "Live"
+        liveLanguageAtStart = settings.languageTag
+        liveVoiceAtStart = settings.geminiTtsVoice
         listenDeadline = 0L
         replyDeadline = if (settings.continuousConversation) 0L else SystemClock.elapsedRealtime() + HandsFreeWakePolicy.REPLY_DEADLINE_MS
         _serviceLiveState.value = LiveDuplexState(isConnecting = true, statusText = "Connecting Gemini Live")
@@ -451,6 +455,7 @@ class OnlineBackgroundVoiceService : Service() {
                 slotManager.slots.value.any { it.provider == com.example.data.SlotProvider.GEMINI && it.enabled && it.apiKey == liveKey && it.status != com.example.data.SlotStatus.INVALID_AUTH } },
             captureStartAllowed = { !ackPlaying },
             voiceNameProvider = { prefs.settings.value.geminiTtsVoice },
+            languageProvider = { prefs.settings.value.languageTag },
             singleTurn = true,
             onTurnFinished = { if (phase == "Live") returnToWake("Listening for Hey JARVIS") },
             shouldRouteConfirmedInput = { repository.requiresCommandRouting(it) },
@@ -571,7 +576,9 @@ class OnlineBackgroundVoiceService : Service() {
                     returnToWake("Acknowledgement timed out — rearming wake")
                 }
                 if (phase == "Listening" && listenDeadline != 0L && now >= listenDeadline) returnToWake("Command timed out — rearming wake")
-                if (phase == "Live" && (!allowedOnlineAction() || !prefs.settings.value.useLiveSessionAudio || !prefs.settings.value.autoSpeak || (replyDeadline == 0L && !prefs.settings.value.continuousConversation))) returnToWake("Live audio paused")
+                if (phase == "Live" && (!allowedOnlineAction() || !prefs.settings.value.useLiveSessionAudio || !prefs.settings.value.autoSpeak ||
+                    prefs.settings.value.languageTag != liveLanguageAtStart || prefs.settings.value.geminiTtsVoice != liveVoiceAtStart ||
+                    (replyDeadline == 0L && !prefs.settings.value.continuousConversation))) returnToWake("Live audio paused")
                 if (phase in listOf("Thinking", "Speaking", "Live") && replyDeadline != 0L && now >= replyDeadline) returnToWake("Reply timed out — rearming wake")
                 if (wakeMode) {
                     if (phase == "Wake idle") {
@@ -618,7 +625,8 @@ class OnlineBackgroundVoiceService : Service() {
         if (started && wakeMode && !closed && wakeAllowed()) {
             holdWakeCpu()
             runCatching { getSystemService(NotificationManager::class.java).notify(ID, notification(_status.value)) }
-            resumeAfterForeground()
+            // Existing watchdog handles delayed recovery; task removal must not shorten error backoff.
+            if (phase == "Wake idle" && offlineWake == null && SystemClock.elapsedRealtime() >= retryAt && offlineWakeAllowed()) armWake()
         }
     }
 

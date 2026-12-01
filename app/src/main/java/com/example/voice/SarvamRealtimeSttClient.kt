@@ -112,7 +112,7 @@ class SarvamRealtimeSttClient(
         peakPcmRms = 0.0
         socketReady = false
         startedAtMs = SystemClock.elapsedRealtime()
-        val lang = when (languageTag) { "en-IN" -> "en-IN"; "te-IN" -> "te-IN"; else -> "auto" }
+        val lang = VoiceSpeechPolicy.mode(languageTag)
         val mode = if (wakeMode) "transcribe" else "codemix"
         val url = "wss://api.sarvam.ai/speech-to-text-realtime/ws?model=saaras:v4&language_code=$lang&mode=$mode&sample_rate=16000&encoding=linear16&endpointing=vad"
         _state.value = StreamSttState(isListening = true, engineName = "Sarvam Saaras V4", diagnosticsNote = "Connecting Saaras V4...")

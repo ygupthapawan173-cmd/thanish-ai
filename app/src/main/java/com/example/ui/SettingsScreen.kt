@@ -496,7 +496,7 @@ internal fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduView
         BrainToggleRow("Voice replies", s.autoSpeak) { checked -> viewModel.updateSettings { it.copy(autoSpeak = checked) } }
         BrainToggleRow("Gemini Live voice", s.useLiveSessionAudio) { checked -> viewModel.updateSettings { it.copy(useLiveSessionAudio = checked) } }
         BrainToggleRow("Continue conversation", s.continuousConversation) { checked -> viewModel.updateSettings { it.copy(continuousConversation = checked) } }
-        Text("Telugu + English • " + s.geminiTtsVoice, color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        Text(when (s.languageTag) { "te-IN" -> "Telugu priority"; "en-IN" -> "English"; else -> "Auto · Telugu priority" } + " • " + s.geminiTtsVoice, color = OmegaColors.MutedSlate, fontSize = 12.sp)
         OutlinedButton(onClick = { viewModel.previewVoice(true, false) }, modifier = Modifier.fillMaxWidth()) { Text("Test Telugu voice") }
         OutlinedButton(onClick = { advanced = !advanced }, modifier = Modifier.fillMaxWidth()) { Text(if (advanced) "Hide advanced" else "Advanced voice options") }
         if (advanced) {
@@ -527,7 +527,9 @@ internal fun WakeSettingsSection(uiState: PanduUiState, viewModel: PanduViewMode
         BrainToggleRow("Hey JARVIS offline listening", s.wakeWordEnabled) { viewModel.toggleBackgroundWake(it) }
         BrainToggleRow("Screen-lock wake", s.screenLockWakeEnabled) { checked -> viewModel.updateSettings { it.copy(screenLockWakeEnabled = checked) } }
         Text(uiState.bgServiceStatus, color = OmegaColors.MutedSlate, fontSize = 11.sp)
-        OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.testYesBossAck() }, modifier = Modifier.fillMaxWidth()) { Text("Test Yes Boss") }
+        OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.testYesBossAck() },
+            enabled = !uiState.isPreparingAck, modifier = Modifier.fillMaxWidth()) { Text(if (uiState.isPreparingAck) "Preparing voice…" else "Test Yes Boss") }
+        uiState.voiceTestStatus?.let { Text(it, color = OmegaColors.MutedSlate, fontSize = 11.sp) }
         Text("Wake requires microphone and notification permissions. Online commands need internet, a configured speech provider and cloud consent. Vosk offline wake model.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
     }
 }

@@ -49,8 +49,7 @@ object SarvamVoiceClient {
         .build()
 
     fun detectLanguageCode(text: String, configuredLanguage: String = "auto"): String {
-        if (configuredLanguage == "te-IN" || configuredLanguage == "en-IN") return configuredLanguage
-        return if (text.any { it in '\u0C00'..'\u0C7F' }) "te-IN" else "en-IN"
+        return VoiceSpeechPolicy.responseLocale(text, configuredLanguage)
     }
 
     fun normalizeForSarvamSpeech(rawText: String, isTelugu: Boolean): String {

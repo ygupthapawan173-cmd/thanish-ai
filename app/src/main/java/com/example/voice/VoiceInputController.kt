@@ -80,7 +80,7 @@ class VoiceInputController(
             _state.value = VoiceInputState()
             diagnosticChain = java.util.UUID.randomUUID().toString()
             lastSpeechEndedAtMs = 0L
-            language = languageTag
+            language = VoiceSpeechPolicy.mode(languageTag)
             if (preferOffline) { finishError(12, "Offline speech engine removed; enable online recognition"); return@post }
             tried.clear()
             sessionTimeoutMs = timeoutMs.coerceIn(5_000L, 60_000L)
@@ -136,7 +136,8 @@ class VoiceInputController(
         val finalTranscript: (String) -> Unit = { transcript ->
             main.post {
                 if (token != generation || !cloudAllowed()) return@post
-                val locale = AutoLanguageSession.recordRecognizedText(transcript)
+                val recognized = AutoLanguageSession.recordRecognizedText(transcript)
+                val locale = VoiceSpeechPolicy.responseLocale(transcript, language, recognized)
                 lastLocale = locale
                 val latency = (SystemClock.elapsedRealtime() - startedAtMs).coerceAtLeast(1L)
                 com.example.ai.MasterIntelligenceCore.recordSuccess(

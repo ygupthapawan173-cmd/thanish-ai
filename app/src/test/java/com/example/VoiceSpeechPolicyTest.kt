@@ -29,4 +29,15 @@ class VoiceSpeechPolicyTest {
     @Test fun englishUsesEnglish() = assertEquals("en-IN", VoiceSpeechPolicy.language("Hello boss", "te-IN"))
     @Test fun explicitPreviewWins() = assertEquals("te-IN", VoiceSpeechPolicy.language("Hello", "en-IN", "te-IN"))
     @Test fun promptPreservesText() = assertTrue(VoiceSpeechPolicy.geminiPrompt("నమస్కారం Boss", "te-IN").endsWith("నమస్కారం Boss"))
+
+    @Test fun sharedLanguageMandateAndRecognition() {
+        assertEquals("te-IN", VoiceSpeechPolicy.responseLocale("Open camera", "te-IN"))
+        assertEquals("en-IN", VoiceSpeechPolicy.responseLocale("తెలుగు", "en-IN"))
+        assertEquals("te-IN", VoiceSpeechPolicy.responseLocale("weather ఎలా ఉంది", "auto"))
+        assertEquals("te-IN", VoiceSpeechPolicy.recognizedLocale("naku weather cheppu", "en-IN"))
+        assertEquals("en-IN", VoiceSpeechPolicy.responseLocale("Open camera", "auto"))
+        assertTrue(VoiceSpeechPolicy.liveLanguageInstruction("te-IN").contains("must be in Telugu"))
+        assertTrue(VoiceSpeechPolicy.transcriptionInstruction("auto").contains("Never translate"))
+        assertEquals("Charon", VoiceSpeechPolicy.premiumMaleVoice("Kore"))
+    }
 }

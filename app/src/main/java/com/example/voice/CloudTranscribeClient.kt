@@ -98,11 +98,7 @@ internal class CloudTranscribeClient(
         socket = http.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
                 if (finished || !allowed()) { fail("Cloud consent changed"); return }
-                val languageHint = when (languageTag) {
-                    "te-IN" -> "Prefer Telugu; preserve English words and names."
-                    "en-IN" -> "Prefer English; preserve Telugu words and names."
-                    else -> "Prioritize Telugu recognition. Preserve English technical terms and names in Telugu-English code-mixed speech. Never translate or paraphrase the utterance."
-                }
+                val languageHint = VoiceSpeechPolicy.transcriptionInstruction(languageTag)
                 val setup = JSONObject().put("setup", JSONObject()
                     .put("model", "models/" + model.removePrefix("models/"))
                     .put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("AUDIO")))

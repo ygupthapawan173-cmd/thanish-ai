@@ -11,8 +11,9 @@ internal object TeluguVoiceReplies {
         lastRecognizedLocale: String = AutoLanguageSession.currentLastLocale(),
         utterance: String = ""
     ): String {
-        if (utterance.any { it in '\u0C00'..'\u0C7F' }) return "te-IN"
-        return AutoLanguageSession.resolveEffectiveLocale(languageTag, lastRecognizedLocale)
+        if (utterance.isNotBlank()) return VoiceSpeechPolicy.language(utterance,
+            AutoLanguageSession.resolveEffectiveLocale(languageTag, lastRecognizedLocale))
+        return AutoLanguageSession.resolveEffectiveLocale(VoiceSpeechPolicy.mode(languageTag), lastRecognizedLocale)
     }
 
     fun isTelugu(

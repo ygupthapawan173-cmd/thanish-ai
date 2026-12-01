@@ -119,11 +119,8 @@ object MasterAiBrain {
         RegexOption.IGNORE_CASE
     )
 
-    fun detectResponseLanguage(text: String, configuredLanguage: String): String {
-        if (configuredLanguage == "te-IN" || configuredLanguage == "en-IN") return configuredLanguage
-        val romanTelugu = Regex("\\b(?:cheppu|cheppandi|chudu|choodandi|cheyandi|cheyali|enti|emiti|ela|enduku|ippudu|naku|naaku|telugulo|telugu lo|matladu|matladandi|kavali|undali|chesey|chestava|avuthundi)\\b", RegexOption.IGNORE_CASE)
-        return if (TELUGU_SCRIPT.containsMatchIn(text) || romanTelugu.containsMatchIn(text)) "te-IN" else "en-IN"
-    }
+    fun detectResponseLanguage(text: String, configuredLanguage: String): String =
+        com.example.voice.VoiceSpeechPolicy.responseLocale(text, configuredLanguage)
 
     fun classifyAndPlan(
         userMessage: String,
