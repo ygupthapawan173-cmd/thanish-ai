@@ -43,7 +43,10 @@ object CrashRecoveryHandler {
     val audioFocus = _audioFocus.asStateFlow()
     fun recordAudioFocus(status: String) { _audioFocus.value = status }
     @Synchronized fun recordHttpStatus(provider: String, code: Int) {
-        if (code in 100..599) _httpStatuses.value = _httpStatuses.value + (provider to code)
+        if (code in 100..599) {
+            val safeProvider = DiagnosticRedaction.clean(provider).take(160)
+            _httpStatuses.value = (_httpStatuses.value - safeProvider + (safeProvider to code)).entries.toList().takeLast(64).associate { it.key to it.value }
+        }
     }
     private val io = java.util.concurrent.ThreadPoolExecutor(1, 1, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
         java.util.concurrent.ArrayBlockingQueue<Runnable>(32),
@@ -107,14 +110,16 @@ object CrashRecoveryHandler {
     }
     @Synchronized
     fun recordProviderFailure(chainId: String, provider: String, reason: String, throwable: Throwable? = null, httpStatus: Int? = null) {
-        val message = DiagnosticRedaction.clean(reason)
-        val trace = bounded(DiagnosticRedaction.clean(throwable?.stackTraceToString() ?: "No exception object supplied"))
+        val message = DiagnosticRedaction.clean(reason).take(4096)
+        val trace = DiagnosticRedaction.clean(throwable?.stackTraceToString() ?: "No exception object supplied").take(16_384)
         val now = System.currentTimeMillis()
-        val event = ProviderAttemptError(chainId, provider, now, httpStatus ?: http.find(message)?.groupValues?.get(1)?.toIntOrNull(), message, trace)
-        if (_attempts.value.lastOrNull()?.let { it.chainId == chainId && it.provider == provider && it.message == message } == true && throwable == null) return
+        val safeChain = DiagnosticRedaction.clean(chainId).take(160)
+        val safeProvider = DiagnosticRedaction.clean(provider).take(160)
+        val event = ProviderAttemptError(safeChain, safeProvider, now, httpStatus ?: http.find(message)?.groupValues?.get(1)?.toIntOrNull(), message, trace)
+        if (_attempts.value.lastOrNull()?.let { it.chainId == safeChain && it.provider == safeProvider && it.message == message } == true && throwable == null) return
         _attempts.value = (_attempts.value + event).takeLast(64)
-        event.httpStatus?.let { recordHttpStatus(provider, it) }
-        val entry = CrashLogEntry(stamp(now), provider, message.replace('\n', ' '), trace)
+        event.httpStatus?.let { recordHttpStatus(safeProvider, it) }
+        val entry = CrashLogEntry(stamp(now), safeProvider, message.replace('\n', ' '), trace)
         _lastException.value = entry
         val ctx = app ?: return
         io.execute {

@@ -30,14 +30,21 @@ object VisionHelper {
 
         val out = ByteArrayOutputStream()
         try {
-            check(scaled.compress(Bitmap.CompressFormat.JPEG, effectiveQuality.coerceIn(1, 100), out)) { "Image encoding failed" }
-            require(VisionEncodingPolicy.acceptsSize(out.size())) { "Encoded image exceeds safe size; reduce image quality" }
+            val qualitySteps = listOf(effectiveQuality.coerceIn(1, 100), minOf(effectiveQuality, 70).coerceIn(1, 100), minOf(effectiveQuality, 50).coerceIn(1, 100)).distinct()
+            var usedQuality = qualitySteps.first()
+            for (candidate in qualitySteps) {
+                out.reset()
+                check(scaled.compress(Bitmap.CompressFormat.JPEG, candidate, out)) { "Image encoding failed" }
+                usedQuality = candidate
+                if (VisionEncodingPolicy.acceptsSize(out.size())) break
+            }
+            require(VisionEncodingPolicy.acceptsSize(out.size())) { "Encoded image exceeds safe size; reduce image dimensions" }
             val encoded = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
             val elapsedMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(1L)
             MasterIntelligenceCore.recordSuccess(
                 EngineId.VISION,
                 elapsedMs,
-                "${width}x$height q=$effectiveQuality (${out.size() / 1024}KB)"
+                "${width}x$height q=$usedQuality (${out.size() / 1024}KB)"
             )
             return encoded
         } finally { if (scaled !== bitmap) scaled.recycle() }

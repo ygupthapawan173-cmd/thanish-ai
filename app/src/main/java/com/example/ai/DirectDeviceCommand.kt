@@ -14,9 +14,12 @@ internal object DirectDeviceCommand {
         return actions
     }
     fun parse(raw: String): Action? {
-        val q = raw.lowercase().trim().trimEnd('.', '!').trim()
+        val q = raw.lowercase(java.util.Locale.ROOT).trim().trimEnd('.', '!').trim()
             .replace(Regex("\\s+"), " ").replace(Regex("^hey jarvis[, ]+"), "")
-        val core = q.replace(Regex("^(?:హే|హేయ్|ఏ) జార్విస్[‌ ,:]+"), "")
+        val normalizedDigits = q.map { ch ->
+            if (ch in '\u0C66'..'\u0C6F') ('0'.code + (ch.code - '\u0C66'.code)).toChar() else ch
+        }.joinToString("")
+        val core = normalizedDigits.replace(Regex("^(?:హే|హేయ్|ఏ) జార్విస్[‌ ,:]+"), "")
             .removePrefix("please ").removeSuffix(" please").trim()
         val torch = "(?:flash ?light|torch|టార్చ్|ఫ్లాష్[‌ -]?లైట్|ఫ్లాష్[‌ -]?లైటు)"
         val on = "(?:on|ఆన్)"; val off = "(?:off|ఆఫ్|bandh)"

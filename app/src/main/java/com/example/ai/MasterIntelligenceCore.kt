@@ -121,7 +121,10 @@ data class EngineTelemetry(
     val isolatedUntilMs: Long = 0L,
     val lastDetail: String = "Initialized",
     val updatedAtMs: Long = 0L,
-    val verifiedAtMs: Long = 0L
+    val verifiedAtMs: Long = 0L,
+    val latencySamples: Int = 0,
+    val consecutiveSlowSamples: Int = 0,
+    val isolationCount: Int = 0
 )
 
 data class CoreSupervisionEvent(val engine: EngineId, val stage: String, val detail: String, val timeMs: Long)
@@ -145,6 +148,7 @@ object GuardianPolicy {
         t.health == EngineHealthState.ISOLATED -> "Isolated"
         t.consecutiveFailures >= 2 -> "Elevated • repeated failures"
         t.consecutiveFailures == 1 -> "Watch • recent failure"
+        t.consecutiveSlowSamples >= 3 -> "Watch • sustained latency increase"
         t.updatedAtMs == 0L -> "No observations"
         else -> "No current failure signal"
     }
@@ -191,6 +195,13 @@ object MasterIntelligenceCore {
 
     private const val CIRCUIT_OPEN_THRESHOLD = 3
     private const val CIRCUIT_COOLDOWN_MS = 30_000L
+    private const val MAX_OBSERVED_LATENCY_MS = 600_000L
+    internal fun circuitCooldownMs(episodes: Int): Long =
+        CIRCUIT_COOLDOWN_MS * (1L shl (episodes.coerceIn(1, 4) - 1))
+
+    internal fun slowSample(previous: EngineTelemetry, latencyMs: Long): Boolean =
+        previous.latencySamples >= 4 && latencyMs > 0 &&
+            latencyMs >= maxOf(previous.emaLatencyMs.coerceIn(1L, MAX_OBSERVED_LATENCY_MS) * 2L, 500L)
 
     private val telemetryMap = ConcurrentHashMap<EngineId, EngineTelemetry>().apply {
         EngineId.entries.forEach { put(it, EngineTelemetry(engine = it)) }
@@ -214,6 +225,11 @@ object MasterIntelligenceCore {
             if (supervisionEvents.size >= 48) supervisionEvents.removeFirst()
             supervisionEvents.addLast(CoreSupervisionEvent(engine, stage, detail, System.currentTimeMillis()))
         }
+    }
+
+    internal fun recordRecoveryAttempt(engine: EngineId, attempt: Int, waitMs: Long) {
+        appendEvent(engine, "Recovery", "Retry ${attempt.coerceIn(1, 3)} scheduled after ${waitMs.coerceIn(0L, 8000L)}ms")
+        publishSnapshot()
     }
 
     fun currentBudget(): ComputeBudget = EnergyThermalPolicy.evaluateBudget(currentResources)
@@ -269,7 +285,7 @@ object MasterIntelligenceCore {
 
     fun recordSuccess(engine: EngineId, latencyMs: Long, detail: String = "OK") {
         val now = System.currentTimeMillis()
-        val safeLatency = latencyMs.coerceAtLeast(0L)
+        val safeLatency = latencyMs.coerceIn(0L, MAX_OBSERVED_LATENCY_MS)
         telemetryMap.compute(engine) { _, prev ->
             val base = prev ?: EngineTelemetry(engine = engine)
             val nextEma = when {
@@ -277,11 +293,19 @@ object MasterIntelligenceCore {
                 base.emaLatencyMs == 0L -> safeLatency
                 else -> (base.emaLatencyMs * 3L + safeLatency) / 4L
             }
+            val slow = when {
+                safeLatency == 0L -> base.consecutiveSlowSamples
+                slowSample(base, safeLatency) -> (base.consecutiveSlowSamples + 1).coerceAtMost(32)
+                else -> 0
+            }
+            if (slow == 3 && base.consecutiveSlowSamples < 3) appendEvent(engine, "Latency watch", "Sustained latency increase; inspect engine diagnostics")
             base.copy(
                 health = EngineHealthState.OPTIMAL,
+                latencySamples = if (safeLatency > 0L) (base.latencySamples + 1).coerceAtMost(32) else base.latencySamples,
+                consecutiveSlowSamples = slow,
                 lastLatencyMs = if (safeLatency > 0L) safeLatency else base.lastLatencyMs,
                 emaLatencyMs = nextEma,
-                successCount = base.successCount + 1L,
+                successCount = if (base.successCount < Long.MAX_VALUE) base.successCount + 1L else base.successCount,
                 consecutiveFailures = 0,
                 isolatedUntilMs = 0L,
                 lastDetail = com.example.security.DiagnosticRedaction.clean(detail).take(120),
@@ -294,7 +318,7 @@ object MasterIntelligenceCore {
     fun recordVerified(engine: EngineId) {
         telemetryMap.computeIfPresent(engine) { _, base ->
             if (base.verifiedAtMs == 0L) appendEvent(engine, "Verification", "Runtime verification hook reported success")
-            base.copy(verifiedAtMs = System.currentTimeMillis(), health = EngineHealthState.OPTIMAL, consecutiveFailures = 0, isolatedUntilMs = 0L)
+            base.copy(verifiedAtMs = System.currentTimeMillis(), health = EngineHealthState.OPTIMAL, consecutiveFailures = 0, isolatedUntilMs = 0L, isolationCount = 0)
         }
         publishSnapshot()
     }
@@ -303,18 +327,23 @@ object MasterIntelligenceCore {
         val now = System.currentTimeMillis()
         telemetryMap.compute(engine) { _, prev ->
             val base = prev ?: EngineTelemetry(engine = engine)
-            val fails = base.consecutiveFailures + 1
+            val fails = (base.consecutiveFailures + 1).coerceAtMost(1000)
             val isolated = fails >= CIRCUIT_OPEN_THRESHOLD
             appendEvent(engine, "Guardian", GuardianPolicy.classify(error) + " • consecutive failures: " + fails)
             if (fails == 1 || fails == CIRCUIT_OPEN_THRESHOLD) appendEvent(engine, "Suggested check", GuardianPolicy.recommendedCheck(error))
-            if (isolated && base.health != EngineHealthState.ISOLATED) appendEvent(engine, "Self-Healing", "Circuit isolated for 30 seconds")
+            val opening = isolated && base.health != EngineHealthState.ISOLATED
+            val episodes = if (opening) (base.isolationCount + 1).coerceAtMost(4) else base.isolationCount
+            // Keep the existing voice/safety and API isolation duration; adaptive backoff is for optional engines.
+            val cooldown = if (engine.priority == 1 || engine == EngineId.API) CIRCUIT_COOLDOWN_MS else circuitCooldownMs(episodes)
+            if (opening) appendEvent(engine, "Self-Healing", "Circuit isolated for ${cooldown / 1000} seconds")
             base.copy(
                 health = if (isolated) EngineHealthState.ISOLATED else EngineHealthState.DEGRADED,
                 lastLatencyMs = if (latencyMs > 0L) latencyMs else base.lastLatencyMs,
-                failureCount = base.failureCount + 1L,
+                failureCount = if (base.failureCount < Long.MAX_VALUE) base.failureCount + 1L else base.failureCount,
+                isolationCount = episodes,
                 verifiedAtMs = 0L,
                 consecutiveFailures = fails,
-                isolatedUntilMs = if (isolated) now + CIRCUIT_COOLDOWN_MS else 0L,
+                isolatedUntilMs = if (opening) now + cooldown else if (isolated) base.isolatedUntilMs else 0L,
                 lastDetail = com.example.security.DiagnosticRedaction.clean(error).take(120),
                 updatedAtMs = now
             )
@@ -329,6 +358,8 @@ object MasterIntelligenceCore {
                 verifiedAtMs = 0L,
                 consecutiveFailures = 0,
                 isolatedUntilMs = 0L,
+                isolationCount = 0,
+                consecutiveSlowSamples = 0,
                 lastDetail = "Circuit reset by Recovery Engine"
             )
         }

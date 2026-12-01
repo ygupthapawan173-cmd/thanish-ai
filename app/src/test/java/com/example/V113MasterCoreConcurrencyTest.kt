@@ -80,4 +80,27 @@ class V113MasterCoreConcurrencyTest {
             assertEquals(s.engines.values.count { it.health == EngineHealthState.OPTIMAL && it.successCount > 0 }, s.healthyEngineCount)
         } finally { MasterIntelligenceCore.resetCircuit(engine) }
     }
+    @Test fun adaptiveCooldownIsBoundedAndDoesNotExtendWhileAlreadyIsolated() {
+        val engine = EngineId.VISION
+        MasterIntelligenceCore.resetCircuit(engine)
+        try {
+            assertEquals(30_000L, MasterIntelligenceCore.circuitCooldownMs(1))
+            assertEquals(240_000L, MasterIntelligenceCore.circuitCooldownMs(100))
+            repeat(3) { MasterIntelligenceCore.recordFailure(engine, "Test") }
+            val before = MasterIntelligenceCore.snapshot.value.engines.getValue(engine)
+            MasterIntelligenceCore.recordFailure(engine, "Late failure")
+            assertEquals(before.isolatedUntilMs, MasterIntelligenceCore.snapshot.value.engines.getValue(engine).isolatedUntilMs)
+            MasterIntelligenceCore.runSelfDiagnostics(before.isolatedUntilMs + 1)
+            repeat(3) { MasterIntelligenceCore.recordFailure(engine, "Test again") }
+            assertEquals(2, MasterIntelligenceCore.snapshot.value.engines.getValue(engine).isolationCount)
+        } finally { MasterIntelligenceCore.resetCircuit(engine) }
+    }
+
+    @Test fun latencyWatchRequiresMeasuredBaseline() {
+        val sample = EngineTelemetry(EngineId.VOICE, emaLatencyMs = 300L, latencySamples = 4)
+        assertTrue(MasterIntelligenceCore.slowSample(sample, 650L))
+        assertFalse(MasterIntelligenceCore.slowSample(sample.copy(latencySamples = 3), 650L))
+        assertFalse(MasterIntelligenceCore.slowSample(sample, 350L))
+    }
+
 }

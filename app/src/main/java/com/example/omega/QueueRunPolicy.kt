@@ -34,6 +34,17 @@ object AutomationTaskGraph {
         val semaphore = Semaphore(maxParallel.coerceIn(1, 4))
         val results = java.util.concurrent.ConcurrentHashMap<String, String>()
         val remaining = nodes.associateBy { it.id }.toMutableMap()
+        require(nodes.size <= 128 && remaining.size == nodes.size && nodes.all { it.id.isNotBlank() }) { "Invalid or duplicate automation task IDs" }
+        require(nodes.all { it.dependencies.all(remaining::containsKey) }) { "Missing automation task dependency" }
+        // Preflight the complete DAG before any action can produce a side effect.
+        val unchecked = remaining.toMutableMap()
+        val checked = mutableSetOf<String>()
+        while (unchecked.isNotEmpty()) {
+            val ready = unchecked.values.filter { checked.containsAll(it.dependencies) }
+            require(ready.isNotEmpty()) { "Cyclic automation task dependency" }
+            ready.forEach { checked.add(it.id); unchecked.remove(it.id) }
+        }
+        val failed = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
         while (remaining.isNotEmpty()) {
             val ready = remaining.values.filter { node -> node.dependencies.all { results.containsKey(it) } }
@@ -45,12 +56,20 @@ object AutomationTaskGraph {
                 ready.forEach { node ->
                     launch {
                         semaphore.withPermit {
+                            if (node.dependencies.any { it in failed }) {
+                                failed.add(node.id)
+                                results[node.id] = "Skipped: dependency failed"
+                                return@withPermit
+                            }
                             try {
-                                results[node.id] = node.action()
+                                val value = node.action()
+                                results[node.id] = value
+                                if (value.startsWith("Error:", ignoreCase = true)) failed.add(node.id)
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
-                                results[node.id] = "Error: ${e.message ?: "failed"}"
+                                failed.add(node.id)
+                                results[node.id] = "Error: " + com.example.security.DiagnosticRedaction.clean(e.message ?: "failed").take(240)
                             }
                         }
                     }
@@ -58,7 +77,8 @@ object AutomationTaskGraph {
             }
         }
         val elapsedMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(1L)
-        MasterIntelligenceCore.recordSuccess(EngineId.AUTOMATION, elapsedMs, "Executed ${nodes.size} task(s)")
+        if (failed.isEmpty()) MasterIntelligenceCore.recordSuccess(EngineId.AUTOMATION, elapsedMs, "Executed ${nodes.size} task(s)")
+        else MasterIntelligenceCore.recordFailure(EngineId.AUTOMATION, "${failed.size} failed or skipped task(s)", elapsedMs)
         results.toMap()
     }
 }

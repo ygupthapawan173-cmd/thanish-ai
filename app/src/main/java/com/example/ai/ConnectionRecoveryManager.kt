@@ -132,7 +132,7 @@ object ConnectionRecoveryManager {
             val waitMs = backoffForAttempt(attempt)
             attempt++
             onRecovering(attempt, waitMs)
-            MasterIntelligenceCore.recordFailure(EngineId.RECOVERY, "Recovery attempt #$attempt (${waitMs}ms)")
+            MasterIntelligenceCore.recordRecoveryAttempt(engine, attempt, waitMs)
             delay(waitMs)
             lastResult = block()
             lastResult.exceptionOrNull()?.let { if (it is CancellationException) throw it }

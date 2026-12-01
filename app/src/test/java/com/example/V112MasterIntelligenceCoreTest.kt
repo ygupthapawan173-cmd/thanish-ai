@@ -247,4 +247,55 @@ class V112MasterIntelligenceCoreTest {
         org.junit.Assert.assertFalse(policy.acceptsConfiguredWake(true, phrase, tokens, phrase))
         org.junit.Assert.assertEquals("", policy.normalizeCustomWake("హలో jarvis"))
     }
+    @Test fun invalidAutomationGraphCannotRunAnySideEffects() = runBlocking {
+        var executed = false
+        val result = runCatching {
+            AutomationTaskGraph.execute(listOf(
+                ScheduledTaskNode("ready") { executed = true; "ok" },
+                ScheduledTaskNode("broken", setOf("missing")) { "not run" }
+            ))
+        }
+        assertTrue(result.isFailure)
+        assertFalse(executed)
+    }
+
+    @Test fun automationFailureSkipsDependentActions() = runBlocking {
+        var executed = false
+        val results = AutomationTaskGraph.execute(listOf(
+            ScheduledTaskNode("first") { error("test failure") },
+            ScheduledTaskNode("second", setOf("first")) { executed = true; "ok" }
+        ))
+        assertFalse(executed)
+        assertTrue(results.getValue("second").startsWith("Skipped:"))
+        MasterIntelligenceCore.resetCircuit(EngineId.AUTOMATION)
+    }
+
+    @Test fun searchSourcesPreferDistinctDomains() {
+        val refs = listOf(WebSourceReference("A", "https://example.com/a", "Web"),
+            WebSourceReference("B", "https://example.com/b", "Web"),
+            WebSourceReference("C", "https://example.org/c", "Web"))
+        assertEquals(listOf(refs[0], refs[2]), WebResearchClient.diverseSources(refs, 2))
+    }
+
+    @Test fun voiceCacheSeparatesKeysAndOwnsBytes() {
+        val cache = com.example.voice.VoiceResponseCache
+        cache.clear()
+        try {
+            val bytes = byteArrayOf(1, 2, 3)
+            cache.put("a::b", "c", bytes)
+            bytes[0] = 9
+            org.junit.Assert.assertNull(cache.get("a", "b::c"))
+            val retrieved = requireNotNull(cache.get("a::b", "c"))
+            assertEquals(1, retrieved[0].toInt())
+            retrieved[0] = 8
+            assertEquals(1, requireNotNull(cache.get("a::b", "c"))[0].toInt())
+        } finally { cache.clear() }
+    }
+
+    @Test fun explicitTeluguVolumeDigitsAreBounded() {
+        val parser = com.example.ai.DirectDeviceCommand
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("set_media_volume", 50), parser.parse("వాల్యూమ్ ౫౦ శాతం"))
+        org.junit.Assert.assertNull(parser.parse("వాల్యూమ్ ౧౦౧ శాతం"))
+        org.junit.Assert.assertNull(parser.parse("if volume ౫౦"))
+    }
 }

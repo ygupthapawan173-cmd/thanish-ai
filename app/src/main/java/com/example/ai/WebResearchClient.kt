@@ -448,7 +448,7 @@ internal class WebResearchClient {
         val linked = gathered.filter { it.sources.isNotEmpty() }
         val chosen = linked.ifEmpty { gathered.take(1) }
         if (chosen.isEmpty()) return@withContext Result.failure(if (result == null) IOException("Search connection timed out") else last)
-        val sources = rankAndVerifySources(chosen.flatMap { it.sources }).take(6)
+        val sources = diverseSources(rankAndVerifySources(chosen.flatMap { it.sources }), 6)
         val hostCount = independentHostCount(sources)
         val note = "Public excerpts from $hostCount distinct registrable source domains; ownership, independence and factual agreement are not verified."
         val combined = WebResearchResult(
@@ -475,6 +475,20 @@ internal class WebResearchClient {
                 if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty()) return@mapNotNull null
                 url.topPrivateDomain()
             }.distinct().size
+
+        // Prefer one source per registrable domain before additional same-domain references.
+        // Domain diversity is not publisher independence or semantic corroboration.
+        internal fun diverseSources(ranked: List<WebSourceReference>, limit: Int): List<WebSourceReference> {
+            if (limit <= 0) return emptyList()
+            val domains = mutableSetOf<String>()
+            val primary = mutableListOf<WebSourceReference>()
+            val secondary = mutableListOf<WebSourceReference>()
+            for (ref in ranked) {
+                val domain = ref.url.toHttpUrlOrNull()?.topPrivateDomain() ?: continue
+                if (domains.add(domain)) primary.add(ref) else secondary.add(ref)
+            }
+            return (primary + secondary).take(limit)
+        }
 
         // Unicode decimal digits are normalized without guessing units or decimal separators.
         internal fun numericEvidenceTokens(text: String): Set<String> =

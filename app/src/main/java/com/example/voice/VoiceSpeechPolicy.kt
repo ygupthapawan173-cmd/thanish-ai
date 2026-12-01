@@ -27,7 +27,7 @@ internal object VoiceSpeechPolicy {
         "te-IN" -> "Respond in natural conversational Andhra Telugu. Every spoken answer, greeting, acknowledgement and clarification must be in Telugu, retaining English names and technical terms where appropriate. Understand Telugu, English and code-mixed input."
         "en-IN" -> "Respond in natural conversational English for all spoken answers, greetings, acknowledgements and clarifications. Understand Telugu, English and code-mixed input."
         else -> "Default to Telugu when the language is ambiguous. Respond in Telugu for Telugu or Telugu-English mixed input, including Romanized Telugu. Respond in English for clearly English input. Respect explicit language requests."
-    } + " Speak clearly at a relaxed, natural pace, with short natural pauses. Do not rush, exaggerate an accent, or use robotic syllable timing."
+    } + " Speak clearly at a relaxed, natural pace, with short natural pauses. Do not rush, exaggerate an accent, or use robotic syllable timing. For ordinary voice questions, give the useful answer first in one or two short sentences; elaborate when requested. Preserve the user's code-switching naturally. If speech is unclear, ask one brief clarification rather than guessing."
 
     fun transcriptionInstruction(configured: String): String = when (mode(configured)) {
         "te-IN" -> "Prioritize Telugu recognition; preserve spoken English names and terms."
@@ -90,7 +90,7 @@ internal object VoiceSpeechPolicy {
 
     fun geminiPrompt(text: String, language: String): String {
         val style = if (language == "te-IN")
-            "Speak naturally in conversational Andhra Telugu, with relaxed normal speaking pace and brief natural pauses. Pronounce Telugu words clearly and preserve English words with natural English pronunciation. Avoid rushed or robotic syllable timing."
+            "Speak naturally in conversational Andhra Telugu, with relaxed normal speaking pace and brief natural pauses. Pronounce Telugu words clearly and preserve English words with natural English pronunciation. Avoid rushed or robotic syllable timing. Use natural phrase boundaries and pronounce numbers and units clearly without changing the text."
         else "Speak in natural conversational Indian English, with clear pronunciation and relaxed pacing."
         return "$style Read only the following text aloud, without adding commentary:\n\n" + text.take(1500)
     }
