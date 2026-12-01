@@ -71,7 +71,7 @@ class PanduAiRepository(
     private val localRouter = LocalCommandRouter(actionExecutor)
     private val discoveryService = ModelDiscoveryService()
     private data class StreamReply(val text: String, val model: String)
-    private val webResearch = WebResearchClient()
+    private val webResearch = WebResearchClient(actionExecutor.webSearchContext)
 
     private val httpClient = ConnectionRecoveryManager.providerBuilder()
         .connectTimeout(20, TimeUnit.SECONDS)

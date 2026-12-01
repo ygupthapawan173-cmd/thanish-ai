@@ -25,6 +25,7 @@ class DeviceActionExecutor(
     private val preferences: OmegaPreferences
 ) {
     private val appContext = context.applicationContext
+    internal val webSearchContext: Context get() = appContext
     val phoneControl = PhoneControlManager(appContext)
 
     fun getBatteryPercent(): Int = phoneControl.getBatteryPercent()

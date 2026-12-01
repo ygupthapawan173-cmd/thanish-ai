@@ -1,5 +1,15 @@
 package com.example.ai
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -17,6 +27,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -38,12 +49,12 @@ data class WebResearchResult(
 
 /**
  * Real Live Internet Search & Website Content Extraction (Section 5):
- * - Keyless public sources with bounded parallel retrieval and no Google HTML requests
+ * - Keyless public sources with bounded parallel retrieval and a user-query Google WebView source
  * - Gemini Google Search Grounding (`tools: [{"google_search": {}}]`)
  * - Gemini Deep Research (`POST /v1beta/interactions` background workflow + polling)
  * - SSRF-protected public HTTPS website extraction with explicit untrusted-data fencing
  */
-internal class WebResearchClient {
+internal class WebResearchClient(private val context: Context? = null) {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -282,6 +293,105 @@ internal class WebResearchClient {
     private fun jsonObjects(array: JSONArray?): List<JSONObject> =
         if (array == null) emptyList() else (0 until minOf(12, array.length())).mapNotNull { array.optJSONObject(it) }
 
+    // Offscreen only; one WebView at a time, no JavaScript bridge, sign-in or challenge handling.
+    // A failed or blocked request is not retried through alternate identities.
+    @Suppress("SetJavaScriptEnabled")
+    private suspend fun googleWebViewSearch(query: String): WebResearchResult {
+        val appContext = context ?: throw IOException("Google WebView unavailable")
+        if (android.os.SystemClock.elapsedRealtime() < googleBlockedUntil.get())
+            throw IOException("Google WebView cooling down")
+        if (!googleGate.tryLock()) throw IOException("Google WebView busy")
+        try {
+            val html = withTimeoutOrNull(7_000L) {
+                withContext(Dispatchers.Main.immediate) {
+                    val result = CompletableDeferred<String>()
+                    val view = WebView(appContext)
+                    var rendererGone = false
+                    var extractionStarted = false
+                    fun fail(message: String, blocked: Boolean = false) {
+                        if (blocked) googleBlockedUntil.set(android.os.SystemClock.elapsedRealtime() + 3_600_000L)
+                        result.completeExceptionally(IOException(message))
+                    }
+                    try {
+                        view.settings.apply {
+                            javaScriptEnabled = true
+                            allowFileAccess = false
+                            allowContentAccess = false
+                            domStorageEnabled = false
+                            javaScriptCanOpenWindowsAutomatically = false
+                            setSupportMultipleWindows(false)
+                            setGeolocationEnabled(false)
+                            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                        }
+                        CookieManager.getInstance().setAcceptThirdPartyCookies(view, false)
+                        view.webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
+                                if (!request.isForMainFrame) return true
+                                val allowed = isGoogleSearchPage(request.url.toString())
+                                if (!allowed) fail("Google Search navigation or verification required", true)
+                                return !allowed
+                            }
+                            override fun shouldInterceptRequest(v: WebView, request: WebResourceRequest): WebResourceResponse? {
+                                val uri = request.url
+                                if (uri.scheme == "https" && uri.host in setOf("www.google.com", "www.gstatic.com", "ssl.gstatic.com", "fonts.gstatic.com", "fonts.googleapis.com")) return null
+                                return WebResourceResponse("text/plain", "UTF-8", java.io.ByteArrayInputStream(ByteArray(0)))
+                            }
+                            override fun onPageStarted(v: WebView, url: String, favicon: Bitmap?) {
+                                if (!isGoogleSearchPage(url)) fail("Google Search navigation or verification required", true)
+                            }
+                            override fun onReceivedError(v: WebView, request: WebResourceRequest, error: WebResourceError) {
+                                if (request.isForMainFrame) fail("Google WebView connection failed")
+                            }
+                            override fun onReceivedHttpError(v: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                                if (request.isForMainFrame) fail("HTTP " + response.statusCode + ": Google WebView unavailable",
+                                    response.statusCode == 403 || response.statusCode == 429)
+                            }
+                            override fun onRenderProcessGone(v: WebView, detail: RenderProcessGoneDetail): Boolean {
+                                rendererGone = true
+                                fail("Google WebView renderer exited")
+                                runCatching { v.destroy() }
+                                return true
+                            }
+                            override fun onPageFinished(v: WebView, url: String) {
+                                if (result.isCompleted || rendererGone || extractionStarted) return
+                                if (!isGoogleSearchPage(url)) {
+                                    fail("Google Search navigation or verification required", true)
+                                    return
+                                }
+                                extractionStarted = true
+                                // Read ordinary result markup only. Do not read special answer cards separately.
+                                v.evaluateJavascript("""(function(){
+                                    if(document.querySelector('form#captcha-form, input[name="captcha"], iframe[src*="recaptcha"]')) return '__JARVIS_BLOCKED__';
+                                    var root=document.getElementById('search');
+                                    return root ? root.outerHTML.slice(0,524288) : '';
+                                })()""".trimIndent()) { raw ->
+                                    if (!result.isCompleted) {
+                                        val value = runCatching { JSONTokener(raw ?: "null").nextValue() as? String }.getOrNull()
+                                        if (value == "__JARVIS_BLOCKED__") fail("Google Search verification required", true)
+                                        else if (value.isNullOrBlank()) fail("Search returned no grounding sources")
+                                        else result.complete(value)
+                                    }
+                                }
+                            }
+                        }
+                        view.loadUrl(publicUrl("https://www.google.com/search", "q" to query, "gl" to "IN",
+                            "hl" to if (query.any { it in '\u0C00'..'\u0C7F' }) "te" else "en").toString())
+                        result.await()
+                    } finally {
+                        result.cancel()
+                        if (!rendererGone) {
+                            runCatching { view.stopLoading() }
+                            runCatching { view.destroy() }
+                        }
+                    }
+                }
+            } ?: throw IOException("Google WebView search timed out")
+            return parseBuiltInSearch(html, true).copy(engineUsed = "Google WebView Search")
+        } finally {
+            googleGate.unlock()
+        }
+    }
+
     private suspend fun retrieveSource(engine: String, query: String, allowUnlinked: Boolean): WebResearchResult {
         val evidence = mutableListOf<Pair<WebSourceReference, String>>()
         fun add(title: String, url: String, description: String) {
@@ -297,6 +407,7 @@ internal class WebResearchClient {
             }
         }
         when (engine) {
+            "Google WebView" -> return googleWebViewSearch(query)
             "DuckDuckGo" -> {
                 val html = fetchPublic(engine, publicUrl("https://html.duckduckgo.com/html/", "q" to query, "kl" to "in-en"), "text/html")
                 return if (allowUnlinked) parseLiveSearch(html, false, query) else parseBuiltInSearch(html, false)
@@ -514,6 +625,15 @@ internal class WebResearchClient {
         Result.failure(IOException("Paid Deep Research is disabled; use Gemini grounded search"))
 
     companion object {
+        private val googleGate = kotlinx.coroutines.sync.Mutex()
+        private val googleBlockedUntil = java.util.concurrent.atomic.AtomicLong(0L)
+
+        internal fun isGoogleSearchPage(raw: String): Boolean {
+            val url = raw.toHttpUrlOrNull() ?: return false
+            return url.isHttps && url.host == "www.google.com" && url.port == 443 &&
+                url.username.isEmpty() && url.password.isEmpty() && url.encodedPath == "/search"
+        }
+
         /** Bounded RSS parser. No DTD/entity declarations or external entity fetches. */
         internal fun parseNewsRss(xml: String): List<WebSourceReference> {
             require(xml.length <= 512 * 1024)
@@ -674,15 +794,15 @@ internal class WebResearchClient {
         internal fun searchEngineOrder(query: String): List<String> {
             val q = query.lowercase(java.util.Locale.ROOT)
             return when {
-                weatherCity(query) != null -> listOf("Open-Meteo", "DuckDuckGo")
-                isPreciousMetalQuery(query) -> listOf("DuckDuckGo", "GDELT", "Google News RSS")
+                weatherCity(query) != null -> listOf("Open-Meteo", "DuckDuckGo", "Google WebView")
+                isPreciousMetalQuery(query) -> listOf("Google WebView", "DuckDuckGo", "GDELT", "Google News RSS")
                 Regex("\\b(?:news|headlines|breaking|election)\\b|వార్తలు|తాజా వార్త").containsMatchIn(q) ->
-                    listOf("GDELT", "Google News RSS", "DuckDuckGo")
+                    listOf("GDELT", "Google News RSS", "Google WebView", "DuckDuckGo")
                 Regex("\\b(?:clinical|medical|study|research|pubmed|journal|trial|scientific)\\b|పరిశోధన").containsMatchIn(q) ->
-                    listOf("Europe PMC", "DuckDuckGo", "Wikipedia")
+                    listOf("Europe PMC", "DuckDuckGo", "Google WebView", "Wikipedia")
                 Regex("\\b(?:latest|current|today|price|rate|score|weather|temperature|now)\\b|ఈరోజు|తాజా|ధర|రేటు|వాతావరణం").containsMatchIn(q) ->
-                    listOf("DuckDuckGo", "GDELT", "Google News RSS")
-                else -> listOf("DuckDuckGo", "Wikipedia", "Wikidata")
+                    listOf("Google WebView", "DuckDuckGo", "GDELT", "Google News RSS")
+                else -> listOf("Google WebView", "DuckDuckGo", "Wikipedia", "Wikidata")
             }
         }
 

@@ -207,8 +207,8 @@ class V110MasterIntelligenceTest {
     }
 
     @Test
-    fun keylessRoutingUsesPublicSourcesWithoutGoogleHtml() {
-        assertEquals(listOf("Open-Meteo", "DuckDuckGo"), WebResearchClient.searchEngineOrder("weather in Vijayawada"))
+    fun keylessRoutingUsesGoogleWebViewAndPublicFallbacks() {
+        assertEquals(listOf("Open-Meteo", "DuckDuckGo", "Google WebView"), WebResearchClient.searchEngineOrder("weather in Vijayawada"))
         assertEquals("Vijayawada", WebResearchClient.weatherCity("weather in Vijayawada today"))
         assertEquals(null, WebResearchClient.weatherCity("weather near me"))
         assertEquals("GDELT", WebResearchClient.searchEngineOrder("latest news in India").first())
@@ -216,6 +216,14 @@ class V110MasterIntelligenceTest {
         assertEquals("బంగారం ధర 22k", com.example.ai.SmartAiTaskRouter.cleanPublicSearchQuery("హే జార్విస్, బంగారం ధర 22k"))
         assertEquals("Europe PMC", WebResearchClient.searchEngineOrder("clinical trial").first())
         assertTrue(WebResearchClient.searchEngineOrder("Kakatiya dynasty").contains("Wikidata"))
+        assertEquals("Google WebView", WebResearchClient.searchEngineOrder("Kakatiya dynasty").first())
+        assertTrue(WebResearchClient.isGoogleSearchPage("https://www.google.com/search?q=weather"))
+        assertFalse(WebResearchClient.isGoogleSearchPage("https://www.google.com/sorry/index"))
+        assertFalse(WebResearchClient.isGoogleSearchPage("https://consent.google.com/search"))
+        assertFalse(WebResearchClient.isGoogleSearchPage("https://www.google.com.example.org/search"))
+        assertFalse(WebResearchClient.isGoogleSearchPage("http://www.google.com/search"))
+        assertFalse(WebResearchClient.isGoogleSearchPage("https://www.google.com:8443/search"))
+        assertFalse(WebResearchClient.isGoogleSearchPage("https://user@www.google.com/search"))
     }
 
     @Test
