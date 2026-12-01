@@ -27,14 +27,16 @@ class WakeDeviceRuntimeTest {
     @Test fun retiredNativeWakeEngineIsAbsent() {
         assertTrue(runCatching { Class.forName("com.example.voice.SherpaWakeSession") }.isFailure)
     }
-    @Test fun packagedTeluguModelLoadsWithoutReplacingEnglish() = kotlinx.coroutines.runBlocking {
+    @Test fun packagedEnglishModelLoadsWithoutRetiredTeluguAssets() = kotlinx.coroutines.runBlocking {
+        assertFalse("Retired Telugu wake assets still packaged", context.assets.list("").orEmpty().contains("vosk-wake-te"))
         val bank = OfflineWakeSession.ModelBank(context)
         try {
-            bank.capture(true) { english, telugu ->
+            bank.capture { english ->
                 assertNotNull("English model missing", english)
-                assertNotNull("Packaged Telugu model failed to load", telugu)
-                // This is a native model load check, NOT an acoustic accuracy test.
+                // Native model load check, not an acoustic accuracy test.
             }
+            assertFalse(java.io.File(context.noBackupFilesDir, "vosk-wake-te-0.42").exists())
+            assertFalse(java.io.File(context.noBackupFilesDir, "vosk-wake-te-0.42-staging").exists())
         } finally { bank.close() }
     }
 

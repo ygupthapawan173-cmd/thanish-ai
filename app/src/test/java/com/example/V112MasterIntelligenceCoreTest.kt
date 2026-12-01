@@ -238,14 +238,12 @@ class V112MasterIntelligenceCoreTest {
         org.junit.Assert.assertNull(validate.validateCitedClaims(claim("In 2027: 42 units", source.excerpt), evidence))
         org.junit.Assert.assertEquals(setOf("42", "2026"), validate.numericEvidenceTokens("తెలుగు ౪౨ ౨౦౨౬"))
     }
-    @org.junit.Test fun teluguWakeRequiresExactFinalPhraseAndConfidence() {
+    @org.junit.Test fun retiredTeluguWakeFallsBackToEnglish() {
         val policy = com.example.voice.AudioCapturePolicy
         val phrase = "హలో మిత్రమా"
         val tokens = listOf("హలో" to 0.90, "మిత్రమా" to 0.92)
-        org.junit.Assert.assertEquals(phrase, policy.normalizeCustomWake(phrase))
-        org.junit.Assert.assertTrue(policy.acceptsTeluguWake(true, phrase, tokens, phrase))
-        org.junit.Assert.assertFalse(policy.acceptsTeluguWake(false, phrase, tokens, phrase))
-        org.junit.Assert.assertFalse(policy.acceptsTeluguWake(true, phrase, listOf("హలో" to 0.4, "మిత్రమా" to 0.95), phrase))
+        org.junit.Assert.assertEquals("", policy.normalizeCustomWake(phrase))
+        org.junit.Assert.assertTrue(policy.acceptsConfiguredWake(true, "hey jarvis", listOf("hey" to 0.9, "jarvis" to 0.9), phrase))
         org.junit.Assert.assertFalse(policy.acceptsConfiguredWake(true, phrase, tokens, phrase))
         org.junit.Assert.assertEquals("", policy.normalizeCustomWake("హలో jarvis"))
     }

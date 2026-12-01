@@ -16,24 +16,8 @@ rm -rf "$p"
 mkdir -p "$p"
 cp -a "$model/." "$p/"
 printf '%s\n' 'Vosk mobile English model 0.15, Apache 2.0: https://alphacephei.com/vosk/models' > "$p/MODEL-NOTICE.txt"
-# Pinned upstream Telugu model, loaded only for an explicit Telugu custom phrase.
-# Its published general-speech WER is high; no wake-accuracy certification is implied.
-te=app/src/main/assets/vosk-wake-te
-curl --fail --location --proto '=https' --retry 2 --max-time 180 \
-  https://alphacephei.com/vosk/models/vosk-model-small-te-0.42.zip -o "$model_tmp/telugu.zip"
-unzip -tq "$model_tmp/telugu.zip"
-unzip -q "$model_tmp/telugu.zip" -d "$model_tmp"
-telugu="$model_tmp/vosk-model-small-te-0.42"
-test -s "$telugu/am/final.mdl"
-test -s "$telugu/conf/model.conf"
-if ! test -s "$telugu/graph/HCLG.fst"; then
-  test -s "$telugu/graph/HCLr.fst"
-  test -s "$telugu/graph/Gr.fst"
-fi
-rm -rf "$te"
-mkdir -p "$te"
-cp -a "$telugu/." "$te/"
-printf '%s\n' 'Vosk Telugu model 0.42, Apache 2.0: https://alphacephei.com/vosk/models; experimental wake detection.' > "$te/MODEL-NOTICE.txt"
+# Remove stale generated assets from previous local builds.
+rm -rf app/src/main/assets/vosk-wake-te
 # Reuse the existing fixed local acknowledgement; no TTS or network audio.
 tmp="$(mktemp -d)"
 trap 'rm -rf "$model_tmp" "$tmp"' EXIT

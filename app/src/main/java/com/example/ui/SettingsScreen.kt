@@ -89,7 +89,7 @@ private val SETTINGS_SECTIONS = listOf(
     SettingsSectionMeta(5, "Privacy & Data Shield", "Confirm actions, biometric gate, keystore & lock-screen guard", "privacy security biometric keystore"),
     SettingsSectionMeta(6, "App Update", "Verified APK", "update release sha256 apk"),
     SettingsSectionMeta(7, "About", "Version · Developer · Licenses", "about guptha version developer license"),
-    SettingsSectionMeta(8, "Hey JARVIS & Background", "Offline wake · experimental Telugu · screen lock", "wake yes boss listening online background telugu model"),
+    SettingsSectionMeta(8, "Hey JARVIS & Background", "Offline Hey JARVIS · Gemini Live Telugu · screen lock", "wake yes boss listening online background telugu model"),
     SettingsSectionMeta(9, "Voice Preview", "Gemini · Android offline fallback · Preview", "offline english telugu voice preview"),
     SettingsSectionMeta(10, "Appearance", "Original liquid palette · rendering quality", "appearance rendering orb colors animation theme"),
     SettingsSectionMeta(11, "Engine Diagnostics", "Live System & Voice Diagnostics", "diagnostic xray error crash logs engine readiness http"),
@@ -189,8 +189,8 @@ fun SettingsTabScreen(
                             title = { Text("Custom Wake Word") },
                             text = {
                                 Column {
-                                    OutlinedTextField(value = wakeDraft, onValueChange = { wakeDraft = it.take(48) }, singleLine = true, label = { Text("English or Telugu wake phrase") })
-                                    Text("Two to four words in one language. Telugu custom wake is experimental and depends on model vocabulary and acoustic accuracy. English Hey JARVIS stays enabled. No speaker training.", fontSize = 12.sp)
+                                    OutlinedTextField(value = wakeDraft, onValueChange = { wakeDraft = it.take(48) }, singleLine = true, label = { Text("English wake phrase") })
+                                    Text("Two to four English words supported by the offline model. Hey JARVIS stays enabled. After wake, Gemini Live understands Telugu and English when internet, an API key and cloud audio consent are available. No speaker training.", fontSize = 12.sp)
                                 }
                             },
                             confirmButton = { Button(enabled = phrase.isNotBlank(), onClick = {

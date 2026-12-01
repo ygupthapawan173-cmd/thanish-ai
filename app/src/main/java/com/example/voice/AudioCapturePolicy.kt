@@ -36,33 +36,17 @@ internal object AudioCapturePolicy {
         return acceptsFinalJarvisWord(true, jarvis) &&
             words.map { it.second }.average() >= if (words.size == 1) 0.75 else 0.65
     }
-    // Custom phrases depend on model vocabulary; Telugu uses an opt-in separate acoustic model.
+    // English custom phrases depend on the bundled model vocabulary. Telugu conversation is handled after wake.
     fun normalizeCustomWake(raw: String): String {
         val normalized = java.text.Normalizer.normalize(raw.trim().lowercase(java.util.Locale.ROOT), java.text.Normalizer.Form.NFC).replace(Regex("\\s+"), " ")
         if (normalized.length !in 5..48) return ""
-        return normalized.takeIf { Regex("[a-z]{2,16}(?: [a-z]{2,16}){1,3}").matches(it) || isTeluguWake(it) }.orEmpty()
-    }
-    fun isTeluguWake(phrase: String): Boolean {
-        if (phrase.length !in 5..48) return false
-        val words = phrase.split(' ')
-        return words.size in 2..4 && words.all { word ->
-            word.isNotEmpty() && word.first().isLetter() && word.all { ch ->
-                ch in '\u0C00'..'\u0C7F' && (ch.isLetter() ||
-                    Character.getType(ch) in setOf(Character.NON_SPACING_MARK.toInt(), Character.COMBINING_SPACING_MARK.toInt(), Character.ENCLOSING_MARK.toInt()))
-            }
-        }
-    }
-    fun acceptsTeluguWake(final: Boolean, phrase: String, words: List<Pair<String, Double>>, custom: String): Boolean {
-        val selected = normalizeCustomWake(custom)
-        if (!final || !isTeluguWake(selected) || normalizeCustomWake(phrase) != selected || words.size !in 2..4) return false
-        if (normalizeCustomWake(words.joinToString(" ") { it.first }) != selected) return false
-        return words.all { confidenceAccepted(it.second, 0.80) } && words.map { it.second }.average() >= 0.85
+        return normalized.takeIf { Regex("[a-z]{2,16}(?: [a-z]{2,16}){1,3}").matches(it) }.orEmpty()
     }
     fun acceptsConfiguredWake(final: Boolean, phrase: String, words: List<Pair<String, Double>>, custom: String): Boolean {
         if (acceptsEliteWake(final, phrase, words)) return true
         val selected = normalizeCustomWake(custom)
         val normalized = phrase.trim().lowercase(java.util.Locale.ROOT)
-        if (!final || selected.isBlank() || isTeluguWake(selected) || normalized != selected || words.size !in 2..4) return false
+        if (!final || selected.isBlank() || normalized != selected || words.size !in 2..4) return false
         if (words.joinToString(" ") { it.first.lowercase(java.util.Locale.ROOT) } != selected) return false
         return words.all { confidenceAccepted(it.second, 0.70) } && words.map { it.second }.average() >= 0.80
     }
