@@ -66,6 +66,28 @@ internal object VoiceSpeechPolicy {
             .take(2400)
     }
 
+    /** Optional short-delay effect for mono PCM16 WAV; unsupported audio is unchanged. */
+    fun roboticWav(input: ByteArray): ByteArray {
+        if (input.size !in 46..4_194_304) return input
+        val b = java.nio.ByteBuffer.wrap(input).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        fun tag(at: Int, value: String) = value.indices.all { input[at + it] == value[it].code.toByte() }
+        if (!tag(0, "RIFF") || !tag(8, "WAVE") || !tag(12, "fmt ") || !tag(36, "data") ||
+            b.getInt(16) != 16 || b.getShort(20).toInt() != 1 || b.getShort(22).toInt() != 1 ||
+            b.getShort(34).toInt() != 16) return input
+        val rate = b.getInt(24)
+        val length = b.getInt(40)
+        if (rate !in 8000..48000 || length <= 0 || length % 2 != 0 || length > input.size - 44) return input
+        val result = input.copyOf()
+        val out = java.nio.ByteBuffer.wrap(result).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val delay = (rate * 12 / 1000).coerceAtLeast(1)
+        for (i in 0 until length / 2) {
+            val dry = b.getShort(44 + i * 2).toInt()
+            val echo = if (i >= delay) b.getShort(44 + (i - delay) * 2).toInt() else 0
+            out.putShort(44 + i * 2, ((dry * 3 + echo) / 4).coerceIn(-32768, 32767).toShort())
+        }
+        return result
+    }
+
     fun geminiPrompt(text: String, language: String): String {
         val style = if (language == "te-IN")
             "Speak naturally in conversational Andhra Telugu, with relaxed normal speaking pace and brief natural pauses. Pronounce Telugu words clearly and preserve English words with natural English pronunciation. Avoid rushed or robotic syllable timing."

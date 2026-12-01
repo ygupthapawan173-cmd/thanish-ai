@@ -5,6 +5,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class V105SmartActionTest {
+    @Test fun hardwareOutcomesAndExplicitChains() {
+        val policy = com.example.ai.AgentExecutionPolicy
+        assertEquals("verified", policy.resultStatus("toggle_flashlight", "Flashlight turned OFF."))
+        assertEquals("failed", policy.resultStatus("toggle_flashlight", "No rear flashlight found."))
+        assertEquals("unverified", policy.resultStatus("toggle_flashlight", "Flashlight requested; hardware confirmation unavailable."))
+        assertEquals("pending_confirmation", policy.resultStatus("dial_contact", "Dialer opened for confirmation."))
+        val parser = com.example.ai.DirectDeviceCommand
+        assertEquals(2, parser.parsePlan("flashlight on then volume 30")?.size)
+        assertNull(parser.parsePlan("flashlight on then call boss"))
+        assertNull(parser.parsePlan("flashlight on then volume 101"))
+    }
     @Test fun validPlanAndUnsafePlan() {
         assertEquals(2, SmartActionPolicy.parse("ACTION_V1|open_app|YouTube\nACTION_V1|adjust_media_volume|up")?.size)
         assertNull(SmartActionPolicy.parse("ACTION_V1|open_app|YouTube\nACTION_V1|make_phone_call|12345"))

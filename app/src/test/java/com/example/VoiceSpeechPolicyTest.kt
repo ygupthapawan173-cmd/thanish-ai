@@ -5,6 +5,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VoiceSpeechPolicyTest {
+    @Test fun optionalRoboticEffectPreservesWaveContainer() {
+        val original = com.example.voice.GeminiSpeechOutput.wav(ByteArray(4800) { if (it % 2 == 0) 100.toByte() else 10.toByte() }, 24000)
+        val changed = VoiceSpeechPolicy.roboticWav(original)
+        assertEquals(original.size, changed.size)
+        assertTrue(original.copyOfRange(0, 44).contentEquals(changed.copyOfRange(0, 44)))
+        assertTrue(!original.contentEquals(changed))
+        val unsupported = byteArrayOf(1, 2, 3)
+        assertTrue(unsupported === VoiceSpeechPolicy.roboticWav(unsupported))
+    }
     @Test fun naturalVoiceSelectionUsesOneSharedAllowlist() {
         assertEquals(listOf("Aoede", "Charon", "Kore", "Fenrir", "Puck", "Leda", "Orus", "Zephyr"), VoiceSpeechPolicy.geminiNaturalVoices)
         VoiceSpeechPolicy.geminiNaturalVoices.forEach { assertEquals(it, VoiceSpeechPolicy.geminiVoice(it)) }

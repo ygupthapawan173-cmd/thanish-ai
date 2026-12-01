@@ -134,6 +134,13 @@ object GuardianPolicy {
         error.contains("microphone", true) || error.contains("audio", true) -> "Audio"
         else -> "Runtime"
     }
+    fun recommendedCheck(error: String): String = when (classify(error)) {
+        "Quota" -> "Respect provider cooldown; use an eligible free model only."
+        "Timeout" -> "Check session deadlines, network validation and microphone progress."
+        "Access" -> "Inspect permission and credential status; request user approval when needed."
+        "Audio" -> "Inspect microphone ownership, audio focus and playback resources."
+        else -> "Review the redacted stack trace and reproduce before editing source."
+    }
     fun risk(t: EngineTelemetry): String = when {
         t.health == EngineHealthState.ISOLATED -> "Isolated"
         t.consecutiveFailures >= 2 -> "Elevated • repeated failures"
@@ -290,6 +297,7 @@ object MasterIntelligenceCore {
             val fails = base.consecutiveFailures + 1
             val isolated = fails >= CIRCUIT_OPEN_THRESHOLD
             appendEvent(engine, "Guardian", GuardianPolicy.classify(error) + " • consecutive failures: " + fails)
+            if (fails == 1 || fails == CIRCUIT_OPEN_THRESHOLD) appendEvent(engine, "Suggested check", GuardianPolicy.recommendedCheck(error))
             if (isolated && base.health != EngineHealthState.ISOLATED) appendEvent(engine, "Self-Healing", "Circuit isolated for 30 seconds")
             base.copy(
                 health = if (isolated) EngineHealthState.ISOLATED else EngineHealthState.DEGRADED,

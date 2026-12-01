@@ -3,6 +3,14 @@ package com.example.ai
 /** Only explicit, bounded utterances may cause a local device action. */
 internal object DirectDeviceCommand {
     data class Action(val tool: String, val argument: Any? = null)
+    fun parsePlan(raw: String): List<Action>? {
+        parse(raw)?.let { return listOf(it) }
+        val parts = raw.trim().split(Regex("(?i)\\s+(?:and then|then|and|తర్వాత|తరువాత)\\s+"))
+        if (parts.size !in 2..4) return null
+        val actions = parts.map { parse(it) ?: return null }
+        if (actions.any { it.tool !in setOf("toggle_flashlight", "set_media_volume", "get_battery_status") }) return null
+        return actions
+    }
     fun parse(raw: String): Action? {
         val q = raw.lowercase().trim().trimEnd('.', '!').trim()
             .replace(Regex("\\s+"), " ").replace(Regex("^hey jarvis[, ]+"), "")

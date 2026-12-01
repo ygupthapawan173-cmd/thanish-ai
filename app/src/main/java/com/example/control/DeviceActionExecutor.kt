@@ -71,8 +71,10 @@ class DeviceActionExecutor(
             when (name) {
                 "live_web_search" -> webSearchRunner(args.optString("query"))
                 "open_app" -> phoneControl.openAppByName(args.optString("app_name"))
-                "toggle_flashlight" -> phoneControl.setFlashlight(args.optBoolean("enabled", true))
-                "set_media_volume" -> phoneControl.setMediaVolume(args.optInt("percent", 50))
+                "toggle_flashlight" -> (args.opt("enabled") as? Boolean)?.let { phoneControl.setFlashlightVerified(it) }
+                    ?: "Invalid flashlight argument."
+                "set_media_volume" -> args.optInt("percent", -1).takeIf { it in 0..100 }?.let { phoneControl.setMediaVolume(it) }
+                    ?: "Invalid volume argument."
                 "adjust_media_volume" -> phoneControl.adjustMediaVolume(args.optString("direction"))
                 "dial_contact", "make_phone_call" -> {
                     val target = args.optString("contact_or_number").ifBlank { args.optString("phone_number") }
@@ -132,21 +134,22 @@ class DeviceActionExecutor(
 
         coroutineContext.ensureActive()
         val elapsedMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(1L)
-        val verifiedOk = !message.startsWith("Action ") && !message.contains("is OFF", ignoreCase = true) && !message.startsWith("Unknown tool")
+        val outcome = AgentExecutionPolicy.resultStatus(name, message)
+        val verifiedOk = outcome == "verified"
         if (verifiedOk) {
             com.example.ai.MasterIntelligenceCore.recordSuccess(
                 com.example.ai.EngineId.MOBILE_CONTROL,
                 elapsedMs,
                 "$name verified (${elapsedMs}ms)"
             )
-        } else {
+        } else if (outcome == "failed") {
             com.example.ai.MasterIntelligenceCore.recordFailure(
                 com.example.ai.EngineId.MOBILE_CONTROL,
                 "$name: $message",
                 elapsedMs
             )
         }
-        return ToolExecutionOutput(JSONObject().put("result", message).put("verified", verifiedOk), screenshotBase64)
+        return ToolExecutionOutput(JSONObject().put("result", message).put("verified", verifiedOk).put("status", outcome), screenshotBase64)
     }
 
     suspend fun executeRoutineByName(query: String, onActionLog: (String) -> Unit = {}): String {
@@ -166,6 +169,9 @@ class DeviceActionExecutor(
             if (tool.isNotBlank() && tool != "run_routine") {
                 val out = executeTool(tool, args, onActionLog = onActionLog)
                 results.add(out.responseJson.optString("result"))
+                if (out.responseJson.optString("status") in setOf("failed", "unverified", "pending_confirmation")) {
+                    return "Automation paused at an unsuccessful or unconfirmed step: " + results.joinToString(" | ")
+                }
                 delay(320)
             }
         }

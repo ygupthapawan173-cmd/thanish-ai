@@ -197,6 +197,16 @@ class V110MasterIntelligenceTest {
     }
 
     @Test
+    fun searchSourceHostCountDoesNotCountDuplicateHosts() {
+        val sources = listOf(
+            com.example.ai.WebSourceReference("A", "https://www.example.com/a", "test"),
+            com.example.ai.WebSourceReference("B", "https://example.com/b", "test"),
+            com.example.ai.WebSourceReference("C", "https://example.org/c", "test")
+        )
+        assertEquals(2, WebResearchClient.independentHostCount(sources))
+    }
+
+    @Test
     fun keylessRoutingUsesPublicSourcesWithoutGoogleHtml() {
         assertEquals(listOf("Open-Meteo", "DuckDuckGo"), WebResearchClient.searchEngineOrder("weather in Vijayawada"))
         assertEquals("Vijayawada", WebResearchClient.weatherCity("weather in Vijayawada today"))

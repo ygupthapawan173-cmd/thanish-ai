@@ -390,6 +390,7 @@ internal class WebResearchClient {
             keylessCache[key]?.let { return@withContext Result.success(it.value) }
         }
         val order = searchEngineOrder(cleanQuery)
+        val gathered = mutableListOf<WebResearchResult>()
         var last: Throwable = IOException("Search returned no grounding sources")
         val result = withTimeoutOrNull(23_000L) {
             for (group in order.chunked(2)) {
@@ -404,27 +405,28 @@ internal class WebResearchClient {
                         }
                     }.awaitAll()
                 }
-                val successes = batch.mapNotNull { it.getOrNull() }
-                val linked = successes.filter { it.sources.isNotEmpty() }
-                val chosen = linked.ifEmpty { successes.take(1) }
-                if (chosen.isNotEmpty()) {
-                    val combined = WebResearchResult(
-                        chosen.joinToString("\n\n") { it.engineUsed + ":\n" + it.answerText }.take(4800),
-                        chosen.flatMap { it.sources }.distinctBy { it.url }.take(6),
-                        chosen.joinToString(" + ") { it.engineUsed }
-                    )
-                    if (combined.sources.isNotEmpty()) synchronized(keylessCache) {
-                        val ttl = if (order.first() in setOf("GDELT", "Open-Meteo")) 60_000L else 120_000L
-                        keylessCache[key] = CachedSearch(android.os.SystemClock.elapsedRealtime() + ttl, combined)
-                        while (keylessCache.size > 24) keylessCache.remove(keylessCache.keys.first())
-                    }
-                    return@withTimeoutOrNull Result.success(combined)
-                }
+                gathered.addAll(batch.mapNotNull { it.getOrNull() })
+                if (independentHostCount(gathered.flatMap { it.sources }) >= 2) break
                 last = batch.lastOrNull()?.exceptionOrNull() ?: last
             }
-            Result.failure(last)
+            true
         }
-        result ?: Result.failure(IOException("Search connection timed out"))
+        val linked = gathered.filter { it.sources.isNotEmpty() }
+        val chosen = linked.ifEmpty { gathered.take(1) }
+        if (chosen.isEmpty()) return@withContext Result.failure(if (result == null) IOException("Search connection timed out") else last)
+        val sources = chosen.flatMap { it.sources }.distinctBy { it.url }.take(6)
+        val hostCount = independentHostCount(sources)
+        val note = "Public excerpts from $hostCount distinct source hosts; host diversity is not proof of factual agreement."
+        val combined = WebResearchResult(
+            (note + "\n" + chosen.joinToString("\n\n") { it.engineUsed + ":\n" + it.answerText }).take(4800),
+            sources, chosen.joinToString(" + ") { it.engineUsed }
+        )
+        if (sources.isNotEmpty()) synchronized(keylessCache) {
+            val ttl = if (order.first() in setOf("GDELT", "Open-Meteo")) 60_000L else 120_000L
+            keylessCache[key] = CachedSearch(android.os.SystemClock.elapsedRealtime() + ttl, combined)
+            while (keylessCache.size > 24) keylessCache.remove(keylessCache.keys.first())
+        }
+        Result.success(combined)
     }
 
     // The paid Deep Research interaction endpoint is excluded by this account profile.
@@ -433,6 +435,9 @@ internal class WebResearchClient {
         Result.failure(IOException("Paid Deep Research is disabled; use Gemini grounded search"))
 
     companion object {
+        internal fun independentHostCount(sources: List<WebSourceReference>): Int =
+            sources.mapNotNull { it.url.toHttpUrlOrNull()?.host?.removePrefix("www.") }.distinct().size
+
         internal fun weatherCity(query: String): String? {
             val clean = query.trim().trimEnd('?', '.', '!').trim()
             val match = Regex("(?i)^(?:(?:what is|tell me) )?(?:the )?(?:current )?(?:weather|temperature)(?: today)? (?:in|at|for) ([\\p{L}][\\p{L} .'-]{1,59})(?: today| now)?$").matchEntire(clean)

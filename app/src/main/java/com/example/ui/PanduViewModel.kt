@@ -1033,8 +1033,11 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleFlashlight(enable: Boolean) {
-        val msg = actionExecutor.phoneControl.setFlashlight(enable)
-        _uiState.update { it.copy(flashlightOn = enable && !msg.contains("error", true), statusBanner = msg) }
+        viewModelScope.launch(engineHandler) {
+            val msg = actionExecutor.phoneControl.setFlashlightVerified(enable)
+            val verified = com.example.ai.AgentExecutionPolicy.resultStatus("toggle_flashlight", msg) == "verified"
+            _uiState.update { it.copy(flashlightOn = if (verified) enable else it.flashlightOn, statusBanner = msg) }
+        }
     }
 
     fun setMediaVolume(percent: Int) {

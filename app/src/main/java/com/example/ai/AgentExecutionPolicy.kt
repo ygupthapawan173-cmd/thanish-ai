@@ -10,6 +10,23 @@ object AgentExecutionPolicy {
             incoming <= MAX_CALLS_PER_REQUEST - already
     fun routineAllowed(count: Int): Boolean = count in 1..MAX_ROUTINE_STEPS
     fun validRoutineTool(name: String): Boolean = name.isNotBlank() && name != "run_routine"
+    fun resultStatus(tool: String, message: String): String {
+        val m = message.trim().lowercase(java.util.Locale.ROOT)
+        if (m.isBlank() || (m.startsWith("action ") && m.contains(" failed:")) ||
+            m.startsWith("unknown tool") || m.contains("error:") || m.contains("permission not granted") ||
+            (m.contains("is off.") && !m.startsWith("flashlight turned")) ||
+            m.startsWith("no rear flashlight") || m.startsWith("could not") ||
+            m.startsWith("invalid") || m.startsWith("unable") || m.startsWith("no installed app") ||
+            m.startsWith("multiple apps matched") || m.contains("missing or ambiguous")) return "failed"
+        return when (tool) {
+            "toggle_flashlight" -> if (m in setOf("flashlight turned on.", "flashlight turned off.")) "verified" else "unverified"
+            "set_media_volume" -> if (m.startsWith("media volume set to ")) "verified" else "unverified"
+            "get_battery_status" -> if (m.startsWith("battery is at ")) "verified" else "unverified"
+            "capture_screen_vision" -> if (m.startsWith("live screen screenshot captured")) "verified" else "unverified"
+            "dial_contact", "make_phone_call", "reply_notification", "set_timer", "set_alarm", "create_calendar_event" -> "pending_confirmation"
+            else -> "dispatched_unverified"
+        }
+    }
     fun boundedContext(text: String, limit: Int): String {
         if (limit <= 0) return ""
         if (text.length <= limit) return text

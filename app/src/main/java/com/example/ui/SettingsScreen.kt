@@ -440,6 +440,7 @@ internal fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduView
     Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Voice & Language", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
         BrainToggleRow("Voice replies", s.autoSpeak) { checked -> viewModel.updateSettings { it.copy(autoSpeak = checked) } }
+        BrainToggleRow("Robotic command voice", s.roboticCommandVoice) { checked -> viewModel.updateSettings { it.copy(roboticCommandVoice = checked) } }
         BrainToggleRow("Gemini Live voice", s.useLiveSessionAudio) { checked -> viewModel.updateSettings { it.copy(useLiveSessionAudio = checked) } }
         BrainToggleRow("Continue conversation", s.continuousConversation) { checked -> viewModel.updateSettings { it.copy(continuousConversation = checked) } }
         Text("Conversation language", color = OmegaColors.MutedSlate, fontSize = 12.sp)

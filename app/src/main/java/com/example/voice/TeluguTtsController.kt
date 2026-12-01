@@ -325,7 +325,7 @@ class TeluguTtsController(
                     return@launch
                 }
 
-                val bytes = result.getOrElse { err ->
+                val naturalBytes = result.getOrElse { err ->
                     val msg = err.message.orEmpty()
                     if (err is GeminiVoiceRateLimitException) {
                         cooldownUntil = maxOf(cooldownUntil, SystemClock.elapsedRealtime() + err.retryAfterMs)
@@ -336,6 +336,13 @@ class TeluguTtsController(
                     return@launch
                 }
 
+                val bytes = if (curSettings.roboticCommandVoice) kotlinx.coroutines.withContext(Dispatchers.Default) {
+                    VoiceSpeechPolicy.roboticWav(naturalBytes)
+                } else naturalBytes
+                if (token != generation || privacyBlocked(cloudSettings?.invoke() ?: s, cloud = cloudInUse)) {
+                    if (token == generation) complete(token, false, "Voice paused for privacy")
+                    return@launch
+                }
                 val attrs = AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)

@@ -265,7 +265,7 @@ class PanduAiRepository(
         val s = settingsProvider()
         val plan = MasterAiBrain.classifyAndPlan(prompt, s.intelligenceMode, configuredLanguage = s.languageTag,
             webSearchEnabled = s.webSearchGrounding, deepResearchEnabled = s.deepResearchEnabled)
-        if (DirectDeviceCommand.parse(prompt) != null || plan.releaseAction != null) return true
+        if (DirectDeviceCommand.parsePlan(prompt) != null || plan.releaseAction != null) return true
         if (preferNativeSearch && s.webSearchGrounding && plan.requiresWebSearch && !plan.prefersDeepResearch) return false
         return plan.requiresWebSearch || plan.prefersDeepResearch || plan.intelligenceMode == IntelligenceMode.DEEP
     }
@@ -284,14 +284,14 @@ class PanduAiRepository(
 
     suspend fun answerBackgroundQuestion(prompt: String, allowExplicitLocal: () -> Boolean = { false }, onSpeechPartial: (String) -> Unit = {}): Result<String> = withContext(Dispatchers.IO) {
         CreatorIdentity.reply(prompt)?.let { return@withContext Result.success(it) }
-        val explicit = DirectDeviceCommand.parse(prompt)
+        val explicit = DirectDeviceCommand.parsePlan(prompt)
         if (explicit != null) {
-            if (explicit.tool !in setOf("toggle_flashlight", "set_media_volume", "get_battery_status") || !allowExplicitLocal()) {
+            if (explicit.any { it.tool !in setOf("toggle_flashlight", "set_media_volume", "get_battery_status") } || !allowExplicitLocal()) {
                 return@withContext Result.success("Open JARVIS Command Voice to confirm this action.")
             }
             coroutineContext.ensureActive()
             if (!allowExplicitLocal()) return@withContext Result.failure(IllegalStateException("Device action no longer authorized"))
-            return@withContext runCatching { requireNotNull(localRouter.executeExplicit(prompt)).replyText }
+            return@withContext runCatching { requireNotNull(localRouter.executeExplicit(prompt, allowExplicitLocal)).replyText }
                 .onFailure { if (it is CancellationException) throw it }
         }
         val s = settingsProvider()
@@ -364,7 +364,7 @@ class PanduAiRepository(
             deepResearchEnabled = s.deepResearchEnabled
         )
         lastBrainPlan = plan
-        val isDirect = attachedImageBase64.isNullOrBlank() && DirectDeviceCommand.parse(userMessage) != null
+        val isDirect = attachedImageBase64.isNullOrBlank() && DirectDeviceCommand.parsePlan(userMessage) != null
         lastRouteResult = SmartAiTaskRouter.route(
             plan = plan,
             activeProvider = s.activeProvider,
@@ -420,7 +420,7 @@ class PanduAiRepository(
                 return@withContext Result.success(
                     AgentReplyResult(
                         replyText = hit.replyText,
-                        executedTools = listOf(hit.executedTool),
+                        executedTools = hit.executedTools,
                         latencyMs = (System.currentTimeMillis() - started).coerceAtLeast(1L),
                         usedModel = "android-direct",
                         providerUsed = "Android Direct Control",
@@ -761,6 +761,7 @@ class PanduAiRepository(
         val chain = GeminiModelSelectionPolicy.rankForTask(plan, compatible)
         if (chain.isEmpty()) throw IOException("No discovered compatible Gemini text models available")
         val executedTools = mutableListOf<String>()
+        val completedActionCalls = mutableSetOf<String>()
         val collectedSources = mutableListOf<WebSourceReference>()
         var activeModel = chain.first()
 
@@ -829,6 +830,12 @@ class PanduAiRepository(
                     if (toolName == "live_web_search") AiActivityState.SEARCHING else AiActivityState.EXECUTING,
                     "Running $toolName..."
                 )
+                val callKey = toolName + ":" + args.toString()
+                if (toolName != "live_web_search" && !completedActionCalls.add(callKey)) {
+                    respParts.put(JSONObject().put("functionResponse", JSONObject().put("name", toolName)
+                        .put("response", JSONObject().put("result", "Duplicate action suppressed; inspect prior outcome.").put("verified", false).put("status", "duplicate"))))
+                    continue
+                }
                 val out = actionExecutor.executeTool(
                     name = toolName,
                     args = args,

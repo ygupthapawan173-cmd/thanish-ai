@@ -17,10 +17,19 @@ import com.example.ai.SmartActionPolicy
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 class PhoneControlManager(private val context: Context) {
 
     private val contactsHelper = ContactsHelper(context)
+    private companion object { val torchMutex = Mutex() }
 
     fun getBatterySummary(): String {
         val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
@@ -51,9 +60,55 @@ class PhoneControlManager(private val context: Context) {
                 c.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
         } ?: return "No rear flashlight found."
         cm.setTorchMode(camId, enabled)
-        if (enabled) "Flashlight turned ON." else "Flashlight turned OFF."
+        "Flashlight request submitted; state not verified."
     } catch (e: Exception) {
         "Flashlight error: ${e.message}"
+    }
+
+    /** Callback-confirmed torch operation, without blocking the main thread. */
+    suspend fun setFlashlightVerified(enabled: Boolean): String = torchMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val cm = context.getSystemService(CameraManager::class.java)
+                ?: return@withContext "Flashlight error: camera service unavailable."
+            val id = try {
+                cm.cameraIdList.firstOrNull { camera ->
+                    val c = cm.getCameraCharacteristics(camera)
+                    c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
+                        c.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+                }
+            } catch (e: Exception) { return@withContext "Flashlight error: camera unavailable." }
+                ?: return@withContext "No rear flashlight found."
+            val events = Channel<Boolean?>(Channel.CONFLATED)
+            val callback = object : CameraManager.TorchCallback() {
+                override fun onTorchModeChanged(cameraId: String, active: Boolean) {
+                    if (cameraId == id) events.trySend(active)
+                }
+                override fun onTorchModeUnavailable(cameraId: String) {
+                    if (cameraId == id) events.trySend(null)
+                }
+            }
+            val thread = android.os.HandlerThread("jarvis-torch-check")
+            thread.start()
+            try {
+                cm.registerTorchCallback(callback, android.os.Handler(thread.looper))
+                val before = withTimeoutOrNull(1000L) { events.receive() }
+                val success = if (enabled) "Flashlight turned ON." else "Flashlight turned OFF."
+                if (before == enabled) return@withContext success
+                kotlin.coroutines.coroutineContext.ensureActive()
+                cm.setTorchMode(id, enabled)
+                val confirmed = withTimeoutOrNull(1500L) {
+                    while (events.receive() != enabled) { kotlin.coroutines.coroutineContext.ensureActive() }
+                    true
+                } == true
+                if (confirmed) success else "Flashlight requested; hardware confirmation unavailable."
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { "Flashlight error: " + e.message.orEmpty() }
+            finally {
+                runCatching { cm.unregisterTorchCallback(callback) }
+                events.close()
+                thread.quitSafely()
+            }
+        }
     }
 
     fun getMediaVolumePercent(): Int = runCatching {
@@ -66,8 +121,10 @@ class PhoneControlManager(private val context: Context) {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val clamped = percent.coerceIn(0, 100)
         val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-        am.setStreamVolume(AudioManager.STREAM_MUSIC, ((clamped / 100f) * maxVol).toInt(), if (showSystemUi) AudioManager.FLAG_SHOW_UI else 0)
-        "Media volume set to ${getMediaVolumePercent()}%."
+        val target = ((clamped / 100f) * maxVol).toInt()
+        am.setStreamVolume(AudioManager.STREAM_MUSIC, target, if (showSystemUi) AudioManager.FLAG_SHOW_UI else 0)
+        if (maxVol <= 0 || am.getStreamVolume(AudioManager.STREAM_MUSIC) != target) "Volume request not verified."
+        else "Media volume set to ${getMediaVolumePercent()}%."
     } catch (e: Exception) {
         "Volume error: ${e.message}"
     }
