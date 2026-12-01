@@ -164,6 +164,15 @@ data class MasterCoreSnapshot(
  * Pure JVM-testable energy & thermal budgeting policy.
  */
 object EnergyThermalPolicy {
+    fun optionalMaintenanceIntervalMs(budget: ComputeBudget): Long = when (budget) {
+        ComputeBudget.FULL -> 120_000L
+        ComputeBudget.BALANCED -> 240_000L
+        ComputeBudget.ECO -> 360_000L
+        ComputeBudget.THERMAL_GUARD -> 600_000L
+    }
+    fun allowOptionalNetworkWarmup(budget: ComputeBudget, audioBusy: Boolean): Boolean =
+        !audioBusy && (budget == ComputeBudget.FULL || budget == ComputeBudget.BALANCED)
+
     fun evaluateBudget(resources: SystemResourceSnapshot): ComputeBudget = when {
         resources.thermalSevere -> ComputeBudget.THERMAL_GUARD
         resources.powerSaveMode || resources.lowBattery || resources.lowMemory -> ComputeBudget.ECO

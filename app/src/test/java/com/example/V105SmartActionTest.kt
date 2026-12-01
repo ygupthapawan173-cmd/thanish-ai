@@ -16,6 +16,23 @@ class V105SmartActionTest {
         assertNull(parser.parsePlan("flashlight on then call boss"))
         assertNull(parser.parsePlan("flashlight on then volume 101"))
     }
+    @Test fun nativeDeviceToolRequiresMatchingExplicitTranscript() {
+        val protocol = com.example.ai.LiveSearchProtocol
+        assertTrue(protocol.safeDevicePlan("flashlight on", "turn on flashlight"))
+        assertFalse(protocol.safeDevicePlan("flashlight off", "flashlight on"))
+        assertFalse(protocol.safeDevicePlan("what is the flashlight", "flashlight on"))
+        assertFalse(protocol.safeDevicePlan("open Camera", "open Camera"))
+        assertFalse(protocol.safeDevicePlan("flashlight on then volume 30", "volume 30"))
+        val result = com.example.ai.LocalRouteResult("confirmed", "toggle_flashlight", verified = true)
+        val call = protocol.Call("device1", protocol.DEVICE_NAME, "flashlight on")
+        val response = protocol.deviceResponse(call, result, "error")
+            .getJSONObject("toolResponse").getJSONArray("functionResponses").getJSONObject(0)
+        assertEquals("device1", response.getString("id"))
+        assertTrue(response.getJSONObject("response").getBoolean("verified"))
+        assertFalse(protocol.deviceResponse(call, null, "blocked")
+            .getJSONObject("toolResponse").getJSONArray("functionResponses").getJSONObject(0)
+            .getJSONObject("response").getBoolean("verified"))
+    }
     @Test fun validPlanAndUnsafePlan() {
         assertEquals(2, SmartActionPolicy.parse("ACTION_V1|open_app|YouTube\nACTION_V1|adjust_media_volume|up")?.size)
         assertNull(SmartActionPolicy.parse("ACTION_V1|open_app|YouTube\nACTION_V1|make_phone_call|12345"))

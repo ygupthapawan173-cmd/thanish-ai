@@ -17,6 +17,47 @@ internal object UpdateTransferPolicy {
             }.getOrDefault(false)
         }
     }
+    const val NORMAL_CACHE_LIMIT_BYTES = 50L * 1024 * 1024
+    private const val STALE_AUDIO_AGE_MS = 10L * 60L * 1000L
+    data class CacheMaintenance(val normalBytes: Long, val protectedUpdateBytes: Long, val removedFiles: Int, val scanComplete: Boolean) {
+        val withinTarget: Boolean get() = scanComplete && normalBytes <= NORMAL_CACHE_LIMIT_BYTES
+    }
+
+    /** Only remove app-owned stale artifacts; active/recent installers and unknown data stay intact. */
+    @Synchronized
+    fun maintainCache(cacheDir: java.io.File, nowMs: Long = System.currentTimeMillis()): CacheMaintenance {
+        var removed = pruneStaleUpdates(cacheDir, nowMs)
+        val root = cacheDir.canonicalFile
+        var normal = 0L
+        var protectedBytes = 0L
+        var visited = 0
+        var complete = true
+        fun scan(dir: java.io.File, depth: Int) {
+            if (depth > 12 || visited >= 4096) { complete = false; return }
+            val files = dir.listFiles() ?: run { complete = false; return }
+            for (file in files) {
+                if (++visited > 4096) { complete = false; return }
+                try {
+                    if (file.canonicalFile != file.absoluteFile) { complete = false; continue }
+                    if (file.isDirectory) { scan(file, depth + 1); continue }
+                    if (!file.isFile) continue
+                    val isAudio = dir == root && file.name.startsWith("system-voice-") && file.name.endsWith(".wav")
+                    val modified = file.lastModified()
+                    if (isAudio && modified > 0 && nowMs >= modified && nowMs - modified >= STALE_AUDIO_AGE_MS) {
+                        if (file.delete()) { removed++; continue }
+                    }
+                    val length = file.length().coerceAtLeast(0L)
+                    val update = dir.parentFile == root && dir.name == "updates" &&
+                        file.name.startsWith("infinity-update-") && file.name.endsWith(".apk")
+                    if (update) protectedBytes = (protectedBytes + length).coerceAtLeast(protectedBytes)
+                    else normal = (normal + length).coerceAtLeast(normal)
+                } catch (_: Exception) { complete = false }
+            }
+        }
+        scan(root, 0)
+        return CacheMaintenance(normal, protectedBytes, removed, complete)
+    }
+
     fun validRepo(repo: String): Boolean = Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").matches(repo.trim())
     fun validHash(hash: String?) = hash != null && Regex("[0-9a-fA-F]{64}").matches(hash)
     fun allowedAsset(url: String): Boolean = runCatching {

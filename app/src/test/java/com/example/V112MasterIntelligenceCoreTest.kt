@@ -26,6 +26,14 @@ import org.junit.Test
 
 class V112MasterIntelligenceCoreTest {
 
+    @Test fun optionalOptimizationRespectsVoiceAndThermalState() {
+        assertTrue(EnergyThermalPolicy.allowOptionalNetworkWarmup(ComputeBudget.FULL, false))
+        assertFalse(EnergyThermalPolicy.allowOptionalNetworkWarmup(ComputeBudget.FULL, true))
+        assertFalse(EnergyThermalPolicy.allowOptionalNetworkWarmup(ComputeBudget.THERMAL_GUARD, false))
+        assertTrue(EnergyThermalPolicy.optionalMaintenanceIntervalMs(ComputeBudget.THERMAL_GUARD) >
+            EnergyThermalPolicy.optionalMaintenanceIntervalMs(ComputeBudget.FULL))
+    }
+
     @Test
     fun energyThermalPolicy_allocatesBudgetByDeviceState() {
         assertEquals(

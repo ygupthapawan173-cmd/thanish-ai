@@ -218,6 +218,11 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         shouldRouteWithNativeSearch = { repository.requiresCommandRouting(it, preferNativeSearch = true) },
         searchEnabledProvider = { preferences.settings.value.webSearchGrounding },
         searchTool = { query -> repository.searchLiveWeb(query) },
+        deviceEnabledProvider = { preferences.settings.value.nativeLiveDeviceControl && preferences.settings.value.geminiEnabled &&
+            !preferences.settings.value.biometricSafetyLock && AgentHudBus.isAppInForeground.value &&
+            runCatching { appContext.getSystemService(PowerManager::class.java).isInteractive &&
+                !appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked }.getOrDefault(false) },
+        deviceTool = { command, allowed -> repository.executeLiveDeviceCommand(command, allowed) },
         onRoutedInput = { command -> askAssistant(command, voiceTurn = true, acknowledge = false) },
         onAuthRejected = { key, code ->
             slotManager.slots.value.filter { it.provider == SlotProvider.GEMINI && it.apiKey == key }
@@ -233,6 +238,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     private var connectionJob: Job? = null
     private var catalogJob: Job? = null
     private var maintenanceJob: Job? = null
+    private var lastCacheMaintenanceMs = Long.MIN_VALUE
     private var activeQueryJob: Job? = null
     private var querySpeechGeneration = 0L
     private var followUpTurns = 0
@@ -253,12 +259,18 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                 if (active) while (AgentHudBus.isAppInForeground.value) {
                     val cm = appContext.getSystemService(ConnectivityManager::class.java)
                     val options = preferences.settings.value
-                    if (options.geminiEnabled && cm?.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true) {
+                    val busy = AgentHudBus.isMainMicBusy.value || AgentHudBus.isTtsBusy.value || _uiState.value.isThinking
+                    val budget = com.example.ai.MasterIntelligenceCore.currentBudget()
+                    if (options.geminiEnabled && com.example.ai.EnergyThermalPolicy.allowOptionalNetworkWarmup(budget, busy) &&
+                        cm?.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true) {
                         repository.warmConnections()
                     }
-                    if (options.automaticDiagnostics) inspectCoreHealth()
-                    maybeCheckVerifiedUpdates()
-                    delay(120_000L)
+                    if (!busy) {
+                        if (options.automaticDiagnostics) inspectCoreHealth()
+                        if (options.smartOptimization) maintainCacheIfIdle()
+                        maybeCheckVerifiedUpdates()
+                    }
+                    delay(if (options.smartOptimization) com.example.ai.EnergyThermalPolicy.optionalMaintenanceIntervalMs(budget) else 120_000L)
                 }
             }
         }
@@ -532,12 +544,28 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     fun setSmartOptimization(enabled: Boolean) {
         updateSettings { it.copy(smartOptimization = enabled) }
         if (!enabled) { maintenanceJob?.cancel(); return }
-        if (maintenanceJob?.isActive == true) return
+        lastCacheMaintenanceMs = Long.MIN_VALUE
+        maintainCacheIfIdle()
+    }
+
+    private fun maintainCacheIfIdle() {
+        if (!preferences.settings.value.smartOptimization || maintenanceJob?.isActive == true ||
+            AgentHudBus.isMainMicBusy.value || AgentHudBus.isTtsBusy.value || _uiState.value.isThinking ||
+            updateDownloadRunning || _uiState.value.isCheckingUpdate) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (lastCacheMaintenanceMs != Long.MIN_VALUE && now - lastCacheMaintenanceMs in 0L..899_999L) return
+        lastCacheMaintenanceMs = now
         maintenanceJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO + engineHandler) {
-            val removed = runCatching { com.example.autonomous.UpdateTransferPolicy.pruneStaleUpdates(appContext.cacheDir) }.getOrDefault(0)
-            if (preferences.settings.value.smartOptimization) {
-                _uiState.update { it.copy(statusBanner = "Storage maintenance: $removed stale update files removed") }
-                refreshSystemMetrics()
+            val result = runCatching { com.example.autonomous.UpdateTransferPolicy.maintainCache(appContext.cacheDir) }.getOrElse {
+                com.example.ai.MasterIntelligenceCore.recordFailure(com.example.ai.EngineId.PERFORMANCE, "Owned cache maintenance failed")
+                return@launch
+            }
+            val summary = "Normal cache " + (result.normalBytes / 1_048_576L) + " MiB; protected updates " +
+                (result.protectedUpdateBytes / 1_048_576L) + " MiB; removed " + result.removedFiles +
+                (if (result.withinTarget) "; within 50 MiB target" else "; target not verified")
+            com.example.ai.MasterIntelligenceCore.recordSuccess(com.example.ai.EngineId.PERFORMANCE, 0L, summary)
+            if (preferences.settings.value.smartOptimization && result.removedFiles > 0) {
+                _uiState.update { it.copy(statusBanner = summary) }
             }
         }
     }

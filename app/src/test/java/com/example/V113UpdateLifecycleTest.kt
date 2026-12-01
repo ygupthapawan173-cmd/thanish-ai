@@ -40,6 +40,34 @@ class V113UpdateLifecycleTest {
             assertTrue(unrelated.exists())
         } finally { cache.deleteRecursively() }
     }
+    @Test fun normalCacheBudgetPreservesRecentInstallerAndForeignFiles() {
+        val cache = java.nio.file.Files.createTempDirectory("jarvis-budget-test").toFile()
+        try {
+            val now = System.currentTimeMillis()
+            val audio = java.io.File(cache, "system-voice-old.wav").apply {
+                writeText("old")
+                check(setLastModified(now - 700_000L))
+            }
+            val recent = java.io.File(cache, "system-voice-active.wav").apply { writeText("active") }
+            val unknown = java.io.File(cache, "unrelated.bin").apply { writeText("keep") }
+            val dir = java.io.File(cache, "updates").apply { mkdirs() }
+            val apk = java.io.File(dir, "infinity-update-recent.apk").apply {
+                java.io.RandomAccessFile(this, "rw").use { it.setLength(60L * 1024 * 1024) }
+            }
+            val result = com.example.autonomous.UpdateTransferPolicy.maintainCache(cache, now)
+            assertFalse(audio.exists())
+            assertTrue(recent.exists())
+            assertTrue(unknown.exists())
+            assertTrue(apk.exists())
+            assertEquals(1, result.removedFiles)
+            assertEquals(60L * 1024 * 1024, result.protectedUpdateBytes)
+            assertTrue(result.withinTarget)
+            java.io.RandomAccessFile(unknown, "rw").use { it.setLength(55L * 1024 * 1024) }
+            val overTarget = com.example.autonomous.UpdateTransferPolicy.maintainCache(cache, now)
+            assertFalse(overTarget.withinTarget)
+            assertTrue(unknown.exists())
+        } finally { cache.deleteRecursively() }
+    }
     @Test fun optedInOnlineIdleChecksAreBounded() {
         assertTrue(P.shouldCheck(true,true,false,null,100L))
         assertFalse(P.shouldCheck(false,true,false,null,100L))

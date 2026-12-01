@@ -319,11 +319,8 @@ fun DashboardTabScreen(uiState: PanduUiState, viewModel: PanduViewModel) {
         item {
             Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 BrainToggleRow("AI Bug Detector", s.automaticDiagnostics) { viewModel.setAutomaticDiagnostics(it) }
-                Text("Engine telemetry and recovery diagnostics", color = OmegaColors.MutedSlate, fontSize = 11.sp)
                 BrainToggleRow("AI Optimization", s.smartOptimization) { viewModel.setSmartOptimization(it) }
-                Text("Bounded storage maintenance", color = OmegaColors.MutedSlate, fontSize = 11.sp)
                 BrainToggleRow("Verified App Updates", s.autoCheckVerifiedUpdates) { viewModel.setAutomaticVerifiedUpdates(it) }
-                Text("Checks for signed releases; installation needs approval", color = OmegaColors.MutedSlate, fontSize = 11.sp)
             }
         }
         item { CoreDirectoryRow("Engine diagnostics", "Live error log and voice status") { viewModel.openSettingsPage(11) } }

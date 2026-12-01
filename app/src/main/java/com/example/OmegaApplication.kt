@@ -10,7 +10,7 @@ class OmegaApplication : Application() {
         com.example.data.ApiQuotaTracker.attach(com.example.data.PersistentApiTelemetry(this))
         com.example.data.ApiQuotaTracker.attachModelBudget(this)
         if (com.example.data.OmegaPreferences.smartOptimizationEnabled(this)) {
-            Thread({ runCatching { com.example.autonomous.UpdateTransferPolicy.pruneStaleUpdates(cacheDir) } },
+            Thread({ runCatching { com.example.autonomous.UpdateTransferPolicy.maintainCache(cacheDir) } },
                 "jarvis-cache-maintenance").apply { isDaemon = true; start() }
         }
     }

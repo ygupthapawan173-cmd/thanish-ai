@@ -3,7 +3,7 @@ package com.example.ai
 import com.example.control.DeviceActionExecutor
 import org.json.JSONObject
 
-data class LocalRouteResult(val replyText: String, val executedTool: String, val executedTools: List<String> = listOf(executedTool))
+data class LocalRouteResult(val replyText: String, val executedTool: String, val executedTools: List<String> = listOf(executedTool), val verified: Boolean = false)
 
 class LocalCommandRouter(
     private val executor: DeviceActionExecutor
@@ -13,6 +13,7 @@ class LocalCommandRouter(
         val plan = DirectDeviceCommand.parsePlan(rawPrompt) ?: return null
         val messages = mutableListOf<String>()
         val executed = mutableListOf<String>()
+        var verifiedCount = 0
         for (action in plan) {
             if (!allowed()) {
                 messages.add("Device action no longer authorized.")
@@ -32,7 +33,8 @@ class LocalCommandRouter(
                 if (plan.size > 1) messages.add("Remaining actions stopped; previous outcome not verified.")
                 break
             }
+            verifiedCount++
         }
-        return LocalRouteResult(messages.joinToString(" "), executed.firstOrNull().orEmpty(), executed.toList())
+        return LocalRouteResult(messages.joinToString(" "), executed.firstOrNull().orEmpty(), executed.toList(), verifiedCount == plan.size)
     }
 }

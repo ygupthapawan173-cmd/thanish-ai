@@ -155,6 +155,9 @@ fun SettingsTabScreen(
                     BrainToggleRow("Premium Voice", s.autoSpeak && s.useLiveSessionAudio) { enabled ->
                         viewModel.updateSettings { it.copy(autoSpeak = enabled, useLiveSessionAudio = enabled) }
                     }
+                    BrainToggleRow("Native Live Device Control", s.nativeLiveDeviceControl) { enabled ->
+                        viewModel.updateSettings { it.copy(nativeLiveDeviceControl = enabled) }
+                    }
                     var wakeConsent by rememberSaveable { mutableStateOf(false) }
                     BrainToggleRow("Hey JARVIS", s.wakeWordEnabled) { enabled ->
                         if (enabled && !s.onlineWakePriority) wakeConsent = true
@@ -368,7 +371,6 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
         Column(Modifier.fillMaxWidth().omegaGlassCard(20.dp, highlighted = true).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("SECURE API SLOTS", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Text("Gemini · Primary + Backup", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
-            BrainToggleRow("Gemini API", s.geminiEnabled) { viewModel.setGeminiEnabled(it) }
             Text("${geminiSlots.size}/${com.example.data.ApiSlotManager.MAX_SLOTS} configured", color = OmegaColors.IceWhite, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             geminiSlots.forEach { slot ->
                 Column(Modifier.fillMaxWidth().omegaGlassCard(14.dp).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -439,9 +441,7 @@ internal fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduView
     val s = uiState.settings
     Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Voice & Language", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
-        BrainToggleRow("Voice replies", s.autoSpeak) { checked -> viewModel.updateSettings { it.copy(autoSpeak = checked) } }
         BrainToggleRow("Robotic command voice", s.roboticCommandVoice) { checked -> viewModel.updateSettings { it.copy(roboticCommandVoice = checked) } }
-        BrainToggleRow("Gemini Live voice", s.useLiveSessionAudio) { checked -> viewModel.updateSettings { it.copy(useLiveSessionAudio = checked) } }
         BrainToggleRow("Continue conversation", s.continuousConversation) { checked -> viewModel.updateSettings { it.copy(continuousConversation = checked) } }
         Text("Conversation language", color = OmegaColors.MutedSlate, fontSize = 12.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

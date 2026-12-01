@@ -618,21 +618,24 @@ internal class WebResearchClient {
         fun rankAndVerifySources(sources: List<WebSourceReference>): List<WebSourceReference> {
             val started = System.nanoTime()
             val scored = sources
-                .filter { it.url.startsWith("https://", ignoreCase = true) }
-                .distinctBy { it.url.trimEnd('/').lowercase() }
+                .filter { ref -> ref.url.toHttpUrlOrNull()?.let { u ->
+                    u.isHttps && u.username.isEmpty() && u.password.isEmpty() && u.host.contains('.') &&
+                        !u.host.endsWith(".local") && !u.host.endsWith(".internal") && !u.host.all { it.isDigit() || it == '.' }
+                } == true }
+                .distinctBy { it.url.trimEnd('/') }
                 .sortedByDescending { ref ->
-                    val host = ref.url.removePrefix("https://").substringBefore('/').lowercase()
+                    val host = ref.url.toHttpUrlOrNull()?.host.orEmpty()
                     var score = 10
-                    if (host.endsWith(".gov") || host.endsWith(".edu") || host.endsWith(".org")) score += 4
+                    if (host.endsWith(".gov") || host.endsWith(".gov.in") || host.endsWith(".edu") || host.endsWith(".ac.in")) score += 4
+                    if (host == "europepmc.org" || host.endsWith(".europepmc.org") || host.endsWith(".who.int") || host == "who.int") score += 3
                     if (ref.title.length > 8) score += 2
-                    if ("google" in ref.provider.lowercase()) score += 1
                     score
                 }
             val elapsedMs = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L)
             MasterIntelligenceCore.recordSuccess(
                 EngineId.INTERNET_SEARCH,
                 elapsedMs,
-                "Verified ${scored.size} unique HTTPS source(s)"
+                "Ranked ${scored.size} unique HTTPS references; factual agreement unverified"
             )
             return scored
         }

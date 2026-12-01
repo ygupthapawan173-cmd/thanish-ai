@@ -477,6 +477,9 @@ class OnlineBackgroundVoiceService : Service() {
             shouldRouteWithNativeSearch = { repository.requiresCommandRouting(it, preferNativeSearch = true) },
             searchEnabledProvider = { prefs.settings.value.webSearchGrounding },
             searchTool = { query -> repository.searchLiveWeb(query) },
+            deviceEnabledProvider = { prefs.settings.value.nativeLiveDeviceControl && allowedOnlineAction() &&
+                HandsFreeWakePolicy.localActionAllowed(screenReady(), lockedVoiceSession, prefs.settings.value.biometricSafetyLock) },
+            deviceTool = { command, allowed -> repository.executeLiveDeviceCommand(command, allowed) },
             onRoutedInput = { command ->
                 if (phase == "Live" && allowedOnlineAction()) {
                     phase = "Listening"

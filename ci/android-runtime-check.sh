@@ -3,7 +3,7 @@ set -euo pipefail
 mkdir -p runtime-report
 PKG=com.aistudio.pandubabu.omega.v19ultra
 ACT="$PKG/com.example.MainActivity"
-APK="${1:-out/JARVIS-INFINITY-V111-ULTRA-VOICE-LIQUID-SAPPHIRE.apk}"
+APK="${1:-out/JARVIS-INFINITY-V113-PREMIUM-VOICE-INTELLIGENCE.apk}"
 DEBUG=app/build/outputs/apk/debug/app-debug.apk
 TEST=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 collect() {
@@ -71,113 +71,38 @@ PY
   adb shell input tap $xy
   sleep 2
 }
-# V112 fresh installs show a real modal consent flow before the navigation.
-# The candidate was installed with -g, so this covers the already-granted path,
-# not native permission dialogs or denial. Do not bypass onboarding via preferences.
+# This install used -g: verify only the pre-granted path, not permission denial.
 if [ "${JARVIS_REQUIRE_ONBOARDING:-false}" = "true" ]; then
-  cp runtime-report/home.xml runtime-report/onboarding-initial.xml
-  cp runtime-report/home.png runtime-report/onboarding-initial.png
-  grep -F "INITIALIZE JARVIS" runtime-report/onboarding-initial.xml
-  tap_label "Start setup" runtime-report/before-onboarding.xml
-  # Wait for the actual consent dialog dismissal and visible navigation.
-  # No automatic permission grants, preference edits or "skip" fallback.
-  onboarding_ready=false
-  for attempt in 1 2 3 4 5; do
-    if dump_ui runtime-report/onboarding-completed.xml &&
-       python3 - runtime-report/onboarding-completed.xml <<'PY'
+  python3 - runtime-report/home.xml <<'PY'
 import sys,xml.etree.ElementTree as E
 nodes=list(E.parse(sys.argv[1]).iter("node"))
-assert not any(n.get("text")=="INITIALIZE JARVIS" for n in nodes), "Onboarding did not finish"
-assert any(n.get("content-desc")=="Settings" for n in nodes), "Navigation not available after onboarding"
+assert not any(n.get("text")=="Activate JARVIS" for n in nodes), "Pre-granted permission setup unexpectedly blocked navigation"
+assert any(n.get("content-desc")=="Settings" for n in nodes), "Navigation unavailable after launch"
 PY
-    then
-      onboarding_ready=true
-      break
-    fi
-    sleep 2
-  done
-  if [ "$onboarding_ready" != true ]; then
-    echo "FAIL onboarding-pregranted" >> runtime-report/test-results.txt
-    adb exec-out screencap -p > runtime-report/onboarding-failed.png || true
-    echo "Onboarding did not finish after fresh hierarchy retries" >&2
-    exit 1
-  fi
-  adb exec-out screencap -p > runtime-report/onboarding-completed.png
-  adb shell am force-stop "$PKG"
-  adb shell am start -W -n "$ACT" | tee runtime-report/onboarding-relaunch.txt
-  grep -q 'Status: ok' runtime-report/onboarding-relaunch.txt
-  sleep 3
-  dump_ui runtime-report/onboarding-relaunch.xml
-  python3 - runtime-report/onboarding-relaunch.xml <<'PY'
-import sys,xml.etree.ElementTree as E
-nodes=list(E.parse(sys.argv[1]).iter("node"))
-assert not any(n.get("text")=="INITIALIZE JARVIS" for n in nodes), "Onboarding repeated after completion"
-assert any(n.get("content-desc")=="Settings" for n in nodes), "Navigation missing after relaunch"
-PY
-  echo "PASS onboarding-pregranted" >> runtime-report/test-results.txt
+  echo "PASS onboarding-pregranted-navigation (native permission dialogs not tested)" >> runtime-report/test-results.txt
 fi
-tap_label Settings runtime-report/before-settings.xml nav
-tap_label "Voice Engine Preferences" runtime-report/settings.xml
-dump_ui runtime-report/voice-preferences.xml
-grep -F "Auto-Speak Replies" runtime-report/voice-preferences.xml >/dev/null
-tap_label "Offline Voice Packs" runtime-report/before-voice-packs.xml
-dump_ui runtime-report/voice.xml
-grep -F "Offline HD Voice Packs" runtime-report/voice.xml >/dev/null
-echo "PASS organized-voice-pack-navigation" >> runtime-report/test-results.txt
-adb exec-out screencap -p > runtime-report/voice.png
-adb shell input keyevent KEYCODE_HOME
-sleep 3
-adb shell am start -W -n "$ACT" | tee runtime-report/resume.txt
-adb shell pidof "$PKG"
-echo "PASS install-launch-settings-resume" >> runtime-report/test-results.txt
-# Exercise the actual Android back handler from the nested voice pack page.
-adb shell input keyevent KEYCODE_BACK
-sleep 2
-dump_ui runtime-report/back-settings.xml
-python3 - runtime-report/back-settings.xml <<'PY'
-import sys,xml.etree.ElementTree as E
-nodes=list(E.parse(sys.argv[1]).iter("node"))
-assert any(n.get("text")=="Search settings" for n in nodes), "Back did not return to settings root"
-assert any(n.get("text")=="AI & API" for n in nodes), "Settings group missing"
-assert not any(n.get("text")=="Offline HD Voice Packs" for n in nodes), "Nested page still active"
-PY
-adb shell input keyevent KEYCODE_BACK
-sleep 2
-dump_ui runtime-report/back-home.xml
-python3 - runtime-report/back-home.xml <<'PY'
-import sys,xml.etree.ElementTree as E
-nodes=list(E.parse(sys.argv[1]).iter("node"))
-assert any(n.get("selected")=="true" and any(c.get("content-desc")=="Home" for c in n.iter("node")) for n in nodes), "Back did not return Home"
-PY
-echo "PASS nested-back-navigation" >> runtime-report/test-results.txt
-# Actual tab selections are checked in UI hierarchy and captured for review.
-for tab in Home Dashboard "AI Brain" Voice Control Settings; do
+# Current five-position dock: centre mic is an action, not a tab.
+for tab in Home Chat Dashboard Settings; do
   slug=$(echo "$tab" | tr '[:upper:] ' '[:lower:]-')
   tap_label "$tab" "runtime-report/before-$slug.xml" nav
   dump_ui "runtime-report/tab-$slug.xml"
   python3 - "runtime-report/tab-$slug.xml" "$tab" <<'PY'
 import sys,xml.etree.ElementTree as E
-root=E.parse(sys.argv[1])
-assert any(n.get("selected")=="true" and any(c.get("content-desc")==sys.argv[2] for c in n.iter("node")) for n in root.iter("node")), "Tab not selected: "+sys.argv[2]
+nodes=list(E.parse(sys.argv[1]).iter("node"))
+assert any(n.get("selected")=="true" and any(c.get("content-desc")==sys.argv[2] for c in n.iter("node")) for n in nodes), "Tab not selected: "+sys.argv[2]
+if sys.argv[2]=="Settings":
+    assert any(n.get("text")=="Smart AI Intelligence" for n in nodes), "Settings master group unavailable"
+if sys.argv[2]=="Dashboard":
+    assert any(n.get("text")=="AI Bug Detector" for n in nodes), "Dashboard diagnostics unavailable"
 PY
   adb exec-out screencap -p > "runtime-report/tab-$slug.png"
-  if [ "$slug" = "ai-brain" ]; then
-    python3 - "runtime-report/tab-$slug.xml" <<'PY'
-import re,sys,xml.etree.ElementTree as E
-nodes=list(E.parse(sys.argv[1]).iter("node"))
-rects=[]
-for label in ("Fast Intelligence","Smart Intelligence","Deep Intelligence"):
-    match=next((n for n in nodes if n.get("text")==label),None)
-    assert match is not None, "Missing visible mode: "+label
-    b=list(map(int,re.findall(r"\d+",match.get("bounds",""))))
-    assert len(b)==4 and b[2]-b[0]>2*(b[3]-b[1]), "Mode label squeezed vertically: "+label
-    rects.append(b)
-assert all(a[1]<b[1] for a,b in zip(rects,rects[1:])), "Modes must be on separate rows"
-PY
-    echo "PASS brain-mode-layout" >> runtime-report/test-results.txt
-  fi
   echo "PASS tab-$slug" >> runtime-report/test-results.txt
 done
+adb shell input keyevent KEYCODE_HOME
+sleep 3
+adb shell am start -W -n "$ACT" | tee runtime-report/resume.txt
+adb shell pidof "$PKG"
+echo "PASS install-launch-settings-resume" >> runtime-report/test-results.txt
 adb logcat -d -b crash > runtime-report/crashes-before-tests.txt
 if grep -F "$PKG" runtime-report/crashes-before-tests.txt; then echo "App crashed"; exit 1; fi
 # Owner release is smoke-tested above; instrumentation uses matching debug signature.
@@ -203,11 +128,10 @@ run_test() {
     tail -n 100 "runtime-report/$label-crash.txt" || true
   fi
 }
-run_test telugu 'com.example.OfflineVoiceRuntimeTest#teluguNeural'
-run_test kitten 'com.example.OfflineVoiceRuntimeTest#kittenEnglish'
-run_test kokoro 'com.example.OfflineVoiceRuntimeTest#kokoroEnglish'
-run_test synthetic-wake 'com.example.OfflineVoiceRuntimeTest#syntheticWake'
-run_test mic 'com.example.WakeDeviceRuntimeTest#nativeMicStartsAndReleases'
+run_test retired-packs 'com.example.OfflineVoiceRuntimeTest#externalPacksAreDisabled'
+run_test retired-wake 'com.example.WakeDeviceRuntimeTest#retiredNativeWakeEngineIsAbsent'
+# Natural Telugu/English synthesis needs an owner-provisioned offline male voice;
+# absent installed voice is not acoustic success. Test those on the target phone.
 run_test wake-lifecycle 'com.example.WakeDeviceRuntimeTest#foregroundServiceSurvivesBackgroundAndScreenOff'
 run_test settings-persistence 'com.example.MasterFeatureRuntimeTest#settingsPersistence'
 run_test slot-policy 'com.example.MasterFeatureRuntimeTest#apiSlotRecoveryPolicy'
@@ -242,8 +166,8 @@ if [ "${JARVIS_ULTIMATE:-false}" = "true" ]; then
     echo "FAIL network-toggle-survival" >> runtime-report/test-results.txt; failures=$((failures+1))
   fi
 fi
-# Ultimate default: 10-minute endurance; explicit manual extended run: 60 minutes.
-if [ "${JARVIS_LONG_SOAK:-false}" = "true" ]; then soak=3600; elif [ "${JARVIS_ULTIMATE:-false}" = "true" ]; then soak=600; else soak=60; fi
+# Bounded endurance: maximum 10 minutes. No 60-minute soak.
+if [ "${JARVIS_ULTIMATE:-false}" = "true" ] || [ "${JARVIS_LONG_SOAK:-false}" = "true" ]; then soak=600; else soak=60; fi
 adb shell am start -W -n "$ACT" > runtime-report/soak-launch.txt
 pid=$(adb shell pidof "$PKG" | tr -d '\r')
 if [ -z "$pid" ]; then

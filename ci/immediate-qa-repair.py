@@ -5,13 +5,11 @@ import pathlib
 import re
 import subprocess
 import sys
-import urllib.request
-import urllib.error
+from upgrade_review_response import run_codex_json
 
 ROOT = pathlib.Path("app/src/main/java/com/example")
-KEY = os.environ.get("JARVIS_CI_GEMINI_KEY", "").strip()
-SUMMARY = pathlib.Path(os.environ["GITHUB_STEP_SUMMARY"])
-OUTPUT = pathlib.Path(os.environ["GITHUB_OUTPUT"])
+SUMMARY = pathlib.Path(os.environ.get("GITHUB_STEP_SUMMARY", os.devnull))
+OUTPUT = pathlib.Path(os.environ.get("GITHUB_OUTPUT", os.devnull))
 def report(msg):
     with SUMMARY.open("a") as out:
         out.write(msg + "\n")
@@ -19,9 +17,15 @@ def report(msg):
 def stop(msg):
     report(msg)
     raise SystemExit(0)
-if not KEY:
-    stop("Immediate repair blocked: Gemini CI key absent.")
+if os.environ.get("JARVIS_CODEX_RUNNER") != "true" or os.environ.get("JARVIS_CODEX_REPAIR") != "true":
+    stop("Immediate repair blocked: explicit Codex runner/repair authorization required.")
+# Never overwrite or restore a developer\u0027s pre-existing uncommitted edits.
+if subprocess.run(["git", "diff", "--quiet"], check=False).returncode or subprocess.run(["git", "diff", "--cached", "--quiet"], check=False).returncode:
+    stop("Immediate repair blocked: a clean dedicated checkout is required.")
 def allowed(p):
+    # No automated editing of the microphone, wake, speech, consent or Live transport lifecycle.
+    if p.name in {"MicLease.kt", "WakeOrbActivity.kt", "OnlineBackgroundVoiceService.kt", "FastWakeDetector.kt", "PreloadedAckPlayer.kt", "TeluguTtsController.kt", "GeminiLiveDuplexEngine.kt", "VoiceInputController.kt", "CloudTranscribeClient.kt"}:
+        return False
     if os.environ.get("JARVIS_REPAIR_NARROW_SCOPE") == "true":
         narrow = {
             ROOT / "voice" / "PreloadedAckPlayer.kt",
@@ -71,20 +75,11 @@ prompt = (
     "Do not introduce dependencies or change imports.\n"
     + json.dumps({"evidence": evidence, "source": sources}, ensure_ascii=False)
 )
-payload = {"contents":[{"parts":[{"text":prompt}]}],
-           "generationConfig":{"temperature":0,"maxOutputTokens":4096,"responseMimeType":"application/json"}}
-req = urllib.request.Request(
-    "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
-    data=json.dumps(payload).encode(), headers={"Content-Type":"application/json","x-goog-api-key":KEY})
+schema = {"type":"object","properties":{"patches":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"}},"required":["path","old","new"],"additionalProperties":False}}},"required":["patches"],"additionalProperties":False}
 try:
-    with urllib.request.urlopen(req, timeout=60) as response:
-        data = json.loads(response.read(2000000))
-    parts = data["candidates"][0]["content"]["parts"]
-    answer = json.loads("".join(p.get("text","") for p in parts if not p.get("thought")))
-except urllib.error.HTTPError as exc:
-    stop("Immediate repair provider blocked: HTTP " + str(exc.code))
-except (ValueError, KeyError, IndexError, TypeError, OSError):
-    stop("Immediate repair provider did not return a valid bounded patch.")
+    answer = run_codex_json(prompt, schema)
+except (ValueError, RuntimeError, subprocess.TimeoutExpired, OSError):
+    stop("Immediate repair blocked: authenticated Codex unavailable or invalid response.")
 patches = answer.get("patches") if isinstance(answer,dict) else None
 if not isinstance(patches,list) or not 1 <= len(patches) <= 2:
     stop("Immediate repair: no acceptable correction proposed.")

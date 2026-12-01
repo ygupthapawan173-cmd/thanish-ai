@@ -59,7 +59,8 @@ data class OmegaSettings(
     val customWakePhrase: String = "",
     val automaticDiagnostics: Boolean = true,
     val smartOptimization: Boolean = true,
-    val roboticCommandVoice: Boolean = false
+    val roboticCommandVoice: Boolean = false,
+    val nativeLiveDeviceControl: Boolean = true
 ) {
     fun effectiveGeminiKey(): String = if (geminiEnabled) geminiApiKey.trim() else ""
 
@@ -120,6 +121,7 @@ class OmegaPreferences(context: Context) {
             automaticDiagnostics = prefs.getBoolean("automatic_diagnostics_v113", true),
             smartOptimization = prefs.getBoolean("smart_optimization_v113", true),
             roboticCommandVoice = prefs.getBoolean("robotic_command_voice_v113", false),
+            nativeLiveDeviceControl = prefs.getBoolean("native_live_device_control_v113", true),
             wakeWordEnabled = prefs.getBoolean(KEY_WAKE_ENABLED, false),
             screenLockWakeEnabled = prefs.getBoolean(KEY_LOCK_WAKE_ENABLED, true),
             lockedVoiceConversationEnabled = prefs.getBoolean(KEY_LOCK_VOICE_CONSENT, false),
@@ -188,6 +190,7 @@ class OmegaPreferences(context: Context) {
             .putBoolean("automatic_diagnostics_v113", u.automaticDiagnostics)
             .putBoolean("smart_optimization_v113", u.smartOptimization)
             .putBoolean("robotic_command_voice_v113", u.roboticCommandVoice)
+            .putBoolean("native_live_device_control_v113", u.nativeLiveDeviceControl)
             .putBoolean(KEY_WAKE_ENABLED, u.wakeWordEnabled)
             .putBoolean(KEY_LOCK_WAKE_ENABLED, u.screenLockWakeEnabled)
             .putBoolean(KEY_LOCK_VOICE_CONSENT, u.lockedVoiceConversationEnabled)
