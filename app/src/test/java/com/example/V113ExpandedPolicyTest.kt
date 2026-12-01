@@ -8,6 +8,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class V113ExpandedPolicyTest {
+    @Test fun eliteDockUsesDedicatedMicActionAndStableUpdatePage() {
+        val policy = com.example.ui.SettingsSearchPolicy
+        assertEquals(0, policy.dockIndex(com.example.ui.JarvisTab.HOME, -1))
+        assertEquals(1, policy.dockIndex(com.example.ui.JarvisTab.AI_BRAIN, -1))
+        assertEquals(3, policy.dockIndex(com.example.ui.JarvisTab.VOICE, -1))
+        assertEquals(3, policy.dockIndex(com.example.ui.JarvisTab.DASHBOARD, -1))
+        assertEquals(3, policy.dockIndex(com.example.ui.JarvisTab.CONTROL, -1))
+        assertEquals(3, policy.dockIndex(com.example.ui.JarvisTab.SETTINGS, -1))
+        assertEquals(4, policy.dockIndex(com.example.ui.JarvisTab.SETTINGS, policy.UPDATE_PAGE))
+        assertTrue(policy.matches("core diagnostics", "Core intelligence", "Automatic models, search, diagnostics", "core AI dashboard"))
+        assertFalse(policy.matches("Sarvam", "API Connections", "Two Gemini keys", "Gemini"))
+    }
+
     @Test fun wakeTranscriptPositiveAndNegativeBoundaries() {
         for (s in listOf("Hey JARVIS", "hey jarvis open settings", "హే జార్విస్")) {
             assertTrue("Missed transcript: $s", HandsFreeWakePolicy.matchesPartialWake(s))

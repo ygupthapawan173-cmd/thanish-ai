@@ -89,7 +89,7 @@ fun MicPermissionCenter(state: PanduUiState, viewModel: PanduViewModel) {
 
 @Composable
 private fun MicPermissionRow(title: String, detail: String, granted: Boolean, onRequest: () -> Unit) {
-    Row(Modifier.fillMaxWidth().omegaGlassCard(12.dp).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, color = OmegaColors.IceWhite, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
             Text(detail, color = OmegaColors.MutedSlate, fontSize = 11.sp)

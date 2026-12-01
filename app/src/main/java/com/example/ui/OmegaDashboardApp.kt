@@ -8,7 +8,18 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import com.example.R
 import com.example.ui.components.MicFirstLaunchPermissions
 import android.content.pm.PackageManager
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -56,7 +67,6 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -83,6 +93,7 @@ import com.example.ui.theme.OmegaColors
 import com.example.ui.theme.OmegaNavyBackdrop
 import com.example.ui.theme.omegaGlassCard
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun OmegaDashboardApp(viewModel: PanduViewModel) {
     val uiState by viewModel.uiState.collectAsState()
@@ -165,16 +176,6 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                     Text(if (uiState.internetValidated) "ONLINE" else "OFFLINE", color = if (uiState.internetValidated) OmegaColors.EmeraldLive else OmegaColors.AmberWarn, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.omegaGlassCard(12.dp).padding(horizontal = 10.dp, vertical = 7.dp))
                 }
-                if (activeNow) {
-                    IconButton(
-                        onClick = { viewModel.stopAllActivity() },
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(OmegaColors.CrimsonErr.copy(alpha = 0.2f))
-                    ) {
-                        Icon(Icons.Rounded.Stop, contentDescription = "Stop All", tint = OmegaColors.CrimsonErr)
-                    }
-                }
             }
 
             }
@@ -215,7 +216,12 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                     .weight(1f)
                     .fillMaxWidth()
             ) {
-                Crossfade(targetState = uiState.currentTab, animationSpec = tween(if (reduced) 0 else 220), label = "Sapphire navigation") { tab ->
+                AnimatedContent(targetState = uiState.currentTab, transitionSpec = {
+                    val duration = if (reduced) 0 else 190
+                    val direction = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+                    (fadeIn(tween(duration)) + slideInHorizontally(tween(duration)) { if (reduced) 0 else direction * 18 })
+                        .togetherWith(fadeOut(tween(duration)) + slideOutHorizontally(tween(duration)) { if (reduced) 0 else -direction * 18 })
+                }, label = "ELITE navigation") { tab ->
                     tabState.SaveableStateProvider(tab.name) {
                     if (tab == JarvisTab.HOME) HomeTabScreen(uiState = uiState, viewModel = viewModel, onOpenCamera = openCameraSafely)
                     else CosmicSecondaryStyle {
@@ -232,65 +238,99 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                 }
             }
 
-            // Elite CAM inspired floating dock with direct access to existing destinations.
-            val primaryTabs = listOf(JarvisTab.HOME, JarvisTab.AI_BRAIN, JarvisTab.VOICE, JarvisTab.DASHBOARD, JarvisTab.SETTINGS)
-            val selectedTab = if (uiState.currentTab in primaryTabs) uiState.currentTab else JarvisTab.SETTINGS
+            // Original five-position ELITE dock. Centre is an action, not a dummy screen.
+            val selectedIndex = SettingsSearchPolicy.dockIndex(uiState.currentTab, uiState.settingsCategoryPage)
+            val micActive = uiState.isListening || uiState.isSpeaking || uiState.isThinking ||
+                uiState.liveDuplexState.isConnected || uiState.liveDuplexState.isConnecting
             BoxWithConstraints(
-                modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 16.dp).height(64.dp)
+                modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 16.dp).height(64.dp)
             ) {
-                val cellWidth = maxWidth / primaryTabs.size
-                val pillOffset by animateDpAsState(cellWidth * primaryTabs.indexOf(selectedTab),
-                    animationSpec = tween(if (reduced) 0 else 230, easing = FastOutSlowInEasing), label = "Dock selection")
+                val cellWidth = maxWidth / 5
+                val pillOffset by animateDpAsState(cellWidth * selectedIndex,
+                    animationSpec = tween(if (reduced) 0 else 240, easing = FastOutSlowInEasing), label = "Dock selection")
                 Box(Modifier.fillMaxSize().clip(RoundedCornerShape(36.dp))
-                    .background(Brush.linearGradient(listOf(Color(0x80172048), Color(0x4D0B1028)))))
+                    .background(Brush.linearGradient(listOf(Color(0x80172048), Color(0x4D0B1028))))
+                    .border(1.2.dp, Color(0x4D5B8CFF), RoundedCornerShape(36.dp)))
+                Canvas(Modifier.fillMaxWidth().height(24.dp).offset(y = (-12).dp)) {
+                    val mid = size.width / 2f
+                    val shoulder = 36.dp.toPx()
+                    val baseline = size.height * 0.70f
+                    val crest = size.height * 0.12f
+                    val path = Path().apply {
+                        moveTo(12.dp.toPx(), baseline)
+                        lineTo(mid - shoulder * 1.45f, baseline)
+                        cubicTo(mid - shoulder, baseline, mid - shoulder, crest, mid, crest)
+                        cubicTo(mid + shoulder, crest, mid + shoulder, baseline, mid + shoulder * 1.45f, baseline)
+                        lineTo(size.width - 12.dp.toPx(), baseline)
+                    }
+                    drawPath(path, OmegaColors.NeonBlue.copy(alpha = 0.22f), style = Stroke(4.5.dp.toPx()))
+                    drawPath(path, OmegaColors.NeonBlue.copy(alpha = 0.85f), style = Stroke(1.6.dp.toPx()))
+                }
                 Box(Modifier.offset(x = pillOffset).width(cellWidth).height(58.dp)
                     .padding(horizontal = 4.dp, vertical = 3.dp).clip(RoundedCornerShape(24.dp))
                     .background(Brush.linearGradient(listOf(Color(0x661E2858), Color(0x1A0F1733))))
                     .border(1.2.dp, Color(0x4D5B8CFF), RoundedCornerShape(24.dp)))
-                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp).selectableGroup(), horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically) {
-                primaryTabs.forEach { tab ->
-                    val selected = selectedTab == tab
-                    val icon = when (tab) {
-                        JarvisTab.HOME -> R.drawable.mic_ic_nav_home
-                        JarvisTab.DASHBOARD -> R.drawable.mic_ic_nav_core
-                        JarvisTab.AI_BRAIN -> R.drawable.mic_ic_nav_brain
-                        JarvisTab.VOICE -> R.drawable.mic_ic_nav_voice
-                        JarvisTab.CONTROL -> R.drawable.mic_ic_nav_control
-                        JarvisTab.SETTINGS -> R.drawable.mic_ic_nav_settings
+                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp).selectableGroup(),
+                    horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                    listOf("Home", "Chat", "Mic", "Settings", "Updates").forEachIndexed { index, label ->
+                        if (index == 2) {
+                            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                Box(Modifier.offset(y = (-8).dp).size(56.dp).clip(RoundedCornerShape(28.dp))
+                                    .background(Brush.linearGradient(if (micActive)
+                                        listOf(OmegaColors.NeonCyan, OmegaColors.NeonBlue)
+                                        else listOf(OmegaColors.NeonBlue, OmegaColors.VioletAccent)))
+                                    .border(1.2.dp, OmegaColors.IceWhite.copy(alpha = 0.55f), RoundedCornerShape(28.dp))
+                                    .combinedClickable(onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        if (micActive) viewModel.stopAllActivity() else viewModel.toggleVoiceListening()
+                                    }, onLongClick = {
+                                        viewModel.stopAllActivity()
+                                        viewModel.toggleBackgroundWake(false)
+                                    }, onLongClickLabel = "Stop assistant and background wake")
+                                    .semantics { contentDescription = if (micActive) "Stop voice" else "Start voice" },
+                                    contentAlignment = Alignment.Center) {
+                                    Icon(painterResource(R.drawable.mic_ic_nav_voice), contentDescription = null,
+                                        tint = OmegaColors.IceWhite, modifier = Modifier.size(28.dp))
+                                }
+                            }
+                        } else {
+                            val selected = selectedIndex == index
+                            val scale by animateFloatAsState(if (selected) 1f else 0.92f,
+                                animationSpec = if (reduced) androidx.compose.animation.core.snap() else spring(dampingRatio = 0.65f, stiffness = 420f),
+                                label = "Dock icon")
+                            Column(Modifier.weight(1f).heightIn(min = 52.dp).clip(RoundedCornerShape(22.dp))
+                                .selectable(selected = selected, role = Role.Tab, onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    when (index) {
+                                        0 -> viewModel.navigateTo(JarvisTab.HOME)
+                                        1 -> viewModel.navigateTo(JarvisTab.AI_BRAIN)
+                                        3 -> viewModel.navigateTo(JarvisTab.SETTINGS)
+                                        4 -> viewModel.navigateTo(JarvisTab.SETTINGS, SettingsSearchPolicy.UPDATE_PAGE)
+                                        else -> Unit
+                                    }
+                                }).semantics { contentDescription = label }.padding(vertical = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                if (index == 4) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null,
+                                        tint = if (selected) OmegaColors.NeonCyan else OmegaColors.MutedSlate.copy(alpha = 0.75f),
+                                        modifier = Modifier.size(22.dp).graphicsLayer { scaleX = scale; scaleY = scale })
+                                } else {
+                                    val icon = when (index) {
+                                        0 -> R.drawable.mic_ic_nav_home
+                                        1 -> R.drawable.mic_ic_nav_brain
+                                        else -> R.drawable.mic_ic_nav_settings
+                                    }
+                                    Icon(painterResource(icon), contentDescription = null,
+                                        tint = if (selected) OmegaColors.NeonCyan else OmegaColors.MutedSlate.copy(alpha = 0.75f),
+                                        modifier = Modifier.size(22.dp).graphicsLayer { scaleX = scale; scaleY = scale })
+                                }
+                                Spacer(Modifier.height(3.dp))
+                                Text(label, color = if (selected) OmegaColors.IceWhite else OmegaColors.MutedSlate.copy(alpha = 0.75f),
+                                    fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+                            }
+                        }
                     }
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 52.dp)
-                            .clip(RoundedCornerShape(22.dp))
-                            .selectable(selected = selected, role = Role.Tab, onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); viewModel.navigateTo(tab) })
-                            .semantics { contentDescription = if (tab == JarvisTab.DASHBOARD) "Core" else tab.label }
-                            .padding(vertical = 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            painter = painterResource(icon),
-                            contentDescription = null,
-                            tint = if (selected) OmegaColors.NeonCyan else OmegaColors.MutedSlate,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            text = when(tab) {
-                                JarvisTab.AI_BRAIN -> "Chat"
-                                JarvisTab.DASHBOARD -> "Core"
-                                else -> tab.label
-                            },
-                            color = if (selected) OmegaColors.IceWhite else OmegaColors.MutedSlate,
-                            fontSize = 10.sp,
-                            overflow = TextOverflow.Ellipsis,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                            maxLines = 1
-                        )
-                    }
-                }
                 }
             }
         }

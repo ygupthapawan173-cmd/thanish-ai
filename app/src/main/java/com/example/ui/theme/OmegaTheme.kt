@@ -65,8 +65,8 @@ fun omegaSwitchColors(): SwitchColors = SwitchDefaults.colors(
     checkedTrackColor = if (LocalCosmicGlass.current) Color(0xFF5B8CFF) else OmegaColors.NeonBlue,
     checkedBorderColor = OmegaColors.NeonCyan,
     uncheckedThumbColor = OmegaColors.MutedSlate,
-    uncheckedTrackColor = OmegaColors.ElevatedNavy,
-    uncheckedBorderColor = OmegaColors.BorderBlue
+    uncheckedTrackColor = Color(0xFF3B4252),
+    uncheckedBorderColor = Color(0xFF626B7A)
 )
 
 @Composable
