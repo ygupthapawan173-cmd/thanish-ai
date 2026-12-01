@@ -22,7 +22,7 @@ internal fun OfflineHdVoiceSettings(uiState: PanduUiState, viewModel: PanduViewM
         OutlinedButton(onClick = {
             runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS)) }
                 .onFailure { note = "Open Android Settings → Languages & input → Voice input." }
-        }, modifier = Modifier.fillMaxWidth()) { Text("Android offline recognition settings") }
+        }, modifier = Modifier.fillMaxWidth()) { Text("Android speech settings (system)") }
         OutlinedButton(onClick = {
             runCatching { context.startActivity(android.content.Intent(android.speech.tts.TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)) }
                 .onFailure { note = "Open Android Settings → Text-to-speech output → Install voice data." }

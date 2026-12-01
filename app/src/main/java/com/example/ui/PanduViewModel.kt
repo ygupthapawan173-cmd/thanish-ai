@@ -188,7 +188,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     private val voiceInputController = VoiceInputController(
         context = appContext,
         owner = "foreground-main",
-        sarvamKeyProvider = { preferences.settings.value.effectiveSarvamKey() },
+        sarvamKeyProvider = { slotManager.getActiveSarvamKeyAndUrl().first },
+        onSarvamRejected = { key, code -> slotManager.recordSarvamOutcome(key, code) },
         geminiKeyProvider = { slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty() },
         openAiKeyProvider = { directOpenAiVoiceKey() },
         cloudConsentProvider = { preferences.settings.value.cloudAudioConsentGranted && !preferences.settings.value.micPrivacyMuted }
@@ -216,6 +217,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                 !appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked }.getOrDefault(false) },
         voiceNameProvider = { preferences.settings.value.geminiTtsVoice },
         onTurnFinished = { OnlineBackgroundVoiceService.foregroundReleased() },
+        shouldRouteConfirmedInput = { repository.requiresCommandRouting(it) },
+        onRoutedInput = { command -> askAssistant(command, voiceTurn = true, acknowledge = false) },
         onAuthRejected = { key, code ->
             slotManager.slots.value.filter { it.provider == SlotProvider.GEMINI && it.apiKey == key }
                 .forEach { slotManager.recordOutcome(it.id, code, 0L) }
@@ -430,7 +433,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun directOpenAiVoiceKey(): String = ""
 
-    private fun effectiveSarvamKey(): String = preferences.settings.value.effectiveSarvamKey()
+    private fun effectiveSarvamKey(): String = slotManager.getActiveSarvamKeyAndUrl().first
 
     fun navigateTo(tab: JarvisTab, settingsCategory: Int = -1) {
         _uiState.update { it.copy(currentTab = tab, settingsCategoryPage = settingsCategory) }

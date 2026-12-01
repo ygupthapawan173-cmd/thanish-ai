@@ -69,7 +69,9 @@ class GeminiLiveDuplexEngine(
     private val singleTurn: Boolean = false,
     private val onTurnFinished: () -> Unit = {},
     private val onAuthRejected: (String, Int) -> Unit = { _, _ -> },
-    private val captureStartAllowed: () -> Boolean = { true }
+    private val captureStartAllowed: () -> Boolean = { true },
+    private val shouldRouteConfirmedInput: (String) -> Boolean = { false },
+    private val onRoutedInput: (String) -> Unit = {}
 ) {
     private val appContext = context.applicationContext
     private val httpClient = OkHttpClient.Builder()
@@ -142,11 +144,11 @@ class GeminiLiveDuplexEngine(
         .digest(key.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
     private val completedLiveTurns = java.util.ArrayDeque<String>()
     private val inputTranscript = StringBuilder()
+    private var turnHasNativeAudio = false
     private val outputTranscript = StringBuilder()
 
     private fun addTranscript(target: StringBuilder, text: String) {
-        val room = 2_000 - target.length
-        if (room > 0) target.append(text.take(room))
+        com.example.voice.VoiceSessionDeadlinePolicy.mergeTranscript(target, text)
     }
 
     private fun rememberCompletedTurn() {
@@ -157,6 +159,7 @@ class GeminiLiveDuplexEngine(
         }
         inputTranscript.clear()
         outputTranscript.clear()
+        turnHasNativeAudio = false
     }
 
     private fun liveInstruction(): String = CreatorIdentity.SYSTEM_CONTEXT +
@@ -455,11 +458,25 @@ class GeminiLiveDuplexEngine(
         try {
             val sc = JSONObject(raw).optJSONObject("serverContent") ?: return
             if (singleTurnComplete) return
-            addTranscript(inputTranscript, sc.optJSONObject("inputTranscription")?.optString("text").orEmpty())
-            addTranscript(outputTranscript, sc.optJSONObject("outputTranscription")?.optString("text").orEmpty())
+            val inputEvent = sc.optJSONObject("inputTranscription")
+            addTranscript(inputTranscript, com.example.voice.VoiceSessionDeadlinePolicy.transcriptionText(inputEvent))
+            val confirmed = inputEvent?.optBoolean("finished", false) == true || sc.optBoolean("turnComplete", false)
+            val command = inputTranscript.toString().trim()
+            if (confirmed && !turnHasNativeAudio && command.isNotBlank() && !sc.optBoolean("interrupted", false) && isAllowed() && shouldRouteConfirmedInput(command)) {
+                disconnect()
+                val routedGeneration = connectionGeneration
+                main.post {
+                    synchronized(this@GeminiLiveDuplexEngine) {
+                        if (connectionGeneration == routedGeneration && isAllowed()) onRoutedInput(command)
+                    }
+                }
+                return
+            }
+            addTranscript(outputTranscript, com.example.voice.VoiceSessionDeadlinePolicy.transcriptionText(sc.optJSONObject("outputTranscription")))
             if (sc.optBoolean("interrupted", false)) {
                 inputTranscript.clear()
                 outputTranscript.clear()
+                turnHasNativeAudio = false
                 interruptPlayback()
                 _state.value = _state.value.copy(isAiSpeaking = false, statusText = "Listening...")
                 return
@@ -474,6 +491,7 @@ class GeminiLiveDuplexEngine(
                         check(rate == 24000) { "Unexpected Gemini PCM output rate: $rate" }
                         val pcm = Base64.decode(inline.optString("data"), Base64.DEFAULT)
                         check(pcm.isNotEmpty() && pcm.size % 2 == 0) { "Invalid Gemini PCM16 frame" }
+                        turnHasNativeAudio = true
                         _state.value = _state.value.copy(isAiSpeaking = true, statusText = "Speaking...")
                         if (playbackQueue?.trySend(playbackEpoch to pcm)?.isSuccess != true) {
                             fail(session, "Live playback queue overflow")
@@ -508,7 +526,7 @@ class GeminiLiveDuplexEngine(
         check(minimum > 0) { "Unsupported Gemini 24 kHz mono PCM16 output: AudioTrack.getMinBufferSize=$minimum" }
         val minBuf = maxOf(minimum * 8, 96_000)
         val track = AudioTrack.Builder()
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(if (android.os.Build.VERSION.SDK_INT >= 26) AudioAttributes.USAGE_ASSISTANT else AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
             .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
             .setBufferSizeInBytes(minBuf)
             .setTransferMode(AudioTrack.MODE_STREAM)
@@ -787,6 +805,7 @@ class GeminiLiveDuplexEngine(
         micRecoveryRequested = false
         renewAfterDrain = false
         serverRenewRequested = false
+        turnHasNativeAudio = false
         connectedAtMs = 0L
         ++playbackEpoch
         setupTimeout?.cancel(); setupTimeout = null

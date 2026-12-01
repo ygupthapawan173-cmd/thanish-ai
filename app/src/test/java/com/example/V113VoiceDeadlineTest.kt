@@ -5,6 +5,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class V113VoiceDeadlineTest {
+    @Test fun setupClockDoesNotDoubleChargeDiscovery() {
+        assertFalse(P.cloudPhaseExpired(8000L, 1000L, 15000L, false))
+        assertTrue(P.cloudPhaseExpired(14000L, 8000L, 15000L, false))
+        assertTrue(P.cloudPhaseExpired(15000L, 1000L, 15000L, true))
+    }
+    @Test fun confirmedTranscriptionPartsAndCumulativeTextMerge() {
+        val parts = org.json.JSONObject().put("parts", org.json.JSONArray()
+            .put(org.json.JSONObject().put("text", "Hello"))
+            .put(org.json.JSONObject().put("text", "JARVIS")))
+        assertEquals("Hello JARVIS", P.transcriptionText(parts))
+        assertEquals("Direct", P.transcriptionText(parts.put("text", "Direct")))
+        val transcript = StringBuilder()
+        P.mergeTranscript(transcript, "Hello")
+        P.mergeTranscript(transcript, "Hello JARVIS")
+        P.mergeTranscript(transcript, "Hello JARVIS")
+        assertEquals("Hello JARVIS", transcript.toString())
+        assertEquals("", P.transcriptionText(null))
+    }
+
     @Test fun retryConsumesOriginalMonotonicBudget() {
         assertEquals(15000L, P.remaining(20000L, 5000L))
         assertEquals(600L, P.remaining(20000L, 19400L))

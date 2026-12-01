@@ -13,7 +13,6 @@ import android.media.SoundPool
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import kotlin.math.PI
 import kotlin.math.sin
 
 /** Local pre-generated wake acknowledgment with chime fallback. No provider requests on wake. */
@@ -160,14 +159,29 @@ object PreloadedAckPlayer {
             _spokenReady.value = value
         }
 
+    private const val CHIME_SAMPLE_RATE = 44_100
+    private const val CHIME_SAMPLES = 11_907
+    // Recovered Elite CAM 90ms + 20ms silence + 160ms two-tone envelope.
     private val warmChimePcm: ShortArray by lazy {
-        val sampleRate = 22050
-        val count = (sampleRate * 0.22).toInt()
-        ShortArray(count) { i ->
-            val t = i.toDouble() / sampleRate
-            val env = kotlin.math.sin(PI * i / count)
-            val freq = if (i < count / 2) 680.0 else 920.0
-            (sin(2.0 * PI * freq * t) * env * 9000.0).toInt().toShort()
+        ShortArray(CHIME_SAMPLES) { i ->
+            val value = when {
+                i < 3969 -> {
+                    val t = i.toDouble() / CHIME_SAMPLE_RATE
+                    val attack = (i / 352.0).coerceAtMost(1.0)
+                    val decay = ((3969 - i) / 1323.0).coerceIn(0.0, 1.0)
+                    (sin(t * 7380.606452931574) * 0.3 + sin(t * 3690.303226465787)) * decay * attack * 22000.0
+                }
+                i < 4851 -> 0.0
+                else -> {
+                    val n = i - 4851
+                    val t = n.toDouble() / CHIME_SAMPLE_RATE
+                    val attack = (n / 264.0).coerceAtMost(1.0)
+                    val decay = ((7056 - n) / (7056 * 0.75)).coerceIn(0.0, 1.0)
+                    (sin(t * 16587.609210954106) * 0.15 + sin(t * 11058.406140636072) * 0.35 +
+                        sin(t * 5529.203070318036)) * attack * decay * decay * 25000.0
+                }
+            }
+            value.toInt().coerceIn(-32767, 32767).toShort()
         }
     }
 
@@ -297,24 +311,73 @@ object PreloadedAckPlayer {
     }
 
     private fun playInstantChime(context: Context, wakeDetectedAtMs: Long, onDone: () -> Unit) {
-        // PCM WAV uses the same MediaPlayer path as the tested neural voice playback.
-        // Report latency only when MediaPlayer.start() succeeds.
-        val pcm = warmChimePcm
-        val bytes = java.nio.ByteBuffer.allocate(44 + pcm.size * 2)
-            .order(java.nio.ByteOrder.LITTLE_ENDIAN)
-        bytes.put("RIFF".toByteArray(Charsets.US_ASCII))
-        bytes.putInt(36 + pcm.size * 2)
-        bytes.put("WAVEfmt ".toByteArray(Charsets.US_ASCII))
-        bytes.putInt(16)
-        bytes.putShort(1)
-        bytes.putShort(1)
-        bytes.putInt(22050)
-        bytes.putInt(44100)
-        bytes.putShort(2)
-        bytes.putShort(16)
-        bytes.put("data".toByteArray(Charsets.US_ASCII))
-        bytes.putInt(pcm.size * 2)
-        pcm.forEach { bytes.putShort(it) }
-        playCachedMp3(context, bytes.array(), wakeDetectedAtMs, onDone, allowChimeFallback = false)
+        main.post {
+            usingCachedSarvamAudio = false
+            val audio = context.applicationContext.getSystemService(AudioManager::class.java) ?: run { onDone(); return@post }
+            var track: AudioTrack? = null
+            var request: AudioFocusRequest? = null
+            var listener: AudioManager.OnAudioFocusChangeListener? = null
+            var done = false
+            var poll: Runnable? = null
+            fun finish() {
+                if (done) return
+                done = true
+                poll?.let { main.removeCallbacks(it) }
+                track?.let { t ->
+                    runCatching { t.stop() }
+                    runCatching { t.release() }
+                    com.example.control.AgentHudBus.setTtsBusy(t, false)
+                }
+                if (Build.VERSION.SDK_INT >= 26) request?.let { runCatching { audio.abandonAudioFocusRequest(it) } }
+                else listener?.let { runCatching { audio.abandonAudioFocus(it) } }
+                onDone()
+            }
+            runCatching {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(if (Build.VERSION.SDK_INT >= 26) AudioAttributes.USAGE_ASSISTANT else AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+                val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+                    if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) main.post { finish() }
+                }
+                listener = focusListener
+                @Suppress("DEPRECATION")
+                val granted = if (Build.VERSION.SDK_INT >= 26) {
+                    val r = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                        .setAudioAttributes(attrs).setOnAudioFocusChangeListener(focusListener, main).build()
+                    request = r
+                    audio.requestAudioFocus(r)
+                } else audio.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                if (granted != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) { finish(); return@post }
+                val pcm = warmChimePcm
+                val t = AudioTrack.Builder().setAudioAttributes(attrs)
+                    .setAudioFormat(AudioFormat.Builder().setSampleRate(CHIME_SAMPLE_RATE)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+                    .setBufferSizeInBytes(pcm.size * 2).setTransferMode(AudioTrack.MODE_STATIC).build()
+                track = t
+                check(t.state == AudioTrack.STATE_NO_STATIC_DATA || t.state == AudioTrack.STATE_INITIALIZED)
+                check(t.write(pcm, 0, pcm.size) == pcm.size && t.state == AudioTrack.STATE_INITIALIZED)
+                com.example.control.AgentHudBus.setTtsBusy(t, true)
+                t.play()
+                check(t.playState == AudioTrack.PLAYSTATE_PLAYING)
+                val deadline = SystemClock.elapsedRealtime() + 1_000L
+                poll = object : Runnable {
+                    override fun run() {
+                        if (done) return
+                        val played = runCatching { t.playbackHeadPosition }.getOrDefault(0)
+                        // Playback-head advancement is a device playback proxy, not an acoustic measurement.
+                        if (played > 0 && lastMeasuredAckMs == 0L) {
+                            lastMeasuredAckMs = (SystemClock.elapsedRealtime() - wakeDetectedAtMs).coerceAtLeast(1L)
+                        }
+                        if (played >= pcm.size || SystemClock.elapsedRealtime() >= deadline) finish()
+                        else main.postDelayed(this, 10L)
+                    }
+                }
+                main.post(poll!!)
+            }.onFailure {
+                com.example.security.CrashRecoveryHandler.reportEngineFailure("Local wake chime", it)
+                finish()
+            }
+        }
     }
+
 }

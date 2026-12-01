@@ -44,6 +44,7 @@ class VoiceInputController(
     private val geminiKeyProvider: () -> String = { "" },
     private val cloudConsentProvider: () -> Boolean = { false },
     private val openAiKeyProvider: () -> String = { "" },
+    private val onSarvamRejected: (String, Int) -> Unit = { _, _ -> },
     private val onFinalTranscript: (String) -> Unit
 ) {
     private val appContext = context.applicationContext
@@ -154,8 +155,9 @@ class VoiceInputController(
         }
         val states: StateFlow<StreamSttState>
         val start: () -> Unit
+        val sarvamSessionKey = if (engine == StreamingVoiceEngineKind.SARVAM_SAARAS_V4) sarvamKeyProvider() else ""
         if (engine == StreamingVoiceEngineKind.SARVAM_SAARAS_V4) {
-            val client = SarvamRealtimeSttClient(context = appContext, apiKeyProvider = sarvamKeyProvider,
+            val client = SarvamRealtimeSttClient(context = appContext, apiKeyProvider = { sarvamSessionKey },
                 captureAllowed = ::cloudAllowed, diagnosticChainId = { diagnosticChain },
                 captureBlockReason = ::cloudBlockReason, onFinalTranscript = finalTranscript)
             sarvamClient = client
@@ -172,6 +174,11 @@ class VoiceInputController(
                 if (token != generation || released) return@collect
                 if (st.error != null) {
                     CrashRecoveryHandler.recordProviderFailure(diagnosticChain, engine.label, st.error)
+                    if (sarvamSessionKey.isNotBlank()) {
+                        listOf(401, 403, 429).firstOrNull { st.error.contains("HTTP $it", true) }
+                            ?.let { onSarvamRejected(sarvamSessionKey, it) }
+                    }
+                    ++generation
                     engineDeadlineJob?.cancel(); engineDeadlineJob = null
                     cloudClient?.release(); cloudClient = null
                     sarvamClient?.release(); sarvamClient = null

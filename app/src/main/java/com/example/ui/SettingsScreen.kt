@@ -378,15 +378,23 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
     var editingId by remember { mutableStateOf<String?>(null) }
     var keyError by remember { mutableStateOf("") }
     var removeId by remember { mutableStateOf<String?>(null) }
-    val geminiSlots = uiState.slots.filter { it.provider == SlotProvider.GEMINI }
+    var slotProvider by remember { mutableStateOf(SlotProvider.GEMINI) }
+    val geminiSlots = uiState.slots.filter { it.provider == slotProvider }
+    val selectedKey = if (slotProvider == SlotProvider.SARVAM) s.effectiveSarvamKey() else s.effectiveGeminiKey()
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(Modifier.fillMaxWidth().omegaGlassCard(20.dp, highlighted = true).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("GEMINI • SECURE API SLOTS", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text("SECURE API SLOTS", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(SlotProvider.GEMINI, SlotProvider.SARVAM).forEach { provider ->
+                    FilterChip(selected = slotProvider == provider, onClick = { slotProvider = provider; editingId = null; keyDraft = ""; labelDraft = ""; keyError = "" }, label = { Text(if (provider == SlotProvider.GEMINI) "Gemini" else "Sarvam") })
+                }
+            }
+            if (slotProvider == SlotProvider.SARVAM) Text("Optional Sarvam speech services may incur charges. Adding a key authorizes usage subject to cloud consent.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
             Text("${geminiSlots.size}/${com.example.data.ApiSlotManager.MAX_SLOTS} configured", color = OmegaColors.IceWhite, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             geminiSlots.forEach { slot ->
                 Column(Modifier.fillMaxWidth().omegaGlassCard(14.dp).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(slot.label + " • " + slot.managementState(s.effectiveGeminiKey()), color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
+                    Text(slot.label + " • " + slot.managementState(selectedKey), color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
                     Text(slot.maskedKey() + " • " + slot.status.label, color = OmegaColors.MutedSlate, fontSize = 12.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         OutlinedButton(onClick = { viewModel.selectSlot(slot.id) }, enabled = !slot.isCoolingDown() && slot.status != SlotStatus.INVALID_AUTH, modifier = Modifier.weight(1f)) { Text("Use") }
@@ -401,15 +409,15 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
             }
             if (editingId != null || geminiSlots.size < com.example.data.ApiSlotManager.MAX_SLOTS) {
                 OutlinedTextField(value = labelDraft, onValueChange = { labelDraft = it.take(40) }, label = { Text("Slot label") }, singleLine = true, colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = keyDraft, onValueChange = { keyDraft = it.take(256); keyError = "" }, label = { Text(if (editingId == null) "Gemini API key" else "New key (blank keeps current)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = keyDraft, onValueChange = { keyDraft = it.take(256); keyError = "" }, label = { Text(if (editingId == null) "${slotProvider.label} API key" else "New key (blank keeps current)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
                 Button(onClick = {
                     val old = geminiSlots.firstOrNull { it.id == editingId }
                     val key = keyDraft.trim().ifBlank { old?.apiKey.orEmpty() }
-                    val slot = (old ?: com.example.data.ApiSlot(label = "", provider = SlotProvider.GEMINI, priority = geminiSlots.size))
-                        .copy(label = labelDraft.trim().ifBlank { old?.label ?: "Gemini ${geminiSlots.size + 1}" }, apiKey = key)
+                    val slot = (old ?: com.example.data.ApiSlot(label = "", provider = slotProvider, priority = geminiSlots.size))
+                        .copy(label = labelDraft.trim().ifBlank { old?.label ?: "${slotProvider.label} ${geminiSlots.size + 1}" }, apiKey = key)
                     if (viewModel.upsertSlot(slot)) { editingId = null; labelDraft = ""; keyDraft = ""; keyError = "" }
                     else keyError = "Could not save slot. Check duplicate keys and secure storage."
-                }, enabled = keyDraft.isNotBlank() || editingId != null, modifier = Modifier.fillMaxWidth()) { Text(if (editingId == null) "Add Gemini key" else "Apply changes") }
+                }, enabled = keyDraft.isNotBlank() || editingId != null, modifier = Modifier.fillMaxWidth()) { Text(if (editingId == null) "Add key" else "Apply changes") }
                 if (editingId != null) OutlinedButton(onClick = { editingId = null; keyDraft = ""; labelDraft = "" }) { Text("Cancel edit") }
             }
             Text("Keys are encrypted. Model and project quotas still apply; fallback never bypasses shared quota limits.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
@@ -487,16 +495,8 @@ internal fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduView
         BrainToggleRow("Gemini Live native voice (Orb & wake)", s.useLiveSessionAudio) { checked -> viewModel.updateSettings { it.copy(useLiveSessionAudio = checked) } }
         Text("Orb and Hey JARVIS use direct audio for general conversation. Use Command Voice below for phone controls and verified web research. Requires cloud consent and an unlocked device.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
         Text("Sarvam Telugu voice (optional)", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
-        var sarvamDraft by remember(s.sarvamApiKey) { mutableStateOf("") }
-        var sarvamError by remember { mutableStateOf("") }
-        Text(if (s.sarvamApiKey.isBlank()) "No Sarvam key configured" else "Encrypted Sarvam key configured", color = OmegaColors.MutedSlate, fontSize = 12.sp)
-        Text("Adding a Sarvam key enables command recognition and speech synthesis under cloud audio consent. Sarvam usage may incur charges.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
-        OutlinedTextField(value = sarvamDraft, onValueChange = { sarvamDraft = it.take(256); sarvamError = "" }, label = { Text("Sarvam API key") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { runCatching { viewModel.updateSettings { it.copy(sarvamApiKey = sarvamDraft.trim()) } }.onSuccess { sarvamDraft = ""; sarvamError = "" }.onFailure { sarvamError = "Could not securely store Sarvam key" } }, enabled = sarvamDraft.isNotBlank()) { Text("Apply key") }
-            OutlinedButton(onClick = { runCatching { viewModel.updateSettings { it.copy(sarvamApiKey = "") } }.onSuccess { sarvamDraft = ""; sarvamError = "" }.onFailure { sarvamError = "Could not remove Sarvam key" } }, enabled = s.sarvamApiKey.isNotBlank()) { Text("Remove") }
-        }
-        if (sarvamError.isNotBlank()) Text(sarvamError, color = OmegaColors.CrimsonErr, fontSize = 12.sp)
+        Text("Manage up to five encrypted Sarvam keys in API Slots. Cloud consent is required; provider charges may apply.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        OutlinedButton(onClick = { viewModel.openSettingsPage(0) }, modifier = Modifier.fillMaxWidth()) { Text("Manage Sarvam API slots") }
         Text("Gemini natural voice", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
         com.example.voice.VoiceSpeechPolicy.geminiNaturalVoices.chunked(2).forEach { voices ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

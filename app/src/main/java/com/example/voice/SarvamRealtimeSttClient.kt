@@ -5,6 +5,7 @@ import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import android.os.Handler
@@ -76,6 +77,7 @@ class SarvamRealtimeSttClient(
     private var audioRecord: AudioRecord? = null
     private var ns: NoiseSuppressor? = null
     private var agc: AutomaticGainControl? = null
+    private var aec: AcousticEchoCanceler? = null
     private var vad: SileroLiveVad? = null
     private var connectTimeoutJob: Job? = null
     @Volatile private var lastSpeechAt = 0L
@@ -238,6 +240,7 @@ class SarvamRealtimeSttClient(
         val sid = rec.audioSessionId
         ns = runCatching { if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(sid)?.apply { enabled = true } else null }.getOrNull()
         agc = runCatching { if (AutomaticGainControl.isAvailable()) AutomaticGainControl.create(sid)?.apply { enabled = true } else null }.getOrNull()
+        aec = runCatching { if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(sid)?.apply { enabled = true } else null }.getOrNull()
 
         rec.startRecording()
         check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Microphone failed to record" }
@@ -355,6 +358,7 @@ class SarvamRealtimeSttClient(
         runCatching { vad?.close() }; vad = null
         runCatching { ns?.release() }; ns = null
         runCatching { agc?.release() }; agc = null
+        runCatching { aec?.release() }; aec = null
         runCatching { audioRecord?.stop() }; runCatching { audioRecord?.release() }; audioRecord = null
         runCatching { webSocket?.cancel() }; webSocket = null
         VoiceMic.lease.release(this)

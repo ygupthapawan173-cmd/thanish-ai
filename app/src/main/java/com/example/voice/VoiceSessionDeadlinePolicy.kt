@@ -7,4 +7,25 @@ internal object VoiceSessionDeadlinePolicy {
         retryDelayMs >= 0L && remainingMs > retryDelayMs
     fun cloudExpired(elapsedMs: Long, budgetMs: Long, captureStarted: Boolean): Boolean =
         elapsedMs >= budgetMs || (!captureStarted && elapsedMs >= 8_000L)
+
+    fun cloudPhaseExpired(totalMs: Long, setupMs: Long, budgetMs: Long, captureStarted: Boolean): Boolean =
+        totalMs >= budgetMs || (!captureStarted && setupMs >= 8_000L)
+
+    fun transcriptionText(input: org.json.JSONObject?): String {
+        if (input == null) return ""
+        val text = input.optString("text")
+        if (text.isNotBlank()) return text.take(2000)
+        val parts = input.optJSONArray("parts") ?: return ""
+        return (0 until parts.length()).mapNotNull { parts.optJSONObject(it)?.optString("text")?.takeIf(String::isNotBlank) }
+            .joinToString(" ").take(2000)
+    }
+
+    fun mergeTranscript(target: StringBuilder, text: String) {
+        if (text.isBlank()) return
+        val old = target.toString()
+        if (old == text || old.endsWith(text)) return
+        if (text.startsWith(old)) target.clear()
+        val room = 2000 - target.length
+        if (room > 0) target.append(text.take(room))
+    }
 }

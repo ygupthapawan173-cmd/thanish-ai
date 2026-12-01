@@ -284,8 +284,26 @@ class PanduAiRepository(
         }
     }
 
-    suspend fun answerBackgroundQuestion(prompt: String, onSpeechPartial: (String) -> Unit = {}): Result<String> = withContext(Dispatchers.IO) {
+    internal fun requiresCommandRouting(prompt: String): Boolean {
+        val s = settingsProvider()
+        val plan = MasterAiBrain.classifyAndPlan(prompt, s.intelligenceMode, configuredLanguage = s.languageTag,
+            webSearchEnabled = s.webSearchGrounding, deepResearchEnabled = s.deepResearchEnabled)
+        return DirectDeviceCommand.parse(prompt) != null || plan.requiresWebSearch || plan.prefersDeepResearch ||
+            plan.intelligenceMode == IntelligenceMode.DEEP || plan.releaseAction != null
+    }
+
+    suspend fun answerBackgroundQuestion(prompt: String, allowExplicitLocal: () -> Boolean = { false }, onSpeechPartial: (String) -> Unit = {}): Result<String> = withContext(Dispatchers.IO) {
         CreatorIdentity.reply(prompt)?.let { return@withContext Result.success(it) }
+        val explicit = DirectDeviceCommand.parse(prompt)
+        if (explicit != null) {
+            if (explicit.tool !in setOf("toggle_flashlight", "set_media_volume", "get_battery_status") || !allowExplicitLocal()) {
+                return@withContext Result.success("Open JARVIS Command Voice to confirm this action.")
+            }
+            coroutineContext.ensureActive()
+            if (!allowExplicitLocal()) return@withContext Result.failure(IllegalStateException("Device action no longer authorized"))
+            return@withContext runCatching { requireNotNull(localRouter.executeExplicit(prompt)).replyText }
+                .onFailure { if (it is CancellationException) throw it }
+        }
         val s = settingsProvider()
         val plan = MasterAiBrain.classifyAndPlan(
             userMessage = prompt,
@@ -293,12 +311,12 @@ class PanduAiRepository(
             hasImage = false,
             configuredLanguage = s.languageTag,
             webSearchEnabled = s.webSearchGrounding,
-            deepResearchEnabled = false
+            deepResearchEnabled = s.deepResearchEnabled
         )
         val slots = slotManager.getOrderedChatSlots()
         if (slots.isEmpty()) return@withContext Result.failure(IllegalStateException("Configure an eligible Gemini API key first."))
 
-        val bgInstruction = "${plan.workflowInstruction} No mobile control tools or private actions run during background Q&A."
+        val bgInstruction = "${plan.workflowInstruction} No model-generated mobile control tools or private actions run during background Q&A."
         return@withContext runCatching {
             if (plan.requiresWebSearch) {
                 runSearchPipeline(slots, prompt, plan, s) { _, _ -> }
@@ -314,7 +332,8 @@ class PanduAiRepository(
                 for (slot in slots) {
                     coroutineContext.ensureActive()
                     try {
-                        val (json, _) = postGeminiWithFallback(slot, GeminiModelSelectionPolicy.buildCandidates(s.geminiChatModel, modelsFor(slot.apiKey)), payload, s.freeModelPriority)
+                        val preferred = if (plan.intelligenceMode == IntelligenceMode.DEEP) "gemini-4-hydrogen" else s.geminiChatModel
+                        val (json, _) = postGeminiWithFallback(slot, GeminiModelSelectionPolicy.buildCandidates(preferred, modelsFor(slot.apiKey)), payload, s.freeModelPriority)
                         val reply = extractGeminiText(json).ifBlank { throw IOException("Empty reply") }
                         return@runCatching reply
                     } catch (error: Exception) {

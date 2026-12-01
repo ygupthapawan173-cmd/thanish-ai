@@ -189,9 +189,9 @@ class OnlineBackgroundVoiceService : Service() {
         wifiCheckAt = SystemClock.elapsedRealtime() + 10_000L
         runCatching {
             val wifi = applicationContext.getSystemService(WifiManager::class.java)
-            if (wifi == null || !wifi.isWifiEnabled) releaseWifiLock()
+            if (wifi == null || !wifi.isWifiEnabled || (Build.VERSION.SDK_INT >= 29 && !screenReady())) releaseWifiLock()
             else {
-                val lock = listeningWifiLock ?: wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "$packageName:voice-wifi").apply {
+                val lock = listeningWifiLock ?: wifi.createWifiLock(if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF, "$packageName:voice-wifi").apply {
                     setReferenceCounted(false)
                     listeningWifiLock = this
                 }
@@ -389,10 +389,10 @@ class OnlineBackgroundVoiceService : Service() {
         if (liveKey.isBlank()) return false
         phase = "Live"
         listenDeadline = 0L
-        replyDeadline = SystemClock.elapsedRealtime() + HandsFreeWakePolicy.REPLY_DEADLINE_MS
+        replyDeadline = if (settings.continuousConversation) 0L else SystemClock.elapsedRealtime() + HandsFreeWakePolicy.REPLY_DEADLINE_MS
         _serviceLiveState.value = LiveDuplexState(isConnecting = true, statusText = "Connecting Gemini Live")
         publish("Connecting Gemini Live native audio")
-        live.connect()
+        live.connect(singleTurnMode = !settings.continuousConversation)
         return true
     }
 
@@ -426,7 +426,8 @@ class OnlineBackgroundVoiceService : Service() {
         input = VoiceInputController(
             context = this,
             owner = "background-capture",
-            sarvamKeyProvider = { prefs.settings.value.effectiveSarvamKey() },
+            sarvamKeyProvider = { slotManager.getActiveSarvamKeyAndUrl().first },
+            onSarvamRejected = { key, code -> slotManager.recordSarvamOutcome(key, code) },
             geminiKeyProvider = { slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty() },
             openAiKeyProvider = { prefs.settings.value.takeIf { it.openAiBaseUrl.trim().trimEnd('/') == "https://api.openai.com/v1" }?.effectiveOpenAiKey().orEmpty() },
             cloudConsentProvider = { prefs.settings.value.cloudAudioConsentGranted && !prefs.settings.value.micPrivacyMuted }
@@ -457,6 +458,15 @@ class OnlineBackgroundVoiceService : Service() {
             voiceNameProvider = { prefs.settings.value.geminiTtsVoice },
             singleTurn = true,
             onTurnFinished = { if (phase == "Live") returnToWake("Listening for Hey JARVIS") },
+            shouldRouteConfirmedInput = { repository.requiresCommandRouting(it) },
+            onRoutedInput = { command ->
+                if (phase == "Live" && allowedOnlineAction()) {
+                    phase = "Listening"
+                    _serviceLiveState.value = null
+                    liveKey = ""
+                    accept(command)
+                }
+            },
             onAuthRejected = { key, code ->
                 slotManager.slots.value.filter { it.provider == com.example.data.SlotProvider.GEMINI && it.apiKey == key }
                     .forEach { slotManager.recordOutcome(it.id, code, 0L) }
@@ -538,7 +548,7 @@ class OnlineBackgroundVoiceService : Service() {
             }
         } catch (error: Exception) {
             Log.e("OmegaWake", "Foreground voice initialization failed", error)
-            finish("Wake start failed — check permissions or Android log")
+            finish("Wake start failed — check permissions or Android log", disablePreference = false)
             return START_NOT_STICKY
         } catch (error: LinkageError) {
             Log.e("OmegaWake", "Voice library initialization failed", error)
@@ -567,7 +577,7 @@ class OnlineBackgroundVoiceService : Service() {
                     returnToWake("Acknowledgement timed out — rearming wake")
                 }
                 if (phase == "Listening" && listenDeadline != 0L && now >= listenDeadline) returnToWake("Command timed out — rearming wake")
-                if (phase == "Live" && (!allowedOnlineAction() || !prefs.settings.value.useLiveSessionAudio || !prefs.settings.value.autoSpeak)) returnToWake("Live audio paused")
+                if (phase == "Live" && (!allowedOnlineAction() || !prefs.settings.value.useLiveSessionAudio || !prefs.settings.value.autoSpeak || (replyDeadline == 0L && !prefs.settings.value.continuousConversation))) returnToWake("Live audio paused")
                 if (phase in listOf("Thinking", "Speaking", "Live") && replyDeadline != 0L && now >= replyDeadline) returnToWake("Reply timed out — rearming wake")
                 if (wakeMode) {
                     if (phase == "Wake idle") {
@@ -648,7 +658,7 @@ class OnlineBackgroundVoiceService : Service() {
             var streamStarted = false
             var streamFinalized = false
             val reply = withTimeoutOrNull(45_000L) {
-                repository.answerBackgroundQuestion(command.take(1_000)) { partial ->
+                repository.answerBackgroundQuestion(command.take(1_000), allowExplicitLocal = { allowedOnlineAction() && !prefs.settings.value.biometricSafetyLock }) { partial ->
                     main.post {
                         if (responseToken == responseGeneration && !streamFinalized && allowedOnlineAction() &&
                             prefs.settings.value.autoSpeak && phase in listOf("Thinking", "Speaking")) {
@@ -744,9 +754,9 @@ class OnlineBackgroundVoiceService : Service() {
         runCatching { getSystemService(NotificationManager::class.java).notify(ID, notification(message)) }
     }
 
-    private fun finish(message: String) {
+    private fun finish(message: String, disablePreference: Boolean = true) {
         getSharedPreferences("wake_recovery_guard", MODE_PRIVATE).edit().putBoolean("sticky_wake", false).putBoolean("pending", false).apply()
-        if (::prefs.isInitialized && wakeMode) runCatching { prefs.update { it.copy(wakeWordEnabled = false) } }
+        if (::prefs.isInitialized && wakeMode && disablePreference) runCatching { prefs.update { it.copy(wakeWordEnabled = false) } }
         started = false
         ackPlaying = false
         phase = "Idle"

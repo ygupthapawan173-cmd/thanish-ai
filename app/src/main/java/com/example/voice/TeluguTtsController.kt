@@ -178,7 +178,9 @@ class TeluguTtsController(
             return
         }
         val geminiKey = effectiveGeminiKey(s)
-        val sarvamKey = if (!cloudPreview && SystemClock.elapsedRealtime() >= sarvamCooldownUntil) s.effectiveSarvamKey() else ""
+        val sarvamKey = if (!cloudPreview && SystemClock.elapsedRealtime() >= sarvamCooldownUntil) {
+            if (slotManager != null) slotManager.getActiveSarvamKeyAndUrl().first else s.effectiveSarvamKey()
+        } else ""
         if (cloudPreview && geminiKey.isBlank()) {
             _ttsStatus.value = "Add a Gemini API key for voice preview"
             notifySpeechFinished()
@@ -253,6 +255,8 @@ class TeluguTtsController(
                             ?: Result.failure(java.io.IOException("Sarvam voice timed out"))
                         result.exceptionOrNull()?.let {
                             val message = it.message.orEmpty()
+                            listOf(401, 403, 429).firstOrNull { code -> message.contains("HTTP $code", true) }
+                                ?.let { code -> slotManager?.recordSarvamOutcome(sarvamKey, code) }
                             if ("HTTP 429" in message) sarvamCooldownUntil = SystemClock.elapsedRealtime() + 60_000L
                             else if ("timed out" in message.lowercase()) sarvamCooldownUntil = SystemClock.elapsedRealtime() + 8_000L
                             CrashRecoveryHandler.recordProviderFailure(diagnosticChain, "Sarvam TTS", message.ifBlank { "Sarvam voice failed" }, it)

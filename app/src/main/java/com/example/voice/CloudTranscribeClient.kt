@@ -5,6 +5,8 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.NoiseSuppressor
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AutomaticGainControl
 import android.os.SystemClock
 import android.util.Base64
 import com.example.control.AgentHudBus
@@ -45,6 +47,9 @@ internal class CloudTranscribeClient(
     private var capture: Job? = null
     private var watchdog: Job? = null
     private var ns: NoiseSuppressor? = null
+    private var aec: AcousticEchoCanceler? = null
+    private var agc: AutomaticGainControl? = null
+    @Volatile private var setupStartedMs = 0L
     // receive() is synchronized; emit only one wake event per microphone session.
     private var wakeDelivered = false
     private var earlyWakeJob: Job? = null
@@ -76,21 +81,28 @@ internal class CloudTranscribeClient(
                 if (finished) return@synchronized
                 if (!allowed()) fail("Cloud audio stopped for privacy")
                 else if (model == null) fail("No verified Gemini Live transcription model available")
-                else connect(model, captureBudget)
+                else if (SystemClock.elapsedRealtime() - startMs >= captureBudget) fail("Transcription discovery exhausted speech deadline")
+                else connect(model, captureBudget, languageTag)
             }
         }
     }
 
-    private fun connect(model: String, captureBudget: Long) {
+    private fun connect(model: String, captureBudget: Long, languageTag: String) {
+        setupStartedMs = SystemClock.elapsedRealtime()
         val req = Request.Builder().url("wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=" + key).build()
         socket = http.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
                 if (finished || !allowed()) { fail("Cloud consent changed"); return }
+                val languageHint = when (languageTag) {
+                    "te-IN" -> "Prefer Telugu; preserve English words and names."
+                    "en-IN" -> "Prefer English; preserve Telugu words and names."
+                    else -> "Recognize Telugu, English, and code-mixed speech."
+                }
                 val setup = JSONObject().put("setup", JSONObject()
                     .put("model", "models/" + model.removePrefix("models/"))
                     .put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("AUDIO")))
                     .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject()
-                        .put("text", "Transcribe user speech accurately. Keep any spoken response brief."))))
+                        .put("text", "Transcribe user speech accurately. $languageHint Keep any spoken response brief."))))
                     .put("inputAudioTranscription", JSONObject()))
                 if (!ws.send(setup.toString())) fail("Transcription setup failed")
             }
@@ -116,7 +128,7 @@ internal class CloudTranscribeClient(
                     if (HandsFreeWakePolicy.transcriptStalled(speechWithoutTranscriptAt, lastTranscriptAt, now)) {
                         fail("Online wake transcription stalled"); break
                     }
-                } else if (VoiceSessionDeadlinePolicy.cloudExpired(elapsed, captureBudget, captureStarted)) { fail(if (captureStarted) "Transcription timed out" else "Transcription connection timed out"); break }
+                } else if (VoiceSessionDeadlinePolicy.cloudPhaseExpired(elapsed, SystemClock.elapsedRealtime() - setupStartedMs, captureBudget, captureStarted)) { fail(if (captureStarted) "Transcription final result timed out" else "Transcription setup timed out"); break }
             }
         }
     }
@@ -143,7 +155,7 @@ internal class CloudTranscribeClient(
         if (gemini) {
             val content = j.optJSONObject("serverContent") ?: return
             val interim = content.optJSONObject("interimInputTranscription")?.optString("text").orEmpty()
-            val final = content.optJSONObject("inputTranscription")?.optString("text").orEmpty()
+            val final = VoiceSessionDeadlinePolicy.transcriptionText(content.optJSONObject("inputTranscription"))
             if (continuousWake) {
                 if (interim.isNotBlank() || final.isNotBlank()) {
                     lastTranscriptAt = SystemClock.elapsedRealtime()
@@ -173,9 +185,7 @@ internal class CloudTranscribeClient(
             } else {
                 val input = content.optJSONObject("inputTranscription")
                 if (final.isNotBlank()) {
-                    if (final.startsWith(transcriptBuffer.toString())) transcriptBuffer.clear()
-                    val remaining = 2_000 - transcriptBuffer.length
-                    if (remaining > 0) transcriptBuffer.append(final.take(remaining))
+                    VoiceSessionDeadlinePolicy.mergeTranscript(transcriptBuffer, final)
                 }
                 val textSoFar = transcriptBuffer.toString()
                 if (textSoFar.isNotBlank() || interim.isNotBlank()) {
@@ -207,6 +217,8 @@ internal class CloudTranscribeClient(
                 record = r
                 check(r.state == AudioRecord.STATE_INITIALIZED)
                 ns = runCatching { if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(r.audioSessionId)?.apply { enabled = true } else null }.getOrNull()
+                aec = runCatching { if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(r.audioSessionId)?.apply { enabled = true } else null }.getOrNull()
+                agc = runCatching { if (AutomaticGainControl.isAvailable()) AutomaticGainControl.create(r.audioSessionId)?.apply { enabled = true } else null }.getOrNull()
                 r.startRecording()
                 check(r.recordingState == AudioRecord.RECORDSTATE_RECORDING)
                 lastFrameAt = SystemClock.elapsedRealtime()
@@ -301,6 +313,8 @@ internal class CloudTranscribeClient(
     private fun releaseRecorder() {
         micRecording = false
         runCatching { ns?.release() }; ns = null
+        runCatching { aec?.release() }; aec = null
+        runCatching { agc?.release() }; agc = null
         runCatching { record?.stop() }; runCatching { record?.release() }; record = null
     }
     @Synchronized fun release() {

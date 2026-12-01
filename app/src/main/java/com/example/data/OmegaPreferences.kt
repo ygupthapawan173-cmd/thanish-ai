@@ -123,8 +123,7 @@ class OmegaPreferences(context: Context) {
             continuousConversation = prefs.getBoolean("v113_continuous_conversation", false),
             geminiTtsVoice = com.example.voice.VoiceSpeechPolicy.geminiVoice(prefs.getString("gemini_tts_voice", "Puck").orEmpty()),
             offlineVoicePreferred = prefs.getBoolean("offline_voice_preferred", false),
-            englishVoicePack = prefs.getString("english_voice_pack", "kitten").orEmpty().takeIf { it in setOf("kitten", "kokoro") } ?: "kitten",
-            offlineEnglishSpeaker = prefs.getInt("offline_english_speaker", 0).coerceIn(0, 7),
+
             languageTag = prefs.getString(KEY_LANGUAGE, "auto") ?: "auto",
             wakeWordEnabled = prefs.getBoolean(KEY_WAKE_ENABLED, false),
             screenLockWakeEnabled = prefs.getBoolean(KEY_LOCK_WAKE_ENABLED, true),
@@ -185,8 +184,8 @@ class OmegaPreferences(context: Context) {
             .putBoolean("v113_continuous_conversation", u.continuousConversation)
             .putString("gemini_tts_voice", u.geminiTtsVoice)
             .putBoolean("offline_voice_preferred", u.offlineVoicePreferred)
-            .putString("english_voice_pack", u.englishVoicePack)
-            .putInt("offline_english_speaker", u.offlineEnglishSpeaker)
+            .remove("english_voice_pack")
+            .remove("offline_english_speaker")
             .putString(KEY_LANGUAGE, u.languageTag)
             .putBoolean(KEY_WAKE_ENABLED, u.wakeWordEnabled)
             .putBoolean(KEY_LOCK_WAKE_ENABLED, u.screenLockWakeEnabled)

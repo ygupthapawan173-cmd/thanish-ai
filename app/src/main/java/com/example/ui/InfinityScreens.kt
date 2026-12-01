@@ -70,7 +70,6 @@ import com.example.control.NotificationInbox
 import com.example.data.AiProvider
 import com.example.data.IntelligenceMode
 import com.example.omega.TimeAutomationScheduler
-import com.example.ui.components.AiFaceVisualizer
 import com.example.ui.components.SapphireMicOrb
 import com.example.ui.components.MicTelemetryPanels
 import com.example.ui.components.MicEngineCommandCenter

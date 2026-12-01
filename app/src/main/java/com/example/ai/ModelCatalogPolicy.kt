@@ -35,7 +35,7 @@ data class RequestedVoiceModelSpec(
 
 /**
  * Official 2026 Model Catalog Policy (Sections 3, 6, 16):
- * - Includes ONLY Google Gemini, OpenAI GPT, and Sarvam AI models.
+ * - Includes ONLY Google Gemini and Sarvam AI models.
  * - Excludes removed third-party families (Claude, DeepSeek, Qwen, Grok, Kimi, Mistral, Llama, GPT-OSS).
  * - Never fabricates availability: resolves requested targets strictly against authenticated catalog discovery.
  */
