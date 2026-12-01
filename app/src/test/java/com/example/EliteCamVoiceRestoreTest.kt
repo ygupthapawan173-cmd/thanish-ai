@@ -4,6 +4,14 @@ import com.example.ai.GeminiCompatibility
 import org.junit.Test
 import org.junit.Assert.*
 class EliteCamVoiceRestoreTest {
+    @org.junit.Test fun nativeWakeGreetingIsOneTextTurn() {
+        val content = com.example.ai.LiveSearchProtocol.wakeGreetingFrame().getJSONObject("clientContent")
+        org.junit.Assert.assertTrue(content.getBoolean("turnComplete"))
+        val turn = content.getJSONArray("turns").getJSONObject(0)
+        org.junit.Assert.assertEquals("user", turn.getString("role"))
+        org.junit.Assert.assertEquals("Hey Jarvis", turn.getJSONArray("parts").getJSONObject(0).getString("text"))
+    }
+
     @Test fun lockedVoiceNeedsSeparateConsentAndFreshWake() {
         val p = com.example.voice.HandsFreeWakePolicy
         assertTrue(p.lockedConversationAllowed(true, true, true, true, true, false))

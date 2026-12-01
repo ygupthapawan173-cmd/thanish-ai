@@ -26,7 +26,29 @@ object PreloadedAckPlayer {
     @Volatile var premiumAckReady = false
         private set
     private var premiumDurationMs = 0L
-    private fun premiumFile(context: Context) = java.io.File(context.applicationContext.noBackupFilesDir, "premium_yes_boss.wav")
+    @Volatile private var selectedVoice = "Puck"
+    private var loadedVoice = ""
+    private fun premiumFile(context: Context, voice: String = selectedVoice) =
+        java.io.File(context.applicationContext.noBackupFilesDir, "premium_yes_boss_" + VoiceSpeechPolicy.geminiVoice(voice) + ".wav")
+
+    // Voice-specific cache identity; don't unload an active SoundPool stream.
+    fun selectVoice(context: Context, voice: String) {
+        val normalized = VoiceSpeechPolicy.geminiVoice(voice)
+        selectedVoice = normalized
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { if (selectedVoice == normalized) selectVoice(context.applicationContext, normalized) }
+            return
+        }
+        if (loadedVoice != normalized) {
+            premiumAckReady = false
+            if (com.example.control.AgentHudBus.isTtsBusy.value) return
+            val pool = soundPool
+            if (premiumId != 0) runCatching { pool?.unload(premiumId) }
+            premiumId = 0
+            loadedVoice = normalized
+            if (pool != null) loadPremium(context, pool)
+        }
+    }
 
     private fun loadPremium(context: Context, pool: SoundPool) {
         if (premiumId != 0) return
@@ -34,15 +56,16 @@ object PreloadedAckPlayer {
         val bytes = runCatching { file.takeIf { it.length() in 46L..192_044L }?.readBytes() }.getOrNull()
         val duration = AckCachePolicy.premiumDurationMs(bytes) ?: return
         premiumDurationMs = duration
+        loadedVoice = selectedVoice
         premiumId = runCatching { pool.load(file.absolutePath, 1) }.getOrDefault(0)
     }
 
     /** Explicit user action only. Fixed phrase audio is non-secret and never contains microphone input. */
-    suspend fun installPremiumAck(context: Context, bytes: ByteArray): Boolean {
+    suspend fun installPremiumAck(context: Context, bytes: ByteArray, voice: String = selectedVoice): Boolean {
         if (AckCachePolicy.premiumDurationMs(bytes) == null) return false
         val stored = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
-                val atomic = android.util.AtomicFile(premiumFile(context))
+                val atomic = android.util.AtomicFile(premiumFile(context, voice))
                 val stream = atomic.startWrite()
                 try { stream.write(bytes); atomic.finishWrite(stream) }
                 catch (e: Exception) { atomic.failWrite(stream); throw e }
@@ -51,6 +74,8 @@ object PreloadedAckPlayer {
         }
         if (!stored) return false
         return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+            if (VoiceSpeechPolicy.geminiVoice(voice) != selectedVoice) return@withContext false
+            selectVoice(context, voice)
             prepareSoundPool(context)
             val pool = soundPool ?: return@withContext false
             // Never unload an active acknowledgement; this first premium clip is loaded alongside it.
@@ -80,8 +105,8 @@ object PreloadedAckPlayer {
             soundPool = pool
             pool.setOnLoadCompleteListener { loadedPool, id, status ->
                 if (loadedPool === soundPool && id == premiumId && premiumId != 0) {
-                    premiumAckReady = status == 0
-                    if (!premiumAckReady) premiumId = 0
+                    premiumAckReady = status == 0 && loadedVoice == selectedVoice
+                    if (status != 0) premiumId = 0
                 } else if (loadedPool === soundPool && id == soundId) {
                     soundReady = status == 0
                     if (!soundReady) {
@@ -114,7 +139,7 @@ object PreloadedAckPlayer {
     @Suppress("DEPRECATION")
     private fun playPreloaded(context: Context, detectedAt: Long, onDone: () -> Unit, retryFocus: Boolean = true): Boolean {
         val pool = soundPool ?: return false
-        val premium = premiumAckReady && premiumId != 0
+        val premium = premiumAckReady && premiumId != 0 && loadedVoice == selectedVoice
         if (!premium && !soundReady) return false
         val clipId = if (premium) premiumId else soundId
         val playbackRate = if (premium) 1f else ACK_PLAYBACK_RATE
@@ -249,6 +274,11 @@ object PreloadedAckPlayer {
         preparePredictiveReadiness(context)
     }
 
+    fun playWakeChime(context: Context, detectedAtMs: Long, onDone: () -> Unit) {
+        lastMeasuredAckMs = 0L
+        playInstantChime(context, detectedAtMs, onDone)
+    }
+
     fun playImmediateAck(
         context: Context,
         languageTag: String,
@@ -257,6 +287,7 @@ object PreloadedAckPlayer {
     ) {
         val play = Runnable {
             lastMeasuredAckMs = 0L
+            selectVoice(context, selectedVoice)
             preparePredictiveReadiness(context)
             usingCachedLocalAudio = predictiveReady
             if (playPreloaded(context, wakeDetectedAtElapsedMs, onDone)) return@Runnable

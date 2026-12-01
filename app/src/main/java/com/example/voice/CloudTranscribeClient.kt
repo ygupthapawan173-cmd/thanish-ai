@@ -36,6 +36,7 @@ internal class CloudTranscribeClient(
     private val key: String,
     private val allowed: () -> Boolean,
     private val continuousWake: Boolean = false,
+    private val excludedModels: Set<String> = emptySet(),
     private val onFinal: (String) -> Unit
 ) {
     private val gemini = engine == StreamingVoiceEngineKind.GEMINI_TRANSCRIBE_LIVE
@@ -60,6 +61,8 @@ internal class CloudTranscribeClient(
     private var aec: AcousticEchoCanceler? = null
     private var agc: AutomaticGainControl? = null
     @Volatile private var setupStartedMs = 0L
+    @Volatile var attemptedModel = ""
+        private set
     // receive() is synchronized; emit only one wake event per microphone session.
     private var wakeDelivered = false
     private var earlyWakeJob: Job? = null
@@ -88,13 +91,14 @@ internal class CloudTranscribeClient(
             val catalog = discovery?.getOrNull()
             val policy = com.example.ai.GeminiModelSelectionPolicy
             val model = (policy.transcriptionQueue(catalog?.transcriptionModels.orEmpty()) +
-                policy.liveQueue(catalog?.liveVoiceModels.orEmpty())).firstOrNull { !policy.requestBudget.providerBlocked(it) }
+                policy.liveQueue(catalog?.liveVoiceModels.orEmpty())).firstOrNull { it !in excludedModels && !policy.requestBudget.providerBlocked(it) }
             synchronized(this@CloudTranscribeClient) {
                 if (finished) return@synchronized
                 if (!allowed()) fail("Cloud audio stopped for privacy")
                 else if (model == null) fail("No verified Gemini Live transcription model available")
                 else if (SystemClock.elapsedRealtime() - startMs >= captureBudget) fail("Transcription discovery exhausted speech deadline")
                 else {
+                    attemptedModel = model
                     _state.value = _state.value.copy(diagnosticsNote = "Connecting: $model")
                     connect(model, captureBudget, languageTag)
                 }

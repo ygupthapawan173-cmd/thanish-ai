@@ -73,6 +73,13 @@ fun MicPermissionCenter(state: PanduUiState, viewModel: PanduViewModel) {
     Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("SYSTEM AUTHORIZATIONS", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold)
         Text("Optional access is only enabled at your request. Status updates when returning from Android Settings.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        val voiceReady = state.micPermGranted && state.notifPermGranted && !state.settings.micPrivacyMuted && state.settings.onlineWakePriority
+        val cloudReady = voiceReady && state.settings.geminiEnabled && state.settings.cloudAudioConsentGranted
+        Text(if (voiceReady) "Local wake permissions & consent: ready" else "Local wake: check mic, notifications, privacy mute and local wake consent.",
+            color = if (voiceReady) OmegaColors.EmeraldLive else OmegaColors.MutedSlate, fontSize = 12.sp)
+        Text(if (cloudReady) "Cloud voice consent: ready · internet and provider still require testing" else "Cloud voice: check Gemini and cloud audio consent.",
+            color = if (cloudReady) OmegaColors.EmeraldLive else OmegaColors.MutedSlate, fontSize = 12.sp)
+        if (!state.batteryOptIgnored) Text("Battery restrictions can interrupt background wake; check the optional battery setting below.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
         MicPermissionRow("Microphone", "Voice commands", state.micPermGranted) { request(Manifest.permission.RECORD_AUDIO) }
         if (Build.VERSION.SDK_INT >= 33) MicPermissionRow("Notifications", "Background service alerts", state.notifPermGranted) { request(Manifest.permission.POST_NOTIFICATIONS) }
         MicPermissionRow("Accessibility", "Optional · mobile automation", state.accessibilityConnected) { viewModel.openAccessibilitySettings() }

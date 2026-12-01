@@ -51,6 +51,16 @@ internal class WebResearchClient {
         .callTimeout(60, TimeUnit.SECONDS)
         .followRedirects(false)
         .followSslRedirects(false)
+        .dns(object : okhttp3.Dns {
+            override fun lookup(hostname: String): List<InetAddress> {
+                // Validate the actual addresses OkHttp connects to, not only a prior lookup.
+                val addresses = okhttp3.Dns.SYSTEM.lookup(hostname)
+                if (addresses.isEmpty() || addresses.any { !isPublicAddress(it) }) {
+                    throw java.net.UnknownHostException("Non-public website address")
+                }
+                return addresses
+            }
+        })
         .build()
 
     // Provider clients share warm TLS/DNS; arbitrary website extraction keeps its own transport.
@@ -94,16 +104,14 @@ internal class WebResearchClient {
         if (host.endsWith(".local") || host.endsWith(".internal")) return false
         return runCatching {
             val addrs = InetAddress.getAllByName(host)
-            addrs.isNotEmpty() && addrs.none { addr ->
-                addr.isAnyLocalAddress ||
-                    addr.isLoopbackAddress ||
-                    addr.isLinkLocalAddress ||
-                    addr.isSiteLocalAddress ||
-                    addr.isMulticastAddress ||
-                    isCarrierGradeNat(addr)
-            }
+            addrs.isNotEmpty() && addrs.all(::isPublicAddress)
         }.getOrDefault(false)
     }
+
+    private fun isPublicAddress(addr: InetAddress): Boolean =
+        !(addr.isAnyLocalAddress || addr.isLoopbackAddress || addr.isLinkLocalAddress ||
+            addr.isSiteLocalAddress || addr.isMulticastAddress || isCarrierGradeNat(addr) ||
+            (addr.address.size == 16 && (addr.address[0].toInt() and 0xfe) == 0xfc))
 
     private fun isCarrierGradeNat(addr: InetAddress): Boolean {
         val v4 = addr as? Inet4Address ?: return false
@@ -290,7 +298,7 @@ internal class WebResearchClient {
         }
         when (engine) {
             "DuckDuckGo" -> {
-                val html = fetchPublic(engine, publicUrl("https://html.duckduckgo.com/html/", "q" to query), "text/html")
+                val html = fetchPublic(engine, publicUrl("https://html.duckduckgo.com/html/", "q" to query, "kl" to "in-en"), "text/html")
                 return if (allowUnlinked) parseLiveSearch(html, false, query) else parseBuiltInSearch(html, false)
             }
             "Wikipedia" -> {
@@ -308,7 +316,7 @@ internal class WebResearchClient {
             "Wikidata" -> {
                 val lang = if (query.any { it in '\u0C00'..'\u0C7F' }) "te" else "en"
                 val obj = publicJson(engine, "https://www.wikidata.org/w/api.php",
-                    "action" to "wbsearchentities", "search" to query, "language" to lang,
+                    "action" to "wbsearchentities", "search" to entitySearchQuery(query), "language" to lang,
                     "limit" to "3", "format" to "json")
                 jsonObjects(obj.optJSONArray("search")).forEach { item ->
                     val id = item.optString("id")
@@ -323,15 +331,22 @@ internal class WebResearchClient {
                 val obj = publicJson(engine, "https://api.gdeltproject.org/api/v2/doc/doc",
                     "query" to query, "mode" to "artlist", "format" to "json",
                     "maxrecords" to "5", "timespan" to "7d", "sort" to "DateDesc")
-                jsonObjects(obj.optJSONArray("articles")).forEach { article ->
+                for ((index, article) in jsonObjects(obj.optJSONArray("articles")).take(2).withIndex()) {
                     val title = article.optString("title")
-                    add(title, article.optString("url"), "Indexed headline: " + title +
-                        " | Observed UTC: " + article.optString("seendate"))
+                    val url = article.optString("url")
+                    val page = if (index == 0) withTimeoutOrNull(2_500L) {
+                        fetchUntrustedWebsiteSummary(url).getOrNull()
+                    } else null
+                    // Only a bounded public excerpt; never bypass login/paywall.
+                    val excerpt = page?.substringAfter('\n')?.substringBefore("[END UNTRUSTED")?.trim()?.take(440).orEmpty()
+                    add(title, url, "Indexed headline: " + title +
+                        " | Observed UTC: " + article.optString("seendate") +
+                        (if (excerpt.isNotBlank()) " | Article excerpt: " + excerpt else ""))
                 }
             }
             "Europe PMC" -> {
                 val obj = publicJson(engine, "https://www.ebi.ac.uk/europepmc/webservices/rest/search",
-                    "query" to query, "resultType" to "core", "pageSize" to "3", "format" to "json")
+                    "query" to query.trim().trimEnd('?', '!'), "resultType" to "core", "pageSize" to "3", "format" to "json")
                 jsonObjects(obj.optJSONObject("resultList")?.optJSONArray("result")).forEach { item ->
                     val source = item.optString("source")
                     val id = item.optString("id")
@@ -380,11 +395,13 @@ internal class WebResearchClient {
         }, selected.map { it.first }, engine)
     }
 
-    suspend fun searchKeyless(query: String, allowUnlinkedSnippets: Boolean = false): Result<WebResearchResult> = withContext(Dispatchers.IO) {
+    suspend fun searchKeyless(query: String, allowUnlinkedSnippets: Boolean = false, originalQuery: String = query): Result<WebResearchResult> = withContext(Dispatchers.IO) {
         val cleanQuery = com.example.security.DiagnosticRedaction.clean(query.trim().take(400))
         if (cleanQuery.isBlank() || cleanQuery.contains("[REDACTED]")) return@withContext Result.failure(IOException("Empty or private search query"))
+        val original = com.example.security.DiagnosticRedaction.clean(originalQuery.trim().take(400))
+            .takeUnless { it.contains("[REDACTED]") }.orEmpty()
         val key = java.security.MessageDigest.getInstance("SHA-256")
-            .digest((cleanQuery + "|" + allowUnlinkedSnippets).toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+            .digest((cleanQuery + "|" + original + "|" + allowUnlinkedSnippets).toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
         val now = android.os.SystemClock.elapsedRealtime()
         synchronized(keylessCache) {
             keylessCache.entries.removeAll { it.value.expiresAt <= now }
@@ -399,12 +416,28 @@ internal class WebResearchClient {
                     group.map { engine ->
                         async {
                             withTimeoutOrNull(if (engine == "Open-Meteo") 13_000L else 8_000L) {
-                                try { Result.success(retrieveSource(engine, cleanQuery, allowUnlinkedSnippets)) }
+                                try {
+                                    val value = try { retrieveSource(engine, cleanQuery, allowUnlinkedSnippets) }
+                                    catch (e: CancellationException) { throw e }
+                                    catch (e: Exception) {
+                                        // Bilingual fallback only for public encyclopedia/entity lookup,
+                                        // never retry a provider rate-limit with a different query.
+                                        if (engine !in setOf("Wikipedia", "Wikidata") || original.isBlank() || original == cleanQuery ||
+                                            e.message.orEmpty().contains("HTTP") || e.message.orEmpty().contains("cooling down")) throw e
+                                        retrieveSource(engine, original, allowUnlinkedSnippets)
+                                    }
+                                    Result.success(value)
+                                }
                                 catch (e: CancellationException) { throw e }
                                 catch (e: Exception) { Result.failure<WebResearchResult>(e) }
                             } ?: Result.failure(IOException("Search connection timed out"))
                         }
                     }.awaitAll()
+                }
+                group.zip(batch).forEach { (engine, outcome) ->
+                    outcome.exceptionOrNull()?.let { error ->
+                        com.example.security.CrashRecoveryHandler.recordProviderFailure("keyless-search", engine, searchFailureDetail(error))
+                    }
                 }
                 gathered.addAll(batch.mapNotNull { it.getOrNull() })
                 if (independentHostCount(gathered.flatMap { it.sources }) >= 2) break
@@ -481,6 +514,20 @@ internal class WebResearchClient {
                     statement + " " + references.joinToString(" ") { "[" + it.url + "]" }
                 }.joinToString("\n")
             }.getOrNull()
+        }
+
+        internal fun entitySearchQuery(query: String): String = query.trim().trimEnd('?', '.', '!')
+            .replace(Regex("(?i)^(?:who (?:is|was)|what (?:is|was)|tell me about|information about)\\s+"), "")
+            .replace(Regex("(?i)\\s+(?:biography|details|information)$"), "").trim().take(160)
+
+        internal fun acceptEnglishRewrite(original: String, candidate: String): String {
+            val clean = candidate.trim().trim('"').trim()
+            if (clean.length !in 2..240 || clean.contains('\n') || clean.any { it in '\u0C00'..'\u0C7F' } ||
+                com.example.security.DiagnosticRedaction.clean(clean) != clean ||
+                clean.contains("://") || clean.contains("[REDACTED]")) return original
+            // Don't let the model silently invent dates or quantities.
+            if (numericEvidenceTokens(clean) != numericEvidenceTokens(original)) return original
+            return clean
         }
 
         internal fun weatherCity(query: String): String? {

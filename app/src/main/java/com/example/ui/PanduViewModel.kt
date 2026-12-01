@@ -312,7 +312,13 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                     (!previous.micPrivacyMuted && s.micPrivacyMuted) ||
                     (previous.cloudAudioConsentGranted && !s.cloudAudioConsentGranted) ||
                     previous.languageTag != s.languageTag || previous.geminiTtsVoice != s.geminiTtsVoice) releaseForegroundVoice()
+                PreloadedAckPlayer.selectVoice(appContext, s.geminiTtsVoice)
                 _uiState.update { it.copy(settings = s) }
+                if (previous.geminiTtsVoice != s.geminiTtsVoice) {
+                    ackPrepareJob?.cancel()
+                    ackPrepareJob = null
+                    if (mayPrepareAck()) testYesBossAck(playAfter = false)
+                }
                 refreshDerivedMetrics()
             }
         }
@@ -904,10 +910,11 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
 
     fun testYesBossAck(playAfter: Boolean = true) {
         if (wakeAckInProgress || ackPrepareJob?.isActive == true || AgentHudBus.isMainMicBusy.value || AgentHudBus.isTtsBusy.value) return
+        PreloadedAckPlayer.selectVoice(appContext, preferences.settings.value.geminiTtsVoice)
         PreloadedAckPlayer.warmLocalAckCache(appContext)
         val key = slotManager.getOrderedChatSlots().firstOrNull { !it.isPaidTier }?.apiKey.orEmpty()
         if (!PreloadedAckPlayer.premiumAckReady && mayPrepareAck() && key.isNotBlank()) {
-            val voice = com.example.voice.VoiceSpeechPolicy.premiumMaleVoice(preferences.settings.value.geminiTtsVoice)
+            val voice = com.example.voice.VoiceSpeechPolicy.geminiVoice(preferences.settings.value.geminiTtsVoice)
             _uiState.update { it.copy(isPreparingAck = true, voiceTestStatus = "Preparing local premium Yes Boss audio…") }
             ackPrepareJob = viewModelScope.launch(engineHandler) {
                 try {
@@ -917,9 +924,9 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                         val result = withTimeoutOrNull(24_000L) {
                             com.example.voice.GeminiSpeechOutput.synthesize(key, "Yes Boss.", voice, "en-IN")
                         }
-                        if (mayPrepareAck()) {
+                        if (mayPrepareAck() && preferences.settings.value.geminiTtsVoice == voice) {
                             val bytes = result?.getOrNull()
-                            if (bytes != null) PreloadedAckPlayer.installPremiumAck(appContext, bytes)
+                            if (bytes != null) PreloadedAckPlayer.installPremiumAck(appContext, bytes, voice)
                         }
                     }
                     if (playAfter && mayPrepareAck() && !wakeAckInProgress && !AgentHudBus.isMainMicBusy.value && !AgentHudBus.isTtsBusy.value) playAckTest()

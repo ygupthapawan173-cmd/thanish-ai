@@ -25,6 +25,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class V112MasterIntelligenceCoreTest {
+    @org.junit.Test fun searchRewritePreservesNumericEvidenceAndEntityKeywords() {
+        val original = "2026 వాతావరణం విజయవాడ"
+        org.junit.Assert.assertEquals("weather in Vijayawada 2026", com.example.ai.WebResearchClient.acceptEnglishRewrite(original, "weather in Vijayawada 2026"))
+        org.junit.Assert.assertEquals(original, com.example.ai.WebResearchClient.acceptEnglishRewrite(original, "weather in Vijayawada 2027"))
+        org.junit.Assert.assertEquals(original, com.example.ai.WebResearchClient.acceptEnglishRewrite(original, "https://example.com"))
+        org.junit.Assert.assertEquals("Albert Einstein", com.example.ai.WebResearchClient.entitySearchQuery("Who was Albert Einstein?"))
+    }
+
 
     @Test fun optionalOptimizationRespectsVoiceAndThermalState() {
         assertTrue(EnergyThermalPolicy.allowOptionalNetworkWarmup(ComputeBudget.FULL, false))

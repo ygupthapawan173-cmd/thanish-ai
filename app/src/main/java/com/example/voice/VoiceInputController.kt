@@ -52,6 +52,8 @@ class VoiceInputController(
 
     private var cloudClient: CloudTranscribeClient? = null
     private val tried = mutableSetOf<StreamingVoiceEngineKind>()
+    private val excludedSttModels = mutableSetOf<String>()
+    private var setupRetryUsed = false
     private var cloudCollectorJob: Job? = null
 
     @Volatile
@@ -79,6 +81,8 @@ class VoiceInputController(
             language = VoiceSpeechPolicy.mode(languageTag)
             if (preferOffline) { finishError(12, "Offline speech engine removed; enable online recognition"); return@post }
             tried.clear()
+            excludedSttModels.clear()
+            setupRetryUsed = false
             sessionTimeoutMs = timeoutMs.coerceIn(5_000L, 60_000L)
             startedAtMs = SystemClock.elapsedRealtime()
             sessionDeadlineMs = startedAtMs + sessionTimeoutMs
@@ -147,7 +151,8 @@ class VoiceInputController(
                 onFinalTranscript(transcript)
             }
         }
-        val client = CloudTranscribeClient(engine, geminiKeyProvider(), ::cloudAllowed, onFinal = finalTranscript)
+        val client = CloudTranscribeClient(engine, geminiKeyProvider(), ::cloudAllowed,
+            excludedModels = excludedSttModels.toSet(), onFinal = finalTranscript)
         cloudClient = client
         val states = client.state
         cloudCollectorJob = scope.launch {
@@ -161,6 +166,16 @@ class VoiceInputController(
                     val blocked = cloudBlockReason()
                     if (blocked != null || st.error.startsWith("Cloud audio stopped") || st.error.startsWith("Cloud audio not permitted")) finishError(8, blocked ?: st.error)
                     else if (st.error.startsWith("No speech detected") || st.error.contains("microphone capture silenced")) finishError(7, st.error)
+                    else if (!setupRetryUsed && st.error == "Transcription setup timed out" &&
+                        st.measuredConnectLatencyMs == 0L && st.partialTranscript.isBlank() &&
+                        client.attemptedModel.isNotBlank() && remainingSessionMs() > 12_000L) {
+                        // At most one different discovered model; no quota retry or deadline extension.
+                        setupRetryUsed = true
+                        excludedSttModels.add(client.attemptedModel)
+                        tried.remove(engine)
+                        _state.value = VoiceInputState(isListening = true, diagnosticsNote = "Retrying speech setup — please repeat")
+                        tryNextCloudEngine()
+                    }
                     else if (st.error.contains("timed out", ignoreCase = true)) finishError(6, st.error)
                     else tryNextCloudEngine()
                 } else {
