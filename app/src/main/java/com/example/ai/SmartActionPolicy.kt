@@ -52,6 +52,17 @@ object SmartActionPolicy {
             !Regex("\\b(don't|dont|do not|never|how to|how do|what if|pretend|simulate|example|vaddu|vaddhu)\\b").containsMatchIn(q) &&
             !q.contains("వద్దు") && !q.contains("చేయకు")
     }
+    /** The explicit local route has already resolved the exact recipient. Never apply this to model proposals. */
+    internal fun autoApproveResolvedCommunication(tool: String, recipient: String, message: String, approvedDraft: Boolean): Boolean {
+        if (!recipient.matches(Regex("\\+?[0-9]{7,15}"))) return false
+        return when (tool) {
+            "dial_contact", "whatsapp_call" -> true
+            "whatsapp_draft" -> approvedDraft && message.isNotBlank() && message.length <= 500
+            "send_sms" -> message.isNotBlank() && message.length <= 300 && message.none { it.isISOControl() }
+            else -> false
+        }
+    }
+
     fun normalizeLabel(s: String): String = s.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() || Character.getType(it) in setOf(6,8) }
     // ELITE CAM installed-app aliases, mapped only to locally discoverable launcher apps.
     private val appAliases = mapOf(

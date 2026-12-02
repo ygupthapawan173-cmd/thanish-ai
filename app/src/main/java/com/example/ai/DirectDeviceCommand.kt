@@ -207,14 +207,16 @@ internal object DirectDeviceCommand {
     data class Action(val tool: String, val argument: Any? = null)
     val liveHardwareTools = setOf("toggle_flashlight", "set_media_volume", "adjust_media_volume", "get_battery_status",
         "set_brightness", "adjust_brightness", "media_control", "set_volume_action", "set_brightness_action")
-    val liveForegroundTools = setOf("open_app", "set_timer", "open_system_settings", "open_website",
+    val liveForegroundTools = setOf("open_app", "set_alarm", "set_timer", "open_system_settings", "open_website",
         "browser_search", "youtube_search", "youtube_play", "youtube_fullscreen", "go_background", "navigate_device",
         "scroll_screen", "open_app_instance", "youtube_subscribe", "youtube_first_result", "youtube_like",
         "youtube_skip_ad", "youtube_open_channel", "inspect_screen", "press_key")
     val ordinaryTools = liveHardwareTools + liveForegroundTools
-    val sensitiveTools = setOf("dial_contact", "whatsapp_draft", "whatsapp_call", "whatsapp_delete", "reply_notification", "run_routine")
+    val sensitiveTools = setOf("dial_contact", "send_sms", "whatsapp_draft", "whatsapp_call", "whatsapp_delete", "reply_notification", "run_routine")
     val foregroundScreenTools = setOf("click_ui_element", "type_text", "task_completed", "youtube_accessibility_action")
     val explicitAllowedTools = ordinaryTools + sensitiveTools + foregroundScreenTools
+    data class Sms(val target: String, val message: String)
+    data class Alarm(val hour24: Int, val minute: Int)
     data class AppInstance(val label: String, val number: Int)
     data class DeleteMessage(val target: String, val everyone: Boolean)
     data class Draft(val target: String, val message: String, val typingOnly: Boolean = false, val explicitSend: Boolean = false)
@@ -492,6 +494,37 @@ internal object DirectDeviceCommand {
         }.getOrNull()
     }
 
+    private fun parseExplicitSms(raw: String): Action? {
+        val text = raw.trim()
+            .replace(Regex("^(?:(?:hey|hi|hello|ok|okay) )?jarvis[, :]+|^service[, :]+", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("^(?:(?:హే|హేయ్|ఏ) )?జార్విస్[ ,:]+"), "")
+            .replace(Regex("^(?:(?:can|could|would) you |please |just )+", RegexOption.IGNORE_CASE), "")
+        val match = Regex("""^(?:send (?:an? )?sms to)\s+([^:\r\n]{1,80}):\s*(.{1,300})$""", RegexOption.IGNORE_CASE).matchEntire(text)
+            ?: Regex("""^([^:\r\n]{1,80}?)\s+(?:ki|కి|కు)\s+(?:sms|ఎస్ఎంఎస్|ఎస్‌ఎంఎస్)\s+(?:pampu|పంపు|పంపించు)\s*:\s*(.{1,300})$""", RegexOption.IGNORE_CASE).matchEntire(text)
+            ?: return null
+        val target = match.groupValues[1].trim()
+        val message = match.groupValues[2].trim()
+        if (target.isBlank() || message.isBlank() || target.any { it.isISOControl() } || message.any { it.isISOControl() }) return null
+        if (target.lowercase(java.util.Locale.ROOT) in setOf("him", "her", "them", "someone", "anyone")) return null
+        return Action("send_sms", Sms(target, message))
+    }
+
+    private fun parseExplicitAlarm(core: String): Action? {
+        val match = Regex("""^(?:set (?:an )?alarm (?:for|at)|alarm (?:for|at)|అలారం)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s+(?:పెట్టు|pettu))?$""").matchEntire(core) ?: return null
+        val hour = match.groupValues[1].toIntOrNull() ?: return null
+        val minute = match.groupValues[2].toIntOrNull() ?: 0
+        val meridiem = match.groupValues[3]
+        if (minute !in 0..59) return null
+        val hour24 = if (meridiem.isEmpty()) {
+            if (match.groupValues[2].isEmpty() || hour !in 0..23) return null
+            hour
+        } else {
+            if (hour !in 1..12) return null
+            hour % 12 + if (meridiem == "pm") 12 else 0
+        }
+        return Action("set_alarm", Alarm(hour24, minute))
+    }
+
     fun parse(raw: String): Action? {
         if (raw.length > 400) return null
         val original = raw.trim().trimEnd('.', '!', '?', ':', ';').trim()
@@ -508,6 +541,8 @@ internal object DirectDeviceCommand {
             .replace(Regex("^(?:(?:can|could|would) you |please |just )+"), "")
             .removeSuffix(" please").trim()
         if (!SmartActionPolicy.permits(core)) return null
+        parseExplicitSms(raw)?.let { return it }
+        parseExplicitAlarm(core)?.let { return it }
         // Explicit notification replies bind both the recipient and the body to this utterance.
         val reply = Regex("""^(?:reply to notification from|reply to notification by|notification reply to) (.{1,80}?):\s*(.{1,300})$""",
             RegexOption.IGNORE_CASE).matchEntire(original)

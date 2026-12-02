@@ -53,6 +53,21 @@ class PhoneControlManager(private val context: Context) {
         }.getOrDefault(emptyList())
     }
 
+    internal suspend fun ensureRuntimePermission(permission: String): Boolean {
+        if (permission !in setOf(Manifest.permission.CAMERA, Manifest.permission.CALL_PHONE,
+                Manifest.permission.READ_CONTACTS, Manifest.permission.SEND_SMS)) return false
+        if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) return true
+        return com.example.MainActivity.requestRuntimePermissionAwait(permission) &&
+            ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+    }
+
+    internal suspend fun ensureRecipientPermission(target: String): Boolean {
+        val value = target.trim()
+        if (value.length !in 1..80) return false
+        if (value.matches(Regex("[+0-9 ()-]{7,30}"))) return true
+        return ensureRuntimePermission(Manifest.permission.READ_CONTACTS)
+    }
+
     private fun torchCameraPermissionGranted(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
@@ -234,6 +249,30 @@ class PhoneControlManager(private val context: Context) {
         return if (hasCall) "Calling ${resolved.displayName}." else "Opened dialer for ${resolved.displayName}."
     }
 
+    /** Exact local SMS dispatch only; never retry or claim delivery without OS evidence. */
+    internal fun sendSmsDirect(number: String, message: String): String {
+        if (!SmartActionPolicy.autoApproveResolvedCommunication("send_sms", number, message, false))
+            return "Invalid SMS recipient or message."
+        if (!AgentHudBus.isAppInForeground.value ||
+            runCatching { context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked != false }.getOrDefault(true))
+            return "Device locked or app not foreground; SMS blocked."
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED)
+            return "SMS permission not granted."
+        return try {
+            val subscription = android.telephony.SubscriptionManager.getDefaultSmsSubscriptionId()
+            if (subscription < 0 || subscription == Int.MAX_VALUE) return "Could not send SMS: select a default SMS SIM."
+            @Suppress("DEPRECATION")
+            val manager = android.telephony.SmsManager.getSmsManagerForSubscriptionId(subscription)
+            val parts = manager.divideMessage(message)
+            if (parts.isEmpty() || parts.size > 6) return "Invalid SMS length."
+            if (parts.size == 1) manager.sendTextMessage(number, null, message, null, null)
+            else manager.sendMultipartTextMessage(number, null, parts, null, null)
+            "SMS send requested; delivery not verified."
+        } catch (e: Exception) {
+            "SMS error: dispatch unavailable."
+        }
+    }
+
     fun sendSmsDraft(numberOrContact: String, message: String): String = try {
         val resolved = contactsHelper.resolvePhoneOrName(numberOrContact)
         val num = resolved?.phoneNumber ?: numberOrContact.filter { it.isDigit() || it == '+' }
@@ -247,29 +286,34 @@ class PhoneControlManager(private val context: Context) {
         "SMS error: ${e.message}"
     }
 
-    fun setAlarm(hour24: Int, minute: Int, label: String): String = try {
+    fun setAlarm(hour24: Int, minute: Int, label: String): String = setAlarm(hour24, minute, label, false)
+
+    internal fun setAlarm(hour24: Int, minute: Int, label: String, skipUi: Boolean): String = try {
         val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
             putExtra(AlarmClock.EXTRA_HOUR, hour24.coerceIn(0, 23))
             putExtra(AlarmClock.EXTRA_MINUTES, minute.coerceIn(0, 59))
             putExtra(AlarmClock.EXTRA_MESSAGE, label.ifBlank { "JARVIS INFINITY Alarm" })
-            putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+            putExtra(AlarmClock.EXTRA_SKIP_UI, skipUi)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)
-        String.format("Alarm request opened for %02d:%02d.", hour24.coerceIn(0, 23), minute.coerceIn(0, 59))
+        String.format(if (skipUi) "Alarm requested for %02d:%02d; system state not verified." else "Alarm request opened for %02d:%02d.", hour24.coerceIn(0, 23), minute.coerceIn(0, 59))
     } catch (e: Exception) {
         "Alarm error: ${e.message}"
     }
 
-    fun setTimer(seconds: Int, label: String): String = try {
+    fun setTimer(seconds: Int, label: String): String = setTimer(seconds, label, false)
+
+    internal fun setTimer(seconds: Int, label: String, skipUi: Boolean): String = try {
         val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
             putExtra(AlarmClock.EXTRA_LENGTH, seconds.coerceAtLeast(1))
             putExtra(AlarmClock.EXTRA_MESSAGE, label.ifBlank { "JARVIS INFINITY Timer" })
-            putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+            putExtra(AlarmClock.EXTRA_SKIP_UI, skipUi)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)
-        "Timer opened for ${seconds.coerceAtLeast(1)} seconds."
+        if (skipUi) "Timer requested for ${seconds.coerceAtLeast(1)} seconds; system state not verified."
+        else "Timer opened for ${seconds.coerceAtLeast(1)} seconds."
     } catch (e: Exception) {
         "Timer error: ${e.message}"
     }

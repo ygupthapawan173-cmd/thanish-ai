@@ -76,6 +76,7 @@ class LocalCommandRouter(
         val args = arguments(action)
         when(action.tool) {
             "dial_contact" -> args.put("contact_or_number",recipient.phoneNumber)
+            "send_sms" -> args.put("target",recipient.phoneNumber)
             "whatsapp_call" -> args.put("target",recipient.phoneNumber).put("recipient_label",verifiedLabel)
             "whatsapp_delete" -> args.put("target",recipient.phoneNumber).put("recipient_label",verifiedLabel)
         }
@@ -91,6 +92,12 @@ class LocalCommandRouter(
                 "set_media_volume", "set_brightness" -> put("percent", action.argument as Int)
                 "adjust_media_volume", "adjust_brightness" -> put("direction", action.argument as String)
                 "set_timer" -> put("seconds", action.argument as Int)
+                "set_alarm" -> (action.argument as DirectDeviceCommand.Alarm).let {
+                    put("hour_24", it.hour24); put("minute", it.minute)
+                }
+                "send_sms" -> (action.argument as DirectDeviceCommand.Sms).let {
+                    put("target", it.target); put("message", it.message)
+                }
                 "open_app" -> put("app_name", action.argument as String)
                 "open_app_instance" -> (action.argument as DirectDeviceCommand.AppInstance).let {
                     put("app_name",it.label); put("app_number",it.number)
@@ -168,23 +175,28 @@ class LocalCommandRouter(
                 messages.add("Device action no longer authorized.")
                 break
             }
-            if (action.tool in setOf("dial_contact","whatsapp_call","whatsapp_draft","whatsapp_delete")) {
+            if (action.tool in setOf("dial_contact","send_sms","whatsapp_call","whatsapp_draft","whatsapp_delete")) {
                 val target = when(action.tool) {
                     "dial_contact" -> action.argument as String
+                    "send_sms" -> (action.argument as DirectDeviceCommand.Sms).target
                     "whatsapp_call" -> (action.argument as DirectDeviceCommand.WhatsAppCall).target
                     "whatsapp_draft" -> (action.argument as DirectDeviceCommand.Draft).target
                     else -> (action.argument as DirectDeviceCommand.DeleteMessage).target
                 }
                 if (target.isNotBlank()) {
                     if (!executor.foregroundActionAllowed()) return LocalRouteResult("Open JARVIS for this command.",action.tool,status="blocked")
+                    if (!executor.phoneControl.ensureRecipientPermission(target))
+                        return LocalRouteResult("Contacts permission not granted or request cancelled.",action.tool,status="blocked")
+                    if (!allowed() || !executor.foregroundActionAllowed())
+                        return LocalRouteResult("Command authorization expired.",action.tool,status="blocked")
                     val candidates = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         executor.phoneControl.explicitRecipientChoices(target)
                     }
                     if (!allowed() || !executor.foregroundActionAllowed()) return LocalRouteResult("Command authorization expired.",action.tool,status="blocked")
                     if (candidates.isEmpty()) return LocalRouteResult("I couldn't find a phone number for $target.",action.tool,status="failed")
                     if (candidates.size == 1) {
-                        val exactRequired = action.tool == "whatsapp_draft" &&
-                            (action.argument as DirectDeviceCommand.Draft).explicitSend
+                        val exactRequired = action.tool in setOf("dial_contact", "send_sms", "whatsapp_call") ||
+                            (action.tool == "whatsapp_draft" && (action.argument as DirectDeviceCommand.Draft).explicitSend)
                         val exact = !exactRequired || kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                             executor.phoneControl.resolveExplicitRecipient(target)?.phoneNumber == candidates.single().phoneNumber
                         }

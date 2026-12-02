@@ -29,10 +29,33 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: PanduViewModel by viewModels()
     private var approvalDialog: AlertDialog? = null
-    private var torchCameraPermissionPending = false
-    private val torchCameraPermissionLauncher = registerForActivityResult(
+    private var runtimePermissionPending: String? = null
+    private var runtimePermissionResult: kotlinx.coroutines.CompletableDeferred<Boolean>? = null
+    private val runtimePermissionLauncher = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
-    ) { _: Boolean -> torchCameraPermissionPending = false }
+    ) { approved: Boolean ->
+        runtimePermissionPending = null
+        val result = runtimePermissionResult
+        runtimePermissionResult = null
+        result?.complete(approved)
+    }
+
+    private fun permissionHostReady(): Boolean =
+        approvalAvailable() && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+
+    private fun launchRuntimePermission(permission: String, result: kotlinx.coroutines.CompletableDeferred<Boolean>?): Boolean {
+        if (!permissionHostReady() || runtimePermissionPending != null || permission !in runtimePermissionAllowlist) return false
+        runtimePermissionPending = permission
+        runtimePermissionResult = result
+        return try {
+            runtimePermissionLauncher.launch(permission)
+            true
+        } catch (e: Exception) {
+            runtimePermissionPending = null
+            runtimePermissionResult = null
+            false
+        }
+    }
 
     private fun approvalAvailable(): Boolean =
         activeHost?.get() === this && AgentHudBus.isAppInForeground.value &&
@@ -123,6 +146,13 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    override fun onDestroy() {
+        runtimePermissionResult?.complete(false)
+        runtimePermissionResult = null
+        runtimePermissionPending = null
+        super.onDestroy()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -167,22 +197,45 @@ class MainActivity : ComponentActivity() {
     companion object {
         private var activeHost: WeakReference<MainActivity>? = null
 
-        /** Launch only the native CAMERA permission dialog, never a deferred device action. */
+        private val runtimePermissionAllowlist = setOf(
+            android.Manifest.permission.CAMERA, android.Manifest.permission.CALL_PHONE,
+            android.Manifest.permission.READ_CONTACTS, android.Manifest.permission.SEND_SMS
+        )
+
+        /** Compatibility for non-suspending torch callers: request only, never replay an action. */
         internal fun requestTorchCameraPermission(): Boolean {
             if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) return false
             val host = activeHost?.get() ?: return false
-            if (!host.approvalAvailable() ||
-                !host.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return false
-            if (host.torchCameraPermissionPending) return true
-            host.torchCameraPermissionPending = true
-            return try {
-                host.torchCameraPermissionLauncher.launch(android.Manifest.permission.CAMERA)
-                true
-            } catch (e: Exception) {
-                host.torchCameraPermissionPending = false
-                false
-            }
+            if (!host.permissionHostReady()) return false
+            if (host.runtimePermissionPending == android.Manifest.permission.CAMERA) return true
+            return host.launchRuntimePermission(android.Manifest.permission.CAMERA, null)
         }
+
+        /** Resume only the original, still-active coroutine after native OS consent. */
+        internal suspend fun requestRuntimePermissionAwait(permission: String): Boolean =
+            withContext(Dispatchers.Main.immediate) {
+                val host = activeHost?.get() ?: return@withContext false
+                if (permission !in runtimePermissionAllowlist || !host.permissionHostReady()) return@withContext false
+                val result = kotlinx.coroutines.CompletableDeferred<Boolean>()
+                if (!host.launchRuntimePermission(permission, result)) return@withContext false
+                try {
+                    val granted = withTimeoutOrNull(30_000L) { result.await() } == true
+                    if (!granted) return@withContext false
+                    withTimeoutOrNull(1_500L) {
+                        while (!host.permissionHostReady()) {
+                            if (host.isFinishing || host.isDestroyed ||
+                                runCatching { host.getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked }.getOrDefault(true))
+                                return@withTimeoutOrNull false
+                            kotlinx.coroutines.delay(25L)
+                        }
+                        androidx.core.content.ContextCompat.checkSelfPermission(host, permission) ==
+                            android.content.pm.PackageManager.PERMISSION_GRANTED
+                    } == true
+                } finally {
+                    if (host.runtimePermissionResult === result) host.runtimePermissionResult = null
+                    result.cancel()
+                }
+            }
 
         internal suspend fun confirmModelAction(tool: String, arguments: String, request: String): Boolean =
             withContext(Dispatchers.Main.immediate) {

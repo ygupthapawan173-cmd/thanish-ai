@@ -203,7 +203,7 @@ class DeviceActionExecutor(
             .put("status", if (verified) "verified" else "unverified"))
     }
 
-    /** Local parsed command: preserve background hardware access only when biometric lock is off. */
+    /** Local parsed commands authorize exact ordinary actions and resolved communications; never replay a cancelled request. */
     internal suspend fun executeExplicitTool(name: String, args: JSONObject, allowed: () -> Boolean, approvedDraft: Boolean = false, draftOnly: Boolean = false): ToolExecutionOutput {
         if (!allowed() || !deviceUnlocked()) return blocked("Device action no longer authorized.")
         val (tool, toolArgs) = com.example.ai.EliteCamTools.normalize(name, args)
@@ -221,19 +221,42 @@ class DeviceActionExecutor(
             } ?: return blocked("No unique saved routine matched.")
             return executeNamedRoutine(routine, allowed)
         }
-        val needsBiometric = !directHardware && !(tool == "whatsapp_draft" && draftOnly && approvedDraft) && preferences.settings.value.biometricSafetyLock
+        val communicationTools = setOf("dial_contact", "whatsapp_call", "whatsapp_draft", "send_sms")
+        val recipient = if (tool == "dial_contact") toolArgs.optString("contact_or_number") else toolArgs.optString("target")
+        val resolvedCommunication = com.example.ai.SmartActionPolicy.autoApproveResolvedCommunication(
+            tool, recipient, toolArgs.optString("message"), approvedDraft
+        )
+        if (tool in communicationTools && !resolvedCommunication)
+            return blocked("Missing or ambiguous explicit recipient or message.")
+        if (tool == "toggle_flashlight" && toolArgs.opt("enabled") !is Boolean)
+            return blocked("Invalid flashlight argument.")
+        val permission = when (tool) {
+            "toggle_flashlight" -> android.Manifest.permission.CAMERA
+            "dial_contact" -> android.Manifest.permission.CALL_PHONE
+            "send_sms" -> android.Manifest.permission.SEND_SMS
+            else -> null
+        }
+        if (permission != null && !phoneControl.ensureRuntimePermission(permission))
+            return blocked("Required Android permission not granted or request cancelled. Open unlocked JARVIS and grant access.")
+        coroutineContext.ensureActive()
+        if (!allowed() || !deviceUnlocked() || (!directHardware && !foregroundActionAllowed()))
+            return blocked("Device action authorization expired.")
+        val biometricApplies = !directHardware && !resolvedCommunication
+        val needsBiometric = biometricApplies && preferences.settings.value.biometricSafetyLock
         if (needsBiometric && (!foregroundActionAllowed() ||
                 !com.example.MainActivity.confirmDeviceActionBiometric(tool)))
             return blocked("Unlock and open JARVIS for biometric approval.")
         coroutineContext.ensureActive()
         if (!allowed() || !deviceUnlocked() || (!directHardware && !foregroundActionAllowed()) ||
-            (!directHardware && !(tool == "whatsapp_draft" && draftOnly && approvedDraft) && preferences.settings.value.biometricSafetyLock && !needsBiometric))
+            (biometricApplies && preferences.settings.value.biometricSafetyLock && !needsBiometric))
             return blocked("Device action authorization expired.")
         // ELITE CAM-style exact local call commands are already explicit requests.
         // The separate model/routine path still requires authorization.
         return executeToolInternal(tool, toolArgs, explicitCall = tool in setOf("dial_contact","whatsapp_call"),
             confirmedWhatsAppDraft = approvedDraft, draftOnly = draftOnly,
-            explicitNotificationReply = tool == "reply_notification")
+            explicitNotificationReply = tool == "reply_notification",
+            explicitClockRequest = tool in setOf("set_alarm", "set_timer"),
+            explicitSmsRequest = tool == "send_sms" && resolvedCommunication)
     }
 
     suspend fun executeTool(
@@ -252,7 +275,9 @@ class DeviceActionExecutor(
         explicitCall: Boolean = false,
         confirmedWhatsAppDraft: Boolean = false,
         draftOnly: Boolean = false,
-        explicitNotificationReply: Boolean = false
+        explicitNotificationReply: Boolean = false,
+        explicitClockRequest: Boolean = false,
+        explicitSmsRequest: Boolean = false
     ): ToolExecutionOutput {
         coroutineContext.ensureActive()
         if (name != "live_web_search" && !deviceUnlocked())
@@ -273,6 +298,7 @@ class DeviceActionExecutor(
             "set_timer" -> "Starting timer"
             "lookup_contact" -> "Searching contacts"
             "dial_contact", "make_phone_call" -> "Preparing call"
+            "send_sms" -> "Preparing SMS"
             "set_volume_action" -> "Volume ${args.optString("action")}"
             "set_brightness_action" -> "Brightness ${args.optString("action")}"
             "inspect_screen" -> "Inspecting screen"
@@ -353,9 +379,12 @@ class DeviceActionExecutor(
                     if (forceConfirmation || !explicitCall) phoneControl.dialForConfirmation(target)
                     else phoneControl.callContactOrNumber(target)
                 }
+                "send_sms" -> if (explicitSmsRequest && foregroundActionAllowed())
+                    phoneControl.sendSmsDirect(args.optString("target"), args.optString("message"))
+                    else "Invalid SMS authorization."
                 "get_battery_status" -> phoneControl.getBatterySummary()
-                "set_alarm" -> phoneControl.setAlarm(args.optInt("hour_24", 7), args.optInt("minute", 0), args.optString("label"))
-                "set_timer" -> phoneControl.setTimer(args.optInt("seconds", 60), args.optString("label"))
+                "set_alarm" -> phoneControl.setAlarm(args.optInt("hour_24", 7), args.optInt("minute", 0), args.optString("label"), explicitClockRequest)
+                "set_timer" -> phoneControl.setTimer(args.optInt("seconds", 60), args.optString("label"), explicitClockRequest)
                 "lookup_contact" -> phoneControl.lookupContact(args.optString("name"))
                 "read_calendar" -> phoneControl.readUpcomingCalendarEvents(args.optInt("days", 2))
                 "create_calendar_event" -> phoneControl.createCalendarEvent(args.optString("title"), args.optString("description"))

@@ -19,6 +19,44 @@ class V105SmartActionTest {
         assertNull(router.explicitPublicSearchQuery("send WhatsApp message to Ravi: Hello"))
     }
 
+    @Test fun handsFreeLocalActionsRemainBoundToExplicitIntent() {
+        val parser = com.example.ai.DirectDeviceCommand
+        val action = com.example.ai.DirectDeviceCommand.Action("send_sms",
+            com.example.ai.DirectDeviceCommand.Sms("Ravi", "Hello!"))
+        assertEquals(action, parser.parse("send SMS to Ravi: Hello!"))
+        assertEquals(action, parser.parse("Ravi ki sms pampu: Hello!"))
+        assertNull(parser.parse("send SMS to him: Hello!"))
+        assertNull(parser.parse("do not send SMS to Ravi: Hello!"))
+        assertNull(parser.parse("how to send SMS to Ravi: Hello!"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("set_alarm",
+            com.example.ai.DirectDeviceCommand.Alarm(7, 30)), parser.parse("set alarm at 07:30"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("set_alarm",
+            com.example.ai.DirectDeviceCommand.Alarm(19, 0)), parser.parse("set alarm for 7 pm"))
+        assertNull(parser.parse("set alarm at 7"))
+        assertNull(parser.parse("set alarm at 25:30"))
+        assertTrue(SmartActionPolicy.autoApproveResolvedCommunication("dial_contact", "9876543210", "", false))
+        assertTrue(SmartActionPolicy.autoApproveResolvedCommunication("send_sms", "9876543210", "Hello!", false))
+        assertFalse(SmartActionPolicy.autoApproveResolvedCommunication("send_sms", "Ravi", "Hello!", false))
+        assertFalse(SmartActionPolicy.autoApproveResolvedCommunication("whatsapp_draft", "9876543210", "Hello!", false))
+        assertFalse(SmartActionPolicy.autoApproveResolvedCommunication("payment", "9876543210", "Hello!", true))
+        assertFalse(com.example.ai.AgentExecutionPolicy.modelProposalAllowed("send SMS to Ravi: Hello!", "send_sms"))
+        val policy = com.example.ai.AgentExecutionPolicy
+        assertEquals("dispatched_unverified", policy.resultStatus("send_sms", "SMS send requested; delivery not verified."))
+        assertEquals("dispatched_unverified", policy.resultStatus("set_timer", "Timer requested for 60 seconds; system state not verified."))
+        assertEquals("pending_confirmation", policy.resultStatus("set_timer", "Timer opened for 60 seconds."))
+    }
+
+    @Test fun publicVoiceSearchSeparatesPoliteRequestsFromPrivateCredentials() {
+        val router = com.example.ai.SmartAiTaskRouter
+        assertEquals("బంగారం ధర", router.explicitPublicSearchQuery("నాకు బంగారం ధర సెర్చ్ చేసి చెప్పు"))
+        assertEquals("వార్తలు", router.explicitPublicSearchQuery("మాకు వార్తలు సెర్చ్ చేసి చెప్పు"))
+        assertFalse(router.safeAutomaticVoiceSearch("నా ఫోన్"))
+        assertFalse(router.safeAutomaticVoiceSearch("ఓటీపీ 123456"))
+        assertFalse(router.safeAutomaticVoiceSearch("పాస్‌వర్డ్ example"))
+        assertFalse(com.example.security.DiagnosticRedaction.clean("OTP 123456").contains("123456"))
+        assertFalse(com.example.security.DiagnosticRedaction.clean("పాస్‌వర్డ్ example").contains("example"))
+    }
+
     @Test fun extendedTeluguNavigationCommands() {
         val p = com.example.ai.DirectDeviceCommand
         assertEquals(p.parse("open camera"), p.parse("camera open chey"))

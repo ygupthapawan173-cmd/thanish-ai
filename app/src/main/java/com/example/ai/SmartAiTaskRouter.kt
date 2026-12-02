@@ -31,7 +31,7 @@ object SmartAiTaskRouter {
     private val explicitSearchPrefix = Regex(
         """(?i)^(?:please\s+)?(?:search\s+(?:online|the\s+web|the\s+internet|on\s+the\s+internet)(?:\s+for)?|(?:look|find)\s+up(?:\s+online)?|search\s+for|(?:online|internet|web)\s+(?:lo\s+)?search\s+(?:chey(?:i|andi)?|cheyyi|chesi|cheyyandi)|(?:ఆన్‌లైన్‌లో|ఆన్లైన్లో|ఆన్‌లైన్లో|ఇంటర్నెట్‌లో|ఇంటర్నెట్లో|వెబ్‌లో|వెబ్లో)\s+(?:సెర్చ్\s+చేయి|సెర్చ్\s+చెయ్|వెతుకు|వెతకండి)|సెర్చ్\s+చేయి)\s+""")
     private val explicitSearchSuffix = Regex(
-        """(?i)\s+(?:(?:online|internet|web)\s+(?:lo\s+)?search\s+(?:chey(?:i|andi)?|cheyyi|chesi|cheyyandi)(?:\s+(?:cheppu|tell\s+me))?|(?:ఆన్‌లైన్‌లో|ఆన్లైన్లో|ఆన్‌లైన్లో|ఇంటర్నెట్‌లో|ఇంటర్నెట్లో|వెబ్‌లో|వెబ్లో)\s+(?:సెర్చ్\s+(?:చేయి|చెయ్|చేసి\s+చెప్పు)|వెతుకు|వెతకండి)|search\s+online|look\s+it\s+up\s+online)\s*[.!?]*$""")
+        """(?i)\s+(?:(?:online|internet|web)\s+(?:lo\s+)?search\s+(?:chey(?:i|andi)?|cheyyi|chesi|cheyyandi)(?:\s+(?:cheppu|tell\s+me))?|(?:ఆన్‌లైన్‌లో|ఆన్లైన్లో|ఆన్‌లైన్లో|ఇంటర్నెట్‌లో|ఇంటర్నెట్లో|వెబ్‌లో|వెబ్లో)\s+(?:సెర్చ్\s+(?:చేయి|చెయ్|చేసి\s+చెప్పు)|వెతుకు|వెతకండి)|సెర్చ్\s+(?:చేసి\s+చెప్పు|చేయి|చెయ్)|search\s+online|look\s+it\s+up\s+online)\s*[.!?]*$""")
 
     // Exact conversational requests are not public knowledge searches.
     internal fun isCasualConversation(raw: String): Boolean {
@@ -71,7 +71,8 @@ object SmartAiTaskRouter {
             explicitSearchSuffix.containsMatchIn(text) -> text.replaceFirst(explicitSearchSuffix, "")
             else -> return null
         }.trim().replace(Regex("\\s+"), " ").take(400)
-        return query.takeIf { it.isNotBlank() }
+        return query.replaceFirst(Regex("""(?i)^(?:నాకు|మాకు|naaku|naku|maaku|maku)\s+"""), "")
+            .trim().takeIf { it.isNotBlank() && safeAutomaticVoiceSearch(it) }
     }
 
     /** Keep Telugu vowel marks, dates, units, place names and negation intact. */
@@ -85,7 +86,7 @@ object SmartAiTaskRouter {
         val q = raw.trim()
         if (q.length !in 3..400 || q.any { it.isISOControl() && !it.isWhitespace() }) return false
         if (com.example.security.DiagnosticRedaction.clean(q).contains("[REDACTED]")) return false
-        val privateOrOptOut = Regex("""(?i)\b(?:my|mine|our|password|passcode|otp|api\s*key|contacts?|messages?|notifications?|bank account|don't search|do not search|never search|offline only)\b|(?<![\p{L}\p{M}\p{N}_])(?:నా|మా)(?!కు)\s*(?:ఫోన్|మెసేజ్|కాల్|కాంటాక్ట్|బ్యాంక్|పాస్‌వర్డ్|అకౌంట్|స్క్రీన్)|సెర్చ్ చేయకు|వెతకవద్దు|వెతకకు|ఆఫ్‌లైన్ మాత్రమే""")
+        val privateOrOptOut = Regex("""(?i)\b(?:my|mine|our|password|passcode|otp|api\s*key|contacts?|messages?|notifications?|bank account|don't search|do not search|never search|offline only)\b|(?<![\p{L}\p{M}\p{N}_])(?:నా|మా)(?!కు)\s*(?:ఫోన్|మెసేజ్|కాల్|కాంటాక్ట్|బ్యాంక్|పాస్‌వర్డ్|అకౌంట్|స్క్రీన్)|పాస్‌వర్డ్|పాస్వర్డ్|ఓటీపీ|ఓటిపి|సెర్చ్ చేయకు|వెతకవద్దు|వెతకకు|ఆఫ్‌లైన్ మాత్రమే""")
         return !privateOrOptOut.containsMatchIn(q)
     }
 

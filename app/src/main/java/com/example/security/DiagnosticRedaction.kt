@@ -8,10 +8,12 @@ internal object DiagnosticRedaction {
     private val headers = Regex("(?im)([\"']?(?:authorization|proxy-authorization|x-goog-api-key|x-api-key|api-subscription-key|api[_-]?key|access[_-]?key)[\"']?\\s*[:=]\\s*)(?:\"[^\"\\r\\n]*\"|'[^'\\r\\n]*'|[^\\r\\n,;}]+)")
     private val query = Regex("(?i)((?:[?&]|\\b)(?:key|token|api_key|access_token|apiKey)=)[^\\s&#\"'<>]+")
     private val bearer = Regex("(?i)\\bBearer\\s+[^\\s,;\"'<>]+")
+    private val labeledCredential = Regex("""(?im)((?:\b(?:password|passcode|otp|one[- ]time (?:password|code))\b|పాస్‌వర్డ్|పాస్వర్డ్|ఓటీపీ|ఓటిపి)(?:\s*[:=]\s*|\s+is\s+|\s+))(?:(?:"[^"\r\n]*"|'[^'\r\n]*')|[^\r\n,;}]+)""")
     fun clean(text: String): String {
         val a = headers.replace(text) { it.groupValues[1] + "[REDACTED]" }
         val b = query.replace(a) { it.groupValues[1] + "[REDACTED]" }
-        return secret.replace(bearer.replace(b, "[REDACTED]"), "[REDACTED]")
+        val c = labeledCredential.replace(b) { it.groupValues[1] + "[REDACTED]" }
+        return secret.replace(bearer.replace(c, "[REDACTED]"), "[REDACTED]")
     }
 }
 
