@@ -279,13 +279,13 @@ class PanduAiRepository(
 
     internal fun requiresCommandRouting(prompt: String, preferNativeSearch: Boolean = false): Boolean {
         val s = settingsProvider()
-        if (SmartAiTaskRouter.isCasualConversation(prompt)) return false
+        if (SmartAiTaskRouter.isCasualConversation(prompt) && !localRouter.handlesFollowUp(prompt)) return false
         val plan = MasterAiBrain.classifyAndPlan(prompt, s.intelligenceMode, configuredLanguage = s.languageTag,
             webSearchEnabled = s.webSearchGrounding, deepResearchEnabled = s.deepResearchEnabled, voicePublicSearch = true)
         if (localRouter.handlesFollowUp(prompt) ||
             DirectDeviceCommand.parsePlan(prompt) != null || OfflineUnitConverter.answer(prompt) != null || plan.releaseAction != null) return true
         // Confirmed public voice lookups are app-routed, not dependent on a model choosing a tool.
-        if (s.webSearchGrounding && SmartAiTaskRouter.isPublicVoiceLookup(prompt)) return true
+        if (SmartAiTaskRouter.isPublicVoiceLookup(prompt)) return true
         if (preferNativeSearch && !s.zeroQuotaWebSearch && s.webSearchGrounding && plan.requiresWebSearch && !plan.prefersDeepResearch) return false
         return plan.requiresWebSearch || plan.prefersDeepResearch || plan.intelligenceMode == IntelligenceMode.DEEP
     }

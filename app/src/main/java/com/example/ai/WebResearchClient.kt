@@ -243,10 +243,12 @@ internal class WebResearchClient(private val context: Context? = null) {
                     throw IOException("Empty grounded search response")
                 }
 
-                val refs = rankAndVerifySources(parseGeminiGroundingSources(cand.optJSONObject("groundingMetadata")))
-                if (requireGrounding && refs.isEmpty()) throw IOException("Search returned no grounding sources")
+                val meta = cand.optJSONObject("groundingMetadata")
+                val supported = groundedSupportText(parts, meta)
+                val refs = rankAndVerifySources(if (requireGrounding) supported?.second.orEmpty() else parseGeminiGroundingSources(meta))
+                if (requireGrounding && (supported == null || refs.isEmpty())) throw IOException("Search returned no grounding sources")
                 WebResearchResult(
-                    answerText = text,
+                    answerText = if (requireGrounding) requireNotNull(supported).first else text,
                     sources = refs,
                     engineUsed = "Gemini Google Search Grounding ($cleanModel)",
                     usedDeepResearch = false
@@ -1120,6 +1122,45 @@ internal class WebResearchClient(private val context: Context? = null) {
                 error is java.net.SocketTimeoutException || error is java.io.InterruptedIOException -> "Search connection timed out"
                 else -> "Search request failed; check connection and provider permissions"
             }
+        }
+
+        // A list of chunks alone does not prove which claims they support. Keep
+        // only actual model segments paired with valid provider support indexes.
+        // These are provider-attributed segments, not independent fact verification.
+        internal fun groundedSupportText(parts: JSONArray, meta: JSONObject?): Pair<String, List<WebSourceReference>>? {
+            val chunks = meta?.optJSONArray("groundingChunks") ?: return null
+            val supports = meta.optJSONArray("groundingSupports") ?: return null
+            val lines = linkedSetOf<String>()
+            val refs = LinkedHashMap<String, WebSourceReference>()
+            for (i in 0 until minOf(supports.length(), 32)) {
+                val support = supports.optJSONObject(i) ?: continue
+                val segment = support.optJSONObject("segment") ?: continue
+                val part = parts.optJSONObject(segment.optInt("partIndex", 0)) ?: continue
+                if (part.optBoolean("thought", false)) continue
+                val quote = segment.optString("text").trim()
+                if (quote.length !in 3..1200 || !part.optString("text").contains(quote) ||
+                    com.example.security.DiagnosticRedaction.clean(quote) != quote) continue
+                val indices = support.optJSONArray("groundingChunkIndices") ?: continue
+                val urls = linkedSetOf<String>()
+                for (j in 0 until minOf(indices.length(), 8)) {
+                    val index = indices.optInt(j, -1)
+                    if (index !in 0 until chunks.length()) continue
+                    val web = chunks.optJSONObject(index)?.optJSONObject("web") ?: continue
+                    val url = web.optString("uri").toHttpUrlOrNull() ?: continue
+                    if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() ||
+                        url.topPrivateDomain() == null || url.host.endsWith(".local") || url.host.endsWith(".internal")) continue
+                    val address = url.toString()
+                    if (com.example.security.DiagnosticRedaction.clean(address) != address) continue
+                    if (address !in refs && refs.size >= 6) continue
+                    refs.putIfAbsent(address, WebSourceReference(web.optString("title").take(180).ifBlank { url.host },
+                        address, "Google Search"))
+                    urls.add(address)
+                }
+                if (urls.isNotEmpty()) lines.add(quote + " " + urls.joinToString(" ") { "[" + it + "]" })
+                if (lines.size >= 8) break
+            }
+            if (lines.isEmpty()) return null
+            return lines.joinToString("\n") to refs.values.toList()
         }
 
         fun parseGeminiGroundingSources(meta: JSONObject?): List<WebSourceReference> {

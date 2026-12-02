@@ -589,6 +589,23 @@ class V110MasterIntelligenceTest {
         assertTrue(WebResearchClient.authorizedSearchEngineOrder("latest news").contains("Google News RSS"))
     }
 
+    @Test fun omegaGroundingRequiresSupportedSegmentsNotJustLinks() {
+        val parts = JSONArray().put(JSONObject().put("text", "Supported public fact. Unsupported claim."))
+        val meta = JSONObject().put("groundingChunks", JSONArray().put(JSONObject().put("web",
+            JSONObject().put("uri", "https://example.org/fact").put("title", "Source"))))
+        assertNull(WebResearchClient.groundedSupportText(parts, meta))
+        val support = JSONObject().put("segment", JSONObject().put("partIndex", 0).put("text", "Supported public fact."))
+            .put("groundingChunkIndices", JSONArray().put(0))
+        meta.put("groundingSupports", JSONArray().put(support))
+        val result = WebResearchClient.groundedSupportText(parts, meta)
+        assertNotNull(result)
+        assertTrue(result!!.first.contains("Supported public fact."))
+        assertFalse(result.first.contains("Unsupported claim"))
+        assertEquals("https://example.org/fact", result.second.single().url)
+        support.put("groundingChunkIndices", JSONArray().put(9))
+        assertNull(WebResearchClient.groundedSupportText(parts, meta))
+    }
+
     @Test fun omegaMarketScopeCannotBeSatisfiedByUnrelatedLinks() {
         val query = "22k gold price today in Vijayawada"
         val date = "2026-12-02"
