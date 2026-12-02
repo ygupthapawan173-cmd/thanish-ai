@@ -73,7 +73,8 @@ object MasterAiBrain {
         RegexOption.IGNORE_CASE
     )
     private fun needsCurrentFacts(query: String): Boolean =
-        LIVE_NEWS_OR_WEB.containsMatchIn(query) ||
+        SmartAiTaskRouter.explicitPublicSearchQuery(query) != null ||
+            LIVE_NEWS_OR_WEB.containsMatchIn(query) ||
             TELUGU_LIVE_WORDS.any { it in query } ||
             MARKET_RATE_QUERY.containsMatchIn(query) ||
             PRESENT_FACT_QUERY.containsMatchIn(query)

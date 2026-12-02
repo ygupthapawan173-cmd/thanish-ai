@@ -5,6 +5,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class V105SmartActionTest {
+    @Test fun explicitPublicSearchRoutesWithoutDeviceCommand() {
+        val router = com.example.ai.SmartAiTaskRouter
+        assertEquals("Android release history", router.explicitPublicSearchQuery("Jarvis, search online for Android release history"))
+        assertEquals("Android releases", router.explicitPublicSearchQuery("online lo search chey Android releases"))
+        assertEquals("Android releases", router.explicitPublicSearchQuery("Android releases online lo search chey"))
+        assertEquals("భారత చరిత్ర", router.explicitPublicSearchQuery("భారత చరిత్ర ఆన్లైన్లో సెర్చ్ చేయి"))
+        assertEquals("examples of sorting", router.explicitPublicSearchQuery("search the web for examples of sorting"))
+        assertEquals("how to cook rice", router.cleanPublicSearchQuery("search online for how to cook rice"))
+        assertNull(router.explicitPublicSearchQuery("don't search online for Android"))
+        assertNull(router.explicitPublicSearchQuery("open Google Chrome"))
+        assertNull(router.explicitPublicSearchQuery("pay Ravi"))
+        assertNull(router.explicitPublicSearchQuery("send WhatsApp message to Ravi: Hello"))
+    }
+
     @Test fun hardwareOutcomesAndExplicitChains() {
         val policy = com.example.ai.AgentExecutionPolicy
         assertEquals("verified", policy.resultStatus("toggle_flashlight", "Flashlight turned OFF."))

@@ -27,9 +27,29 @@ data class SmartRouteResult(
  * Gemini Direct free-tier priority and paid authorization checks.
  */
 object SmartAiTaskRouter {
+    private val searchWakePrefix = Regex("(?i)^(?:hey jarvis|hi jarvis|jarvis|హే జార్విస్|జార్విస్)[, :]+")
+    private val explicitSearchPrefix = Regex(
+        """(?i)^(?:please\s+)?(?:search\s+(?:online|the\s+web|the\s+internet|on\s+the\s+internet)(?:\s+for)?|(?:look|find)\s+up(?:\s+online)?|search\s+for|(?:online|internet|web)\s+(?:lo\s+)?search\s+(?:chey(?:i|andi)?|cheyyi|chesi|cheyyandi)|(?:ఆన్‌లైన్‌లో|ఆన్లైన్లో|ఆన్‌లైన్లో|ఇంటర్నెట్‌లో|ఇంటర్నెట్లో|వెబ్‌లో|వెబ్లో)\s+(?:సెర్చ్\s+చేయి|సెర్చ్\s+చెయ్|వెతుకు|వెతకండి)|సెర్చ్\s+చేయి)\s+""")
+    private val explicitSearchSuffix = Regex(
+        """(?i)\s+(?:(?:online|internet|web)\s+(?:lo\s+)?search\s+(?:chey(?:i|andi)?|cheyyi|chesi|cheyyandi)(?:\s+(?:cheppu|tell\s+me))?|(?:ఆన్‌లైన్‌లో|ఆన్లైన్లో|ఆన్‌లైన్లో|ఇంటర్నెట్‌లో|ఇంటర్నెట్లో|వెబ్‌లో|వెబ్లో)\s+(?:సెర్చ్\s+(?:చేయి|చెయ్|చేసి\s+చెప్పు)|వెతుకు|వెతకండి)|search\s+online|look\s+it\s+up\s+online)\s*[.!?]*$""")
+
+    /** Extract only a current, explicitly requested public lookup; never a model-invented query. */
+    internal fun explicitPublicSearchQuery(raw: String): String? {
+        val text = raw.trim().replace(searchWakePrefix, "").trim()
+        if (text.length !in 3..1000 || text.any { it.isISOControl() && !it.isWhitespace() }) return null
+        if (Regex("""(?i)^(?:please\s+)?(?:do\s+not|don't|dont|never|stop)\s+(?:search|look|find)\b""").containsMatchIn(text) ||
+            text.endsWith("సెర్చ్ చేయకు") || text.endsWith("వెతకవద్దు")) return null
+        val query = when {
+            explicitSearchPrefix.containsMatchIn(text) -> text.replaceFirst(explicitSearchPrefix, "")
+            explicitSearchSuffix.containsMatchIn(text) -> text.replaceFirst(explicitSearchSuffix, "")
+            else -> return null
+        }.trim().replace(Regex("\\s+"), " ").take(400)
+        return query.takeIf { it.isNotBlank() }
+    }
+
     /** Keep Telugu vowel marks, dates, units, place names and negation intact. */
     internal fun cleanPublicSearchQuery(raw: String): String =
-        raw.trim().replace(Regex("(?i)^(?:hey jarvis|hi jarvis|jarvis|హే జార్విస్|జార్విస్)[, :]+"), "")
+        explicitPublicSearchQuery(raw) ?: raw.trim().replace(searchWakePrefix, "")
             .replace(Regex("(?i)^(?:please search (?:the web )?for|search (?:the web )?for|google search for|వెబ్‌లో వెతుకు|సెర్చ్ చేయి)\\s+"), "")
             .replace(Regex("\\s+"), " ").trim().take(400)
 
