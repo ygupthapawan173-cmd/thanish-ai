@@ -262,7 +262,7 @@ object MasterAiBrain {
             releaseAction = releaseAct,
             workflowInstruction = instruction,
             cognitiveLevel = level
-        )
+        ).also(OmegaSupremeOrchestrator::recordPlan)
     }
 
     private fun hasHighQuotaPressure(): Boolean {

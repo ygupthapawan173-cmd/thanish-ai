@@ -40,9 +40,7 @@ object SmartAiTaskRouter {
     internal fun localUtilityAnswer(raw: String, configuredLanguage: String, webEnabled: Boolean, geminiEnabled: Boolean): String? {
         val q = raw.trim().replace(searchWakePrefix, "").trim()
         val locale = MasterAiBrain.detectResponseLanguage(q, configuredLanguage)
-        return JarvisCapabilityManifest.answer(q, locale, webEnabled, geminiEnabled)
-            ?: CyberSentinelEngine.answer(q, locale)
-            ?: FinancialPulseEngine.answer(q)
+        return OmegaSupremeOrchestrator.localAnswer(q, locale, webEnabled, geminiEnabled)
     }
 
     // Exact conversational requests are not public knowledge searches.
@@ -178,6 +176,18 @@ object SmartAiTaskRouter {
         allowPaidModels: Boolean,
         preferredGeminiModel: String,
         isDirectCommand: Boolean = false
+    ): SmartRouteResult = routeAuthorized(plan, activeProvider, hasGeminiKey, freePriority,
+        allowPaidModels, preferredGeminiModel, isDirectCommand)
+        .also { OmegaSupremeOrchestrator.recordRoute(plan, it) }
+
+    private fun routeAuthorized(
+        plan: BrainTaskPlan,
+        activeProvider: AiProvider,
+        hasGeminiKey: Boolean,
+        freePriority: Boolean,
+        allowPaidModels: Boolean,
+        preferredGeminiModel: String,
+        isDirectCommand: Boolean
     ): SmartRouteResult {
         if (plan.releaseAction != null) {
             return SmartRouteResult(

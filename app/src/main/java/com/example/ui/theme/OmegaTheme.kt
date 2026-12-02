@@ -53,11 +53,11 @@ object OmegaColors {
 }
 
 private val LocalCosmicGlass = staticCompositionLocalOf { false }
-private val cosmicBackdrop = Brush.verticalGradient(listOf(Color(0xFF070914), Color(0xFF111633), Color(0xFF0B1028), Color(0xFF070914)))
-private val cosmicBorder = Brush.linearGradient(listOf(Color(0x665B8CFF), Color(0x3322D3EE), Color(0x66A78BFA)))
-private val cosmicCard = Brush.linearGradient(listOf(Color(0xCC1B2654), Color(0x990F1733)))
-private val cosmicSelectedCard = Brush.linearGradient(listOf(Color(0xDD243B70), Color(0xB31A234A)))
-private val cosmicSelectedBorder = Brush.linearGradient(listOf(Color(0xAA22D3EE), Color(0x665B8CFF), Color(0xAAA78BFA)))
+private val cosmicBackdrop = Brush.verticalGradient(listOf(Color.Black, Color.Black))
+private val cosmicBorder = Brush.linearGradient(listOf(Color(0x8034D9EF), Color(0x3322D3EE), Color(0x66FFC467)))
+private val cosmicCard = Brush.linearGradient(listOf(Color(0xD9101C22), Color(0xE506090B)))
+private val cosmicSelectedCard = Brush.linearGradient(listOf(Color(0xE01A2B31), Color(0xDD14120C)))
+private val cosmicSelectedBorder = Brush.linearGradient(listOf(Color(0xCC22D3EE), Color(0x664A8992), Color(0xCCFFC467)))
 
 @Composable
 fun CosmicSecondaryStyle(content: @Composable () -> Unit) {

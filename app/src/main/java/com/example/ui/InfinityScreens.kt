@@ -325,19 +325,90 @@ private fun androidx.compose.foundation.lazy.LazyListScope.conversationItems(
 // ---------------------------------------------------------------------------
 @Composable
 fun DashboardTabScreen(uiState: PanduUiState, viewModel: PanduViewModel) {
-    val s = uiState.settings
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { Text("Dashboard", color = OmegaColors.IceWhite, fontSize = 22.sp, fontWeight = FontWeight.Bold) }
+    val core by MasterIntelligenceCore.snapshot.collectAsState()
+    val decision by com.example.ai.OmegaSupremeOrchestrator.lastDecision.collectAsState()
+    val scores = com.example.ai.OmegaSupremeOrchestrator.scoreboard(core)
+    var filter by rememberSaveable { mutableStateOf("") }
+    var calibration by rememberSaveable { mutableStateOf("") }
+    val registry = com.example.ai.JarvisCapabilityManifest
+    LazyColumn(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
-            Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                BrainToggleRow("AI Bug Detector", s.automaticDiagnostics) { viewModel.setAutomaticDiagnostics(it) }
-                BrainToggleRow("AI Optimization", s.smartOptimization) { viewModel.setSmartOptimization(it) }
-                BrainToggleRow("Verified App Updates", s.autoCheckVerifiedUpdates) { viewModel.setAutomaticVerifiedUpdates(it) }
+            Text("OMEGA SUPREME", color = OmegaColors.NeonCyan, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+            Text("5 PILLARS • ${core.budget.label}", color = OmegaColors.AmberWarn, fontSize = 11.sp)
+            Text(decision?.let { "Last route: ${it.pillar.label} • ${it.stage}" } ?: "No routing event yet",
+                color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        }
+        items(scores, key = { it.pillar.name }) { score ->
+            val selected = decision?.pillar == score.pillar
+            Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp, highlighted = selected).padding(13.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(score.pillar.label, color = if (selected) OmegaColors.AmberWarn else OmegaColors.NeonCyan,
+                    fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Text("Observed ${score.observed}/${score.total} • Healthy ${score.healthy} • Degraded ${score.degraded}",
+                    color = OmegaColors.IceWhite, fontSize = 12.sp)
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { score.healthy.toFloat() / score.total.coerceAtLeast(1) },
+                    modifier = Modifier.fillMaxWidth(), color = OmegaColors.NeonCyan, trackColor = OmegaColors.SurfaceNavy)
+                Text(score.latencyMs?.let { "Mean measured latency: $it ms" } ?: "Latency: not measured",
+                    color = OmegaColors.MutedSlate, fontSize = 11.sp)
             }
         }
-        item { CoreDirectoryRow("Engine diagnostics", "Live error log and voice status") { viewModel.openSettingsPage(11) } }
-        item { CoreDirectoryRow("Model status", "Free-only discovery") { viewModel.openSettingsPage(2) } }
-        item { CoreDirectoryRow("App Update", "Verified APK") { viewModel.openSettingsPage(SettingsSearchPolicy.UPDATE_PAGE) } }
+        item {
+            Button(onClick = { calibration = viewModel.calibrateOmega() },
+                modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = OmegaColors.NeonBlue)) {
+                Text("SELF-HEAL & CALIBRATE")
+            }
+            if (calibration.isNotBlank()) Text(calibration, color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        }
+        item { CoreDirectoryRow("Autonomous Evolution Hub", "Signed update check • Cloud factory not connected") { viewModel.openSettingsPage(SettingsSearchPolicy.UPDATE_PAGE) } }
+        item { CoreDirectoryRow("Engine diagnostics", "Measured health and redacted logs") { viewModel.openSettingsPage(11) } }
+        item { CoreDirectoryRow("Model status", "Free-only discovery and quota usage") { viewModel.openSettingsPage(2) } }
+        item {
+            Text("CAPABILITY POWER MATRIX", color = OmegaColors.AmberWarn, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            val all = registry.modules.flatMap { it.capabilities }
+            Text("${all.size} tracked • ${all.count { it.status == com.example.ai.JarvisCapabilityManifest.Status.IMPLEMENTED }} implemented • ${all.count { it.status == com.example.ai.JarvisCapabilityManifest.Status.CONDITIONAL }} conditional",
+                color = OmegaColors.MutedSlate, fontSize = 12.sp)
+            OutlinedTextField(value = filter, onValueChange = { filter = it.take(100) }, singleLine = true,
+                label = { Text("Search capabilities") }, colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
+        }
+        items(registry.modules.filter { module ->
+            filter.isBlank() || module.english.contains(filter, true) || module.telugu.contains(filter, true) ||
+                module.capabilities.any { it.name.contains(filter, true) }
+        }, key = { it.english }) { module ->
+            var expanded by rememberSaveable { mutableStateOf(false) }
+            var demo by rememberSaveable { mutableStateOf("") }
+            Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }, verticalAlignment = Alignment.CenterVertically) {
+                    Text(module.english + " • " + module.telugu, color = OmegaColors.NeonCyan,
+                        modifier = Modifier.weight(1f), fontSize = 14.sp)
+                    Text(if (expanded) "−" else "+", color = OmegaColors.AmberWarn, fontSize = 20.sp)
+                }
+                if (expanded || filter.isNotBlank()) {
+                    module.capabilities.filter { filter.isBlank() || module.english.contains(filter, true) ||
+                        module.telugu.contains(filter, true) || it.name.contains(filter, true) }.forEach { capability ->
+                        Text("${capability.name} · ${capability.status.name.lowercase()}",
+                            color = OmegaColors.IceWhite, fontSize = 12.sp)
+                    }
+                }
+                OutlinedButton(onClick = {
+                    demo = when (module.english) {
+                        "Finance" -> com.example.ai.OmegaSupremeOrchestrator.localAnswer("gst 1000 18", "en-IN", false, false).orEmpty()
+                        "Cyber safety" -> com.example.ai.OmegaSupremeOrchestrator.localAnswer("check scam: urgent OTP request", "en-IN", false, false).orEmpty()
+                        "Utilities" -> com.example.ai.OmegaSupremeOrchestrator.localAnswer("what features do you have", "en-IN", false, false)?.lineSequence()?.firstOrNull().orEmpty()
+                        "Voice" -> "Microphone permission: ${uiState.micPermGranted}; inspect wake diagnostics for a live test."
+                        "Evolution" -> "Verified release check available; autonomous cloud coding not connected."
+                        "Public web" -> "Web search: ${if (uiState.settings.webSearchGrounding) "enabled" else "disabled"}; network retrieval requires a real query."
+                        "Intelligence" -> "Compute budget: ${core.budget.label}; model discovery and inference require configuration."
+                        "Device control" -> "Open Control to test an explicit device action. No action dispatched."
+                        "Visual interface" -> "Open Home for the live reactor. Rendering requires device verification."
+                        else -> "Measured engines: ${core.engines.values.count { it.updatedAtMs > 0L }}; diagnostics available."
+                    }
+                }) { Text("Test Now") }
+                if (demo.isNotBlank()) Text(demo, color = OmegaColors.MutedSlate, fontSize = 12.sp)
+            }
+        }
+        item { Spacer(Modifier.height(12.dp)) }
     }
 }
 
@@ -376,7 +447,10 @@ fun AiBrainTabScreen(
         item {
             Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(12.dp)) {
                 val model = uiState.activeBrainModel
-                Text("Active: ${model.modelId.ifBlank { "Not connected yet" }}", color = OmegaColors.NeonCyan, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                val route by com.example.ai.OmegaSupremeOrchestrator.lastDecision.collectAsState()
+                Text(route?.let { "OMEGA • ${it.pillar.label}" } ?: "OMEGA • Ready for request", color = OmegaColors.NeonCyan, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text(route?.stage ?: "No route selected", color = OmegaColors.AmberWarn, fontSize = 11.sp)
+                Text(model.modelId.ifBlank { "No active model selected" }, color = OmegaColors.MutedSlate, fontSize = 11.sp)
                 if (model.shiftReason.isNotBlank()) {
                     Text("Shifted to ${model.modelId} · ${model.shiftReason}", color = OmegaColors.EmeraldLive, fontSize = 11.sp,
                         modifier = Modifier.padding(top = 5.dp).clip(RoundedCornerShape(12.dp)).background(OmegaColors.EmeraldLive.copy(alpha = 0.12f)).padding(horizontal = 10.dp, vertical = 6.dp))
@@ -395,6 +469,24 @@ fun AiBrainTabScreen(
             OutlinedButton(onClick = { viewModel.openGoogleSearchInBrowser(promptDraft.ifBlank { uiState.lastQuery }) },
                 enabled = promptDraft.isNotBlank() || uiState.lastQuery.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
                 Text("Google Search (browser, no API key)")
+            }
+        }
+        item {
+            Text("NEURAL COMMAND DECK", color = OmegaColors.AmberWarn, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf("నా ఫీచర్లు" to "నీలో ఏమేమి ఫీచర్లు ఉన్నాయి?", "4-Expert War-Room" to "Give a four-perspective decision analysis: compare solar power with grid power",
+                    "360° Devil's Advocate" to "Analyze the risks and counterarguments for buying an electric vehicle",
+                    "Scam Check" to "check scam: ", "Market Pulse" to "latest gold price in India").forEach { (label, query) ->
+                    OutlinedButton(onClick = { promptDraft = query }) { Text(label, fontSize = 11.sp) }
+                }
+            }
+        }
+        if (uiState.isSpeaking && (uiState.streamingReply.isNotBlank() || uiState.lastAiReply.isNotBlank())) {
+            item {
+                Column(Modifier.fillMaxWidth().omegaGlassCard(14.dp, highlighted = true).padding(12.dp)) {
+                    Text("LIVE REPLY CAPTIONS", color = OmegaColors.NeonCyan, fontSize = 11.sp)
+                    Text(uiState.streamingReply.ifBlank { uiState.lastAiReply }.take(500), color = OmegaColors.IceWhite, fontSize = 14.sp)
+                }
             }
         }
         conversationItems(uiState, viewModel, onOpenCamera, context, promptDraft) { promptDraft = it }

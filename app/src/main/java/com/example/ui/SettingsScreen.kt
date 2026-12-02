@@ -297,7 +297,14 @@ private fun LiveDiagnosticXRay(uiState: PanduUiState, viewModel: PanduViewModel)
     val wakeConfig = if (s.onlineWakePriority) "Offline Vosk configured; check live status" else "Local wake consent missing"
     fun yes(value: Boolean) = if (value) "Yes" else "No"
     Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Live System & Voice Diagnostics", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+        Text("NEURAL TELEMETRY • Diagnostics", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+        val core by com.example.ai.MasterIntelligenceCore.snapshot.collectAsState()
+        for (score in com.example.ai.OmegaSupremeOrchestrator.scoreboard(core)) {
+            Text("${score.pillar.label} • ${score.healthy}/${score.total} healthy",
+                color = OmegaColors.IceWhite, fontSize = 11.sp)
+            androidx.compose.material3.LinearProgressIndicator(progress = { score.healthy.toFloat() / score.total.coerceAtLeast(1) },
+                modifier = Modifier.fillMaxWidth(), color = OmegaColors.NeonCyan, trackColor = OmegaColors.SurfaceNavy)
+        }
         val neural by com.example.omega.OfflineWakeSession.metrics.collectAsState()
         Text("Vosk final confidence: ${(neural.score * 100).toInt()}% · peak: ${(neural.peak * 100).toInt()}%", color = OmegaColors.IceWhite, fontSize = 12.sp)
         Text("PCM RMS: ${neural.rms} · inference: ${neural.inferenceMs}ms · hits: ${neural.hits} · model loads: ${neural.loads}", color = OmegaColors.MutedSlate, fontSize = 12.sp)
@@ -558,6 +565,17 @@ private fun ModelDiscoverySection(uiState: PanduUiState, viewModel: PanduViewMod
         Spacer(Modifier.height(4.dp))
         Spacer(Modifier.height(8.dp))
         Text(budgetDiagnostics, color = OmegaColors.MutedSlate, fontSize = 11.sp)
+        val eligible = uiState.discoveredGeminiModels.filter { com.example.ai.GeminiModelSelectionPolicy.isFreeTextModel(it) &&
+            com.example.ai.GeminiModelSelectionPolicy.runtimeEligible(it) }.distinct().take(6)
+        for (model in eligible) {
+            val pressure = com.example.ai.GeminiModelSelectionPolicy.requestBudget.quotaPressure(model).coerceIn(0.0, 1.0)
+            Text("${model} · ${(pressure * 100).toInt()}% local quota pressure", color = OmegaColors.IceWhite, fontSize = 11.sp)
+            androidx.compose.material3.LinearProgressIndicator(progress = { pressure.toFloat() },
+                modifier = Modifier.fillMaxWidth(), color = if (pressure >= 0.9) OmegaColors.AmberWarn else OmegaColors.NeonCyan,
+                trackColor = OmegaColors.SurfaceNavy)
+            Spacer(Modifier.height(5.dp))
+        }
+        Text("Local estimates; provider billing and availability may differ.", color = OmegaColors.MutedSlate, fontSize = 10.sp)
     }
 }
 

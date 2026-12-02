@@ -1431,6 +1431,24 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Explicit foreground reset. Never override privacy mute or microphone consent. */
+    fun calibrateOmega(): String {
+        if (_uiState.value.isCheckingUpdate || updateDownloadRunning) return "Update verification is in progress."
+        if (!AgentHudBus.isAppInForeground.value ||
+            runCatching { appContext.getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked }.getOrDefault(true))
+            return "Unlock and open JARVIS before calibration."
+        stopAllActivity()
+        inspectCoreHealth()
+        refreshLocalAck()
+        val s = preferences.settings.value
+        if (s.micPrivacyMuted || !s.onlineWakePriority) return "Diagnostics started. Wake remains paused by privacy or consent settings."
+        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
+            appContext.getSystemService(android.app.NotificationManager::class.java)?.areNotificationsEnabled() != true)
+            return "Diagnostics started. Grant Microphone and Notifications in settings."
+        startBackgroundWakeService()
+        return "Calibration requested • Check live voice diagnostics for the result."
+    }
+
     fun inspectCoreHealth() {
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.Default + engineHandler) {
             com.example.ai.MasterIntelligenceCore.runSelfDiagnostics()

@@ -72,6 +72,24 @@ class V1000LocalCapabilitiesTest {
             listOf("GDELT", "Google News RSS", "DuckDuckGo")))
     }
 
+    @Test fun omegaPillarsReflectRealRoutingAndNeverExposeRawNotificationErrors() {
+        val o = com.example.ai.OmegaSupremeOrchestrator
+        val pillars = com.example.ai.OmegaSupremeOrchestrator.Pillar.entries
+        assertEquals(5, pillars.size)
+        assertEquals(com.example.ai.EngineId.entries.toSet(), pillars.flatMap { it.engines }.toSet())
+        assertEquals(com.example.ai.EngineId.entries.size, pillars.flatMap { it.engines }.size)
+        val scores = o.scoreboard(com.example.ai.MasterCoreSnapshot())
+        assertTrue(scores.all { it.observed == 0 && it.latencyMs == null })
+        assertTrue(o.localAnswer("gst 1000 18", "en-IN", false, false)!!.contains("₹180.00"))
+        assertEquals(com.example.ai.OmegaSupremeOrchestrator.Pillar.COGNITIVE, o.lastDecision.value?.pillar)
+        assertNotNull(o.localAnswer("what features do you have", "en-IN", false, false))
+        assertEquals(com.example.ai.OmegaSupremeOrchestrator.Pillar.OMNI_WEB, o.lastDecision.value?.pillar)
+        assertEquals("Neural Core Online • Say 'Hey JARVIS'", o.notificationStatus("Listening for Hey JARVIS"))
+        assertEquals("Wake paused • Check settings", o.notificationStatus("Stopped by privacy / permission setting"))
+        assertEquals("Standby • Check voice status in app", o.notificationStatus("Transcription final result timed out"))
+        assertEquals("Standby • Check voice status in app", o.notificationStatus("private command payload"))
+    }
+
     @Test fun antiGhostWakeRequiresFreshEnergyAndMeaningfulIntent() {
         val p = com.example.voice.AntiGhostWakePolicy
         assertNull(p.recentEnergyAt(270, null, 1000L))

@@ -870,40 +870,29 @@ class OnlineBackgroundVoiceService : Service() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val stop = PendingIntent.getService(
-            this,
-            1072,
-            Intent(this, OnlineBackgroundVoiceService::class.java).setAction(STOP),
+        val ask = PendingIntent.getActivity(
+            this, 1073, Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(MainActivity.EXTRA_START_LISTENING, true),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val evolution = PendingIntent.getActivity(
+            this, 1074, Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(MainActivity.EXTRA_OPEN_EVOLUTION, true),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         @Suppress("DEPRECATION")
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, CHANNEL) else Notification.Builder(this)
 
-        // Use the supplied status (also correct during initial startForeground).
-        // A paused or stopped microphone must never be advertised as ready.
-        val status = when {
-            message == "Listening • Offline local wake (Vosk)" ||
-                message == "Listening for Hey JARVIS" ->
-                "Jarvis is in the background\nSay \"Hey Jarvis\" to wake me up"
-            message == "Acknowledging" || message == "Local voice acknowledgement" ->
-                "Hey Jarvis detected"
-            message == "Listening for command..." || message == "Live" ->
-                "Jarvis is listening\nSpeak your request now"
-            message == "Thinking..." || message == "Thinking…" ->
-                "Jarvis is thinking\nProcessing your request"
-            message == "Speaking Telugu/English reply" ->
-                "Jarvis is replying\nAudio response is playing"
-            message == "Completed" -> "Jarvis is ready"
-            message == "Connecting Gemini Live native audio" ->
-                "Jarvis is connecting"
-            message.startsWith("Reply timed out") || message.startsWith("No AI reply") ->
-                "Jarvis did not reply — rearming wake"
-            else -> message
-        }
+        // Redacted diagnostic status remains available inside the app; never forward raw
+        // provider errors or private command text into the notification shade.
+        val status = com.example.ai.OmegaSupremeOrchestrator.notificationStatus(message)
 
         return builder
             .setSmallIcon(com.example.R.drawable.mic_ic_jarvis_helmet)
-            .setContentTitle("JARVIS INFINITY ${com.example.BuildConfig.VERSION_NAME.substringBefore(' ')}")
+            .setContentTitle("JARVIS V1000 • OMEGA CORE")
+            .setColor(android.graphics.Color.rgb(34, 211, 238))
             .setContentText(status)
             .setCategory(Notification.CATEGORY_SERVICE)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
@@ -911,7 +900,8 @@ class OnlineBackgroundVoiceService : Service() {
             .setOnlyAlertOnce(true)
             .setDefaults(0)
             .setContentIntent(open)
-            .addAction(Notification.Action.Builder(null, "Stop", stop).build())
+            .addAction(Notification.Action.Builder(null, "Ask Now", ask).build())
+            .addAction(Notification.Action.Builder(null, "Evolution Hub", evolution).build())
             .build()
     }
 
