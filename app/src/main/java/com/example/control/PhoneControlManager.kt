@@ -53,21 +53,35 @@ class PhoneControlManager(private val context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    fun setFlashlight(enabled: Boolean): String = try {
-        val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-        val camId = cm.cameraIdList.firstOrNull { id ->
-            val c = cm.getCameraCharacteristics(id)
-            c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
-                c.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
-        } ?: return "No rear flashlight found."
-        cm.setTorchMode(camId, enabled)
-        "Flashlight request submitted; state not verified."
-    } catch (e: Exception) {
-        "Flashlight error: ${e.message}"
+    private fun torchCameraPermissionGranted(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    private fun requestMissingTorchCameraPermission(): String =
+        if (com.example.MainActivity.requestTorchCameraPermission())
+            "Camera permission not granted. Allow Camera if prompted, then repeat the flashlight command. If no prompt appears, enable Camera in app settings."
+        else "Camera permission not granted. Open unlocked JARVIS and repeat the flashlight command to request permission."
+
+    fun setFlashlight(enabled: Boolean): String {
+        if (!torchCameraPermissionGranted()) return requestMissingTorchCameraPermission()
+        return try {
+            val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val camId = cm.cameraIdList.firstOrNull { id ->
+                val c = cm.getCameraCharacteristics(id)
+                c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
+                    c.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+            } ?: return "No rear flashlight found."
+            cm.setTorchMode(camId, enabled)
+            "Flashlight request submitted; state not verified."
+        } catch (e: Exception) {
+            "Flashlight error: ${e.message}"
+        }
     }
 
     /** Callback-confirmed torch operation, without blocking the main thread. */
     suspend fun setFlashlightVerified(enabled: Boolean): String = torchMutex.withLock {
+        if (!torchCameraPermissionGranted()) {
+            return@withLock withContext(Dispatchers.Main.immediate) { requestMissingTorchCameraPermission() }
+        }
         withContext(Dispatchers.IO) {
             val cm = context.getSystemService(CameraManager::class.java)
                 ?: return@withContext "Flashlight error: camera service unavailable."

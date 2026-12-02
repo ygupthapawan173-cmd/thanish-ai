@@ -29,6 +29,10 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: PanduViewModel by viewModels()
     private var approvalDialog: AlertDialog? = null
+    private var torchCameraPermissionPending = false
+    private val torchCameraPermissionLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { _: Boolean -> torchCameraPermissionPending = false }
 
     private fun approvalAvailable(): Boolean =
         activeHost?.get() === this && AgentHudBus.isAppInForeground.value &&
@@ -162,6 +166,23 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private var activeHost: WeakReference<MainActivity>? = null
+
+        /** Launch only the native CAMERA permission dialog, never a deferred device action. */
+        internal fun requestTorchCameraPermission(): Boolean {
+            if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) return false
+            val host = activeHost?.get() ?: return false
+            if (!host.approvalAvailable() ||
+                !host.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return false
+            if (host.torchCameraPermissionPending) return true
+            host.torchCameraPermissionPending = true
+            return try {
+                host.torchCameraPermissionLauncher.launch(android.Manifest.permission.CAMERA)
+                true
+            } catch (e: Exception) {
+                host.torchCameraPermissionPending = false
+                false
+            }
+        }
 
         internal suspend fun confirmModelAction(tool: String, arguments: String, request: String): Boolean =
             withContext(Dispatchers.Main.immediate) {
