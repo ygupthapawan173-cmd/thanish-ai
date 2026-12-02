@@ -53,11 +53,60 @@ object SmartActionPolicy {
             !q.contains("వద్దు") && !q.contains("చేయకు")
     }
     fun normalizeLabel(s: String): String = s.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() || Character.getType(it) in setOf(6,8) }
+    // ELITE CAM installed-app aliases, mapped only to locally discoverable launcher apps.
+    private val appAliases = mapOf(
+        "instagram" to "com.instagram.android", "insta" to "com.instagram.android",
+        "whatsapp" to "com.whatsapp", "whats app" to "com.whatsapp",
+        "facebook" to "com.facebook.katana", "fb" to "com.facebook.katana",
+        "messenger" to "com.facebook.orca", "fb messenger" to "com.facebook.orca",
+        "twitter" to "com.twitter.android", "x" to "com.twitter.android",
+        "snapchat" to "com.snapchat.android", "snap" to "com.snapchat.android",
+        "telegram" to "org.telegram.messenger", "tg" to "org.telegram.messenger",
+        "linkedin" to "com.linkedin.android", "pinterest" to "com.pinterest",
+        "reddit" to "com.reddit.frontpage", "threads" to "com.instagram.barcelona",
+        "chatgpt" to "com.openai.chatgpt", "chat gpt" to "com.openai.chatgpt",
+        "gemini" to "com.google.android.apps.bard", "google gemini" to "com.google.android.apps.bard",
+        "chrome" to "com.android.chrome", "google chrome" to "com.android.chrome", "browser" to "com.android.chrome",
+        "gmail" to "com.google.android.gm", "mail" to "com.google.android.gm",
+        "maps" to "com.google.android.apps.maps", "google maps" to "com.google.android.apps.maps",
+        "youtube" to "com.google.android.youtube", "yt" to "com.google.android.youtube",
+        "youtube music" to "com.google.android.apps.youtube.music", "yt music" to "com.google.android.apps.youtube.music",
+        "photos" to "com.google.android.apps.photos", "google photos" to "com.google.android.apps.photos",
+        "drive" to "com.google.android.apps.docs", "google drive" to "com.google.android.apps.docs",
+        "play store" to "com.android.vending", "playstore" to "com.android.vending",
+        "google play store" to "com.android.vending", "google play" to "com.android.vending",
+        "spotify" to "com.spotify.music", "netflix" to "com.netflix.mediaclient",
+        "phonepe" to "com.phonepe.app", "phone pe" to "com.phonepe.app",
+        "google pay" to "com.google.android.apps.nbu.paisa.user", "gpay" to "com.google.android.apps.nbu.paisa.user",
+        "paytm" to "net.one97.paytm", "calculator" to "com.google.android.calculator",
+        "calc" to "com.google.android.calculator", "clock" to "com.google.android.deskclock",
+        "contacts" to "com.google.android.contacts", "files" to "com.google.android.apps.nbu.files",
+        "file manager" to "com.google.android.apps.nbu.files", "zoom" to "us.zoom.videomeetings",
+        "signal" to "org.thoughtcrime.securesms", "amazon" to "in.amazon.mShop.android.shopping",
+        "flipkart" to "com.flipkart.android", "swiggy" to "in.swiggy.android", "zomato" to "com.application.zomato"
+    )
+    internal fun canonicalAppLabel(raw: String): String = when (normalizeLabel(raw)) {
+        "ఇన్స్టాగ్రామ్", "ఇంస్టాగ్రామ్", "ఇన్స్టాగ్రాం", "ఇన్స్టాగ్రామ", "ఇంస్టాగ్రాం" -> "instagram"
+        "యూట్యూబ్", "యూటుబ్", "యుట్యూబ్" -> "youtube"
+        "వాట్సాప్", "వాట్సప్", "వాట్సాప్ప్", "వాట్స్ఆప్" -> "whatsapp"
+        "ఫేస్బుక్", "ఫేస్‌బుక్" -> "facebook"
+        "కెమెరా", "కామెరా", "క్యామెరా" -> "camera"
+        "క్రోమ్", "గూగుల్క్రోమ్" -> "chrome"
+        "టెలిగ్రామ్" -> "telegram"
+        "ప్లేస్టోర్", "గూగుల్ప్లేస్టోర్" -> "play store"
+        "గ్యాలరీ", "గాలరీ" -> "gallery"
+        "కాలిక్యులేటర్", "క్యాలిక్యులేటర్" -> "calculator"
+        "సెట్టింగ్స్", "సెట్టింగ్సు" -> "settings"
+        else -> raw.trim().lowercase(Locale.ROOT)
+    }
     data class App(val label: String, val packageId: String)
     fun matchApp(query: String, apps: List<App>): List<App> {
-        val q = normalizeLabel(query)
+        val canonical = canonicalAppLabel(query)
+        val q = normalizeLabel(canonical)
         if (q.isEmpty()) return emptyList()
         val unique = apps.distinctBy { it.packageId }
+        val mapped = appAliases[canonical]
+        if (mapped != null) unique.firstOrNull { it.packageId == mapped }?.let { return listOf(it) }
         val exact = unique.filter { normalizeLabel(it.label) == q || it.packageId.equals(query.trim(), true) }
         if (exact.isNotEmpty()) return exact
         return if (q.length >= 3) unique.filter { normalizeLabel(it.label).contains(q) } else emptyList()

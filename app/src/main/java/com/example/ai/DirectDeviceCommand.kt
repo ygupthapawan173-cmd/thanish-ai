@@ -18,23 +18,23 @@ internal object DirectDeviceCommand {
         if (raw.length > 400) return null
         val q = raw.lowercase(java.util.Locale.ROOT).trim().trimEnd('.', '!').trim()
             .replace(Regex("[\\u200C\\u200D]"), "")
-            .replace(Regex("\\s+"), " ").replace(Regex("^hey jarvis[, ]+"), "")
+            .replace(Regex("\\s+"), " ").replace(Regex("^(?:(?:hey|hi|hello|ok|okay) )?jarvis[, :]+"), "")
         val normalizedDigits = q.map { ch ->
             if (ch in '\u0C66'..'\u0C6F') ('0'.code + (ch.code - '\u0C66'.code)).toChar() else ch
         }.joinToString("")
-        val core = normalizedDigits.replace(Regex("^(?:హే|హేయ్|ఏ) జార్విస్[‌ ,:]+"), "")
-            .replace(Regex("^(?:(?:can|could|would) you |please )+"), "")
+        val core = normalizedDigits.replace(Regex("^(?:(?:హే|హేయ్|ఏ) )?జార్విస్[ ,:]+"), "")
+            .replace(Regex("^(?:(?:can|could|would) you |please |just )+"), "")
             .removeSuffix(" please").trim()
-        val torch = "(?:flash[ -]?(?:light|lite)|flash|torch|టార్చ్|ఫ్లాష్[‌ -]?లైట్|ఫ్లాష్[‌ -]?లైటు)"
-        val on = "(?:on|ఆన్)"; val off = "(?:off|ఆఫ్|bandh)"
-        val suffix = "(?: (?:chey|cheyi|cheyyi|cheyu|chesey|veyi|చేయి|చెయ్|చెయ్యి|చేయండి|వేయి|చెయ్యండి|చేసేయ్|పెట్టు))?"
+        val torch = "(?:flash[ -]?(?:light|lite)|flash|torch|light|batti|టార్చ్|ఫ్లాష్[‌ -]?లైట్|ఫ్లాష్[‌ -]?లైటు)"
+        val on = "(?:on|ఆన్|chalu)"; val off = "(?:off|ఆఫ్|bandh|band)"
+        val suffix = "(?: (?:chey|cheyi|cheyyi|cheyu|chesey|cheyandi|karo|pannu|veyi|చేయి|చెయ్|చెయ్యి|చేయండి|వేయి|చెయ్యండి|చేసేయ్|పెట్టు))?"
         val torchCommand = core.trimEnd('?').trim()
         if (Regex("^(?:open|enable) (?:the )?$torch$suffix$").matches(torchCommand)) return Action("toggle_flashlight", true)
         if (Regex("^(?:close|disable) (?:the )?$torch$suffix$").matches(torchCommand)) return Action("toggle_flashlight", false)
         if (Regex("^(?:turn |switch )?$on (?:the )?$torch$suffix$").matches(torchCommand) || Regex("^(?:turn |switch )?(?:the )?$torch $on$suffix$").matches(torchCommand)) return Action("toggle_flashlight", true)
         if (Regex("^(?:turn |switch )?$off (?:the )?$torch$suffix$").matches(torchCommand) || Regex("^(?:turn |switch )?(?:the )?$torch $off$suffix$").matches(torchCommand)) return Action("toggle_flashlight", false)
-        if (Regex("^$torch (?:jalao|chalu karo|veyi|వేయి|వెయ్యి|పెట్టు|వెలిగించు)$").matches(torchCommand)) return Action("toggle_flashlight", true)
-        if (Regex("^$torch (?:band karo|bandh karo|bujhao|ఆపు|ఆపేయ్|ఆర్పు|ఆర్పేయ్|ఆపండి)$").matches(torchCommand)) return Action("toggle_flashlight", false)
+        if (Regex("^$torch (?:jalao|chalu karo|chalu kar do|jwalao|veyi|వేయి|వెయ్యి|పెట్టు|వెలిగించు)$").matches(torchCommand)) return Action("toggle_flashlight", true)
+        if (Regex("^$torch (?:band karo|bandh karo|band kar do|bujhao|nibhao|ఆపు|ఆపేయ్|ఆర్పు|ఆర్పేయ్|ఆపండి)$").matches(torchCommand)) return Action("toggle_flashlight", false)
         val volume = Regex("^(?:set |change )?(?:media )?(?:volume|sound|వాల్యూమ్|సౌండ్) (?:to )?(\\d{1,3})\\s*(?:%|percent|శాతం)?$suffix$").matchEntire(core)
         if (volume != null) return volume.groupValues[1].toIntOrNull()?.takeIf { it in 0..100 }?.let { Action("set_media_volume", it) }
         if (core in setOf("mute", "mute volume", "volume mute", "volume zero", "volume silent")) return Action("set_media_volume", 0)
@@ -50,9 +50,18 @@ internal object DirectDeviceCommand {
             if (seconds in 1..86400) return Action("set_timer", seconds.toInt())
             return null
         }
-        val app = Regex("^(?:open|launch) (?:the )?([a-z0-9][a-z0-9 ._-]{0,39})$").matchEntire(core)?.groupValues?.get(1)
-            ?: Regex("^([a-z0-9][a-z0-9 ._-]{0,39}) (?:open|ఓపెన్)(?: chey| cheyi| చెయ్| చేయి| చెయ్యి)?$").matchEntire(core)?.groupValues?.get(1)
-        if (app != null && !Regex("\\b(and|then|or|not|chesi|after|before|if|to|what|how)\\b").containsMatchIn(app)) return Action("open_app", app.trim())
+        val label = "[\\p{L}\\p{N}][\\p{L}\\p{M}\\p{N} ._-]{0,59}"
+        val openWord = "(?:open|launch|ఓపెన్|తెరువు|తెరవండి|తెరుచు)"
+        val appCommand = core.trimEnd('?').trim()
+        val app = (Regex("^$openWord (?:the )?($label)$").matchEntire(appCommand)?.groupValues?.get(1)
+            ?: Regex("^($label) $openWord$suffix$").matchEntire(appCommand)?.groupValues?.get(1)
+            ?: Regex("^($label) (?:pettu|petti|పెట్టు)$").matchEntire(appCommand)?.groupValues?.get(1))
+            ?.replace(Regex("\\s+(?:app|application|please|for me|now|యాప్|అప్)$"), "")?.trim()
+        if (app != null && app !in setOf("door", "window", "gate", "bottle", "box", "bag",
+                "something", "anything", "background", "tab", "website", "site") &&
+            !Regex("\\b(and|then|or|not|chesi|after|before|if|to|what|how|delete|send|pay)\\b").containsMatchIn(app) &&
+            listOf("వద్దు", "చేయకు", "తర్వాత", "తరువాత").none { it in app })
+            return Action("open_app", SmartActionPolicy.canonicalAppLabel(app))
         return null
     }
 }

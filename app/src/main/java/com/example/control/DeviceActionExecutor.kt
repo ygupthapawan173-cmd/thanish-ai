@@ -128,13 +128,15 @@ class DeviceActionExecutor(
     /** Local parsed command: preserve background hardware access only when biometric lock is off. */
     internal suspend fun executeExplicitTool(name: String, args: JSONObject, allowed: () -> Boolean): ToolExecutionOutput {
         if (!allowed() || !deviceUnlocked()) return blocked("Device action no longer authorized.")
-        val needsBiometric = preferences.settings.value.biometricSafetyLock
+        // Explicit, local, low-risk user commands already carry the user's intent.
+        val directHardware = name in com.example.ai.DirectDeviceCommand.liveHardwareTools || name == "open_app"
+        val needsBiometric = !directHardware && preferences.settings.value.biometricSafetyLock
         if (needsBiometric && (!foregroundActionAllowed() ||
                 !com.example.MainActivity.confirmDeviceActionBiometric(name)))
             return blocked("Unlock and open JARVIS for biometric approval.")
         coroutineContext.ensureActive()
         if (!allowed() || !deviceUnlocked() ||
-            (preferences.settings.value.biometricSafetyLock && (!needsBiometric || !foregroundActionAllowed())))
+            (!directHardware && preferences.settings.value.biometricSafetyLock && (!needsBiometric || !foregroundActionAllowed())))
             return blocked("Device action authorization expired.")
         return executeToolInternal(name, args, forceConfirmation = true)
     }

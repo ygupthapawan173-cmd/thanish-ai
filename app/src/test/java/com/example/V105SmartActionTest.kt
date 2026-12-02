@@ -16,6 +16,21 @@ class V105SmartActionTest {
         assertNull(parser.parsePlan("flashlight on then call boss"))
         assertNull(parser.parsePlan("flashlight on then volume 101"))
     }
+    @Test fun eliteCamDirectCommandsAndTeluguAppNames() {
+        val p = com.example.ai.DirectDeviceCommand
+        assertEquals(p.parse("open instagram"), p.parse("జార్విస్ ఇంస్టాగ్రామ్ ఓపెన్ చేయి"))
+        assertEquals(p.parse("open youtube"), p.parse("Jarvis, యూట్యూబ్ ఓపెన్ చెయ్"))
+        assertEquals(p.parse("flashlight on"), p.parse("జార్విస్ ఫ్లాష్‌లైట్ ఆన్ చేయి"))
+        assertEquals(p.parse("flashlight on"), p.parse("batti chalu karo"))
+        assertEquals(p.parse("flashlight off"), p.parse("torch band karo"))
+        assertNull(p.parse("instagram ఓపెన్ చేయకు"))
+        assertNull(p.parse("open door"))
+        val apps = listOf(SmartActionPolicy.App("Instagram", "com.instagram.android"),
+            SmartActionPolicy.App("Other", "example.other"))
+        assertEquals("com.instagram.android", SmartActionPolicy.matchApp("insta", apps).single().packageId)
+        assertEquals("com.instagram.android", SmartActionPolicy.matchApp("ఇంస్టాగ్రామ్", apps).single().packageId)
+    }
+
     @Test fun nativeDeviceToolRequiresMatchingExplicitTranscript() {
         val protocol = com.example.ai.LiveSearchProtocol
         assertTrue(protocol.safeDevicePlan("flashlight on", "turn on flashlight"))
