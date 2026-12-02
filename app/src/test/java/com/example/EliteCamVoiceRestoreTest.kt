@@ -218,4 +218,25 @@ class EliteCamVoiceRestoreTest {
         assertEquals(com.example.ai.DirectDeviceCommand.Action("toggle_flashlight", false), p.parse("ఫ్లాష్‌లైట్ ఆఫ్ చేయి"))
         assertNull(p.parse("ఫ్లాష్‌లైట్ ఆన్ చేయకు"))
     }
+
+    @Test fun localBrightnessKeepsItsPercentContract() {
+        val command = requireNotNull(com.example.ai.DirectDeviceCommand.parse("brightness half"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("set_brightness", 50), command)
+        val args = com.example.ai.LocalCommandRouter.arguments(command)
+        val (tool, normalized) = com.example.ai.EliteCamTools.normalize(command.tool, args)
+        assertEquals("set_brightness", tool)
+        assertEquals(50, normalized.optInt("percent", -1))
+        val (eliteTool, eliteArgs) = com.example.ai.EliteCamTools.normalize("set_brightness",
+            org.json.JSONObject().put("action", "set").put("percentage", 40))
+        assertEquals("set_brightness_action", eliteTool)
+        assertEquals(40, eliteArgs.optInt("percentage"))
+    }
+
+    @Test fun teluguYouTubePlayAndMediaResultVerification() {
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("youtube_play", "Naatu Naatu"),
+            com.example.ai.DirectDeviceCommand.parse("youtube lo Naatu Naatu song pettu"))
+        assertEquals("verified", com.example.ai.AgentExecutionPolicy.resultStatus("media_control", "Media pause verified."))
+        assertEquals("dispatched_unverified", com.example.ai.AgentExecutionPolicy.resultStatus("media_control",
+            "Media pause requested; playback not verified."))
+    }
 }

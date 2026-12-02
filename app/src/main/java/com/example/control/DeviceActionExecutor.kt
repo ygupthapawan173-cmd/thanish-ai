@@ -107,7 +107,7 @@ class DeviceActionExecutor(
                 .put("status", if (verified) "verified" else "unverified"))
         }
         return executeToolInternal(toolName, toolArgs, webSearchRunner = webSearchRunner, forceConfirmation = true,
-            confirmedWhatsAppDraft = toolName == "whatsapp_draft" && toolArgs.optBoolean("confirmed", true))
+            confirmedWhatsAppDraft = toolName == "whatsapp_draft")
     }
 
     /**
@@ -127,8 +127,11 @@ class DeviceActionExecutor(
         if ((tool in com.example.ai.DirectDeviceCommand.sensitiveTools ||
                 tool in com.example.ai.DirectDeviceCommand.foregroundScreenTools) && !foregroundActionAllowed())
             return blocked("Unlock and open JARVIS for this action.")
-        val approvedDraft = tool == "whatsapp_draft" && args.optBoolean("confirmed", true)
-        return executeExplicitTool(tool, toolArgs, allowed, approvedDraft = approvedDraft)
+        // A model-generated "confirmed" flag is not user approval. Sensitive
+        // actions must use the existing explicit local/approved model route.
+        if (tool in com.example.ai.DirectDeviceCommand.sensitiveTools)
+            return blocked("Use an explicit spoken command for this contact action.")
+        return executeExplicitTool(tool, toolArgs, allowed)
     }
 
     private suspend fun executeApprovedChain(steps: List<AgentExecutionPolicy.ChainStep>, biometricApproved: Boolean): ToolExecutionOutput {
@@ -286,7 +289,7 @@ class DeviceActionExecutor(
                 "set_brightness_action" -> phoneControl.setBrightnessAction(
                     args.optString("action"),
                     if (args.has("percentage")) args.optInt("percentage") else null)
-                "media_control" -> phoneControl.mediaCommand(args.optString("action"))
+                "media_control" -> phoneControl.mediaCommandVerified(args.optString("action"))
                 "open_website" -> phoneControl.openWebsites(args.optJSONArray("urls"))
                 "browser_search" -> phoneControl.openBrowserSearch(args.optString("query"))
                 "youtube_search" -> phoneControl.openYouTubeSearch(args.optString("query"))

@@ -109,8 +109,12 @@ object AgentExecutionPolicy {
             "type_screen_text", "type_text" -> if (m == "typed text; field value verified.") "verified" else "dispatched_unverified"
             "capture_screen_vision" -> if (m.startsWith("live screen screenshot captured")) "verified" else "unverified"
             "inspect_screen" -> if (m.startsWith("screen inspected")) "verified" else "unverified"
+            // A completion summary is not proof of a device mutation.
             "task_completed" -> if (m.startsWith("task marked complete: ") ||
-                m.startsWith("silent execution:")) "verified" else "failed"
+                m.startsWith("silent execution:")) "dispatched_unverified" else "failed"
+            "media_control" -> if (m in setOf("media play verified.", "media pause verified.",
+                "media stop verified.", "media next verified.", "media previous verified."))
+                "verified" else "dispatched_unverified"
             "click_ui_element", "press_key", "youtube_accessibility_action" -> "dispatched_unverified"
             "dial_contact", "make_phone_call", "reply_notification", "set_timer", "set_alarm", "create_calendar_event" -> "pending_confirmation"
             else -> "dispatched_unverified"

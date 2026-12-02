@@ -182,7 +182,9 @@ internal object EliteCamTools {
                 put("action", optString("action").lowercase(java.util.Locale.ROOT))
             }
             "set_volume" -> "set_volume_action" to out
-            "set_brightness" -> "set_brightness_action" to out
+            "set_brightness" -> if (out.has("percent") && !out.has("action") && !out.has("percentage"))
+                "set_brightness" to out
+            else "set_brightness_action" to out
             "set_flashlight" -> "toggle_flashlight" to out
             "go_to_background" -> "go_background" to out
             "youtube_accessibility_action" -> "youtube_accessibility_action" to out.apply {
@@ -358,6 +360,12 @@ internal object DirectDeviceCommand {
             RegexOption.IGNORE_CASE).matchEntire(original)
         if (teluguSearch != null)
             return Action("youtube_search", teluguSearch.groupValues[1].trim())
+
+        val regionalYouTubePlay = Regex(
+            """^(?:యూట్యూబ్‌లో|యూట్యూబ్లో|యూట్యూబ్ లో|youtube lo) (.{1,140}?) (?:పాట పెట్టు|పాట ప్లే చేయి|ప్లే చేయి|ప్లే చెయ్|play chey|play cheyyi|song pettu|song play chey)$""",
+            RegexOption.IGNORE_CASE).matchEntire(original)
+        if (regionalYouTubePlay != null)
+            return Action("youtube_play", regionalYouTubePlay.groupValues[1].trim())
 
         val youtubePlay = Regex("^play (?:on|in|from) youtube (.{1,160})$",RegexOption.IGNORE_CASE).matchEntire(original)
             ?: Regex("^play (.{1,160}) (?:on|in|from) youtube$",RegexOption.IGNORE_CASE).matchEntire(original)

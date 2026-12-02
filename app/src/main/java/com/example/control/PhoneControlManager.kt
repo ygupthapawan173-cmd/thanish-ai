@@ -432,6 +432,52 @@ class PhoneControlManager(private val context: Context) {
         } catch (e: Exception) { "Media error: "+(e.message ?: "unavailable") }
     }
 
+    // Read media sessions only when notification access was already granted.
+    // No new permission prompt, no second dispatch and no guessed success.
+    private fun readableMediaSessions(): List<android.media.session.MediaController> =
+        runCatching {
+            context.getSystemService(android.media.session.MediaSessionManager::class.java)
+                ?.getActiveSessions(android.content.ComponentName(context, AssistantNotificationListener::class.java))
+                .orEmpty().filter { it.packageName != context.packageName }
+        }.getOrDefault(emptyList())
+
+    suspend fun mediaCommandVerified(action: String): String {
+        val before = readableMediaSessions().singleOrNull()
+        val token = before?.sessionToken
+        fun trackKey(controller: android.media.session.MediaController): String =
+            runCatching {
+                val metadata = controller.metadata
+                val id = metadata?.getString(android.media.MediaMetadata.METADATA_KEY_MEDIA_ID).orEmpty()
+                val title = metadata?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE).orEmpty()
+                val artist = metadata?.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST).orEmpty()
+                if (id.isNotBlank()) id else if (title.isNotBlank()) "$title|$artist" else ""
+            }.getOrDefault("")
+        val originalTrack = before?.let(::trackKey).orEmpty()
+        val requested = mediaCommand(action)
+        if (token == null || !requested.startsWith("Media $action requested;")) return requested
+        if (action in setOf("next", "previous") && originalTrack.isBlank()) return requested
+        val verified = withTimeoutOrNull(900L) {
+            repeat(9) {
+                kotlin.coroutines.coroutineContext.ensureActive()
+                val current = readableMediaSessions().singleOrNull()?.takeIf { it.sessionToken == token }
+                if (current != null) {
+                    val state = runCatching { current.playbackState?.state }.getOrNull()
+                    val match = when (action) {
+                        "play" -> state == android.media.session.PlaybackState.STATE_PLAYING
+                        "pause" -> state == android.media.session.PlaybackState.STATE_PAUSED
+                        "stop" -> state == android.media.session.PlaybackState.STATE_STOPPED
+                        "next", "previous" -> trackKey(current).let { it.isNotBlank() && it != originalTrack }
+                        else -> false
+                    }
+                    if (match) return@withTimeoutOrNull true
+                }
+                kotlinx.coroutines.delay(100L)
+            }
+            false
+        } == true
+        return if (verified) "Media $action verified." else requested
+    }
+
     /** ELITE CAM set_volume(action=increase|decrease|set, percentage). */
     fun setVolumeAction(action: String, percentage: Int?): String = when (action.lowercase(Locale.ROOT)) {
         "set" -> if (percentage != null && percentage in 0..100) setMediaVolume(percentage)

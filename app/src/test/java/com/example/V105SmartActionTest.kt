@@ -253,8 +253,8 @@ class V105SmartActionTest {
 
     @Test fun eliteCamResultStatusesMapToOriginalNames() {
         val p = com.example.ai.AgentExecutionPolicy
-        assertEquals("verified", p.resultStatus("task_completed", "SILENT EXECUTION: Do NOT speak or play audio. Task completed silently."))
-        assertEquals("verified", p.resultStatus("task_completed", "Task marked complete: Opened WhatsApp."))
+        assertEquals("dispatched_unverified", p.resultStatus("task_completed", "SILENT EXECUTION: Do NOT speak or play audio. Task completed silently."))
+        assertEquals("dispatched_unverified", p.resultStatus("task_completed", "Task marked complete: Opened WhatsApp."))
         assertEquals("failed", p.resultStatus("task_completed", "Invalid completion summary."))
         assertEquals("verified", p.resultStatus("inspect_screen", "Screen inspected successfully. App: com.whatsapp."))
         assertEquals("unverified", p.resultStatus("inspect_screen", "Screen context unavailable: Screen is blank or inaccessible."))
