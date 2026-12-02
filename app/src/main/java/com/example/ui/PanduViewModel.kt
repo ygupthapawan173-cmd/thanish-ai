@@ -420,9 +420,21 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     cur.copy(liveDuplexState = live, aiActivityState = nextState,
                         audioAmplitude = if (live.isConnected || live.isConnecting) live.amplitude else 0f,
-                        statusBanner = live.error?.let { "Gemini Live: $it — use Voice & Natural Audio for command mode" } ?: cur.statusBanner)
+                        statusBanner = live.error?.let { "Gemini Live: $it" } ?: cur.statusBanner)
                 }
-                if (wasActive && !live.isConnected && !live.isConnecting) OnlineBackgroundVoiceService.foregroundReleased()
+                if (wasActive && !live.isConnected && !live.isConnecting) {
+                    val s = preferences.settings.value
+                    // Only the foreground engine can start foreground recovery; the service owns its fallback.
+                    if (live.error != null && live.recaptureAllowed &&
+                        OnlineBackgroundVoiceService.serviceLiveState.value == null &&
+                        geminiLiveEngine.state.value == live && AgentHudBus.isAppInForeground.value &&
+                        s.geminiEnabled && s.cloudAudioConsentGranted && !s.micPrivacyMuted &&
+                        !AgentHudBus.isTtsBusy.value) {
+                        geminiLiveEngine.disconnect()
+                        _uiState.update { it.copy(statusBanner = "Recovering command capture — please repeat") }
+                        voiceInputController.startListening(s.languageTag, timeoutMs = com.example.voice.HandsFreeWakePolicy.COMMAND_CAPTURE_MS)
+                    } else OnlineBackgroundVoiceService.foregroundReleased()
+                }
                 if (previousLive.copy(amplitude = live.amplitude) != live) refreshDerivedMetrics()
             }
         }

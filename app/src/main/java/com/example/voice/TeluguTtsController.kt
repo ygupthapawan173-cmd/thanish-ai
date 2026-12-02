@@ -50,6 +50,7 @@ class TeluguTtsController(
     private var legacyFocusListener: AudioManager.OnAudioFocusChangeListener? = null
     private var mediaPlayer: MediaPlayer? = null
     private var spectrumTap: Visualizer? = null
+    private var resonanceEq: android.media.audiofx.Equalizer? = null
     private var activeJob: Job? = null
     private var playbackWatchdog: Runnable? = null
     private var privacyMonitor: Runnable? = null
@@ -387,6 +388,26 @@ class TeluguTtsController(
                         playbackWatchdog?.let { main.postDelayed(it, maxOf(VoiceSessionPolicy.ttsTimeoutMs(clean.length), (player.duration / speed).toLong() + 10_000L)) }
                         if (speed != 1f) runCatching { player.playbackParams = player.playbackParams.setSpeed(speed) }
                             .onFailure { com.example.security.CrashRecoveryHandler.reportEngineFailure("Voice playback speed", it) }
+                        // The existing robotic-voice toggle controls the local effect only.
+                        if (curSettings.roboticCommandVoice && player.audioSessionId > 0) {
+                            resonanceEq = runCatching {
+                                val eq = android.media.audiofx.Equalizer(0, player.audioSessionId)
+                                try {
+                                    val range = eq.bandLevelRange
+                                    for (i in 0 until eq.numberOfBands.toInt()) {
+                                        val band = i.toShort()
+                                        val gain = when (eq.getCenterFreq(band)) {
+                                            in 900_000..3_500_000 -> 100
+                                            in 0..250_000 -> -50
+                                            else -> 0
+                                        }
+                                        eq.setBandLevel(band, gain.coerceIn(range[0].toInt(), range[1].toInt()).toShort())
+                                    }
+                                    check(eq.setEnabled(true) == android.media.audiofx.AudioEffect.SUCCESS)
+                                    eq
+                                } catch (e: Exception) { eq.release(); throw e }
+                            }.getOrNull()
+                        }
                         player.start()
                         hasSpeechPlaybackStarted = true
                         prepareNextSentence()
@@ -484,6 +505,9 @@ class TeluguTtsController(
         activeJob = null
         runCatching { spectrumTap?.enabled = false; spectrumTap?.release() }
         spectrumTap = null
+        runCatching { resonanceEq?.setEnabled(false) }
+        runCatching { resonanceEq?.release() }
+        resonanceEq = null
         mediaPlayer?.let {
             runCatching { it.stop() }
             runCatching { it.release() }

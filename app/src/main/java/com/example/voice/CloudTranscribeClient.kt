@@ -61,6 +61,7 @@ internal class CloudTranscribeClient(
     private var aec: AcousticEchoCanceler? = null
     private var agc: AutomaticGainControl? = null
     @Volatile private var setupStartedMs = 0L
+    @Volatile private var finalizingAtMs = 0L
     @Volatile var attemptedModel = ""
         private set
     // receive() is synchronized; emit only one wake event per microphone session.
@@ -85,13 +86,14 @@ internal class CloudTranscribeClient(
         startMs = SystemClock.elapsedRealtime()
         _state.value = StreamSttState(isListening = true, engineName = engine.label, diagnosticsNote = "Connecting")
         scope.launch {
-            val discovery = withTimeoutOrNull(minOf(captureBudget, 8_000L)) {
+            val discovery = withTimeoutOrNull(minOf(captureBudget, VoiceSessionDeadlinePolicy.SETUP_TIMEOUT_MS)) {
                 com.example.ai.ModelDiscoveryService().discoverGeminiModels(key)
             }
             val catalog = discovery?.getOrNull()
             val policy = com.example.ai.GeminiModelSelectionPolicy
-            val model = (policy.transcriptionQueue(catalog?.transcriptionModels.orEmpty()) +
-                policy.liveQueue(catalog?.liveVoiceModels.orEmpty())).firstOrNull { it !in excludedModels && !policy.requestBudget.providerBlocked(it) }
+            // Use only authenticated bidi audio models, not REST or speculative transcription IDs.
+            val model = policy.liveQueue(catalog?.liveVoiceModels.orEmpty(), "gemini-2.5-flash-native-audio-dialog")
+                .firstOrNull { it !in excludedModels && !policy.requestBudget.providerBlocked(it) }
             synchronized(this@CloudTranscribeClient) {
                 if (finished) return@synchronized
                 if (!allowed()) fail("Cloud audio stopped for privacy")
@@ -131,11 +133,11 @@ internal class CloudTranscribeClient(
         capture = scope.launch { recordAudio(activeSocket) }
         watchdog = scope.launch {
             while (isActive && !finished) {
-                delay(200)
+                delay(100)
                 if (!allowed()) { fail("Cloud audio stopped for privacy"); break }
                 val elapsed = SystemClock.elapsedRealtime() - startMs
                 if (continuousWake) {
-                    if (elapsed >= captureBudget || (!captureStarted && elapsed >= 8_000L)) {
+                    if (elapsed >= captureBudget || (!captureStarted && SystemClock.elapsedRealtime() - setupStartedMs >= VoiceSessionDeadlinePolicy.SETUP_TIMEOUT_MS)) {
                         fail(if (captureStarted) "Online wake session renewal" else "Transcription connection timed out"); break
                     }
                     val now = SystemClock.elapsedRealtime()
@@ -147,6 +149,9 @@ internal class CloudTranscribeClient(
                     val now = SystemClock.elapsedRealtime()
                     if (micRecording && lastFrameAt > 0L && now - lastFrameAt > 3_500L) {
                         fail("Microphone PCM capture stalled"); break
+                    }
+                    if (VoiceSessionDeadlinePolicy.finalResultExpired(now, finalizingAtMs)) {
+                        fail("Transcription final result timed out"); break
                     }
                     if (VoiceSessionDeadlinePolicy.cloudPhaseExpired(elapsed, now - setupStartedMs, captureBudget, captureStarted)) {
                         fail(if (captureStarted) "Transcription final result timed out" else "Transcription setup timed out"); break
@@ -220,8 +225,9 @@ internal class CloudTranscribeClient(
                     _state.value = _state.value.copy(partialTranscript = textSoFar.ifBlank { interim })
                 }
                 // Wait for a completed utterance before routing a device command.
-                if (com.example.ai.LiveSearchProtocol.inputComplete(content, inputEvent) && textSoFar.isNotBlank()) {
-                    complete(textSoFar)
+                if (com.example.ai.LiveSearchProtocol.inputComplete(content, inputEvent)) {
+                    if (textSoFar.isNotBlank()) complete(textSoFar)
+                    else if (finalizingAtMs > 0L) fail("Transcription completed without text")
                 }
             }
         }
@@ -313,7 +319,8 @@ internal class CloudTranscribeClient(
                 if (!allowed() || finished) { fail("Cloud audio stopped"); return }
                 if (!captureStarted) { pending.offer(pcm, n); continue }
                 if (!pending.drain { sendPcm(it, it.size) } || !sendPcm(pcm, n)) error("Transcription socket stalled")
-                if (!continuousWake && voiced >= 3 && (now - lastSpeech > 850L || now - start > 22000L)) {
+                if (!continuousWake && voiced >= 3 && (now - lastSpeech > VoiceSessionDeadlinePolicy.END_SILENCE_MS || now - start > 22000L)) {
+                    finalizingAtMs = now
                     val end = JSONObject().put("realtimeInput", JSONObject().put("audioStreamEnd", true))
                     if (!allowed() || finished || !ws.send(end.toString())) error("Transcription commit failed")
                     synchronized(this) { releaseRecorder() }

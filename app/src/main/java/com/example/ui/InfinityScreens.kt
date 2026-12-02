@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -105,7 +107,7 @@ fun HomeTabScreen(
         uiState.isSpeaking -> uiState.streamingReply.ifBlank { uiState.lastAiReply }.ifBlank { "మాట్లాడుతున్నాను..." }
         uiState.aiActivityState == com.example.ai.AiActivityState.SEARCHING -> "తాజా సమాచారం వెతుకుతున్నాను..."
         uiState.isThinking -> uiState.streamingReply.ifBlank { "ఆలోచిస్తున్నాను..." }
-        else -> "నమస్కారం, చెప్పండి..."
+        else -> uiState.lastAiReply.ifBlank { "నమస్కారం, చెప్పండి..." }
     }
     val detail = when {
         uiState.isListening -> "Listening to your voice..."
@@ -115,12 +117,15 @@ fun HomeTabScreen(
         else -> "Voice assistant active"
     }
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val replyVisible = active || uiState.lastAiReply.isNotBlank() || uiState.streamingReply.isNotBlank()
+    val neuralActive = uiState.isThinking || uiState.aiActivityState == com.example.ai.AiActivityState.SEARCHING
+    val telemetryColor = if (neuralActive) Color(0xFFFFC65A) else if (uiState.isSpeaking) Color(0xFF23E6B2) else OmegaColors.NeonCyan
     androidx.compose.foundation.layout.BoxWithConstraints(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
+        modifier = Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center
     ) {
-        val orbSize = minOf(maxWidth * 0.94f, maxHeight * 0.58f, 360.dp)
-        Column(Modifier.fillMaxWidth().padding(bottom = 42.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        val orbSize = minOf(maxWidth * 0.94f, maxHeight * (if (replyVisible) 0.48f else 0.62f), 360.dp)
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         SapphireMicOrb(
             rawAmplitude = uiState.audioAmplitude,
             listeningState = uiState.aiActivityState,
@@ -133,22 +138,25 @@ fun HomeTabScreen(
         )
         ParticleRibbonWaveform(isActive = uiState.isListening || uiState.isSpeaking || uiState.liveDuplexState.isConnected, audioAmplitude = uiState.audioAmplitude, height = 44.dp, modifier = Modifier.fillMaxWidth(0.84f))
         Text(if (active) uiState.liveDuplexState.statusText.takeIf { uiState.liveDuplexState.isConnected || uiState.liveDuplexState.isConnecting } ?: detail else "HEY JARVIS", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
-        }
+        Spacer(Modifier.height(6.dp))
+        Text(if (neuralActive) "COGNITIVE CORE ACTIVE" else "NEURAL SYNC", color = telemetryColor,
+            fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.8.sp)
         androidx.compose.animation.AnimatedVisibility(
-            visible = active,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+            visible = replyVisible,
+            modifier = Modifier.fillMaxWidth(0.88f).padding(top = 10.dp),
             enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(if (reduced) 0 else 180)),
             exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(if (reduced) 0 else 240))
         ) {
             Column(
-                Modifier.fillMaxWidth(0.88f).omegaGlassCard(22.dp, highlighted = true).padding(horizontal = 18.dp, vertical = 12.dp),
+                Modifier.fillMaxWidth().omegaGlassCard(22.dp, highlighted = true).padding(horizontal = 18.dp, vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(title, color = OmegaColors.IceWhite, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    textAlign = TextAlign.Center, maxLines = 4, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(4.dp))
-                Text(detail, color = OmegaColors.MutedSlate, fontSize = 12.sp, textAlign = TextAlign.Center)
+                Text(detail, color = telemetryColor, fontSize = 12.sp, textAlign = TextAlign.Center)
             }
+        }
         }
     }
 }

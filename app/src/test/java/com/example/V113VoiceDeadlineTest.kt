@@ -11,14 +11,47 @@ class V113VoiceDeadlineTest {
         assertFalse(P.setupFallbackAllowed("Transcription setup timed out", 100L, "", "model-a", 13000L, false))
         assertFalse(P.setupFallbackAllowed("Transcription setup timed out", 0L, "partial", "model-a", 13000L, false))
         assertFalse(P.setupFallbackAllowed("Transcription connection failed HTTP 429", 0L, "", "model-a", 13000L, false))
-        assertFalse(P.setupFallbackAllowed("Transcription setup timed out", 0L, "", "model-a", 12000L, false))
+        assertFalse(P.setupFallbackAllowed("Transcription setup timed out", 0L, "", "model-a", 6499L, false))
         assertFalse(P.setupFallbackAllowed("Transcription setup timed out", 0L, "", "model-a", 13000L, true))
     }
     @Test fun setupClockDoesNotDoubleChargeDiscovery() {
         assertFalse(P.cloudPhaseExpired(8000L, 1000L, 15000L, false))
-        assertTrue(P.cloudPhaseExpired(14000L, 8000L, 15000L, false))
+        assertTrue(P.cloudPhaseExpired(5000L, 2500L, 15000L, false))
         assertTrue(P.cloudPhaseExpired(15000L, 1000L, 15000L, true))
     }
+    @Test fun boundedFinalRecoveryNeverRetriesQuotaOrReplaysPartialSpeech() {
+        assertEquals(2200L, P.END_SILENCE_MS)
+        assertFalse(P.finalResultExpired(4499L, 1000L))
+        assertTrue(P.finalResultExpired(4500L, 1000L))
+        assertFalse(P.finalResultExpired(10000L, 0L))
+        assertTrue(P.finalRecaptureAllowed("Transcription final result timed out", "verified-model", 6500L, false))
+        assertTrue(P.finalRecaptureAllowed("Transcription completed without text", "verified-model", 6500L, false))
+        assertFalse(P.finalRecaptureAllowed("Transcription final result timed out", "verified-model", 6499L, false))
+        assertFalse(P.finalRecaptureAllowed("Transcription final result timed out", "verified-model", 6500L, true))
+        assertFalse(P.finalRecaptureAllowed("Transcription connection failed HTTP 429", "verified-model", 6500L, false))
+        assertFalse(P.finalRecaptureAllowed("Transcription final result timed out", "", 6500L, false))
+    }
+
+    @Test fun publicEvidenceExpiresAndSessionMemoryIsBounded() {
+        val cache = com.example.ai.PublicSearchEvidenceCache<String>(2)
+        cache.put("gold", "evidence", 1000L)
+        assertEquals("evidence", cache.get("gold", 900999L)?.value)
+        assertNull(cache.get("gold", 901000L))
+        cache.put("a", "a", 2000L)
+        cache.put("b", "b", 2001L)
+        assertNotNull(cache.get("a", 2002L))
+        cache.put("c", "c", 2003L)
+        assertNull(cache.get("b", 2003L))
+        cache.clear()
+        assertNull(cache.get("a", 2003L))
+        val header = com.example.ai.CompactVoiceMemory.header(
+            List(20) { (if (it % 2 == 0) "user" else "assistant") to "తెలుగు 😀 example answer" }
+        ) { it }
+        assertTrue(header.toByteArray(Charsets.UTF_8).size <= 116)
+        assertFalse(header.contains('\uFFFD'))
+        assertEquals("", com.example.ai.CompactVoiceMemory.header(listOf("user" to "private")) { "[REDACTED]" })
+    }
+
     @Test fun confirmedTranscriptionPartsAndCumulativeTextMerge() {
         val parts = org.json.JSONObject().put("parts", org.json.JSONArray()
             .put(org.json.JSONObject().put("text", "Hello"))
@@ -50,8 +83,8 @@ class V113VoiceDeadlineTest {
         assertEquals(2000, text.length)
     }
     @Test fun stalledCloudSetupAndCaptureExpireWithinBudget() {
-        assertFalse(P.cloudExpired(7999L, 15000L, false))
-        assertTrue(P.cloudExpired(8000L, 15000L, false))
+        assertFalse(P.cloudExpired(2499L, 15000L, false))
+        assertTrue(P.cloudExpired(2500L, 15000L, false))
         assertFalse(P.cloudExpired(8000L, 15000L, true))
         assertTrue(P.cloudExpired(15000L, 15000L, true))
         assertTrue(P.cloudExpired(3000L, 3000L, false))

@@ -89,6 +89,7 @@ class PanduAiRepository(
 
     // Temporary live-session context only (explicitly permitted & cleared on exit per Section 16)
     private val liveSessionHistory = mutableListOf<Pair<String, String>>()
+    private val publicEvidenceCache = PublicSearchEvidenceCache<WebResearchResult>()
 
     private data class CachedGeminiCatalog(val catalog: DiscoveredModelsResult, val verifiedAtMs: Long)
     private val geminiCatalogs = java.util.concurrent.ConcurrentHashMap<String, CachedGeminiCatalog>()
@@ -194,13 +195,23 @@ class PanduAiRepository(
 
     fun clearSessionContext() {
         synchronized(liveSessionHistory) { liveSessionHistory.clear() }
+        publicEvidenceCache.clear()
     }
 
     private fun rememberSessionTurn(userText: String, replyText: String) {
         synchronized(liveSessionHistory) {
-            liveSessionHistory.add("user" to userText.take(1000))
-            liveSessionHistory.add("assistant" to replyText.take(1500))
+            liveSessionHistory.add("user" to com.example.security.DiagnosticRedaction.clean(userText.take(1000)))
+            liveSessionHistory.add("assistant" to com.example.security.DiagnosticRedaction.clean(replyText.take(1500)))
             while (liveSessionHistory.size > 12) liveSessionHistory.removeAt(0)
+        }
+    }
+
+    private fun contextParts(prompt: String, history: List<Pair<String, String>> =
+        synchronized(liveSessionHistory) { liveSessionHistory.toList() }): JSONArray {
+        val header = CompactVoiceMemory.header(history, com.example.security.DiagnosticRedaction::clean)
+        return JSONArray().apply {
+            if (header.isNotBlank()) put(JSONObject().put("text", header))
+            put(JSONObject().put("text", prompt))
         }
     }
 
@@ -376,7 +387,7 @@ class PanduAiRepository(
             } else {
                 val payload = JSONObject()
                     .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", bgInstruction))))
-                    .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
+                    .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", contextParts(prompt))))
                 var failure: Throwable = IOException("No eligible Gemini response")
                 for (slot in slots) {
                     coroutineContext.ensureActive()
@@ -396,6 +407,7 @@ class PanduAiRepository(
                 throw failure
             }
         }.onFailure { if (it is CancellationException) throw it }
+            .onSuccess { rememberSessionTurn(prompt, it.text) }
     }
 
     suspend fun sendMessage(
@@ -691,12 +703,7 @@ class PanduAiRepository(
         s: OmegaSettings, plan: BrainTaskPlan, onPartial: (String) -> Unit
     ): StreamReply {
         val chain = GeminiModelSelectionPolicy.rankForTask(plan, geminiQueue(slot, s.geminiChatModel.ifBlank { slot.preferredModel }, s.freeModelPriority))
-        val contents = JSONArray()
-        history.takeLast(8).forEach { (role, value) ->
-            contents.put(JSONObject().put("role", if (role == "user") "user" else "model")
-                .put("parts", JSONArray().put(JSONObject().put("text", value))))
-        }
-        contents.put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", query))))
+        val contents = JSONArray().put(JSONObject().put("role", "user").put("parts", contextParts(query, history)))
         val payload = JSONObject().put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", instruction))))
             .put("contents", contents).put("generationConfig", JSONObject().put("maxOutputTokens", 768))
         var last: IOException? = null
@@ -812,18 +819,46 @@ class PanduAiRepository(
         // Send only the current public query to the built-in search providers.
         if (!SmartAiTaskRouter.safeAutomaticVoiceSearch(query))
             return Result.failure(IOException("Private, oversized or opted-out search query"))
+        val multiSource = plan.cognitiveLevel in setOf(CognitiveLevel.RESEARCH, CognitiveLevel.OMEGA) ||
+            plan.prefersDeepResearch || plan.domain in setOf(KnowledgeDomain.FACT_VERIFICATION, KnowledgeDomain.MULTI_SOURCE_ANALYSIS)
+        // Cache only successful zero-quota public evidence, never model actions or contextual requests.
+        val refresh = Regex("""(?i)\b(?:refresh|recheck|check again|right now|live now)\b|మళ్లీ|మళ్ళీ|ఇప్పుడే|మరలా""").containsMatchIn(query)
+        val cacheKey = if (s.webSearchGrounding && s.zeroQuotaWebSearch && !refresh &&
+            plan.extractedUrl == null && !SmartAiTaskRouter.isFollowUpQuestion(query))
+            "${plan.responseLanguage}|$multiSource|${query.trim().replace(Regex("\\s+"), " ")}" else null
+        if (MasterIntelligenceCore.currentResources().lowMemory) publicEvidenceCache.clear()
+        if (cacheKey != null) {
+            val hit = publicEvidenceCache.get(cacheKey, android.os.SystemClock.elapsedRealtime())
+            if (hit != null) {
+                coroutineContext.ensureActive()
+                onActivityChange(AiActivityState.SEARCHING, "Using cached public search evidence")
+                MasterIntelligenceCore.recordSuccess(EngineId.INTERNET_SEARCH, 0L, "Public evidence cache hit; no provider request")
+                val age = hit.ageMs / 1000L
+                val note = if (plan.responseLanguage == "te-IN") "సేవ్ చేసిన పబ్లిక్ సెర్చ్ ($age సెకన్ల క్రితం):\n"
+                    else "Cached public search ($age seconds old):\n"
+                return Result.success(hit.value.copy(answerText = note + hit.value.answerText,
+                    engineUsed = hit.value.engineUsed + " · cache"))
+            }
+        }
         onActivityChange(AiActivityState.SEARCHING, "Searching the web with built-in search...")
         val searchQuery = SmartAiTaskRouter.normalizeVoiceSearchQuery(query)
         val normalized = if (s.zeroQuotaWebSearch) searchQuery
             else normalizePublicSearchQuery(searchQuery, orderedSlots, s)
-        val multiSource = plan.cognitiveLevel in setOf(CognitiveLevel.RESEARCH, CognitiveLevel.OMEGA) ||
-            plan.prefersDeepResearch || plan.domain in setOf(KnowledgeDomain.FACT_VERIFICATION, KnowledgeDomain.MULTI_SOURCE_ANALYSIS)
         val searchStarted = System.nanoTime()
         val builtIn = webResearch.searchKeyless(normalized, originalQuery = query, multiSource = multiSource)
         val searchElapsed = ((System.nanoTime() - searchStarted) / 1_000_000L).coerceAtLeast(1L)
         val evidence = builtIn.getOrNull()
         if (evidence != null) {
             MasterIntelligenceCore.recordSuccess(EngineId.INTERNET_SEARCH, searchElapsed, "Keyless excerpts retrieved; factual agreement unverified")
+            if (cacheKey != null && evidence.evidenceSufficient && evidence.sources.isNotEmpty() &&
+                evidence.answerText.isNotBlank() && evidence.answerText.length <= 8000 &&
+                com.example.security.DiagnosticRedaction.clean(evidence.answerText) == evidence.answerText &&
+                evidence.sources.size <= 16 && evidence.sources.all { source ->
+                    val value = source.title + "\n" + source.url + "\n" + source.excerpt
+                    value.length <= 4000 && com.example.security.DiagnosticRedaction.clean(value) == value
+                }) {
+                publicEvidenceCache.put(cacheKey, evidence.copy(sources = evidence.sources.toList()), android.os.SystemClock.elapsedRealtime())
+            }
             if (s.zeroQuotaWebSearch || !evidence.evidenceSufficient) return Result.success(evidence)
             // Synthesis is text-only: untrusted snippets cannot invoke device tools.
             val payload = JSONObject()
@@ -973,16 +1008,7 @@ class PanduAiRepository(
         var activeModel = chain.first()
 
         val contents = JSONArray()
-        synchronized(liveSessionHistory) {
-            liveSessionHistory.forEach { (role, txt) ->
-                contents.put(
-                    JSONObject()
-                        .put("role", if (role == "user") "user" else "model")
-                        .put("parts", JSONArray().put(JSONObject().put("text", txt)))
-                )
-            }
-        }
-        val userParts = JSONArray().put(JSONObject().put("text", prompt))
+        val userParts = contextParts(prompt)
         if (!imageBase64.isNullOrBlank()) {
             userParts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", imageBase64)))
         }

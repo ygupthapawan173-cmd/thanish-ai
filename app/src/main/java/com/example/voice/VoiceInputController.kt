@@ -168,12 +168,14 @@ class VoiceInputController(
                     if (blocked != null || st.error.startsWith("Cloud audio stopped") || st.error.startsWith("Cloud audio not permitted")) finishError(8, blocked ?: st.error)
                     else if (st.error.startsWith("No speech detected") || st.error.contains("microphone capture silenced")) finishError(7, st.error)
                     else if (VoiceSessionDeadlinePolicy.setupFallbackAllowed(st.error, st.measuredConnectLatencyMs,
-                        st.partialTranscript, client.attemptedModel, remainingSessionMs(), setupRetryUsed)) {
-                        // At most one different discovered model; no quota retry or deadline extension.
+                        st.partialTranscript, client.attemptedModel, remainingSessionMs(), setupRetryUsed) ||
+                        VoiceSessionDeadlinePolicy.finalRecaptureAllowed(st.error, client.attemptedModel, remainingSessionMs(), setupRetryUsed)) {
+                        // The previous recorder/socket is closed. Recapture once using a different verified
+                        // model; never replay a partial transcript or extend the original deadline.
                         setupRetryUsed = true
                         excludedSttModels.add(client.attemptedModel)
                         tried.remove(engine)
-                        _state.value = VoiceInputState(isListening = true, diagnosticsNote = "Retrying speech setup — please repeat")
+                        _state.value = VoiceInputState(isListening = true, diagnosticsNote = "Recovering speech capture — please repeat your command")
                         tryNextCloudEngine()
                     }
                     else if (st.error.contains("timed out", ignoreCase = true)) finishError(6, st.error)

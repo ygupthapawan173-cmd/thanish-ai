@@ -90,17 +90,17 @@ fun SapphireMicOrb(
     val frameMs = if (reduced) 66L else maxOf(LocalRenderFrameMs.current, core.budget.targetFrameMs).coerceIn(16L, 100L)
     val particleScale = minOf(LocalParticleScale.current, if (reduced) 0.15f else core.budget.particleScale.coerceIn(0f, 1f))
     val shaderQuality = if (reduced) 0.35f else particleScale
-    val speed = when (listeningState.label.lowercase()) { "thinking" -> 2.2f; "speaking" -> 1.4f; else -> 0.65f }
+    val speed = when (listeningState.label.lowercase()) { "thinking", "searching" -> 2.2f; "speaking" -> 1.4f; "listening" -> 0.65f; else -> 0.25f }
     val isActive = listeningState != AiActivityState.STANDBY
     var rendererFailed by remember { androidx.compose.runtime.mutableStateOf(false) }
     val currentClick by rememberUpdatedState(onOrbClick)
     if (!rendererFailed) {
         OriginalEliteOrb(
             modifier = modifier.size(orbSize),
-            state = when (listeningState.label.lowercase()) { "listening" -> "listening"; "thinking" -> "thinking"; "speaking" -> "speaking"; else -> "idle" },
+            state = when (listeningState.label.lowercase()) { "listening" -> "listening"; "thinking" -> "thinking"; "searching" -> "searching"; "speaking" -> "speaking"; else -> "idle" },
             amplitude = amplitude,
             running = foreground && screenInteractive && (isActive || !reduced),
-            frameMs = if (isActive) frameMs else maxOf(33L, frameMs),
+            frameMs = if (isActive) frameMs else maxOf(100L, frameMs),
             reduced = reduced,
             onClick = { currentClick() },
             onFailure = { rendererFailed = true }
@@ -129,7 +129,7 @@ fun SapphireMicOrb(
     var timeSeconds by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(frameMs, foreground, screenInteractive, isActive, reduced, speed) {
         if (!foreground || !screenInteractive || (!isActive && reduced)) return@LaunchedEffect
-        val minFrameNanos = (if (isActive) frameMs else maxOf(frameMs, 66L)) * 1_000_000L
+        val minFrameNanos = (if (isActive) frameMs else maxOf(frameMs, 100L)) * 1_000_000L
         var lastTick = 0L
         var lastEmit = 0L
         while (true) {
@@ -171,7 +171,12 @@ fun SapphireMicOrb(
             val haloRadius = minDim * 0.425f * (1f + amplitude * 0.18f)
             val haloHeight = haloRadius * cos(1.1f)
             val haloTop = Offset(center.x - haloRadius, center.y - haloHeight)
-            drawOval(Color(0xFF38BDF8).copy(alpha = 0.35f), topLeft = haloTop,
+            val telemetryColor = when (listeningState) {
+                AiActivityState.THINKING, AiActivityState.SEARCHING -> Color(0xFFFFC65A)
+                AiActivityState.SPEAKING -> Color(0xFF23E6B2)
+                else -> Color(0xFF38BDF8)
+            }
+            drawOval(telemetryColor.copy(alpha = 0.35f), topLeft = haloTop,
                 size = Size(haloRadius * 2f, haloHeight * 2f), style = Stroke(width = (minDim * 0.006f).coerceAtLeast(1f)))
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && orbShader != null) {
                 orbShader.setFloatUniform("iResolution", size.width, size.height)
@@ -184,6 +189,16 @@ fun SapphireMicOrb(
                 shaderBrush?.let { drawRect(brush = it) }
             } else {
                 drawMinimalGlassOrb(center, minDim * 0.324f, amplitude, timeSeconds, isActive, listeningState)
+            }
+            // Lightweight calibrated outer dial also survives a WebGL/AGSL fallback.
+            for (i in 0 until 48) {
+                val a = timeSeconds * 0.12f + i * (2f * PI.toFloat() / 48f)
+                val unit = Offset(cos(a), sin(a))
+                val outer = minDim * 0.465f
+                val inner = outer - minDim * (if (i % 4 == 0) 0.027f else 0.012f)
+                drawLine(telemetryColor.copy(alpha = if (i % 4 == 0) 0.8f else 0.4f),
+                    start = center + unit * inner, end = center + unit * outer,
+                    strokeWidth = (minDim * 0.004f).coerceAtLeast(1f))
             }
         }
     }
@@ -330,8 +345,8 @@ private fun DrawScope.drawMinimalGlassOrb(center: Offset, baseRadius: Float, amp
     val blue = Color(0xFF145BFF)
     val violet = Color(0xFFAA54FF)
     val accent = when (state) {
-        AiActivityState.THINKING -> violet
-        AiActivityState.SPEAKING -> Color(0xFF68EFFF)
+        AiActivityState.THINKING, AiActivityState.SEARCHING -> Color(0xFFFFC65A)
+        AiActivityState.SPEAKING -> Color(0xFF23E6B2)
         else -> cyan
     }
     // Floating light bloom and elliptical reflection beneath the sphere.

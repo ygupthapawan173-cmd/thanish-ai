@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>JARVIS Liquid Plasma Orb</title>
+<title>JARVIS Neural Reactor</title>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body { width: 100%; height: 100%; overflow: hidden; background: transparent; }
@@ -76,7 +76,7 @@
       gl_FragColor = vec4(col, clamp(0.88 + fresnel * 0.12, 0.0, 1.0));
     }
   `;
-  const geo = new THREE.IcosahedronGeometry(1.35, 32);
+  const geo = new THREE.IcosahedronGeometry(1.03, 5);
   const mat = new THREE.ShaderMaterial({
     vertexShader, fragmentShader, uniforms: U, transparent: true
   });
@@ -89,8 +89,63 @@
   const halo = new THREE.Mesh(haloGeo, haloMat);
   halo.rotation.x = 1.1;
   scene.add(halo);
+  // Local-only Dyson mechanics: bounded draw calls, no textures or remote assets.
+  const mechanics = [];
+  function gear(radius, teeth, tiltX, tiltY) {
+    const points = [];
+    for (let i = 0; i < teeth * 4; i++) {
+      const theta = i * Math.PI * 2 / (teeth * 4);
+      const r = radius + ((i % 4 === 1 || i % 4 === 2) ? 0.045 : 0);
+      points.push(new THREE.Vector3(Math.cos(theta) * r, Math.sin(theta) * r, 0));
+    }
+    const geometry = new THREE.BufferGeometry().setFromPoints(points);
+    const material = new THREE.LineBasicMaterial({ color: 0x37cfff, transparent: true, opacity: 0.78 });
+    const group = new THREE.Group();
+    group.rotation.set(tiltX, tiltY, 0);
+    group.add(new THREE.LineLoop(geometry, material));
+    const ticks = [];
+    for (let i = 0; i < 60; i++) {
+      const a = i * Math.PI * 2 / 60;
+      const inner = radius - (i % 5 === 0 ? 0.13 : 0.055);
+      ticks.push(new THREE.Vector3(Math.cos(a) * inner, Math.sin(a) * inner, 0),
+                 new THREE.Vector3(Math.cos(a) * radius, Math.sin(a) * radius, 0));
+    }
+    const tickGeometry = new THREE.BufferGeometry().setFromPoints(ticks);
+    const tickMaterial = new THREE.LineBasicMaterial({ color: 0x78eaff, transparent: true, opacity: 0.52 });
+    group.add(new THREE.LineSegments(tickGeometry, tickMaterial));
+    scene.add(group);
+    mechanics.push({ group, geometry, material, tickGeometry, tickMaterial });
+  }
+  gear(1.23, 24, 0.35, 0.2);
+  gear(1.55, 36, 1.05, 0.28);
+  gear(1.84, 48, 0.2, 0.97);
+  const cageGeo = new THREE.IcosahedronGeometry(1.43, 1);
+  const cageMat = new THREE.MeshBasicMaterial({ color: 0x36d9ff, wireframe: true, transparent: true, opacity: 0.22 });
+  const cage = new THREE.Mesh(cageGeo, cageMat);
+  const nodeMat = new THREE.PointsMaterial({ color: 0x92efff, size: 0.026, transparent: true, opacity: 0.82 });
+  cage.add(new THREE.Points(cageGeo, nodeMat));
+  scene.add(cage);
+  const palettes = {
+    idle: [0x0e78c8, 0x1956b3],
+    listening: [0x20dfff, 0x1d65ff],
+    thinking: [0xffc558, 0xe3284f],
+    searching: [0xffd773, 0xec3654],
+    speaking: [0x32e4ff, 0x18e8a1]
+  };
+  function applyPalette() {
+    const pair = palettes[state] || palettes.idle;
+    U.uColorA.value.setHex(pair[0]);
+    U.uColorB.value.setHex(pair[1]);
+    haloMat.color.setHex(pair[0]);
+    cageMat.color.setHex(pair[0]);
+    nodeMat.color.setHex(pair[1]);
+    mechanics.forEach((m, i) => {
+      m.material.color.setHex(pair[i % 2]);
+      m.tickMaterial.color.setHex(pair[0]);
+    });
+  }
   let state = "idle", extAudio = 0, extTime = 0, velX = 0, velY = 0, drag = false, px = 0, py = 0;
-  let running = false, frameBudget = 33, dprLimit = 2, raf = 0, last = 0, disposed = false;
+  let running = false, frameBudget = 33, dprLimit = 2, raf = 0, idleTimer = 0, last = 0, disposed = false;
   stage.addEventListener("pointerdown", e => { drag = true; px = e.clientX; py = e.clientY; });
   window.addEventListener("pointermove", e => {
     if (!drag) return;
@@ -112,23 +167,30 @@
     renderOnce();
   }
   function schedule() {
-    if (!raf && running && !disposed && !document.hidden) raf = requestAnimationFrame(animate);
+    if (raf || idleTimer || !running || disposed || document.hidden) return;
+    if (state === "idle") {
+      idleTimer = setTimeout(() => {
+        idleTimer = 0;
+        if (running && !disposed && !document.hidden) raf = requestAnimationFrame(animate);
+      }, Math.max(100, frameBudget));
+    } else raf = requestAnimationFrame(animate);
   }
   function pause() {
     if (raf) cancelAnimationFrame(raf);
-    raf = 0; last = 0;
+    if (idleTimer) clearTimeout(idleTimer);
+    raf = 0; idleTimer = 0; last = 0;
   }
   function animate(now) {
     raf = 0;
     if (!running || disposed || document.hidden) return;
     schedule();
     if (last && now - last < frameBudget - 1) return;
-    const dt = last ? Math.min((now - last) / 1000, 0.1) : 0.016;
+    const dt = last ? Math.min((now - last) / 1000, 0.15) : 0.016;
     last = now;
-    // The original shape and shader remain unchanged; only actual microphone/playback
-    // amplitude is used. Never fabricate speech-driven movement on stale PCM.
-    const activeAudio = now - extTime < 250 ? extAudio : 0;
-    const targetSpeed = state === "thinking" ? 2.2 : state === "speaking" ? 1.4 : 0.65;
+    // Only real, fresh microphone/playback energy drives the audio response.
+    const activeAudio = (state === "listening" || state === "speaking") && now - extTime < 250 ? extAudio : 0;
+    const reasoning = state === "thinking" || state === "searching";
+    const targetSpeed = reasoning ? 2.2 : state === "speaking" ? 1.4 : state === "idle" ? 0.25 : 0.65;
     U.uSpeed.value += (targetSpeed - U.uSpeed.value) * Math.min(1, dt * 4);
     U.uTime.value += dt * U.uSpeed.value;
     U.uAmp.value += (activeAudio - U.uAmp.value) * Math.min(1, dt * 10);
@@ -136,7 +198,17 @@
     sphere.rotation.x += velX;
     velX *= 0.92; velY *= 0.92;
     halo.rotation.z -= dt * 0.4;
-    halo.scale.setScalar(1 + U.uAmp.value * 0.18);
+    const breath = state === "idle" ? Math.sin(U.uTime.value * 2) * 0.012 : 0;
+    halo.scale.setScalar(1 + breath + U.uAmp.value * 0.18);
+    sphere.scale.setScalar(1 + breath);
+    cage.rotation.y += dt * (reasoning ? 0.8 : 0.14);
+    cage.rotation.x += dt * 0.12;
+    cage.scale.setScalar(1 + breath + U.uAmp.value * 0.09);
+    mechanics.forEach((m, i) => {
+      const spin = reasoning ? 1.9 : state === "idle" ? 0.10 : 0.42;
+      m.group.rotation.z += dt * spin * (i % 2 ? -1 : 1) * (1 + i * 0.2);
+      m.group.scale.setScalar(1 + U.uAmp.value * (0.035 + i * 0.018));
+    });
     renderOnce();
   }
   window.addEventListener("resize", resize);
@@ -144,12 +216,16 @@
   canvas.addEventListener("webglcontextlost", e => { e.preventDefault(); pause(); document.title = "JARVIS_ORB_FAILED"; });
   window.addEventListener("pagehide", () => {
     pause(); disposed = true;
-    geo.dispose(); mat.dispose(); haloGeo.dispose(); haloMat.dispose(); renderer.dispose();
+    geo.dispose(); mat.dispose(); haloGeo.dispose(); haloMat.dispose();
+    cageGeo.dispose(); cageMat.dispose(); nodeMat.dispose();
+    mechanics.forEach(m => { m.geometry.dispose(); m.material.dispose(); m.tickGeometry.dispose(); m.tickMaterial.dispose(); });
+    renderer.dispose();
   });
   resize();
   window.JarvisOrb = {
     update: function(nextState, lvl, active, budget, pixelLimit) {
-      state = nextState;
+      if (state !== nextState) { state = nextState; applyPalette(); }
+      else if (state === "idle") applyPalette();
       extAudio = Math.max(0, Math.min(1, Number(lvl) || 0));
       extTime = performance.now();
       frameBudget = Math.max(16, Math.min(100, Number(budget) || 33));

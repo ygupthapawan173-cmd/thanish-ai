@@ -423,12 +423,14 @@ class GeminiLiveDuplexEngine(
         discoveryJob = scope.launch {
             val digest = keyDigest(key)
             val warming = synchronized(this@GeminiLiveDuplexEngine) { prewarmJob?.takeIf { prewarmDigest == digest } }
-            warming?.join()
+            if (warming != null) withTimeoutOrNull(500L) { warming.join() }
             val cached = synchronized(this@GeminiLiveDuplexEngine) {
                 verifiedCatalog?.takeIf { it.keyDigest == digest &&
                     SystemClock.elapsedRealtime() - it.verifiedAtMs in 0L..300_000L }
             }
-            val discovery = if (cached == null) ModelDiscoveryService().discoverGeminiModels(key) else null
+            val discovery = if (cached == null) withTimeoutOrNull(com.example.voice.VoiceSessionDeadlinePolicy.SETUP_TIMEOUT_MS) {
+                ModelDiscoveryService().discoverGeminiModels(key)
+            } else null
             val models = cached?.models ?: discovery?.getOrNull()?.liveVoiceModels.orEmpty()
             synchronized(this@GeminiLiveDuplexEngine) {
                 if (generation == connectionGeneration && wanted) {
@@ -452,7 +454,8 @@ class GeminiLiveDuplexEngine(
                             val authCode = listOf(401, 403).firstOrNull { safe.contains("HTTP $it") }
                             if (authCode != null) main.post { onAuthRejected(key, authCode) }
                             "Live model discovery failed: $safe"
-                        } else "No requested Live model discovered for this key"
+                        } else if (cached == null && discovery == null) "Live model discovery timed out"
+                        else "No requested Live model discovered for this key"
                         _state.value = LiveDuplexState(error = reason, statusText = "Live Disconnected")
                     } else openSession()
                 }
@@ -596,7 +599,7 @@ class GeminiLiveDuplexEngine(
                 }
             }
             setupTimeout = scope.launch {
-                delay(12_000L)
+                delay(com.example.voice.VoiceSessionDeadlinePolicy.SETUP_TIMEOUT_MS)
                 synchronized(this@GeminiLiveDuplexEngine) {
                     if (token == session && !_state.value.isConnected) fail(token, "Live setup timeout")
                 }
@@ -894,7 +897,7 @@ class GeminiLiveDuplexEngine(
         val attemptedTool = turnDeviceAttempted || liveToolCallsThisTurn > 0 || turnUsedSearch
         val recaptureAllowed = !singleTurnComplete && !attemptedTool && !turnHasNativeAudio
         val recoveredCommand = confirmedDeviceInput.trim().takeIf {
-            backgroundOwned && authCode == null && isAllowed() && LiveSearchProtocol.canRecoverUnansweredInput(
+            authCode == null && isAllowed() && LiveSearchProtocol.canRecoverUnansweredInput(
                 it, wakeGreetingPending, singleTurnComplete, searchPending || turnDeviceClaimed, attemptedTool, turnHasNativeAudio)
         }
         val quota = GeminiModelSelectionPolicy.isQuota(message) || httpCode == 429
@@ -926,8 +929,8 @@ class GeminiLiveDuplexEngine(
             authCode == null && (quota || unavailable) && retryCount == 0 &&
             SystemClock.elapsedRealtime() - wakeStartedAtMs in 0L..18_000L
         val completed = !recaptureAllowed || searchPending || (wakeGreetingPending && !retryGreeting) ||
-            (backgroundOwned && (inputTranscript.isNotBlank() || message == "Live turn completed without audio" ||
-                message == "Live command listening timed out"))
+            message in setOf("Live setup timeout", "Live turn completed without audio", "Live command listening timed out") ||
+            (backgroundOwned && inputTranscript.isNotBlank())
         ++session
         closeSession()
         inputTranscript.clear()

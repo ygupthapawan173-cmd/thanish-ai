@@ -84,7 +84,7 @@ internal object VoiceSpeechPolicy {
         for (i in 0 until length / 2) {
             val dry = b.getShort(44 + i * 2).toInt()
             val echo = if (i >= delay) b.getShort(44 + (i - delay) * 2).toInt() else 0
-            out.putShort(44 + i * 2, ((dry * 3 + echo) / 4).coerceIn(-32768, 32767).toShort())
+            out.putShort(44 + i * 2, ((dry * 85 + echo * 15) / 100).coerceIn(-32768, 32767).toShort())
         }
         return result
     }

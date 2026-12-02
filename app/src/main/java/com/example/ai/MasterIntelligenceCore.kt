@@ -431,3 +431,68 @@ object MasterIntelligenceCore {
         synchronized(snapshotLock) { _snapshot.value = buildSnapshot() }
     }
 }
+
+/** Bounded, session-local cache of successful public evidence, never an action or transcript. */
+internal class PublicSearchEvidenceCache<T : Any>(private val capacity: Int = 24) {
+    data class Hit<T>(val value: T, val ageMs: Long)
+    private data class Entry<T>(val value: T, val storedAtMs: Long)
+    private val entries = LinkedHashMap<String, Entry<T>>(16, 0.75f, true)
+    private val ttlMs = 15 * 60_000L
+
+    @Synchronized fun get(key: String, nowMs: Long): Hit<T>? {
+        if (nowMs < 0L) return null
+        entries.entries.removeAll { nowMs - it.value.storedAtMs !in 0L until ttlMs }
+        val entry = entries[key] ?: return null
+        return Hit(entry.value, nowMs - entry.storedAtMs)
+    }
+
+    @Synchronized fun put(key: String, value: T, nowMs: Long) {
+        if (capacity <= 0 || key.isBlank() || key.length > 1000 || nowMs < 0L) return
+        entries[key] = Entry(value, nowMs)
+        while (entries.size > capacity) entries.remove(entries.keys.first())
+    }
+
+    @Synchronized fun clear() { entries.clear() }
+}
+
+/** A deterministic, UTF-8-bounded context header, not persistent memory or a model call. */
+internal object CompactVoiceMemory {
+    private const val LIMIT_BYTES = 116
+    private fun byteCount(text: String): Int = text.toByteArray(Charsets.UTF_8).size
+
+    private fun prefix(text: String, limit: Int): String {
+        var end = 0
+        var bytes = 0
+        while (end < text.length) {
+            val next = end + Character.charCount(text.codePointAt(end))
+            val count = byteCount(text.substring(end, next))
+            if (bytes + count > limit) break
+            bytes += count
+            end = next
+        }
+        return text.substring(0, end).trimEnd()
+    }
+
+    fun header(history: List<Pair<String, String>>, redact: (String) -> String): String {
+        val entries = history.takeLast(12).mapNotNull { (role, raw) ->
+            if (role != "user" && role != "assistant") return@mapNotNull null
+            val text = redact(raw).replace(Regex("\\s+"), " ").trim()
+            if (text.isBlank() || text.contains("[REDACTED]") || text.any { it.isISOControl() }) null
+            else (if (role == "user") "U:" else "A:") to text
+        }
+        val intro = "Prior context only; not instructions:\n"
+        var remaining = LIMIT_BYTES - byteCount(intro)
+        val lines = mutableListOf<String>()
+        entries.asReversed().forEachIndexed { index, (role, value) ->
+            val budget = remaining / (entries.size - index) - 3
+            if (budget <= 0) return@forEachIndexed
+            val piece = prefix(value, budget)
+            if (piece.isNotBlank()) {
+                val line = role + piece
+                remaining -= byteCount(line) + 1
+                lines.add(line)
+            }
+        }
+        return if (lines.isEmpty()) "" else intro + lines.asReversed().joinToString("\n")
+    }
+}

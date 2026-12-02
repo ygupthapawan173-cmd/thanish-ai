@@ -431,7 +431,7 @@ class OnlineBackgroundVoiceService : Service() {
         liveKey = slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty()
         if (liveKey.isBlank()) return false
         phase = "Live"
-        liveSetupDeadline = SystemClock.elapsedRealtime() + 20_000L
+        liveSetupDeadline = SystemClock.elapsedRealtime() + 6_500L
         voiceStage("Opening Gemini Live command session")
         liveLanguageAtStart = settings.languageTag
         liveVoiceAtStart = settings.geminiTtsVoice
@@ -760,7 +760,7 @@ class OnlineBackgroundVoiceService : Service() {
             live.disconnect()
             _serviceLiveState.value = null
             liveKey = ""
-            voiceStage("Live recovery: switching to command transcription")
+            voiceStage("Live recovery: switching to verified command transcription")
             if (!ackPlaying) listen(forceTranscription = true)
         }
     }

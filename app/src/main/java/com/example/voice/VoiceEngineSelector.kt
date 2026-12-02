@@ -1,7 +1,7 @@
 package com.example.voice
 
 enum class StreamingVoiceEngineKind(val label: String) {
-    GEMINI_TRANSCRIBE_LIVE("Gemini 3.5 Transcribe Live"),
+    GEMINI_TRANSCRIBE_LIVE("Gemini Live transcription"),
     LOCAL_KEYWORD_WAKE("Online speech unavailable")
 }
 data class VoiceEngineBenchmark(
