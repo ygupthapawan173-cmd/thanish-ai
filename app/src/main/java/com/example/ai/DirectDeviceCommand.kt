@@ -3,8 +3,20 @@ package com.example.ai
 /** Only explicit, bounded utterances may cause a local device action. */
 internal object DirectDeviceCommand {
     data class Action(val tool: String, val argument: Any? = null)
-    val liveHardwareTools = setOf("toggle_flashlight", "set_media_volume", "adjust_media_volume", "get_battery_status")
-    val liveForegroundTools = setOf("open_app", "set_timer")
+    val liveHardwareTools = setOf("toggle_flashlight", "set_media_volume", "adjust_media_volume", "get_battery_status",
+        "set_brightness", "adjust_brightness", "media_control")
+    val liveForegroundTools = setOf("open_app", "set_timer", "open_system_settings", "open_website",
+        "browser_search", "youtube_search", "youtube_play", "youtube_fullscreen", "go_background", "navigate_device",
+        "scroll_screen")
+    val ordinaryTools = liveHardwareTools + liveForegroundTools
+    val sensitiveTools = setOf("dial_contact", "whatsapp_draft", "whatsapp_call")
+    data class Draft(val target: String, val message: String)
+    data class WhatsAppCall(val target: String, val video: Boolean)
+    fun confirmation(raw: String): Boolean? = when (raw.trim().lowercase(java.util.Locale.ROOT).trimEnd('.', '!', '?').trim()) {
+        "yes", "yeah", "yup", "send it", "confirm", "go ahead", "haan", "haanji", "avunu", "sare", "అవును", "సరే", "పంపించు" -> true
+        "no", "nope", "cancel", "stop", "abort", "nahi", "vaddu", "oddu", "వద్దు", "ఆపు", "క్యాన్సిల్" -> false
+        else -> null
+    }
     fun parsePlan(raw: String): List<Action>? {
         if (raw.length > 400) return null
         parse(raw)?.let { return listOf(it) }
@@ -14,8 +26,130 @@ internal object DirectDeviceCommand {
         if (actions.any { it.tool !in liveHardwareTools }) return null
         return actions
     }
+    private fun parseEliteCommand(q: String, original: String): Action? {
+        val brightness = "(?:screen )?(?:brightness|బ్రైట్నెస్|బ్రైట్‌నెస్)"
+        val percent = "(\\d{1,3}|zero|mute|min|minimum|lowest|silence|nil|off|ten|twenty|twenty five|quarter|thirty|forty|fifty|half|sixty|seventy|seventy five|eighty|ninety|hundred|full|max|maximum|highest|సగం)"
+        fun number(value: String): Int? = value.toIntOrNull()?.takeIf { it in 0..100 } ?: when (value) {
+            "zero", "mute", "min", "minimum", "lowest", "silence", "nil", "off" -> 0
+            "ten" -> 10; "twenty" -> 20; "twenty five", "quarter" -> 25; "thirty" -> 30
+            "forty" -> 40; "fifty", "half", "సగం" -> 50; "sixty" -> 60; "seventy" -> 70
+            "seventy five" -> 75; "eighty" -> 80; "ninety" -> 90
+            "hundred", "full", "max", "maximum", "highest" -> 100
+            else -> null
+        }
+        val b = Regex("^(?:(?:set|make|turn|put|bring) )?(?:the )?$brightness\\s*(?:to |at |is |ko |=\\s*)?$percent\\s*(?:%|percent|karo|శాతం)?(?: చేయి| పెట్టు)?$").matchEntire(q)
+        if (b != null) return number(b.groupValues[1])?.let { Action("set_brightness", it) }
+        if (q in setOf("increase brightness","brightness up","raise brightness","turn up brightness","more brightness","brighter","screen brighter","make it brighter","brightness badhao","brightness badha do","light badhao","బ్రైట్నెస్ పెంచు","బ్రైట్నెస్ పెంచండి")) return Action("adjust_brightness","up")
+        if (q in setOf("lower brightness","less brightness","turn down brightness","brightness down","reduce brightness","dim the screen","screen dimmer","make it dimmer","light kam","light kam karo","dim brightness","brightness kam","brightness kam karo","dimmer","decrease brightness","బ్రైట్నెస్ తగ్గించు","బ్రైట్నెస్ తగ్గించండి")) return Action("adjust_brightness","down")
+        if (q in setOf("brightest","maximum brightness","max brightness","full brightness")) return Action("set_brightness",100)
+        if (q in setOf("dimmest","lowest brightness","min brightness","minimum brightness")) return Action("set_brightness",0)
+        val vol = Regex("^(?:(?:set|make|turn|put) )?(?:the )?(?:media )?(?:volume|sound|వాల్యూమ్|సౌండ్)\\s*(?:to |at |ko )?$percent\\s*(?:%|percent|karo|శాతం)?(?: చేయి| పెట్టు)?$").matchEntire(q)
+        if (vol != null) return number(vol.groupValues[1])?.let { Action("set_media_volume", it) }
+        if (q in setOf("sound up","crank up","up the volume","volume badha do","make it louder","raise the volume","audio up","volume badhao","raise volume","awaz badhao","turn up volume","volume increase","awaz badha do","pump up the volume","more volume","louder")) return Action("adjust_media_volume","up")
+        if (q in setOf("sound down","lower the volume","volume kam karo","make it quieter","lower volume","audio down","volume kam","turn down volume","volume decrease","less volume","quieter","softer")) return Action("adjust_media_volume","down")
+        val media = when (q) {
+            "pause", "pause music", "pause song", "pause playback", "stop music", "pause video", "పాట ఆపు" -> "pause"
+            "resume", "resume music", "resume playback", "continue playing", "play music", "play song", "play", "పాట ప్లే చేయి" -> "play"
+            "next", "next song", "next track", "skip song", "skip to next", "తర్వాత పాట" -> "next"
+            "previous", "previous song", "previous track", "last song", "go to previous", "ముందు పాట" -> "previous"
+            else -> null
+        }
+        if (media != null) return Action("media_control",media)
+        if (Regex("^(?:(?:make it|go|make) )?full\\s*screen(?: mode| karo| kardo| kar do)?$").matches(q) ||
+            Regex("^(?:expand|maximi[sz]e) (?:the )?(?:video|screen|player)$").matches(q) ||
+            q in setOf("youtube fullscreen","youtube full screen","ఫుల్ స్క్రీన్ చేయి")) return Action("youtube_fullscreen")
+        if (q in setOf("go to background","go background","go in background","go in the background","minimize","minimize jarvis","hide jarvis","go to home screen","background me jao","background mein jao","background ki vellu","background po","background ch jao","background la ja","background e jao","send to background","go to sleep","sleep jarvis","enter standby","standby mode","so jao","paduko","sleep","బ్యాక్ గ్రౌండ్ లోకి వెళ్ళు")) return Action("go_background")
+        val nav = when(q) {
+            "go home","home screen","press home" -> "home"
+            "go back","press back","back" -> "back"
+            "open recent apps","recent apps","recents" -> "recents"
+            "open notifications","show notifications" -> "notifications"
+            else -> null
+        }
+        if (nav != null) return Action("navigate_device",nav)
+        if (q in setOf("scroll up","scroll down")) return Action("scroll_screen",q.substringAfter("scroll "))
+        val section = Regex("^(?:open|launch) (wifi|wi-fi|internet|bluetooth|display|brightness|sound|volume|battery|accessibility|general) settings$").matchEntire(q)
+        if (section != null) return Action("open_system_settings",section.groupValues[1])
+        if (q in setOf("open settings","launch settings","సెట్టింగ్స్ ఓపెన్ చేయి","సెట్టింగ్స్ తెరువు")) return Action("open_system_settings","general")
+        val youtubePlay = Regex("^play (?:on|in|from) youtube (.{1,160})$",RegexOption.IGNORE_CASE).matchEntire(original)
+            ?: Regex("^play (.{1,160}) (?:on|in|from) youtube$",RegexOption.IGNORE_CASE).matchEntire(original)
+            ?: Regex("^open youtube (?:and |& )?play (.{1,160})$",RegexOption.IGNORE_CASE).matchEntire(original)
+            ?: Regex("^(.{1,160}?) (?:song |gana |video |track )?(?:play karo|play kardo|chalao|laga do|chala do|bajao|baja do)$",RegexOption.IGNORE_CASE).matchEntire(original)
+        if (youtubePlay != null) return Action("youtube_play",youtubePlay.groupValues[1].trim())
+        if (q in setOf("play my favorite song","play favorite song","play my favourite song","play favourite song")) return Action("youtube_play","my favorite song")
+        val namedPlay = Regex("^(?:play|chalao|bajao) (?:a |the )?(?:song |video )?(.{1,160})$",RegexOption.IGNORE_CASE).matchEntire(original)
+        if (namedPlay != null && q !in setOf("play music","play song","play video") &&
+            namedPlay.groupValues[1].trim().lowercase(java.util.Locale.ROOT) !in setOf("something","anything","it","that","this","music","song","video","track"))
+            return Action("youtube_play",namedPlay.groupValues[1].trim())
+        val youtube = Regex("^(?:search (?:on |in )?youtube(?: for)?|youtube search(?: for)?) (.{1,160})$",RegexOption.IGNORE_CASE).matchEntire(original)
+            ?: Regex("^search (?:for )?(.{1,160}) (?:on|in) youtube$",RegexOption.IGNORE_CASE).matchEntire(original)
+            ?: Regex("^open youtube (?:and |& )?search (.{1,160})$",RegexOption.IGNORE_CASE).matchEntire(original)
+            ?: Regex("^(.{1,160}) (?:youtube pe search karo|youtube search karo)$",RegexOption.IGNORE_CASE).matchEntire(original)
+        if (youtube != null) return Action("youtube_search",youtube.groupValues[1].trim())
+        val browser = Regex("^(?:search (?:on |in )?(?:chrome|google)(?: for)?|chrome search(?: for)?) (.{1,200})$",RegexOption.IGNORE_CASE).matchEntire(original)
+            ?: Regex("^search (.{1,200}) (?:on|in) (?:chrome|google)$",RegexOption.IGNORE_CASE).matchEntire(original)
+            ?: Regex("^(.{1,200}) (?:google karo|google pe search karo|chrome pe search karo)$",RegexOption.IGNORE_CASE).matchEntire(original)
+        if (browser != null) return Action("browser_search",browser.groupValues[1].trim())
+        val website = Regex("^(?:open website|open site|visit website|visit site|open url|navigate to|visit|open) (.{1,330})$",RegexOption.IGNORE_CASE).matchEntire(original)
+        if (website != null) {
+            val body = website.groupValues[1].trim()
+            val parts = body.split(Regex("\\s*(?:,| and | then | మరియు )\\s*",RegexOption.IGNORE_CASE))
+            if (parts.size in 1..4) {
+                val urls = parts.map { publicWebsite(it) }
+                if (urls.all { it != null }) return Action("open_website",urls.filterNotNull().distinct())
+            }
+        }
+        val msg = Regex("^(?:send (?:a )?whatsapp message to|whatsapp message to|message on whatsapp to) ([^:\\n]{1,80}):\\s*(.{1,500})$",RegexOption.IGNORE_CASE).matchEntire(original)
+            ?: Regex("^(?:whatsapp|message) (.{1,80}?) (?:on whatsapp )?(?:saying|message) (.{1,500})$",RegexOption.IGNORE_CASE).matchEntire(original)
+            ?: Regex("^(?:send (?:a )?whatsapp message to|whatsapp message to|send whatsapp to|whatsapp to) ([\\p{L}\\p{M}\\p{N}+_-]{1,80}) (?:that |saying )?(.{1,500})$",RegexOption.IGNORE_CASE).matchEntire(original)
+            ?: Regex("^([\\p{L}\\p{M}\\p{N}+_-]{1,80}) ko whatsapp (?:message|msg)?\\s*(?:bhejo|karo|bhej do)\\s*(.{1,500})$",RegexOption.IGNORE_CASE).matchEntire(original)
+        if (msg != null) return Action("whatsapp_draft",Draft(msg.groupValues[1].trim(),msg.groupValues[2].trim()))
+        val wa = Regex("^(?:whatsapp (voice|video) call|(?:make (?:a )?)?(voice|video) call on whatsapp) (?:to )?(.{1,80})$",RegexOption.IGNORE_CASE).matchEntire(original)
+        if (wa != null) return Action("whatsapp_call",WhatsAppCall(wa.groupValues[3].trim(),
+            (wa.groupValues[1]+wa.groupValues[2]).equals("video",true)))
+        val waVoice = Regex("^(?:whatsapp call(?: to)?|make a whatsapp call to) (.{1,80})$",RegexOption.IGNORE_CASE).matchEntire(original)
+            ?: Regex("^call (.{1,80}) on whatsapp$",RegexOption.IGNORE_CASE).matchEntire(original)
+            ?: Regex("^(.{1,80}) ko whatsapp call (?:karo|lagao|kardo)$",RegexOption.IGNORE_CASE).matchEntire(original)
+        if (waVoice != null) return Action("whatsapp_call",WhatsAppCall(waVoice.groupValues[1].trim(),false))
+        val call = Regex("^(?:make (?:a )?(?:phone )?call to|phone call to|call(?: to)?|dial|phone) ([\\p{L}\\p{M}\\p{N}+ .()_-]{1,80})$",RegexOption.IGNORE_CASE).matchEntire(original)
+            ?: Regex("^([\\p{L}\\p{M}\\p{N}+ .()_-]{1,80}) (?:ki call chey|call chey|కి కాల్ చేయి|కి ఫోన్ చేయి|ko call karo|ko call lagao|ko phone karo|ko phone lagao)$",RegexOption.IGNORE_CASE).matchEntire(original)
+        if (call != null) {
+            val target = call.groupValues[1].trim()
+            if (target.lowercase(java.util.Locale.ROOT) !in setOf("him","her","them","someone","anyone","later","back") &&
+                !Regex("\\b(and|then|or|not|after|before|if|whatsapp|video)\\b",RegexOption.IGNORE_CASE).containsMatchIn(target)) return Action("dial_contact",target)
+        }
+        return null
+    }
+    private fun publicWebsite(raw: String): String? {
+        val value = raw.trim().trimEnd(',', ';', '.', '!')
+        val alias = when(value.lowercase(java.util.Locale.ROOT)) {
+            "google flow","flow website","flow ai","flow" -> "https://flow.google.com"
+            "chatgpt website","chatgpt site" -> "https://chatgpt.com"
+            "canva website","canva site" -> "https://www.canva.com"
+            "gemini website","gemini site" -> "https://gemini.google.com"
+            "runway","runway website" -> "https://runwayml.com"
+            "pika","pika website" -> "https://pika.art"
+            "luma","luma website" -> "https://lumalabs.ai"
+            "midjourney","midjourney website" -> "https://www.midjourney.com"
+            "kling","kling website" -> "https://klingai.com"
+            else -> value
+        }
+        val url = if (alias.startsWith("https://",true) || alias.startsWith("http://",true)) alias else "https://"+alias
+        return runCatching {
+            val uri = java.net.URI(url)
+            val host = uri.host ?: return null
+            if (uri.scheme.lowercase(java.util.Locale.ROOT) !in setOf("http","https") ||
+                uri.userInfo != null || uri.port !in setOf(-1,80,443) ||
+                !host.matches(Regex("(?i)(?:[a-z0-9-]+\\.)+(?:com|in|org|net|io|co|dev|app|ai|gov|edu|me|tech|info|online|xyz|site|store|cc|tv|uk|us|ca|de|fr|jp|cn|biz)"))) null else uri.toASCIIString()
+        }.getOrNull()
+    }
+
     fun parse(raw: String): Action? {
         if (raw.length > 400) return null
+        val original = raw.trim().trimEnd('.', '!').trim()
+            .replace(Regex("^(?:(?:hey|hi|hello|ok|okay) )?jarvis[, :]+", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("^(?:(?:హే|హేయ్|ఏ) )?జార్విస్[ ,:]+"), "")
+            .replace(Regex("^(?:(?:can|could|would) you |please |just )+", RegexOption.IGNORE_CASE), "")
         val q = raw.lowercase(java.util.Locale.ROOT).trim().trimEnd('.', '!').trim()
             .replace(Regex("[\\u200C\\u200D]"), "")
             .replace(Regex("\\s+"), " ").replace(Regex("^(?:(?:hey|hi|hello|ok|okay) )?jarvis[, :]+"), "")
@@ -25,6 +159,9 @@ internal object DirectDeviceCommand {
         val core = normalizedDigits.replace(Regex("^(?:(?:హే|హేయ్|ఏ) )?జార్విస్[ ,:]+"), "")
             .replace(Regex("^(?:(?:can|could|would) you |please |just )+"), "")
             .removeSuffix(" please").trim()
+        if (!SmartActionPolicy.permits(core)) return null
+        val extra = parseEliteCommand(core.trimEnd('?').trim(), original)
+        if (extra != null) return extra
         val torch = "(?:flash[ -]?(?:light|lite)|flash|torch|light|batti|టార్చ్|ఫ్లాష్[‌ -]?లైట్|ఫ్లాష్[‌ -]?లైటు)"
         val on = "(?:on|ఆన్|chalu)"; val off = "(?:off|ఆఫ్|bandh|band)"
         val suffix = "(?: (?:chey|cheyi|cheyyi|cheyu|chesey|cheyandi|karo|pannu|veyi|చేయి|చెయ్|చెయ్యి|చేయండి|వేయి|చెయ్యండి|చేసేయ్|పెట్టు))?"

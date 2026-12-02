@@ -222,12 +222,75 @@ class PanduAccessibilityService : AccessibilityService() {
         if (ok) "Scrolled ${if (isDown) "down" else "up"}." else "Scroll cancelled."
     }
 
-    suspend fun clickNodeByText(targetText: String): String = withContext(Dispatchers.Main) {
+    /** Send at most once after spoken approval, only in the bound WhatsApp chat. */
+    internal suspend fun sendApprovedWhatsAppDraft(pkg: String,recipientLabel: String,number: String,message: String): Boolean =
+        withContext(Dispatchers.Main) {
+            if (pkg !in setOf("com.whatsapp","com.whatsapp.w4b") || number.isBlank() ||
+                recipientLabel.isBlank() || message.isBlank() || message.length > 500) return@withContext false
+            fun digits(value: String): String = value.filter { it in '0'..'9' }
+            fun targetMatches(value: String): Boolean {
+                if (value.isBlank()) return false
+                val phoneLike = value.all { it.isDigit() || it in "+ ()-" }
+                return if (phoneLike) {
+                    val actual = digits(value)
+                    actual == number || (number.length==12 && number.startsWith("91") && actual==number.drop(2))
+                } else recipientLabel.equals(value.trim(),true)
+            }
+            withTimeoutOrNull(7_000L) {
+                while (available()) {
+                    val root = rootInActiveWindow
+                    if (root?.packageName?.toString() == pkg && root != null) {
+                        val headers = listOf("conversation_contact_name","conversation_contact","conversation_contact_name_text")
+                            .flatMap { root.findAccessibilityNodeInfosByViewId(pkg+":id/"+it).orEmpty() }
+                        val matchedHeader = headers.any { node ->
+                            node.isVisibleToUser && targetMatches(node.text?.toString().orEmpty())
+                        }
+                        val entry = root.findAccessibilityNodeInfosByViewId(pkg+":id/entry").orEmpty()
+                            .filter { it.isVisibleToUser && it.isEditable && !it.isPassword }.singleOrNull()
+                        val buttons = listOf("send","send_btn")
+                            .flatMap { root.findAccessibilityNodeInfosByViewId(pkg+":id/"+it).orEmpty() }
+                            .filter { it.isVisibleToUser && it.isEnabled && it.isClickable && !it.isPassword &&
+                                !it.contentDescription?.toString().orEmpty().contains("voice",true) &&
+                                !it.contentDescription?.toString().orEmpty().contains("microphone",true) }
+                            .distinct()
+                        if (matchedHeader && entry?.text?.toString()==message && buttons.size==1 &&
+                            available() && rootInActiveWindow?.packageName?.toString()==pkg) {
+                            // Never retry a dispatched send, even if the UI does not update.
+                            return@withTimeoutOrNull buttons.single().performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                        }
+                    }
+                    delay(150L)
+                }
+                false
+            } == true
+        }
+
+    internal suspend fun youtubeFullscreen(): String = withContext(Dispatchers.Main) {
+        val pkg = "com.google.android.youtube"
+        if (!foregroundPackageMatches(pkg)) return@withContext "Open a YouTube video first."
+        val button = rootInActiveWindow?.findAccessibilityNodeInfosByViewId(pkg+":id/fullscreen_button").orEmpty()
+            .filter { it.isVisibleToUser && it.isEnabled && it.isClickable }.singleOrNull()
+        if (button != null && foregroundPackageMatches(pkg)) {
+            return@withContext if (button.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                "YouTube fullscreen requested; player state not verified." else "Could not switch fullscreen."
+        }
+        val labels = listOf("Full screen","Enter full screen","Fullscreen","ఫుల్ స్క్రీన్")
+        for (label in labels) {
+            if (!foregroundPackageMatches(pkg)) return@withContext "YouTube is no longer active."
+            val result = clickNodeByText(label,pkg)
+            if (!result.startsWith("Could not find control")) return@withContext result
+        }
+        "Could not find YouTube fullscreen control."
+    }
+
+    suspend fun clickNodeByText(targetText: String, requiredPackage: String? = null): String = withContext(Dispatchers.Main) {
         if (!available()) return@withContext "Accessibility unavailable or device locked."
         val q = targetText.trim()
         if (q.isEmpty()) return@withContext "Target empty."
         runCatching {
             val root = rootInActiveWindow ?: return@withContext "No active window."
+            if (requiredPackage != null && root.packageName?.toString()!=requiredPackage)
+                return@withContext "Approved app is not active."
             val exact = mutableListOf<AccessibilityNodeInfo>()
             val pending = java.util.ArrayDeque<AccessibilityNodeInfo>()
             pending.add(root)
@@ -258,6 +321,8 @@ class PanduAccessibilityService : AccessibilityService() {
                 node = runCatching { node.parent }.getOrNull()
             }
             val target = node
+            if (!available() || (requiredPackage != null && rootInActiveWindow?.packageName?.toString()!=requiredPackage))
+                return@withContext "Action authorization expired."
             if (target != null && target.isClickable && target.isEnabled && target.isVisibleToUser && !target.isPassword) {
                 // Prefer semantic node dispatch. Never retry a possibly dispatched gesture.
                 if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) "Clicked '$q'."

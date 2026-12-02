@@ -122,8 +122,9 @@ class PhoneControlManager(private val context: Context) {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val clamped = percent.coerceIn(0, 100)
         val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-        val target = ((clamped / 100f) * maxVol).toInt()
-        am.setStreamVolume(AudioManager.STREAM_MUSIC, target, if (showSystemUi) AudioManager.FLAG_SHOW_UI else 0)
+        val target = kotlin.math.round(clamped * maxVol / 100.0).toInt().coerceIn(0,maxVol)
+        am.setStreamVolume(AudioManager.STREAM_MUSIC, target, if (showSystemUi) AudioManager.FLAG_SHOW_UI or AudioManager.FLAG_PLAY_SOUND else 0)
+        if (clamped == 0) runCatching { am.setStreamVolume(AudioManager.STREAM_NOTIFICATION,0,0) }
         if (maxVol <= 0 || am.getStreamVolume(AudioManager.STREAM_MUSIC) != target) "Volume request not verified."
         else "Media volume set to ${getMediaVolumePercent()}%."
     } catch (e: Exception) {
@@ -144,6 +145,17 @@ class PhoneControlManager(private val context: Context) {
 
     /** Verify a launch against the actual active accessibility window when consented. */
     suspend fun openAppVerified(appName: String): String = withContext(Dispatchers.Main) {
+        val canonical = SmartActionPolicy.canonicalAppLabel(appName).let { if (it == "cam") "camera" else it }
+        if (canonical in setOf("camera","gallery","settings")) {
+            val unlocked = runCatching { context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked == false }.getOrDefault(false)
+            if (!unlocked) return@withContext "Device locked; app launch blocked."
+            val native = when (canonical) {
+                "camera" -> Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
+                "gallery" -> Intent(Intent.ACTION_VIEW).setType("image/*")
+                else -> Intent(Settings.ACTION_SETTINGS)
+            }
+            if (startNative(native)) return@withContext "App launch requested: $canonical; foreground not verified."
+        }
         val matches = SmartActionPolicy.matchApp(appName, getInstalledLauncherApps())
         if (matches.isEmpty()) return@withContext "No installed app matched '$appName'."
         if (matches.size != 1) return@withContext "Multiple apps matched; specify one app."
@@ -171,10 +183,11 @@ class PhoneControlManager(private val context: Context) {
         val before = am.getStreamVolume(AudioManager.STREAM_MUSIC)
         val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         if (max <= 0) return "Volume request not verified."
-        am.adjustStreamVolume(AudioManager.STREAM_MUSIC, if (direction == "up") AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+        val step = java.lang.Math.round(max * 0.15).toInt().coerceAtLeast(1)
+        val target = (before + if (direction == "up") step else -step).coerceIn(0,max)
+        am.setStreamVolume(AudioManager.STREAM_MUSIC,target,AudioManager.FLAG_SHOW_UI or AudioManager.FLAG_PLAY_SOUND)
         val after = am.getStreamVolume(AudioManager.STREAM_MUSIC)
-        val verified = if (direction == "up") after > before || (before == max && after == max)
-            else after < before || (before == 0 && after == 0)
+        val verified = after == target
         return if (verified && after in 0..max) "Media volume set to ${after * 100 / max}%."
             else "Volume request not verified."
     }
@@ -197,8 +210,8 @@ class PhoneControlManager(private val context: Context) {
     }
 
     fun callContactOrNumber(contactOrNumber: String): String {
-        val resolved = contactsHelper.resolvePhoneOrName(contactOrNumber)
-            ?: return "Could not find contact '$contactOrNumber'."
+        val resolved = resolveExplicitRecipient(contactOrNumber)
+            ?: return "Contact missing or ambiguous. Say exact contact name or phone number."
         val hasCall = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
         val intent = Intent(if (hasCall) Intent.ACTION_CALL else Intent.ACTION_DIAL, Uri.parse("tel:${resolved.phoneNumber}")).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -294,10 +307,182 @@ class PhoneControlManager(private val context: Context) {
         "Calendar error: ${e.message}"
     }
 
+    private fun startNative(intent: Intent): Boolean = try {
+        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+    } catch (_: Exception) { false }
+
+    internal fun resolveExplicitRecipient(target: String): ContactMatch? {
+        val name = target.trim()
+        if (name.matches(Regex("[+0-9 ()-]{7,30}"))) {
+            val number = name.filter { it in '0'..'9' || it == '+' }
+            return number.takeIf { it.matches(Regex("\\+?[0-9]{7,15}")) }?.let { ContactMatch(name,it) }
+        }
+        if (!contactsHelper.hasPermission() || name.length !in 1..80) return null
+        return contactsHelper.exactContact(name)
+    }
+
+    private fun brightnessPercent(): Int? = runCatching {
+        val resolver = context.contentResolver
+        val modern = runCatching { Settings.System.getFloat(resolver,"screen_brightness_float") }.getOrNull()
+        if (modern != null && modern.isFinite() && modern in 0f..1f) java.lang.Math.round(modern*100f)
+        else java.lang.Math.round(Settings.System.getInt(resolver,Settings.System.SCREEN_BRIGHTNESS).coerceIn(0,255)*100.0/255).toInt()
+    }.getOrNull()
+
+    fun setBrightness(percent: Int): String {
+        if (percent !in 0..100) return "Invalid brightness argument."
+        if (!Settings.System.canWrite(context)) {
+            if (AgentHudBus.isAppInForeground.value) startNative(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,Uri.parse("package:"+context.packageName)))
+            return "System Settings permission not granted. Allow modify system settings once for brightness."
+        }
+        return try {
+            val resolver = context.contentResolver
+            val raw = kotlin.math.round(percent * 255.0 / 100).toInt().coerceIn(1,255)
+            val mode = Settings.System.putInt(resolver,Settings.System.SCREEN_BRIGHTNESS_MODE,Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+            runCatching { Settings.System.putFloat(resolver,"screen_brightness_float",percent/100f) }
+            val write = Settings.System.putInt(resolver,Settings.System.SCREEN_BRIGHTNESS,raw)
+            if (mode && write && Settings.System.getInt(resolver,Settings.System.SCREEN_BRIGHTNESS) == raw)
+                "Screen brightness set to $percent%." else "Brightness request not verified."
+        } catch (e: Exception) { "Brightness error: "+(e.message ?: "unavailable") }
+    }
+    fun adjustBrightness(direction: String): String {
+        if (direction !in setOf("up","down")) return "Invalid brightness direction."
+        if (!Settings.System.canWrite(context)) {
+            if (AgentHudBus.isAppInForeground.value) startNative(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,Uri.parse("package:"+context.packageName)))
+            return "System Settings permission not granted. Allow modify system settings once for brightness."
+        }
+        val current = brightnessPercent() ?: return "Brightness status unavailable."
+        return setBrightness((current + if (direction=="up") 20 else -20).coerceIn(0,100))
+    }
+
+    fun mediaCommand(action: String): String {
+        val key = when(action) {
+            "play" -> android.view.KeyEvent.KEYCODE_MEDIA_PLAY
+            "pause" -> android.view.KeyEvent.KEYCODE_MEDIA_PAUSE
+            "next" -> android.view.KeyEvent.KEYCODE_MEDIA_NEXT
+            "previous" -> android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            else -> return "Invalid media command."
+        }
+        return try {
+            val am = context.getSystemService(AudioManager::class.java) ?: return "Media error: audio service unavailable."
+            am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,key))
+            am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP,key))
+            "Media $action requested; playback not verified."
+        } catch (e: Exception) { "Media error: "+(e.message ?: "unavailable") }
+    }
+
+    private fun browserIntent(url: String, preferredPackage: String? = "com.android.chrome"): Boolean {
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        if (uri.scheme !in setOf("http","https") || uri.host.isNullOrBlank() || uri.userInfo != null) return false
+        fun intent() = Intent(Intent.ACTION_VIEW,uri)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra("com.android.browser.application_id",context.packageName)
+        if (preferredPackage != null && startNative(intent().setPackage(preferredPackage))) return true
+        return startNative(intent())
+    }
+
+    suspend fun openWebsites(urls: org.json.JSONArray?): String {
+        if (urls == null || urls.length() !in 1..4) return "Invalid website list."
+        var dispatched = 0
+        for (i in 0 until urls.length()) {
+            kotlin.coroutines.coroutineContext.ensureActive()
+            if (context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked != false) break
+            if (!browserIntent(urls.optString(i))) break
+            dispatched++
+            if (i+1 < urls.length()) kotlinx.coroutines.delay(400L)
+        }
+        return if (dispatched == 0) "Could not open website."
+            else "$dispatched website launch request(s) dispatched; browser tabs not verified."
+    }
+    fun openBrowserSearch(query: String): String =
+        if (query.isBlank() || query.length > 200) "Invalid search query."
+        else if (browserIntent("https://www.google.com/search?q="+Uri.encode(query))) "Browser search requested; foreground not verified."
+        else "Could not open browser."
+    fun openYouTubeSearch(query: String): String =
+        if (query.isBlank() || query.length > 160) "Invalid YouTube query."
+        else if (browserIntent("https://www.youtube.com/results?search_query="+Uri.encode(query)+"&gl=IN&hl=en","com.google.android.youtube"))
+            "YouTube search opened for $query; select a video to play."
+        else "Could not open YouTube."
+
+    suspend fun openYouTubePlay(query: String): String {
+        if (query.isBlank() || query.length>160) return "Invalid YouTube query."
+        val videoId = runCatching {
+            val uri = Uri.parse(query)
+            when {
+                uri.scheme !in setOf("https","http") -> null
+                uri.host == "youtu.be" -> uri.pathSegments.firstOrNull()
+                uri.host in setOf("www.youtube.com","youtube.com","m.youtube.com") && uri.path=="/watch" -> uri.getQueryParameter("v")
+                else -> null
+            }
+        }.getOrNull()?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{11}")) }
+        if (videoId != null) return if(browserIntent("https://www.youtube.com/watch?v="+videoId,"com.google.android.youtube"))
+            "YouTube playback requested; player state not verified." else "Could not open YouTube video."
+        if (!browserIntent("https://www.youtube.com/results?search_query="+Uri.encode(query)+"&gl=IN&hl=en","com.google.android.youtube"))
+            return "Could not open YouTube."
+        val svc = PanduAccessibilityService.instance
+            ?: return "YouTube search opened; select the video."
+        val pkg = "com.google.android.youtube"
+        val ready = withTimeoutOrNull(4000L) {
+            while(!svc.foregroundPackageMatches(pkg)) kotlinx.coroutines.delay(150L)
+            true
+        } == true
+        if (!ready) return "YouTube search requested; player state not verified."
+        val match = svc.clickNodeByText(query,pkg)
+        return if (match.startsWith("Clicked") || match.startsWith("Tapped"))
+            "Requested YouTube playback for $query; player state not verified."
+        else "YouTube search opened for $query; select the intended video."
+    }
+
+    fun goBackground(): String = if (startNative(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)))
+        "Home screen requested; foreground not verified." else "Could not open Home screen."
+
+    private fun whatsappNumber(target: String): String? {
+        val n = resolveExplicitRecipient(target)?.phoneNumber ?: return null
+        val digits = n.filter { it in '0'..'9' }
+        // ELITE CAM's default dialing region was India. Preserve explicit international numbers.
+        return when {
+            n.startsWith("+") && digits.length in 7..15 -> digits
+            digits.length==10 -> "91"+digits
+            digits.length==11 && digits.startsWith("0") -> "91"+digits.drop(1)
+            digits.length in 11..15 -> digits
+            else -> null
+        }
+    }
+    suspend fun openWhatsAppDraft(target: String,message: String,recipientLabel: String): String {
+        if (message.isBlank() || message.length>500) return "Invalid WhatsApp message."
+        val number = whatsappNumber(target) ?: return "Contact missing or ambiguous."
+        val uri = Uri.parse("https://api.whatsapp.com/send").buildUpon()
+            .appendQueryParameter("phone",number).appendQueryParameter("text",message).build()
+        val pkg = when {
+            startNative(Intent(Intent.ACTION_VIEW,uri).setPackage("com.whatsapp")) -> "com.whatsapp"
+            startNative(Intent(Intent.ACTION_VIEW,uri).setPackage("com.whatsapp.w4b")) -> "com.whatsapp.w4b"
+            else -> return "Could not open WhatsApp."
+        }
+        val svc = PanduAccessibilityService.instance ?: return "WhatsApp draft opened. Confirm Send in WhatsApp."
+        return if (svc.sendApprovedWhatsAppDraft(pkg,recipientLabel,number,message))
+            "WhatsApp send requested; delivery not verified."
+        else "WhatsApp draft opened. Confirm Send in WhatsApp."
+    }
+    fun openWhatsAppCall(target: String,video: Boolean,allowDirect: Boolean): String {
+        val recipient = resolveExplicitRecipient(target) ?: return "Contact missing or ambiguous."
+        val number = whatsappNumber(recipient.phoneNumber) ?: return "Invalid WhatsApp phone number."
+        val type = if(video) "video" else "voice"
+        if (allowDirect) {
+            val data = contactsHelper.whatsappCallData(recipient.phoneNumber,video)
+            if (data != null && startNative(Intent(Intent.ACTION_VIEW).setDataAndType(data.first,data.second).setPackage("com.whatsapp")))
+                return "WhatsApp $type call requested; connection not verified."
+        }
+        val uri = Uri.parse("https://api.whatsapp.com/send").buildUpon().appendQueryParameter("phone",number).build()
+        val opened = startNative(Intent(Intent.ACTION_VIEW,uri).setPackage("com.whatsapp")) ||
+            startNative(Intent(Intent.ACTION_VIEW,uri).setPackage("com.whatsapp.w4b"))
+        return if (opened) "WhatsApp chat opened. Tap the $type call button." else "Could not open WhatsApp."
+    }
+
     fun openSystemSetting(section: String): String {
         val action = when (section.lowercase()) {
             "wifi", "wi-fi" -> Settings.ACTION_WIFI_SETTINGS
             "internet" -> Settings.ACTION_WIRELESS_SETTINGS
+            "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
             "brightness", "display" -> Settings.ACTION_DISPLAY_SETTINGS
             "sound", "volume", "dnd" -> Settings.ACTION_SOUND_SETTINGS
             "battery" -> Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS

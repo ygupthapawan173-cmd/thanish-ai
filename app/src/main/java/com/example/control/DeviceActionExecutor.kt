@@ -52,6 +52,13 @@ class DeviceActionExecutor(
             return blocked("Action blocked: no eligible unlocked foreground request.")
         if (name == "live_web_search" && !preferences.settings.value.webSearchGrounding)
             return blocked("Web search is disabled.")
+        val explicit = com.example.ai.DirectDeviceCommand.parsePlan(userRequest)?.singleOrNull()
+        if (explicit != null && explicit.tool == name && name in com.example.ai.DirectDeviceCommand.ordinaryTools) {
+            val expected = com.example.ai.LocalCommandRouter.arguments(explicit)
+            if (expected.length() == args.length() && expected.keys().asSequence().all { key ->
+                    expected.opt(key)?.toString() == args.opt(key)?.toString() && expected.has(key) && args.has(key)
+                }) return executeExplicitTool(name, expected, ::foregroundActionAllowed)
+        }
         val chain = if (name == "execute_approved_chain") {
             AgentExecutionPolicy.parseApprovedChain(args.optString("steps_json"))
                 ?: return blocked("Invalid or unsupported chain. No actions dispatched.")
@@ -126,19 +133,28 @@ class DeviceActionExecutor(
     }
 
     /** Local parsed command: preserve background hardware access only when biometric lock is off. */
-    internal suspend fun executeExplicitTool(name: String, args: JSONObject, allowed: () -> Boolean): ToolExecutionOutput {
+    internal suspend fun executeExplicitTool(name: String, args: JSONObject, allowed: () -> Boolean, approvedDraft: Boolean = false): ToolExecutionOutput {
         if (!allowed() || !deviceUnlocked()) return blocked("Device action no longer authorized.")
         // Explicit, local, low-risk user commands already carry the user's intent.
-        val directHardware = name in com.example.ai.DirectDeviceCommand.liveHardwareTools || name == "open_app"
+        val directHardware = name in com.example.ai.DirectDeviceCommand.ordinaryTools
+        if (name !in com.example.ai.DirectDeviceCommand.ordinaryTools &&
+            name !in com.example.ai.DirectDeviceCommand.sensitiveTools)
+            return blocked("Unsupported direct command.")
+        if (name == "whatsapp_draft" && !approvedDraft) return blocked("WhatsApp draft requires spoken confirmation.")
+        if (name in com.example.ai.DirectDeviceCommand.sensitiveTools && !foregroundActionAllowed())
+            return blocked("Unlock and open JARVIS for this action.")
         val needsBiometric = !directHardware && preferences.settings.value.biometricSafetyLock
         if (needsBiometric && (!foregroundActionAllowed() ||
                 !com.example.MainActivity.confirmDeviceActionBiometric(name)))
             return blocked("Unlock and open JARVIS for biometric approval.")
         coroutineContext.ensureActive()
-        if (!allowed() || !deviceUnlocked() ||
-            (!directHardware && preferences.settings.value.biometricSafetyLock && (!needsBiometric || !foregroundActionAllowed())))
+        if (!allowed() || !deviceUnlocked() || (!directHardware && !foregroundActionAllowed()) ||
+            (!directHardware && preferences.settings.value.biometricSafetyLock && !needsBiometric))
             return blocked("Device action authorization expired.")
-        return executeToolInternal(name, args, forceConfirmation = true)
+        // ELITE CAM-style exact local call commands are already explicit requests.
+        // The separate model/routine path still requires authorization.
+        return executeToolInternal(name, args, explicitCall = name in setOf("dial_contact","whatsapp_call"),
+            confirmedWhatsAppDraft = approvedDraft)
     }
 
     suspend fun executeTool(
@@ -153,7 +169,9 @@ class DeviceActionExecutor(
         args: JSONObject,
         webSearchRunner: suspend (String) -> String = { "Web search unavailable." },
         onActionLog: (String) -> Unit = {},
-        forceConfirmation: Boolean = false
+        forceConfirmation: Boolean = false,
+        explicitCall: Boolean = false,
+        confirmedWhatsAppDraft: Boolean = false
     ): ToolExecutionOutput {
         coroutineContext.ensureActive()
         if (name != "live_web_search" && !deviceUnlocked())
@@ -200,9 +218,23 @@ class DeviceActionExecutor(
                 "set_media_volume" -> args.optInt("percent", -1).takeIf { it in 0..100 }?.let { phoneControl.setMediaVolume(it) }
                     ?: "Invalid volume argument."
                 "adjust_media_volume" -> phoneControl.adjustMediaVolume(args.optString("direction"))
+                "set_brightness" -> phoneControl.setBrightness(args.optInt("percent",-1))
+                "adjust_brightness" -> phoneControl.adjustBrightness(args.optString("direction"))
+                "media_control" -> phoneControl.mediaCommand(args.optString("action"))
+                "open_website" -> phoneControl.openWebsites(args.optJSONArray("urls"))
+                "browser_search" -> phoneControl.openBrowserSearch(args.optString("query"))
+                "youtube_search" -> phoneControl.openYouTubeSearch(args.optString("query"))
+                "youtube_play" -> phoneControl.openYouTubePlay(args.optString("query"))
+                "youtube_fullscreen" -> PanduAccessibilityService.instance?.youtubeFullscreen()
+                    ?: "Accessibility is required to control YouTube fullscreen."
+                "go_background" -> phoneControl.goBackground()
+                "whatsapp_draft" -> if (confirmedWhatsAppDraft)
+                    phoneControl.openWhatsAppDraft(args.optString("target"),args.optString("message"),args.optString("recipient_label"))
+                    else "WhatsApp draft requires spoken confirmation."
+                "whatsapp_call" -> phoneControl.openWhatsAppCall(args.optString("target"),args.optBoolean("video"),allowDirect=explicitCall)
                 "dial_contact", "make_phone_call" -> {
                     val target = args.optString("contact_or_number").ifBlank { args.optString("phone_number") }
-                    if (confirmSensitive) phoneControl.dialForConfirmation(target)
+                    if (confirmSensitive && !explicitCall) phoneControl.dialForConfirmation(target)
                     else phoneControl.callContactOrNumber(target)
                 }
                 "get_battery_status" -> phoneControl.getBatterySummary()

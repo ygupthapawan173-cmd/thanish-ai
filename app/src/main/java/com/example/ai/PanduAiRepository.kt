@@ -276,7 +276,8 @@ class PanduAiRepository(
         val s = settingsProvider()
         val plan = MasterAiBrain.classifyAndPlan(prompt, s.intelligenceMode, configuredLanguage = s.languageTag,
             webSearchEnabled = s.webSearchGrounding, deepResearchEnabled = s.deepResearchEnabled)
-        if (DirectDeviceCommand.parsePlan(prompt) != null || OfflineUnitConverter.answer(prompt) != null || plan.releaseAction != null) return true
+        if ((localRouter.awaitingConfirmation() && DirectDeviceCommand.confirmation(prompt)!=null) ||
+            DirectDeviceCommand.parsePlan(prompt) != null || OfflineUnitConverter.answer(prompt) != null || plan.releaseAction != null) return true
         if (preferNativeSearch && !s.zeroQuotaWebSearch && s.webSearchGrounding && plan.requiresWebSearch && !plan.prefersDeepResearch) return false
         return plan.requiresWebSearch || plan.prefersDeepResearch || plan.intelligenceMode == IntelligenceMode.DEEP
     }
@@ -286,7 +287,7 @@ class PanduAiRepository(
         if (!settingsProvider().nativeLiveDeviceControl || !allowed() ||
             !LiveSearchProtocol.safeDevicePlan(command, command)) return null
         val plan = DirectDeviceCommand.parsePlan(command) ?: return null
-        val foregroundRequired = plan.any { it.tool in DirectDeviceCommand.liveForegroundTools }
+        val foregroundRequired = plan.any { it.tool in DirectDeviceCommand.sensitiveTools }
         fun permitted(): Boolean = settingsProvider().nativeLiveDeviceControl && allowed() &&
             (!foregroundRequired || com.example.control.AgentHudBus.isAppInForeground.value)
         if (!permitted()) return LocalRouteResult("Open JARVIS to use this command.", "", status = "blocked")
@@ -314,8 +315,8 @@ class PanduAiRepository(
         OfflineUnitConverter.answer(prompt)?.let { return@withContext Result.success(BackgroundSearchReply(it, nativeWebReply = true)) }
         val explicit = DirectDeviceCommand.parsePlan(prompt)
         if (explicit != null) {
-            if (explicit.any { it.tool !in DirectDeviceCommand.liveHardwareTools } || !allowExplicitLocal()) {
-                return@withContext Result.success(BackgroundSearchReply("Open JARVIS Command Voice to confirm this action."))
+            if (explicit.any { it.tool !in DirectDeviceCommand.ordinaryTools } || !allowExplicitLocal()) {
+                return@withContext Result.success(BackgroundSearchReply("Unlock and open JARVIS for this command."))
             }
             coroutineContext.ensureActive()
             if (!allowExplicitLocal()) return@withContext Result.failure(IllegalStateException("Device action no longer authorized"))
@@ -395,7 +396,8 @@ class PanduAiRepository(
             deepResearchEnabled = s.deepResearchEnabled
         )
         lastBrainPlan = plan
-        val isDirect = attachedImageBase64.isNullOrBlank() && DirectDeviceCommand.parsePlan(userMessage) != null
+        val isDirect = attachedImageBase64.isNullOrBlank() && (DirectDeviceCommand.parsePlan(userMessage) != null ||
+            (localRouter.awaitingConfirmation() && DirectDeviceCommand.confirmation(userMessage)!=null))
         lastRouteResult = SmartAiTaskRouter.route(
             plan = plan,
             activeProvider = s.activeProvider,
@@ -456,7 +458,7 @@ class PanduAiRepository(
             localRouter.executeExplicit(userMessage, actionExecutor::foregroundActionAllowed)?.let { hit ->
                 coroutineContext.ensureActive()
                 onActivityChange(AiActivityState.EXECUTING, "Device command: ${hit.status}")
-                rememberSessionTurn(userMessage, hit.replyText)
+                if (hit.executedTool !in DirectDeviceCommand.sensitiveTools) rememberSessionTurn(userMessage, hit.replyText)
                 return@withContext Result.success(
                     AgentReplyResult(
                         replyText = hit.replyText,

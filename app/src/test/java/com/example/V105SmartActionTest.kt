@@ -16,6 +16,36 @@ class V105SmartActionTest {
         assertNull(parser.parsePlan("flashlight on then call boss"))
         assertNull(parser.parsePlan("flashlight on then volume 101"))
     }
+    @Test fun extendedEliteCamIntentParity() {
+        val p = com.example.ai.DirectDeviceCommand
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("set_brightness",50),p.parse("brightness half"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("adjust_brightness","down"),p.parse("brightness kam karo"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("set_media_volume",75),p.parse("volume seventy five"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("media_control","pause"),p.parse("pause music"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("media_control","next"),p.parse("next song"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("youtube_fullscreen"),p.parse("make it full screen"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("youtube_play","Telugu songs"),p.parse("play Telugu songs on YouTube"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("browser_search","Android 16"),p.parse("search Chrome for Android 16"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("open_website",listOf("https://wikipedia.org","https://google.com")),p.parse("open wikipedia.org and google.com"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("go_background"),p.parse("go to background"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("dial_contact","Ravi"),p.parse("call Ravi"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("dial_contact","Ravi"),p.parse("make a phone call to Ravi"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("youtube_play","Telugu songs"),p.parse("open YouTube and play Telugu songs"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("go_background"),p.parse("background ki vellu"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("whatsapp_call",com.example.ai.DirectDeviceCommand.WhatsAppCall("Ravi",false)),p.parse("WhatsApp call Ravi"))
+        assertNull(p.parse("call him"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("whatsapp_draft",com.example.ai.DirectDeviceCommand.Draft("Ravi","Hello")),p.parse("WhatsApp message to Ravi: Hello"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("whatsapp_call",com.example.ai.DirectDeviceCommand.WhatsAppCall("Ravi",true)),p.parse("WhatsApp video call Ravi"))
+        assertEquals(true,p.confirmation("అవును"))
+        assertEquals(false,p.confirmation("వద్దు"))
+        assertFalse(com.example.ai.LiveSearchProtocol.safeDevicePlan("call Ravi","call Ravi"))
+        assertFalse(com.example.ai.LiveSearchProtocol.safeDevicePlan("WhatsApp video call Ravi","WhatsApp video call Ravi"))
+        assertTrue(com.example.ai.LiveSearchProtocol.safeDevicePlan("brightness 50","brightness half"))
+        assertNull(p.parse("do not call Ravi"))
+        assertNull(p.parse("brightness 101"))
+        assertNull(p.parse("open javascript:alert(1)"))
+    }
+
     @Test fun eliteCamDirectCommandsAndTeluguAppNames() {
         val p = com.example.ai.DirectDeviceCommand
         assertEquals(p.parse("open instagram"), p.parse("జార్విస్ ఇంస్టాగ్రామ్ ఓపెన్ చేయి"))

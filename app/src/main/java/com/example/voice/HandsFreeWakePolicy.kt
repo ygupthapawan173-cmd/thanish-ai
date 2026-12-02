@@ -114,7 +114,7 @@ internal object HandsFreeWakePolicy {
 
     // A new locked wake can answer public questions; it never authorizes device actions.
     fun localActionAllowed(screenReady: Boolean, lockedWakeSession: Boolean, biometricLock: Boolean): Boolean =
-        screenReady && !lockedWakeSession && !biometricLock
+        screenReady && !lockedWakeSession // Sensitive tools enforce biometric/foreground authorization in the executor.
     fun wakeCandidate(interim: String, final: String): String? = when {
         matchesOnlineWake(final) -> final.trim()
         final.isNotBlank() -> null

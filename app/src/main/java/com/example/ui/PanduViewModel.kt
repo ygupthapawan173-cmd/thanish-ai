@@ -219,7 +219,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         searchEnabledProvider = { preferences.settings.value.webSearchGrounding && !preferences.settings.value.zeroQuotaWebSearch },
         searchTool = { query -> repository.searchLiveWeb(query) },
         deviceEnabledProvider = { preferences.settings.value.nativeLiveDeviceControl && preferences.settings.value.geminiEnabled &&
-            !preferences.settings.value.biometricSafetyLock && AgentHudBus.isAppInForeground.value &&
+            AgentHudBus.isAppInForeground.value &&
             runCatching { appContext.getSystemService(PowerManager::class.java).isInteractive &&
                 !appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked }.getOrDefault(false) },
         deviceTool = { command, allowed -> repository.executeLiveDeviceCommand(command, allowed) },

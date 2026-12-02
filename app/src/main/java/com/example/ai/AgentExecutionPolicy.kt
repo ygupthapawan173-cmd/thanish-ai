@@ -67,6 +67,13 @@ object AgentExecutionPolicy {
             "open_app" -> if (m.startsWith("app foreground verified: ")) "verified" else "dispatched_unverified"
             "toggle_flashlight" -> if (m in setOf("flashlight turned on.", "flashlight turned off.")) "verified" else "unverified"
             "set_media_volume", "adjust_media_volume" -> if (m.startsWith("media volume set to ")) "verified" else "unverified"
+            "set_brightness", "adjust_brightness" -> if (m.startsWith("screen brightness set to ")) "verified" else "unverified"
+            "whatsapp_draft" -> when {
+                m.startsWith("whatsapp draft opened") -> "pending_confirmation"
+                m.startsWith("whatsapp send requested") -> "dispatched_unverified"
+                else -> "unverified"
+            }
+            "whatsapp_call" -> if (m.startsWith("whatsapp chat opened")) "pending_confirmation" else "dispatched_unverified"
             "get_battery_status" -> if (m.startsWith("battery is at ")) "verified" else "unverified"
             "type_screen_text" -> if (m == "typed text; field value verified.") "verified" else "dispatched_unverified"
             "capture_screen_vision" -> if (m.startsWith("live screen screenshot captured")) "verified" else "unverified"

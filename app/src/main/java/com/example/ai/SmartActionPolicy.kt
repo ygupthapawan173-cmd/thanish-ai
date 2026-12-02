@@ -83,7 +83,33 @@ object SmartActionPolicy {
         "contacts" to "com.google.android.contacts", "files" to "com.google.android.apps.nbu.files",
         "file manager" to "com.google.android.apps.nbu.files", "zoom" to "us.zoom.videomeetings",
         "signal" to "org.thoughtcrime.securesms", "amazon" to "in.amazon.mShop.android.shopping",
-        "flipkart" to "com.flipkart.android", "swiggy" to "in.swiggy.android", "zomato" to "com.application.zomato"
+        "flipkart" to "com.flipkart.android", "swiggy" to "in.swiggy.android", "zomato" to "com.application.zomato",
+        "openai" to "com.openai.chatgpt", "bard" to "com.google.android.apps.bard",
+        "canva" to "com.canva.editor", "copilot" to "com.microsoft.copilot", "perplexity" to "ai.perplexity.app.android",
+        "email" to "com.google.android.gm", "map" to "com.google.android.apps.maps",
+        "google pe" to "com.google.android.apps.nbu.paisa.user", "g pay" to "com.google.android.apps.nbu.paisa.user",
+        "gpe" to "com.google.android.apps.nbu.paisa.user", "gp" to "com.google.android.apps.nbu.paisa.user",
+        "google docs" to "com.google.android.apps.docs.editors.docs", "docs" to "com.google.android.apps.docs.editors.docs",
+        "google sheets" to "com.google.android.apps.docs.editors.sheets", "sheets" to "com.google.android.apps.docs.editors.sheets",
+        "google slides" to "com.google.android.apps.docs.editors.slides", "slides" to "com.google.android.apps.docs.editors.slides",
+        "google translate" to "com.google.android.apps.translate", "translate" to "com.google.android.apps.translate",
+        "google meet" to "com.google.android.apps.tachyon", "meet" to "com.google.android.apps.tachyon",
+        "google lens" to "com.google.ar.lens", "lens" to "com.google.ar.lens",
+        "google calendar" to "com.google.android.calendar", "calendar" to "com.google.android.calendar",
+        "google keep" to "com.google.android.keep", "keep" to "com.google.android.keep", "notes" to "com.google.android.keep",
+        "google assistant" to "com.google.android.apps.googleassistant", "assistant" to "com.google.android.apps.googleassistant",
+        "app store" to "com.android.vending", "amazon prime" to "com.amazon.avod.thirdpartyclient",
+        "prime video" to "com.amazon.avod.thirdpartyclient", "prime" to "com.amazon.avod.thirdpartyclient",
+        "hotstar" to "in.startv.hotstar", "disney hotstar" to "in.startv.hotstar",
+        "jio cinema" to "com.jio.media.ondemand", "jiocinema" to "com.jio.media.ondemand",
+        "zee5" to "com.graymatrix.did", "sony liv" to "com.sonyliv", "amazon shopping" to "in.amazon.mShop.android.shopping",
+        "cred" to "com.dreamplug.androidapp", "myntra" to "com.myntra.android",
+        "alarm" to "com.google.android.deskclock", "timer" to "com.google.android.deskclock",
+        "dialer" to "com.google.android.dialer", "phone" to "com.google.android.dialer",
+        "teams" to "com.microsoft.teams", "microsoft teams" to "com.microsoft.teams", "skype" to "com.skype.raider",
+        "pubg" to "com.pubg.imobile", "bgmi" to "com.pubg.imobile", "free fire" to "com.dts.freefireth",
+        "call of duty" to "com.activision.callofduty.shooter", "cod" to "com.activision.callofduty.shooter",
+        "uber" to "com.ubercab", "ola" to "com.olacabs.customer", "weather" to "com.google.android.apps.weather"
     )
     internal fun canonicalAppLabel(raw: String): String = when (normalizeLabel(raw)) {
         "ఇన్స్టాగ్రామ్", "ఇంస్టాగ్రామ్", "ఇన్స్టాగ్రాం", "ఇన్స్టాగ్రామ", "ఇంస్టాగ్రాం" -> "instagram"
@@ -105,7 +131,7 @@ object SmartActionPolicy {
         val q = normalizeLabel(canonical)
         if (q.isEmpty()) return emptyList()
         val unique = apps.distinctBy { it.packageId }
-        val mapped = appAliases[canonical]
+        val mapped = appAliases[canonical] ?: appAliases.entries.firstOrNull { normalizeLabel(it.key) == q }?.value
         if (mapped != null) unique.firstOrNull { it.packageId == mapped }?.let { return listOf(it) }
         val exact = unique.filter { normalizeLabel(it.label) == q || it.packageId.equals(query.trim(), true) }
         if (exact.isNotEmpty()) return exact
