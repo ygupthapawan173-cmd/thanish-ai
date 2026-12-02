@@ -213,7 +213,12 @@ class LocalCommandRouter(
             val out = executor.executeExplicitTool(action.tool, args, allowed)
             status = out.responseJson.optString("status", "unverified")
             executed.add(action.tool)
-            messages.add(out.responseJson.optString("result"))
+            val reply = out.responseJson.optString("result")
+            val verified = out.responseJson.optBoolean("verified")
+            val telugu = com.example.voice.VoiceSpeechPolicy.recognizedLocale(rawPrompt) == "te-IN"
+            messages.add(if (verified && telugu && action.tool == "toggle_flashlight") {
+                if (action.argument == true) "Boss, టార్చ్ ఆన్ అయింది." else "Boss, టార్చ్ ఆఫ్ అయింది."
+            } else reply)
             if (!out.responseJson.optBoolean("verified")) {
                 if (status in setOf("failed","blocked")) {
                     com.example.security.CrashRecoveryHandler.recordProviderFailure(

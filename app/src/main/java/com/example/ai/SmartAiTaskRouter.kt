@@ -95,7 +95,7 @@ object SmartAiTaskRouter {
     internal fun safeAutomaticVoiceSearch(raw: String): Boolean {
         val q = raw.trim()
         if (q.length !in 3..400 || q.any { it.isISOControl() && !it.isWhitespace() }) return false
-        if (explicitExpenseQuery(q) != null) return false
+        if (explicitExpenseQuery(q) != null || DirectDeviceCommand.parsePlan(q) != null) return false
         if (com.example.security.DiagnosticRedaction.clean(q).contains("[REDACTED]")) return false
         val privateOrOptOut = Regex("""(?i)\b(?:my|mine|our|password|passcode|otp|api\s*key|contacts?|messages?|notifications?|bank account|don't search|do not search|never search|offline only)\b|(?<![\p{L}\p{M}\p{N}_])(?:నా|మా)(?!కు)\s*(?:ఫోన్|మెసేజ్|కాల్|కాంటాక్ట్|బ్యాంక్|పాస్‌వర్డ్|అకౌంట్|స్క్రీన్)|పాస్‌వర్డ్|పాస్వర్డ్|ఓటీపీ|ఓటిపి|సెర్చ్ చేయకు|వెతకవద్దు|వెతకకు|ఆఫ్‌లైన్ మాత్రమే""")
         return !privateOrOptOut.containsMatchIn(q)

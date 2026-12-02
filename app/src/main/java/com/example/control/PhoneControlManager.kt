@@ -123,10 +123,18 @@ class PhoneControlManager(private val context: Context) {
                 cm.registerTorchCallback(callback, android.os.Handler(thread.looper))
                 val before = withTimeoutOrNull(1000L) { events.receive() }
                 val success = if (enabled) "Flashlight turned ON." else "Flashlight turned OFF."
-                if (before == enabled) return@withContext success
                 kotlin.coroutines.coroutineContext.ensureActive()
-                cm.setTorchMode(id, enabled)
-                val confirmed = withTimeoutOrNull(1500L) {
+                // Even an already-OFF callback is not a substitute for the explicit OFF request.
+                if (enabled) cm.setTorchMode(id, true) else cm.setTorchMode(id, false)
+                val confirmed = if (before == enabled) {
+                    // Same-state calls need not emit another callback. Check for contradictory
+                    // hardware events during a bounded settling window.
+                    var latest: Boolean? = before
+                    withTimeoutOrNull(250L) {
+                        while (true) { latest = events.receive() }
+                    }
+                    latest == enabled
+                } else withTimeoutOrNull(1500L) {
                     while (events.receive() != enabled) { kotlin.coroutines.coroutineContext.ensureActive() }
                     true
                 } == true

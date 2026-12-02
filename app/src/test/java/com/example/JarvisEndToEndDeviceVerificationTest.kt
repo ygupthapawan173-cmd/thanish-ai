@@ -1,0 +1,82 @@
+package com.example.ai
+
+import com.example.voice.AntiGhostWakePolicy
+import com.example.voice.HandsFreeWakePolicy
+import com.example.voice.VoiceSpeechPolicy
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.File
+
+/** JVM routing and source-contract regressions; hardware behavior requires instrumentation. */
+class JarvisEndToEndDeviceVerificationTest {
+    private fun action(text: String, tool: String, arg: Any?) {
+        val result = requireNotNull(DirectDeviceCommand.parsePlan(text)) { text }.single()
+        assertEquals(text, tool, result.tool)
+        assertEquals(text, arg, result.argument)
+        assertFalse(text, SmartAiTaskRouter.isPublicVoiceLookup(text))
+    }
+    private fun torch(text: String, enabled: Boolean) = action(text, "toggle_flashlight", enabled)
+    @Test fun s01TorchOnTelugu() = torch("టార్చ్ ఆన్ చెయ్", true)
+    @Test fun s02TorchOnLight() = torch("టార్చ్ లైట్ వేయి", true)
+    @Test fun s03TorchOnShort() = torch("లైట్ ఆన్ చెయ్", true)
+    @Test fun s04TorchOnEnglish() { torch("flashlight on", true); torch("torch on", true); torch("torch on chey", true) }
+    @Test fun s05TorchOffTelugu() = torch("టార్చ్ ఆఫ్ చెయ్", false)
+    @Test fun s06TorchOffLight() = torch("టార్చ్ లైట్ ఆపేయ్", false)
+    @Test fun s07TorchOffBand() { torch("లైట్ బంద్ చెయ్", false); torch("లైట్ ఆఫ్ చెయ్", false) }
+    @Test fun s08TorchOffEnglish() { torch("flashlight off", false); torch("torch off", false); torch("torch off chey", false) }
+    @Test fun s09TorchSequenceAndNegation() {
+        val plan = requireNotNull(DirectDeviceCommand.parsePlan("torch on then torch off"))
+        assertEquals(listOf(true, false), plan.map { it.argument })
+        assertNull(DirectDeviceCommand.parsePlan("don't turn on flashlight"))
+        assertTrue(source("control/PhoneControlManager.kt").contains("cm.setTorchMode(id, false)"))
+        assertTrue(source("control/PhoneControlManager.kt").contains("registerTorchCallback"))
+    }
+    @Test fun s10VolumeUp() = action("volume penchu", "adjust_media_volume", "up")
+    @Test fun s11VolumeDown() = action("వాల్యూమ్ తగ్గించు", "adjust_media_volume", "down")
+    @Test fun s12VolumeMute() = action("వాల్యూమ్ మ్యూట్ చెయ్", "set_media_volume", 0)
+    @Test fun s13BrightnessUp() = action("brightness penchu", "adjust_brightness", "up")
+    @Test fun s14BrightnessDown() = action("బ్రైట్నెస్ తగ్గించు", "adjust_brightness", "down")
+    @Test fun s15AlarmsAndTimers() {
+        action("రేపు ఉదయం 7 కి అలారం పెట్టు", "set_alarm", DirectDeviceCommand.Alarm(7, 0, true))
+        action("5 నిమిషాల టైమర్ పెట్టు", "set_timer", 300)
+    }
+    @Test fun s16ConnectivitySettings() {
+        action("వైఫై సెట్టింగ్స్ ఓపెన్ చెయ్", "open_system_settings", "wifi")
+        action("bluetooth settings open chey", "open_system_settings", "bluetooth")
+    }
+    @Test fun s17CallsAndApps() {
+        action("Ravi ki call chey", "dial_contact", "Ravi")
+        action("వాట్సాప్ ఓపెన్ చెయ్", "open_app", "whatsapp")
+        action("యూట్యూబ్ ఓపెన్ చెయ్", "open_app", "youtube")
+    }
+    @Test fun s18WakeAckNotCommand() {
+        assertTrue(HandsFreeWakePolicy.isWakeOnly("Hey JARVIS"))
+        assertFalse(AntiGhostWakePolicy.acceptsCommand("Yes Boss"))
+        assertTrue(AntiGhostWakePolicy.acceptsCapturedCommand("torch off", true, true))
+        assertTrue(source("omega/OnlineBackgroundVoiceService.kt").contains("Acknowledgement is not a completed reply"))
+        assertTrue(source("ai/GeminiLiveDuplexEngine.kt").contains("Keep this microphone session alive"))
+    }
+    @Test fun s19OfflineVoiceFallback() {
+        val p = VoiceSpeechPolicy
+        assertTrue(p.offlineVoiceRank("te","IN","female","te") > p.offlineVoiceRank("en","IN","male","te"))
+        assertTrue(p.offlineVoiceRank("en","IN","unknown","te") >= 0)
+        assertEquals(-1, p.offlineVoiceRank("fr","FR","unknown","te"))
+        val src = source("voice/OfflineHdVoicePacks.kt")
+        assertTrue(src.contains("0.84f"))
+        assertTrue(src.contains("!it.isNetworkConnectionRequired"))
+        assertFalse(src.contains("No identified offline male"))
+    }
+    @Test fun s20TenglishOmegaAndSourceGuards() {
+        assertEquals("today gold price", SmartAiTaskRouter.englishIndexSearchQuery("ఈ రోజు gold rate ఎంత ఉంది"))
+        assertEquals("te-IN", MasterAiBrain.detectResponseLanguage("torch off chey", "auto"))
+        assertTrue(MasterAiBrain.classifyAndPlan("ఈ రోజు gold rate ఎంత?").workflowInstruction.contains("Tenglish"))
+        assertEquals(5, OmegaSupremeOrchestrator.Pillar.entries.size)
+        assertEquals(EngineId.entries.toSet(), OmegaSupremeOrchestrator.Pillar.entries.flatMap { it.engines }.toSet())
+        val guard = File(root(), "ci/check-v113-master-source.py").readText()
+        assertTrue(guard.contains("captureStartAllowed"))
+        assertTrue(source("omega/OnlineBackgroundVoiceService.kt").contains("captureStartAllowed = { !ackPlaying }"))
+    }
+    private fun root(): File = generateSequence(File(System.getProperty("user.dir")).absoluteFile) { it.parentFile }
+        .first { File(it, "ci/check-v113-master-source.py").isFile }
+    private fun source(path: String): String = File(root(), "app/src/main/java/com/example/$path").readText()
+}

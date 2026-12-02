@@ -10,7 +10,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import com.example.autonomous.UpdateTransferPolicy
-import java.io.IOException
 import java.util.Locale
 import java.util.UUID
 
@@ -31,14 +30,18 @@ object OfflineHdVoicePacks {
                         check(withTimeoutOrNull(8_000L) { initialized.await() } == TextToSpeech.SUCCESS) { "Android speech engine initialization failed" }
                         val locale = if (languageTag.startsWith("te", true)) Locale("te", "IN") else Locale("en", "IN")
                         val voices = tts.voices.orEmpty().filter { !it.isNetworkConnectionRequired &&
-                            it.locale.language == locale.language && "notInstalled" !in it.features.orEmpty() &&
-                            VoiceSpeechPolicy.isMaleVoiceName(it.name) }
-                        val voice = voices.sortedWith(compareByDescending<android.speech.tts.Voice> { it.locale.country == locale.country }.thenByDescending { it.quality }).firstOrNull()
-                            ?: throw IOException("No identified offline male ${locale.displayLanguage} voice. Install a supported male voice in Android voice settings.")
-                        check(tts.setVoice(voice) == TextToSpeech.SUCCESS) { "Android offline voice unavailable" }
-                        check(tts.setPitch(1.0f) == TextToSpeech.SUCCESS) { "Android voice pitch unavailable" }
-                        // Keep Telugu at a relaxed pace without altering the selected male voice.
-                        check(tts.setSpeechRate(if (locale.language == "te") 0.95f else 1.0f) == TextToSpeech.SUCCESS) {
+                            "notInstalled" !in it.features.orEmpty() &&
+                            VoiceSpeechPolicy.offlineVoiceRank(it.locale.language, it.locale.country, it.name, locale.language) >= 0 }
+                            .sortedWith(compareByDescending<android.speech.tts.Voice> {
+                                VoiceSpeechPolicy.offlineVoiceRank(it.locale.language, it.locale.country, it.name, locale.language)
+                            }.thenByDescending { it.quality })
+                        val voice = voices.firstOrNull { candidate ->
+                            runCatching { tts.setVoice(candidate) == TextToSpeech.SUCCESS }.getOrDefault(false)
+                        } ?: error("Install an offline Telugu (India) or English (India) voice in Android speech settings.")
+                        // Prefer the requested language even when its installed voice is not male.
+                        val pitch = if (VoiceSpeechPolicy.isMaleVoiceName(voice.name)) 1.0f else 0.84f
+                        runCatching { tts.setPitch(pitch) }
+                        check(tts.setSpeechRate(if (voice.locale.language == "te") 0.95f else 1.0f) == TextToSpeech.SUCCESS) {
                             "Android voice rate unavailable"
                         }
                         val done = CompletableDeferred<Boolean>()

@@ -268,7 +268,7 @@ class TeluguTtsController(
         if (!backgroundOwned) {
             com.example.omega.OnlineBackgroundVoiceService.yieldToForeground(appContext)
         }
-        var speaker = if (useLocal) "Android installed male voice" else VoiceSpeechPolicy.geminiVoice(s.geminiTtsVoice)
+        var speaker = if (useLocal) "Android installed local voice" else VoiceSpeechPolicy.geminiVoice(s.geminiTtsVoice)
         var voiceProvider = if (useLocal) "Offline" else "Gemini"
         var cloudInUse = !useLocal
         _ttsStatus.value = "$voiceProvider ($speaker) synthesizing $langCode..."
@@ -322,7 +322,7 @@ class TeluguTtsController(
                 if (result.isFailure && !cloudPreview && !useLocal && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s, cloud = false)) {
                     cloudInUse = false
                     voiceProvider = "Offline"
-                    speaker = "Android installed male voice"
+                    speaker = "Android installed local voice"
                     result = withTimeoutOrNull(timeoutMs) { OfflineHdVoicePacks.synthesizeSystem(appContext, clean, langCode) }
                         ?: Result.failure(java.io.IOException("Offline synthesis timed out"))
                     result.exceptionOrNull()?.let { CrashRecoveryHandler.recordProviderFailure(diagnosticChain, "Android offline TTS", it.message ?: "Offline voice failed", it) }

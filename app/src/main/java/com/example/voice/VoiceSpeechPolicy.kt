@@ -7,7 +7,7 @@ internal object VoiceSpeechPolicy {
 
     // Central language policy. Response language and literal speech pronunciation
     // are distinct: never reinterpret a literal Telugu string as English audio.
-    private val romanTelugu = Regex("\\b(?:cheppu|cheppandi|chudu|choodandi|cheyandi|cheyali|enti|emiti|ela|enduku|ippudu|epudu|naku|naaku|telugulo|telugu lo|matladu|matladandi|kavali|undali|chesey|chestava|avuthundi|vundi|chestundi|chesanu|chestunnanu|ivvu|evu|cheya|sare|ledu|kadha|kada|khadu|khada|ivala|eroju|entha|pettu|pampu|cheyi|cheyyi|aithe|bangaram|varthalu)\\b", RegexOption.IGNORE_CASE)
+    private val romanTelugu = Regex("\\b(?:chey|penchu|tagginchu|penchey|tagginchey|veyi|apey|aapey|cheppu|cheppandi|chudu|choodandi|cheyandi|cheyali|enti|emiti|ela|enduku|ippudu|epudu|naku|naaku|telugulo|telugu lo|matladu|matladandi|kavali|undali|chesey|chestava|avuthundi|vundi|chestundi|chesanu|chestunnanu|ivvu|evu|cheya|sare|ledu|kadha|kada|khadu|khada|ivala|eroju|entha|pettu|pampu|cheyi|cheyyi|aithe|bangaram|varthalu)\\b", RegexOption.IGNORE_CASE)
     fun mode(configured: String): String = when {
         configured.equals("te-IN", true) -> "te-IN"
         configured.equals("en-IN", true) -> "en-IN"
@@ -81,6 +81,12 @@ internal object VoiceSpeechPolicy {
         if ("female" in id || "woman" in id) return false
         return id in setOf("te-in-x-teb-local", "te-in-x-ted-local", "en-in-x-end-local") ||
             Regex("(?:^|[^a-z])male(?:$|[^a-z])").containsMatchIn(id)
+    }
+
+    /** Local voices only; language fidelity takes precedence over inferred gender. */
+    internal fun offlineVoiceRank(language: String, country: String, name: String, preferredLanguage: String): Int {
+        if (language !in setOf("te", "en") || country != "IN") return -1
+        return (if (language == preferredLanguage) 4 else 0) + (if (isMaleVoiceName(name)) 1 else 0)
     }
 
     fun language(text: String, configured: String, preview: String? = null): String {
