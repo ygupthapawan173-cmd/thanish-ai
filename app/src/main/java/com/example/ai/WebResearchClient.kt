@@ -612,14 +612,18 @@ internal class WebResearchClient(private val context: Context? = null) {
             ranked.sortedByDescending { marketExcerptScore(cleanQuery, it.excerpt) +
                 if (marketExcerptHasScope(cleanQuery, it.excerpt, marketDate)) 10 else 0 } else ranked, 6)
         val hostCount = independentHostCount(sources)
-        val note = "Public excerpts from $hostCount distinct registrable source domains; ownership, independence and factual agreement are not verified."
+        val telugu = MasterAiBrain.detectResponseLanguage(original.ifBlank { cleanQuery }, "auto") == "te-IN"
+        val note = if (telugu) "ఇంటర్నెట్‌లో $hostCount వేర్వేరు వెబ్‌సైట్ మూలాల నుంచి సమాచారం దొరికింది. వాటి ఖచ్చితత్వం ఇంకా స్వతంత్రంగా నిర్ధారించలేదు."
+            else "Public excerpts from $hostCount distinct registrable source domains; ownership, independence and factual agreement are not verified."
         val direct = structuredWeatherAnswer(cleanQuery, original.ifBlank { cleanQuery }, sources)
         val insufficient = multiSource && !searchEvidenceSufficient(cleanQuery, chosen, true)
         val combined = WebResearchResult(
-            ((if (insufficient) "Multiple-source evidence is incomplete; verification not established.\n" else "") +
+            ((if (insufficient) (if (telugu) "పలు మూలాల నుంచి పూర్తి ఆధారాలు లభించలేదు.\n" else "Multiple-source evidence is incomplete; verification not established.\n") else "") +
                 (if (direct != null && !multiSource) direct else note + "\n" + (if (isPreciousMetalQuery(cleanQuery))
                 (if (sources.any { marketExcerptHasScope(cleanQuery, it.excerpt, marketDate) })
-                    "Some excerpts match the requested location and today's date. They are not independently verified market quotes.\n"
+                    if (telugu) "కొన్ని ఫలితాలు అడిగిన ప్రాంతం, నేటి తేదీకి సరిపోతున్నాయి. ధరలు స్వతంత్రంగా నిర్ధారించబడలేదు.\n"
+                    else "Some excerpts match the requested location and today's date. They are not independently verified market quotes.\n"
+                else if (telugu) "నేటి తేదీ, ప్రాంతం, క్యారెట్, ధర యూనిట్ అన్నీ సరిపోలే నిర్ధారిత ధర దొరకలేదు. నగరం, 22 లేదా 24 క్యారెట్లు చెప్పండి. కిందివి వెబ్‌లో దొరికిన నిర్ధారించని వివరాలు.\n"
                 else "No excerpt passed the strict date/location/purity/unit scope check. Do not treat these as verified live quotes.\n") +
                     sources.joinToString("\n") { it.excerpt + " [" + it.url + "]" }
                 else chosen.joinToString("\n\n") { it.engineUsed + ":\n" + it.answerText }))).take(4800),
@@ -792,8 +796,8 @@ internal class WebResearchClient(private val context: Context? = null) {
         }
 
         internal fun isPreciousMetalQuery(query: String): Boolean =
-            Regex("""(?i)\b(?:gold|silver)\b|బంగారం|వెండి""").containsMatchIn(query) &&
-                Regex("""(?i)\b(?:price|prices|rate|rates|today|current|22k|24k|18k)\b|ధర|రేటు|ఈరోజు|నేడు""").containsMatchIn(query)
+            Regex("""(?i)\b(?:gold|silver|bangaram|vendi)\b|బంగారం|వెండి|గోల్డ్|గోల్డు|సిల్వర్""").containsMatchIn(query) &&
+                Regex("""(?i)\b(?:price|prices|rate|rates|today|current|22k|24k|18k)\b|ధర|రేటు|రేట్|ప్రైస్|ఈరోజు|నేడు""").containsMatchIn(query)
 
         /** Conservative scope/freshness check. It ranks excerpts, never certifies a market quote. */
         internal fun marketExcerptHasScope(query: String, excerpt: String, dateIso: String): Boolean {

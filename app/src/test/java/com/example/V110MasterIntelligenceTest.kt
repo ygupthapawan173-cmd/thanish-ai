@@ -172,6 +172,26 @@ class V110MasterIntelligenceTest {
     }
 
     @Test
+    fun spokenPublicQuestionsAlwaysRouteToSearchWithoutChangingTextOrDevicePolicy() {
+        for (q in listOf("గోల్డ్ ప్రైస్ చెక్ చేసి చెప్పు", "gold price check chesi cheppu",
+            "సిల్వర్ రేట్ ఎంత", "Who invented the telephone?", "కాకతీయుల గురించి చెప్పు",
+            "What is gold?", "weather in Vijayawada")) {
+            assertTrue(q, SmartAiTaskRouter.isPublicVoiceLookup(q))
+            assertTrue(q, MasterAiBrain.classifyAndPlan(q, voicePublicSearch = true).requiresWebSearch)
+            assertFalse(q, MasterAiBrain.classifyAndPlan(q, webSearchEnabled = false, voicePublicSearch = true).requiresWebSearch)
+        }
+        assertFalse(MasterAiBrain.classifyAndPlan("What is gold?").requiresWebSearch)
+        for (q in listOf("turn on flashlight", "what is my password", "my latest messages", "don't search gold price")) {
+            assertFalse(q, SmartAiTaskRouter.isPublicVoiceLookup(q))
+            assertFalse(q, MasterAiBrain.classifyAndPlan(q, voicePublicSearch = true).requiresWebSearch)
+        }
+        assertEquals("gold price", SmartAiTaskRouter.normalizeVoiceSearchQuery("గోల్డ్ ప్రైస్ చెక్ చేసి చెప్పు"))
+        assertEquals("gold price in Vijayawada 22k", SmartAiTaskRouter.normalizeVoiceSearchQuery("gold price in Vijayawada 22k"))
+        assertTrue(WebResearchClient.isPreciousMetalQuery("గోల్డ్ ప్రైస్"))
+        assertEquals("Google WebView", WebResearchClient.searchEngineOrder("గోల్డ్ ప్రైస్").first())
+    }
+
+    @Test
     fun smartRouterRespectsFreePriorityAndPaidAuthorization() {
         val searchPlan = MasterAiBrain.classifyAndPlan("Latest cricket score today", IntelligenceMode.SMART)
         val routeSearch = SmartAiTaskRouter.route(

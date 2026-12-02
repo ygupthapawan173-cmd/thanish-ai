@@ -63,7 +63,7 @@ object MasterAiBrain {
         "\\b(?:latest|today|current|news|scores?|prices?|stock|weather|forecast|sports|cricket|football|match result|exchange rate|release|update|now|2025|2026|who won|live|verify|fact check|search the web|search online|google search|search google)\\b",
         RegexOption.IGNORE_CASE
     )
-    private val TELUGU_LIVE_WORDS = listOf("ఈరోజు", "ఈ రోజు", "తాజా", "వార్తలు", "వాతావరణం", "ధర", "లైవ్", "సెర్చ్", "వెతకండి", "స్కోర్", "క్రికెట్", "మ్యాచ్", "ఎవరు గెలిచారు", "నిజమా", "రేటు", "ఇప్పుడు", "నేటి")
+    private val TELUGU_LIVE_WORDS = listOf("ఈరోజు", "ఈ రోజు", "తాజా", "వార్తలు", "వాతావరణం", "ధర", "లైవ్", "సెర్చ్", "వెతకండి", "స్కోర్", "క్రికెట్", "మ్యాచ్", "ఎవరు గెలిచారు", "నిజమా", "రేటు", "ఇప్పుడు", "నేటి", "ప్రైస్", "రేట్", "న్యూస్", "వెదర్", "స్కోరు")
     private val MARKET_RATE_QUERY = Regex(
         "\\b(?:gold|silver|petrol|diesel|crude oil|fuel|forex|exchange|dollar|rupee|bitcoin|btc|usd|eur|inr)\\s+(?:rates?|prices?|values?)\\b|\\b(?:rates?|prices?|values?)\\s+of\\s+(?:gold|silver|petrol|diesel|crude oil|fuel|dollar|rupee|bitcoin)\\b",
         RegexOption.IGNORE_CASE
@@ -129,7 +129,8 @@ object MasterAiBrain {
         hasImage: Boolean = false,
         configuredLanguage: String = "auto",
         webSearchEnabled: Boolean = true,
-        deepResearchEnabled: Boolean = true
+        deepResearchEnabled: Boolean = true,
+        voicePublicSearch: Boolean = false
     ): BrainTaskPlan {
         val q = userMessage.trim()
         val lang = detectResponseLanguage(q, configuredLanguage)
@@ -179,8 +180,8 @@ object MasterAiBrain {
             rawMode
         }
 
-        val needsSearch = webSearchEnabled && (
-            urlMatch != null ||
+        val needsSearch = webSearchEnabled && (!voicePublicSearch || SmartAiTaskRouter.safeAutomaticVoiceSearch(q)) && (
+            (voicePublicSearch && !hasImage && SmartAiTaskRouter.isPublicVoiceLookup(q)) || urlMatch != null ||
                 domain in setOf(
                     KnowledgeDomain.CURRENT_AFFAIRS,
                     KnowledgeDomain.LIVE_NEWS_ANALYSIS,

@@ -53,6 +53,38 @@ object SmartAiTaskRouter {
             .replace(Regex("(?i)^(?:please search (?:the web )?for|search (?:the web )?for|google search for|వెబ్‌లో వెతుకు|సెర్చ్ చేయి)\\s+"), "")
             .replace(Regex("\\s+"), " ").trim().take(400)
 
+    // A voice lookup is public information, not a request to inspect the user's phone.
+    internal fun safeAutomaticVoiceSearch(raw: String): Boolean {
+        val q = raw.trim()
+        if (q.length !in 3..400 || q.any { it.isISOControl() && !it.isWhitespace() }) return false
+        if (com.example.security.DiagnosticRedaction.clean(q).contains("[REDACTED]")) return false
+        val privateOrOptOut = Regex("""(?i)\b(?:my|mine|our|password|passcode|otp|api\s*key|contacts?|messages?|notifications?|bank account|don't search|do not search|never search|offline only)\b|(?:నా|మా)\s*(?:ఫోన్|మెసేజ్|కాల్|కాంటాక్ట్|బ్యాంక్|పాస్‌వర్డ్|అకౌంట్|స్క్రీన్)|సెర్చ్ చేయకు|వెతకవద్దు|వెతకకు|ఆఫ్‌లైన్ మాత్రమే""")
+        return !privateOrOptOut.containsMatchIn(q)
+    }
+
+    internal fun isPublicVoiceLookup(raw: String): Boolean {
+        if (!safeAutomaticVoiceSearch(raw)) return false
+        val q = raw.trim().replace(searchWakePrefix, "").trim()
+        if (DirectDeviceCommand.parsePlan(q) != null || OfflineUnitConverter.answer(q) != null) return false
+        if (explicitPublicSearchQuery(q) != null) return true
+        val publicFact = Regex("""(?i)\b(?:what|who|when|where|why|how many|how much|which|explain|tell me about|look up|search|check|price|prices|rate|rates|news|weather|score|latest|current|today|entha|emiti|enti|evaru|eppudu|epudu|ekkada|enduku)\b|(?:ఎంత|ఏమిటి|ఏంటి|ఎవరు|ఎప్పుడు|ఎక్కడ|ఎందుకు|గురించి|వివరించు|చెక్|సెర్చ్|వెతుకు|వెతికి|ధర|రేటు|రేట్|ప్రైస్|వార్తలు|న్యూస్|వాతావరణం|వెదర్|స్కోర్|తాజా|ఈరోజు)""")
+        return publicFact.containsMatchIn(q)
+    }
+
+    // Deterministic, quota-free spelling normalization for common ASR market terms.
+    // Preserve locations, purity, dates and the user's original query for language selection.
+    internal fun normalizeVoiceSearchQuery(raw: String): String {
+        val q = cleanPublicSearchQuery(raw)
+        if (!safeAutomaticVoiceSearch(q)) return q
+        val market = Regex("""(?i)\b(?:gold|silver|bangaram|vendi)\b|గోల్డ్|గోల్డు|బంగారం|సిల్వర్|వెండి""")
+        if (!market.containsMatchIn(q)) return q
+        return q.replace(Regex("""(?i)\b(?:bangaram|gold)\b|గోల్డ్|గోల్డు|బంగారం"""), "gold")
+            .replace(Regex("""(?i)\b(?:vendi|silver)\b|సిల్వర్|వెండి"""), "silver")
+            .replace(Regex("""(?i)\b(?:price|rate|dhar(a|alu))\b|ప్రైస్|ప్రైసు|రేటు|రేట్|ధర"""), "price")
+            .replace(Regex("""(?i)\b(?:check|search)\s+(?:chesi|cheysi)\s+(?:cheppu|cheppandi)\b|చెక్\s*చేసి\s*చెప్పు|సెర్చ్\s*చేసి\s*చెప్పు|వెతికి\s*చెప్పు"""), "")
+            .replace(Regex("""\s+"""), " ").trim()
+    }
+
     /** Restrict speculative/streamed voice requests to ordinary questions, not phone actions. */
     internal fun isFastVoiceQuestion(question: String, plan: BrainTaskPlan): Boolean {
         if (plan.requiresWebSearch || plan.extractedUrl != null || plan.releaseAction != null ||

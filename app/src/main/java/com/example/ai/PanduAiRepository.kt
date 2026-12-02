@@ -275,11 +275,11 @@ class PanduAiRepository(
     internal fun requiresCommandRouting(prompt: String, preferNativeSearch: Boolean = false): Boolean {
         val s = settingsProvider()
         val plan = MasterAiBrain.classifyAndPlan(prompt, s.intelligenceMode, configuredLanguage = s.languageTag,
-            webSearchEnabled = s.webSearchGrounding, deepResearchEnabled = s.deepResearchEnabled)
+            webSearchEnabled = s.webSearchGrounding, deepResearchEnabled = s.deepResearchEnabled, voicePublicSearch = true)
         if (localRouter.handlesFollowUp(prompt) ||
             DirectDeviceCommand.parsePlan(prompt) != null || OfflineUnitConverter.answer(prompt) != null || plan.releaseAction != null) return true
-        if (s.webSearchGrounding &&
-            SmartAiTaskRouter.explicitPublicSearchQuery(prompt) != null) return true
+        // Confirmed public voice lookups are app-routed, not dependent on a model choosing a tool.
+        if (SmartAiTaskRouter.isPublicVoiceLookup(prompt)) return true
         if (preferNativeSearch && !s.zeroQuotaWebSearch && s.webSearchGrounding && plan.requiresWebSearch && !plan.prefersDeepResearch) return false
         return plan.requiresWebSearch || plan.prefersDeepResearch || plan.intelligenceMode == IntelligenceMode.DEEP
     }
@@ -348,8 +348,12 @@ class PanduAiRepository(
             hasImage = false,
             configuredLanguage = s.languageTag,
             webSearchEnabled = s.webSearchGrounding,
-            deepResearchEnabled = s.deepResearchEnabled
+            deepResearchEnabled = s.deepResearchEnabled,
+            voicePublicSearch = true
         )
+        if (!s.webSearchGrounding && SmartAiTaskRouter.isPublicVoiceLookup(prompt)) {
+            return@withContext Result.success(BackgroundSearchReply(webSearchDisabled(plan), nativeWebReply = true))
+        }
         val slots = if (s.geminiEnabled) slotManager.getOrderedChatSlots() else emptyList()
         // Public web evidence can be retrieved without a configured model or API key.
         if (slots.isEmpty() && !plan.requiresWebSearch) return@withContext Result.failure(IllegalStateException("Configure an eligible Gemini API key first."))
@@ -411,7 +415,8 @@ class PanduAiRepository(
             hasImage = !attachedImageBase64.isNullOrBlank(),
             configuredLanguage = s.languageTag,
             webSearchEnabled = s.webSearchGrounding,
-            deepResearchEnabled = s.deepResearchEnabled
+            deepResearchEnabled = s.deepResearchEnabled,
+            voicePublicSearch = fastVoice
         )
         lastBrainPlan = plan
         val isDirect = attachedImageBase64.isNullOrBlank() && (DirectDeviceCommand.parsePlan(userMessage) != null ||
@@ -489,6 +494,11 @@ class PanduAiRepository(
                     )
                 )
             }
+        }
+
+        if (fastVoice && attachedImageBase64.isNullOrBlank() && !s.webSearchGrounding && SmartAiTaskRouter.isPublicVoiceLookup(userMessage)) {
+            return@withContext Result.success(AgentReplyResult(replyText = webSearchDisabled(plan),
+                nativeWebReply = true, domain = plan.domain, intelligenceMode = plan.intelligenceMode))
         }
 
         // 4. Cost Protection Guard
@@ -614,6 +624,10 @@ class PanduAiRepository(
         MasterIntelligenceCore.recordFailure(EngineId.AI_BRAIN, "All configured AI providers failed")
         Result.failure(lastErr ?: IOException("All configured AI providers failed"))
     }
+
+    private fun webSearchDisabled(plan: BrainTaskPlan): String =
+        if (plan.responseLanguage == "te-IN") "ఇంటర్నెట్ సెర్చ్ సెట్టింగ్ ఆఫ్‌లో ఉంది. సెట్టింగ్స్‌లో వెబ్ సెర్చ్ ఆన్ చేయండి."
+        else "Web search is switched off in Settings. Turn it on to look up public information."
 
     private fun liveSearchUnavailable(plan: BrainTaskPlan): String =
         if (plan.responseLanguage == "te-IN") "ప్రస్తుతం తాజా సమాచారాన్ని నిర్ధారించలేకపోయాను. మళ్లీ అడగండి లేదా యాప్‌లో Google Search (browser) ఎంపికను ఉపయోగించండి."
@@ -789,8 +803,9 @@ class PanduAiRepository(
     ): Result<WebResearchResult> {
         // Send only the current query to the built-in search providers.
         onActivityChange(AiActivityState.SEARCHING, "Searching the web with built-in search...")
-        val normalized = if (s.zeroQuotaWebSearch) SmartAiTaskRouter.cleanPublicSearchQuery(query)
-            else normalizePublicSearchQuery(query, orderedSlots, s)
+        val searchQuery = SmartAiTaskRouter.normalizeVoiceSearchQuery(query)
+        val normalized = if (s.zeroQuotaWebSearch) searchQuery
+            else normalizePublicSearchQuery(searchQuery, orderedSlots, s)
         val multiSource = plan.prefersDeepResearch || plan.domain in setOf(
             KnowledgeDomain.FACT_VERIFICATION, KnowledgeDomain.MULTI_SOURCE_ANALYSIS)
         val searchStarted = System.nanoTime()
