@@ -63,6 +63,7 @@ internal class PreconnectPcmBuffer(private val maxBytes: Int) {
         frames.addLast(pcm.copyOf(count))
         bytes += count
     }
+    fun clear() { frames.clear(); bytes = 0 }
     fun drain(send: (ByteArray) -> Boolean): Boolean {
         while (frames.isNotEmpty()) {
             val frame = frames.removeFirst()
@@ -70,5 +71,44 @@ internal class PreconnectPcmBuffer(private val maxBytes: Int) {
             if (!send(frame)) { frames.clear(); bytes = 0; return false }
         }
         return true
+    }
+}
+
+// Capture-thread-only buffer for a fresh speech burst during a blocking tool.
+// Keep the input gate closed until the response, never persist or retry a tool.
+internal class DeferredToolPcmBuffer(maxBytes: Int = 96_000) {
+    private val queue = PreconnectPcmBuffer(maxBytes)
+    private var epoch = Long.MIN_VALUE
+    private var quietSamples = 0
+    private var lastSpeechAt = -1L
+    private var capturing = false
+
+    fun clear() {
+        queue.clear()
+        epoch = Long.MIN_VALUE
+        quietSamples = 0
+        lastSpeechAt = -1L
+        capturing = false
+    }
+
+    fun offer(pcm: ByteArray, count: Int, rms: Float, now: Long, turnEpoch: Long) {
+        if (!AudioCapturePolicy.validPcmRead(count, pcm.size) || !rms.isFinite()) return
+        if (epoch != turnEpoch) {
+            clear()
+            epoch = turnEpoch
+        }
+        if (rms <= 150f) {
+            quietSamples = (quietSamples + count / 2).coerceAtMost(3200)
+        } else {
+            if (quietSamples >= 3200) capturing = true
+            quietSamples = 0
+            if (capturing) lastSpeechAt = now
+        }
+        if (capturing) queue.offer(pcm, count)
+    }
+
+    fun drain(now: Long, turnEpoch: Long, send: (ByteArray) -> Boolean): Boolean {
+        val recent = capturing && epoch == turnEpoch && lastSpeechAt >= 0L && now - lastSpeechAt in 0L..2500L
+        return try { !recent || queue.drain(send) } finally { clear() }
     }
 }

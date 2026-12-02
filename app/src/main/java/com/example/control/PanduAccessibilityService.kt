@@ -531,7 +531,7 @@ class PanduAccessibilityService : AccessibilityService() {
         val pkg = root.packageName?.toString() ?: return emptyList()
         if (pkg !in setOf("com.google.android.youtube", "app.revanced.android.youtube")) return emptyList()
         // Original ELITE CAM uses these renderer IDs in its first-result path.
-        val ids = listOf("thumbnail","video_info","title","compact_renderer")
+        val ids = listOf("thumbnail","video_thumbnail","video_info","video_title","title","compact_renderer","compact_video_renderer","video_with_context_renderer")
         for(id in ids) {
             val found = root.findAccessibilityNodeInfosByViewId(pkg+":id/"+id).orEmpty().filter { node ->
                 if (!node.isVisibleToUser || !node.isEnabled) false else {
@@ -557,17 +557,23 @@ class PanduAccessibilityService : AccessibilityService() {
     }
 
     internal suspend fun selectYouTubeSearchResult(query: String): String = withContext(Dispatchers.Main) {
-        val pkg = youtubePackage() ?: return@withContext "Open YouTube search results first."
         val wanted = query.trim()
         if (wanted.isBlank()) return@withContext "Invalid YouTube search."
-        val clicked = withTimeoutOrNull(6_000L) {
-            while(available()) {
+        val pkg = youtubePackage() ?: return@withContext "Open YouTube search results first."
+        fun canonical(value: String): String = java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFC)
+            .replace(Regex("[\\u200C\\u200D]"), "").trim().replace(Regex("\\s+"), " ")
+            .lowercase(java.util.Locale.ROOT)
+        val expected = canonical(wanted)
+        val clicked = withTimeoutOrNull(8_000L) {
+            while (available()) {
                 val root = rootInActiveWindow
-                if (root != null && root.packageName?.toString()==pkg) {
-                    val fields = root.findAccessibilityNodeInfosByViewId(pkg+":id/search_edit_text").orEmpty()
-                    if (fields.any { it.isVisibleToUser && it.text?.toString()?.trim()?.equals(wanted,true)==true }) {
+                if (root != null && root.packageName?.toString() == pkg) {
+                    val fields = listOf("search_edit_text", "search_query", "search_box").flatMap { id ->
+                        root.findAccessibilityNodeInfosByViewId(pkg + ":id/" + id).orEmpty()
+                    }
+                    if (fields.any { it.isVisibleToUser && canonical(it.text?.toString().orEmpty()) == expected }) {
                         val first = youtubeResultNodes(root).firstOrNull()
-                        if(first!=null && foregroundPackageMatches(pkg)) {
+                        if (first != null && foregroundPackageMatches(pkg)) {
                             // Dispatch at most one click for the confirmed search query.
                             return@withTimeoutOrNull clickVisibleNode(first)
                         }

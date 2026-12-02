@@ -64,11 +64,28 @@ class DeviceActionExecutor(
         if (!AgentExecutionPolicy.modelProposalAllowed(userRequest, name) || !foregroundActionAllowed())
             return blocked("Action blocked: no eligible unlocked foreground request.")
         val explicit = com.example.ai.DirectDeviceCommand.parsePlan(userRequest)?.singleOrNull()
-        if (explicit != null && explicit.tool == toolName && toolName in com.example.ai.DirectDeviceCommand.ordinaryTools) {
+        if (explicit != null && explicit.tool in com.example.ai.DirectDeviceCommand.ordinaryTools) {
             val expected = com.example.ai.LocalCommandRouter.arguments(explicit)
-            if (expected.length() == toolArgs.length() && expected.keys().asSequence().all { key ->
-                    expected.opt(key)?.toString() == toolArgs.opt(key)?.toString() && expected.has(key) && toolArgs.has(key)
-                }) return executeExplicitTool(toolName, expected, ::foregroundActionAllowed)
+            val equivalent = when (toolName) {
+                "set_volume_action" -> when (toolArgs.optString("action").lowercase(java.util.Locale.ROOT)) {
+                    "set" -> explicit.tool == "set_media_volume" && explicit.argument == toolArgs.optInt("percentage", -1)
+                    "increase" -> explicit.tool == "adjust_media_volume" && explicit.argument == "up"
+                    "decrease" -> explicit.tool == "adjust_media_volume" && explicit.argument == "down"
+                    else -> false
+                }
+                "set_brightness_action" -> when (toolArgs.optString("action").lowercase(java.util.Locale.ROOT)) {
+                    "set" -> explicit.tool == "set_brightness" && explicit.argument == toolArgs.optInt("percentage", -1)
+                    "increase" -> explicit.tool == "adjust_brightness" && explicit.argument == "up"
+                    "decrease" -> explicit.tool == "adjust_brightness" && explicit.argument == "down"
+                    else -> false
+                }
+                "press_key" -> explicit.tool == "navigate_device" && explicit.argument == toolArgs.optString("key")
+                else -> explicit.tool == toolName && expected.length() == toolArgs.length() &&
+                    expected.keys().asSequence().all { key ->
+                        expected.opt(key)?.toString() == toolArgs.opt(key)?.toString() && expected.has(key) && toolArgs.has(key)
+                    }
+            }
+            if (equivalent) return executeExplicitTool(explicit.tool, expected, ::foregroundActionAllowed)
         }
         val chain = if (name == "execute_approved_chain") {
             AgentExecutionPolicy.parseApprovedChain(args.optString("steps_json"))

@@ -239,4 +239,39 @@ class EliteCamVoiceRestoreTest {
         assertEquals("dispatched_unverified", com.example.ai.AgentExecutionPolicy.resultStatus("media_control",
             "Media pause requested; playback not verified."))
     }
+
+    @Test fun deferredToolSpeechRequiresFreshQuietBoundaryAndNeverReplaysStaleAudio() {
+        val buffer = com.example.voice.DeferredToolPcmBuffer(640 * 3)
+        val frame = ByteArray(640)
+        val sent = mutableListOf<ByteArray>()
+        fun offer(rms: Float, at: Long, epoch: Long = 1L) = buffer.offer(frame, frame.size, rms, at, epoch)
+        fun drain(at: Long, epoch: Long = 1L) = buffer.drain(at, epoch) { sent.add(it); true }
+        offer(400f, 100L)
+        assertTrue(drain(120L))
+        assertTrue(sent.isEmpty())
+        repeat(10) { offer(10f, 200L + it * 20L) }
+        repeat(5) { offer(400f, 400L + it * 20L) }
+        assertTrue(drain(500L))
+        assertEquals(3, sent.size)
+        sent.clear()
+        repeat(10) { offer(10f, 600L + it * 20L) }
+        offer(400f, 800L)
+        assertTrue(drain(4000L))
+        assertTrue(sent.isEmpty())
+        repeat(10) { offer(10f, 4100L + it * 20L) }
+        offer(400f, 4300L)
+        assertTrue(drain(4400L, 2L))
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test fun regionalOrdinaryCommandsUseLocalRouteWithoutModelApproval() {
+        val p = com.example.ai.DirectDeviceCommand
+        assertEquals(p.parse("brightness up"), p.parse("brightness penchu"))
+        assertEquals(p.parse("brightness 50"), p.parse("brightness 50 ki pettu"))
+        assertEquals(p.parse("volume 30"), p.parse("volume 30 ki set chey"))
+        assertEquals(p.parse("scroll down"), p.parse("scroll down chey"))
+        assertEquals(p.parse("go back"), p.parse("back chey"))
+        assertNull(p.parse("brightness 150 ki pettu"))
+        assertNull(p.parse("brightness penchu vaddu"))
+    }
 }

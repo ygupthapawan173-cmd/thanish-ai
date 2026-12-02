@@ -249,8 +249,8 @@ internal object DirectDeviceCommand {
         }
         val b = Regex("^(?:(?:set|make|turn|put|bring) )?(?:the )?$brightness\\s*(?:to |at |is |ko |=\\s*)?$percent\\s*(?:%|percent|karo|శాతం)?(?: చేయి| పెట్టు)?$").matchEntire(q)
         if (b != null) return number(b.groupValues[1])?.let { Action("set_brightness", it) }
-        if (q in setOf("increase brightness","brightness up","raise brightness","turn up brightness","more brightness","brighter","screen brighter","make it brighter","brightness badhao","brightness badha do","light badhao","బ్రైట్నెస్ పెంచు","బ్రైట్నెస్ పెంచండి")) return Action("adjust_brightness","up")
-        if (q in setOf("lower brightness","less brightness","turn down brightness","brightness down","reduce brightness","dim the screen","screen dimmer","make it dimmer","light kam","light kam karo","dim brightness","brightness kam","brightness kam karo","dimmer","decrease brightness","బ్రైట్నెస్ తగ్గించు","బ్రైట్నెస్ తగ్గించండి")) return Action("adjust_brightness","down")
+        if (q in setOf("increase brightness","brightness up","raise brightness","turn up brightness","more brightness","brighter","screen brighter","make it brighter","brightness badhao","brightness badha do","light badhao","బ్రైట్నెస్ పెంచు","బ్రైట్నెస్ పెంచండి","brightness penchu","brightness penchandi","బ్రైట్నెస్ కొంచెం పెంచు","బ్రైట్నెస్ పెంచేయ్")) return Action("adjust_brightness","up")
+        if (q in setOf("lower brightness","less brightness","turn down brightness","brightness down","reduce brightness","dim the screen","screen dimmer","make it dimmer","light kam","light kam karo","dim brightness","brightness kam","brightness kam karo","dimmer","decrease brightness","బ్రైట్నెస్ తగ్గించు","బ్రైట్నెస్ తగ్గించండి","brightness tagginchu","brightness tagginchandi","బ్రైట్నెస్ కొంచెం తగ్గించు","బ్రైట్నెస్ తగ్గించేయ్")) return Action("adjust_brightness","down")
         if (q in setOf("brightest","maximum brightness","max brightness","full brightness")) return Action("set_brightness",100)
         if (q in setOf("dimmest","lowest brightness","min brightness","minimum brightness")) return Action("set_brightness",0)
         val vol = Regex("^(?:(?:set|make|turn|put) )?(?:the )?(?:media )?(?:volume|sound|వాల్యూమ్|సౌండ్)\\s*(?:to |at |ko )?$percent\\s*(?:%|percent|karo|శాతం)?(?: చేయి| పెట్టు)?$").matchEntire(q)
@@ -315,9 +315,9 @@ internal object DirectDeviceCommand {
             return Action("open_app", "gallery")
 
         val direction = when(q) {
-            "scroll paiki", "పైకి స్క్రోల్ చేయి",
+            "scroll paiki", "scroll up chey", "scroll up cheyyi", "స్క్రోల్ పైకి చేయి", "పైకి స్క్రోల్ చేయి",
             "పైకి స్క్రోల్ చెయ్" -> "up"
-            "scroll kindaki", "కిందకి స్క్రోల్ చేయి",
+            "scroll kindaki", "scroll down chey", "scroll down cheyyi", "స్క్రోల్ కిందకి చేయి", "కిందకి స్క్రోల్ చేయి",
             "కిందికి స్క్రోల్ చేయి" -> "down"
             "ఎడమకు స్క్రోల్ చేయి", "scroll edamaki" -> "left"
             "కుడికి స్క్రోల్ చేయి", "scroll kudiki" -> "right"
@@ -338,8 +338,8 @@ internal object DirectDeviceCommand {
         }
 
         val nav = when(q) {
-            "go home","home screen","press home","home ki vellu","హోమ్‌కి వెళ్ళు" -> "home"
-            "go back","press back","back","back ki vellu","వెనక్కి వెళ్ళు" -> "back"
+            "go home","home screen","press home","home ki vellu","home screen ki vellu","home chey","హోమ్‌కి వెళ్ళు","హోమ్ కి వెళ్ళు","హోమ్ కి వెళ్లు","హోమ్ చేయి" -> "home"
+            "go back","press back","back","back ki vellu","back chey","back cheyyi","వెనక్కి వెళ్ళు","వెనక్కి వెళ్లు","బ్యాక్ చేయి" -> "back"
             "open recent apps","recent apps","recents","press recents","రీసెంట్ యాప్స్ తెరువు" -> "recents"
             "open notifications","show notifications" -> "notifications"
             else -> null
@@ -500,6 +500,14 @@ internal object DirectDeviceCommand {
         if (Regex("^(?:turn |switch )?$off (?:the )?$torch$suffix$").matches(torchCommand) || Regex("^(?:turn |switch )?(?:the )?$torch $off$suffix$").matches(torchCommand)) return Action("toggle_flashlight", false)
         if (Regex("^$torch (?:jalao|chalu karo|chalu kar do|jwalao|veyi|వేయి|వెయ్యి|పెట్టు|వెలిగించు)$").matches(torchCommand)) return Action("toggle_flashlight", true)
         if (Regex("^$torch (?:band karo|bandh karo|band kar do|bujhao|nibhao|ఆపు|ఆపేయ్|ఆర్పు|ఆర్పేయ్|ఆపండి)$").matches(torchCommand)) return Action("toggle_flashlight", false)
+        val regionalLevel = Regex(
+            """^(volume|sound|brightness|వాల్యూమ్|సౌండ్|బ్రైట్నెస్) (?:ni |ని )?(\d{1,3})\s*(?:%|percent|శాతం)?\s*(?:ki |కు )?(?:set chey|set cheyyi|pettu|పెట్టు|సెట్ చేయి|సెట్ చెయ్|చేయి|చెయ్)$"""
+        ).matchEntire(core)
+        if (regionalLevel != null) {
+            val level = regionalLevel.groupValues[2].toIntOrNull()?.takeIf { it in 0..100 } ?: return null
+            val tool = if (regionalLevel.groupValues[1] in setOf("brightness", "బ్రైట్నెస్")) "set_brightness" else "set_media_volume"
+            return Action(tool, level)
+        }
         val volume = Regex("^(?:set |change )?(?:media )?(?:volume|sound|వాల్యూమ్|సౌండ్) (?:to )?(\\d{1,3})\\s*(?:%|percent|శాతం)?$suffix$").matchEntire(core)
         if (volume != null) return volume.groupValues[1].toIntOrNull()?.takeIf { it in 0..100 }?.let { Action("set_media_volume", it) }
         if (core in setOf("mute", "mute volume", "volume mute", "volume zero", "volume silent")) return Action("set_media_volume", 0)

@@ -537,10 +537,14 @@ class PhoneControlManager(private val context: Context) {
             return "Could not open YouTube."
         val svc = PanduAccessibilityService.instance
             ?: return "YouTube search opened; select the video."
-        val pkg = "com.google.android.youtube"
+        val packages = listOf("com.google.android.youtube", "app.revanced.android.youtube")
         val ready = withTimeoutOrNull(4000L) {
-            while(!svc.foregroundPackageMatches(pkg)) kotlinx.coroutines.delay(150L)
-            true
+            while (true) {
+                if (packages.any { svc.foregroundPackageMatches(it) }) return@withTimeoutOrNull true
+                kotlinx.coroutines.delay(150L)
+            }
+            @Suppress("UNREACHABLE_CODE")
+            false
         } == true
         if (!ready) return "YouTube search requested; player state not verified."
         return svc.selectYouTubeSearchResult(query)

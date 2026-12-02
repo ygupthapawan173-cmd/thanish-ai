@@ -1212,6 +1212,7 @@ class GeminiLiveDuplexEngine(
             var lastSilenceCheck = 0L
             var silencedSince = 0L
             val preconnect = com.example.voice.PreconnectPcmBuffer(rate * 2 * AudioCapturePolicy.PRECONNECT_SECONDS)
+            val deferredToolAudio = com.example.voice.DeferredToolPcmBuffer()
             fun sendPcm(pcm: ByteArray): Boolean {
                 // Blocking Live tools must not receive new realtime audio while awaiting their result.
                 if (searchPending) return token == session && isAllowed()
@@ -1257,9 +1258,21 @@ class GeminiLiveDuplexEngine(
                     }
                     if (!_state.value.isConnected) {
                         preconnect.offer(buf, read)
-                    } else if (!preconnect.drain(::sendPcm) || !sendPcm(buf.copyOf(read))) {
-                        fail(token, "Live audio stopped")
-                        break
+                    } else {
+                        // Serialize the gate with tool replies and cancellations.
+                        val forwarded = synchronized(this@GeminiLiveDuplexEngine) {
+                            if (token != session || singleTurnComplete || !isAllowed()) false
+                            else if (searchPending) {
+                                preconnect.clear()
+                                deferredToolAudio.offer(buf, read, rms, sampleNow, playbackEpoch)
+                                true
+                            } else deferredToolAudio.drain(sampleNow, playbackEpoch, ::sendPcm) &&
+                                preconnect.drain(::sendPcm) && sendPcm(buf.copyOf(read))
+                        }
+                        if (!forwarded) {
+                            if (token == session && !singleTurnComplete) fail(token, "Live audio stopped")
+                            break
+                        }
                     }
                 } else {
                     if (read == 0 && !AudioCapturePolicy.emptyReadLimit(++emptyReads)) {
@@ -1271,6 +1284,7 @@ class GeminiLiveDuplexEngine(
                         break
                     }
                     recoveryAttempts++
+                    deferredToolAudio.clear()
                     micRecoveryRequested = false
                     lastFrameAt = SystemClock.elapsedRealtime()
                     lastNonzeroAt = lastFrameAt
