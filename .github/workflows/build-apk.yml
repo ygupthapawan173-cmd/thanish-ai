@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - v113-final-master-single-phase
+      - v115-omega-brain
   workflow_dispatch:
 
 permissions:
