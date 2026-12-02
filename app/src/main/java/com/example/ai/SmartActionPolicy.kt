@@ -89,6 +89,7 @@ object SmartActionPolicy {
         "email" to "com.google.android.gm", "map" to "com.google.android.apps.maps",
         "google pe" to "com.google.android.apps.nbu.paisa.user", "g pay" to "com.google.android.apps.nbu.paisa.user",
         "gpe" to "com.google.android.apps.nbu.paisa.user", "gp" to "com.google.android.apps.nbu.paisa.user",
+        "pay" to "com.google.android.apps.nbu.paisa.user",
         "google docs" to "com.google.android.apps.docs.editors.docs", "docs" to "com.google.android.apps.docs.editors.docs",
         "google sheets" to "com.google.android.apps.docs.editors.sheets", "sheets" to "com.google.android.apps.docs.editors.sheets",
         "google slides" to "com.google.android.apps.docs.editors.slides", "slides" to "com.google.android.apps.docs.editors.slides",
@@ -135,6 +136,28 @@ object SmartActionPolicy {
         if (mapped != null) unique.firstOrNull { it.packageId == mapped }?.let { return listOf(it) }
         val exact = unique.filter { normalizeLabel(it.label) == q || it.packageId.equals(query.trim(), true) }
         if (exact.isNotEmpty()) return exact
-        return if (q.length >= 3) unique.filter { normalizeLabel(it.label).contains(q) } else emptyList()
+        if (q.length < 3) return emptyList()
+        val partial = unique.filter { val label = normalizeLabel(it.label); label.contains(q) || (label.length >= 3 && q.contains(label)) }
+        if (partial.isNotEmpty()) return partial
+        val word = unique.filter { app -> app.label.lowercase(Locale.ROOT).split(Regex("[\\s._-]+"))
+            .any { it.length >= 3 && (it.startsWith(q) || q.startsWith(it)) } }
+        if (word.isNotEmpty()) return word
+        // ELITE CAM uses normalized edit similarity > .65. Retain multiple equally plausible
+        // candidates instead of silently picking a different installed app.
+        fun similarity(label: String): Double {
+            val other = normalizeLabel(label).take(160)
+            if (other.length < 3 || q.length > 160) return 0.0
+            var row = IntArray(other.length+1) { it }
+            for (i in q.indices) {
+                val next = IntArray(other.length+1)
+                next[0] = i+1
+                for (j in other.indices) next[j+1] = minOf(next[j]+1,row[j+1]+1,row[j]+if(q[i]==other[j]) 0 else 1)
+                row = next
+            }
+            return 1.0-row.last().toDouble()/maxOf(q.length,other.length)
+        }
+        val ranked = unique.map { it to similarity(it.label) }.filter { it.second > 0.65 }.sortedByDescending { it.second }
+        val best = ranked.firstOrNull()?.second ?: return emptyList()
+        return ranked.takeWhile { best-it.second < 0.05 }.map { it.first }
     }
 }

@@ -46,6 +46,23 @@ class V105SmartActionTest {
         assertNull(p.parse("open javascript:alert(1)"))
     }
 
+    @Test fun remainingEliteCamCommandRoutes() {
+        val p = com.example.ai.DirectDeviceCommand
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("youtube_subscribe"),p.parse("subscribe to this channel"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("youtube_first_result"),p.parse("play first video"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("scroll_screen","left"),p.parse("scroll left"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("open_app_instance",com.example.ai.DirectDeviceCommand.AppInstance("whatsapp",2)),p.parse("open WhatsApp 2"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("whatsapp_delete",com.example.ai.DirectDeviceCommand.DeleteMessage("ravi",true)),p.parse("delete last WhatsApp message for everyone to Ravi"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("whatsapp_delete",com.example.ai.DirectDeviceCommand.DeleteMessage("",false)),p.parse("delete last WhatsApp message for me"))
+        assertEquals(true,p.confirmation("please send"))
+        assertEquals(false,p.confirmation("mat karo"))
+        assertFalse(com.example.ai.LiveSearchProtocol.safeDevicePlan("delete last WhatsApp message","delete last WhatsApp message"))
+        assertNull(p.parse("do not subscribe"))
+        val apps = listOf(SmartActionPolicy.App("Google Pay","com.google.android.apps.nbu.paisa.user"),SmartActionPolicy.App("Instagram","com.instagram.android"))
+        assertEquals("com.google.android.apps.nbu.paisa.user",SmartActionPolicy.matchApp("pay",apps).single().packageId)
+        assertEquals("com.instagram.android",SmartActionPolicy.matchApp("instgram",apps).single().packageId)
+    }
+
     @Test fun eliteCamDirectCommandsAndTeluguAppNames() {
         val p = com.example.ai.DirectDeviceCommand
         assertEquals(p.parse("open instagram"), p.parse("జార్విస్ ఇంస్టాగ్రామ్ ఓపెన్ చేయి"))

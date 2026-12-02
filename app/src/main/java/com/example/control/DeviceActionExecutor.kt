@@ -213,6 +213,12 @@ class DeviceActionExecutor(
             when (name) {
                 "live_web_search" -> webSearchRunner(args.optString("query"))
                 "open_app" -> phoneControl.openAppVerified(args.optString("app_name"))
+                "open_app_instance" -> phoneControl.openAppInstance(args.optString("app_name"),args.optInt("app_number",0))
+                "youtube_subscribe" -> PanduAccessibilityService.instance?.youtubeSubscribe()
+                    ?: "Accessibility Automation Service is OFF."
+                "youtube_first_result" -> PanduAccessibilityService.instance?.youtubeFirstResult()
+                    ?: "Accessibility Automation Service is OFF."
+                "whatsapp_delete" -> phoneControl.openWhatsAppDelete(args.optString("target"),args.optString("recipient_label"),args.optBoolean("everyone"))
                 "toggle_flashlight" -> (args.opt("enabled") as? Boolean)?.let { phoneControl.setFlashlightVerified(it) }
                     ?: "Invalid flashlight argument."
                 "set_media_volume" -> args.optInt("percent", -1).takeIf { it in 0..100 }?.let { phoneControl.setMediaVolume(it) }
@@ -231,7 +237,7 @@ class DeviceActionExecutor(
                 "whatsapp_draft" -> if (confirmedWhatsAppDraft)
                     phoneControl.openWhatsAppDraft(args.optString("target"),args.optString("message"),args.optString("recipient_label"))
                     else "WhatsApp draft requires spoken confirmation."
-                "whatsapp_call" -> phoneControl.openWhatsAppCall(args.optString("target"),args.optBoolean("video"),allowDirect=explicitCall)
+                "whatsapp_call" -> phoneControl.openWhatsAppCall(args.optString("target"),args.optBoolean("video"),allowDirect=explicitCall,recipientLabel=args.optString("recipient_label"))
                 "dial_contact", "make_phone_call" -> {
                     val target = args.optString("contact_or_number").ifBlank { args.optString("phone_number") }
                     if (confirmSensitive && !explicitCall) phoneControl.dialForConfirmation(target)

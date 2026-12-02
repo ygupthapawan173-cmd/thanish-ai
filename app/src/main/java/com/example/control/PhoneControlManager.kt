@@ -322,6 +322,57 @@ class PhoneControlManager(private val context: Context) {
         return contactsHelper.exactContact(name)
     }
 
+    internal fun explicitRecipientChoices(target: String): List<ContactMatch> {
+        resolveExplicitRecipient(target)?.let { return listOf(it) }
+        val name = target.trim()
+        if (name.isBlank() || name.length > 80 || name.any { it=='%' || it=='_' }) return emptyList()
+        val matches = runCatching { contactsHelper.findContacts(name,limit=20) }.getOrDefault(emptyList())
+            .filter { it.phoneNumber.matches(Regex("\\+?[0-9]{7,15}")) }.distinctBy { it.phoneNumber }
+        val exact = matches.filter { it.displayName.equals(name,true) }
+        return (if(exact.isNotEmpty()) exact else matches).take(3)
+    }
+
+    /** Use only launcher profiles that Android exposes to this app. */
+    suspend fun openAppInstance(appName: String, instanceNumber: Int): String = withContext(Dispatchers.Main) {
+        if (instanceNumber !in 1..2 || appName.isBlank()) return@withContext "Invalid app instance."
+        val launcher = context.getSystemService(android.content.pm.LauncherApps::class.java)
+            ?: return@withContext "Launcher service unavailable."
+        val activities = runCatching {
+            launcher.profiles.flatMap { user ->
+                runCatching { launcher.getActivityList(null,user) }.getOrDefault(emptyList())
+            }
+        }.getOrDefault(emptyList())
+        val candidates = activities.map { SmartActionPolicy.App(it.label.toString(),it.componentName.packageName) }
+        val matches = SmartActionPolicy.matchApp(appName,candidates)
+        if (matches.size != 1) return@withContext "No unique installed app matched '$appName'."
+        val chosenPackage = matches.single().packageId
+        val currentUser = android.os.Process.myUserHandle()
+        val instances = activities.filter { it.componentName.packageName == chosenPackage }
+            .distinctBy { it.user }
+            .sortedWith(compareBy<android.content.pm.LauncherActivityInfo> { it.user != currentUser }.thenBy { it.user.hashCode() })
+        val chosen = instances.getOrNull(instanceNumber-1)
+        if (chosen==null) {
+            // Some OEM clone apps are published with a separate launcher label/package.
+            if (instanceNumber==2) {
+                val variants = activities.filter {
+                    val label = SmartActionPolicy.normalizeLabel(it.label.toString())
+                    val original = SmartActionPolicy.normalizeLabel(appName)
+                    label in setOf(original+"2",original+"clone",original+"dual",original+"parallel")
+                }.distinctBy { it.componentName to it.user }
+                val variant = variants.singleOrNull() ?: return@withContext "App instance 2 is not available to Android launcher."
+                return@withContext runCatching {
+                    launcher.startMainActivity(variant.componentName,variant.user,null,null)
+                    "App instance 2 launch requested: ${variant.label}."
+                }.getOrElse { "Could not open app instance 2." }
+            }
+            return@withContext "App instance not available."
+        }
+        runCatching {
+            launcher.startMainActivity(chosen.componentName,chosen.user,null,null)
+            "App instance $instanceNumber launch requested: ${chosen.label}."
+        }.getOrElse { "Could not open app instance $instanceNumber." }
+    }
+
     private fun brightnessPercent(): Int? = runCatching {
         val resolver = context.contentResolver
         val modern = runCatching { Settings.System.getFloat(resolver,"screen_brightness_float") }.getOrNull()
@@ -427,10 +478,7 @@ class PhoneControlManager(private val context: Context) {
             true
         } == true
         if (!ready) return "YouTube search requested; player state not verified."
-        val match = svc.clickNodeByText(query,pkg)
-        return if (match.startsWith("Clicked") || match.startsWith("Tapped"))
-            "Requested YouTube playback for $query; player state not verified."
-        else "YouTube search opened for $query; select the intended video."
+        return svc.selectYouTubeSearchResult(query)
     }
 
     fun goBackground(): String = if (startNative(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)))
@@ -463,7 +511,7 @@ class PhoneControlManager(private val context: Context) {
             "WhatsApp send requested; delivery not verified."
         else "WhatsApp draft opened. Confirm Send in WhatsApp."
     }
-    fun openWhatsAppCall(target: String,video: Boolean,allowDirect: Boolean): String {
+    suspend fun openWhatsAppCall(target: String,video: Boolean,allowDirect: Boolean,recipientLabel: String = ""): String {
         val recipient = resolveExplicitRecipient(target) ?: return "Contact missing or ambiguous."
         val number = whatsappNumber(recipient.phoneNumber) ?: return "Invalid WhatsApp phone number."
         val type = if(video) "video" else "voice"
@@ -473,9 +521,35 @@ class PhoneControlManager(private val context: Context) {
                 return "WhatsApp $type call requested; connection not verified."
         }
         val uri = Uri.parse("https://api.whatsapp.com/send").buildUpon().appendQueryParameter("phone",number).build()
-        val opened = startNative(Intent(Intent.ACTION_VIEW,uri).setPackage("com.whatsapp")) ||
-            startNative(Intent(Intent.ACTION_VIEW,uri).setPackage("com.whatsapp.w4b"))
-        return if (opened) "WhatsApp chat opened. Tap the $type call button." else "Could not open WhatsApp."
+        val pkg = when {
+            startNative(Intent(Intent.ACTION_VIEW,uri).setPackage("com.whatsapp")) -> "com.whatsapp"
+            startNative(Intent(Intent.ACTION_VIEW,uri).setPackage("com.whatsapp.w4b")) -> "com.whatsapp.w4b"
+            else -> return "Could not open WhatsApp."
+        }
+        if (allowDirect) {
+            val svc = PanduAccessibilityService.instance
+            if (svc != null && svc.requestWhatsAppCall(pkg,recipientLabel.ifBlank { recipient.displayName },number,video))
+                return "WhatsApp $type call requested; connection not verified."
+        }
+        return "WhatsApp chat opened. Tap the $type call button."
+    }
+
+    suspend fun openWhatsAppDelete(target: String,recipientLabel: String,everyone: Boolean): String {
+        val mode = if(everyone) "Delete for everyone" else "Delete for me"
+        val svc = PanduAccessibilityService.instance ?: return "Accessibility Automation Service is OFF."
+        if (target.isBlank()) return svc.openSelectedWhatsAppDelete(mode)
+        val number = whatsappNumber(target) ?: return "Contact missing or ambiguous."
+        val uri = Uri.parse("https://api.whatsapp.com/send").buildUpon().appendQueryParameter("phone",number).build()
+        val pkg = when {
+            startNative(Intent(Intent.ACTION_VIEW,uri).setPackage("com.whatsapp")) -> "com.whatsapp"
+            startNative(Intent(Intent.ACTION_VIEW,uri).setPackage("com.whatsapp.w4b")) -> "com.whatsapp.w4b"
+            else -> return "Could not open WhatsApp."
+        }
+        // WhatsApp may restore a scrolled-up chat; do not guess that its last visible
+        // bubble is the intended message. Open the exact chat and native deletion UI.
+        return if (svc.waitForWhatsAppChat(pkg,recipientLabel,number))
+            "Select the message in this chat, then choose $mode."
+        else "WhatsApp chat requested. Select the intended message, then choose $mode."
     }
 
     fun openSystemSetting(section: String): String {

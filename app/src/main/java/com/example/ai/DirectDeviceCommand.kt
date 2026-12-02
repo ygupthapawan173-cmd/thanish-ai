@@ -7,14 +7,19 @@ internal object DirectDeviceCommand {
         "set_brightness", "adjust_brightness", "media_control")
     val liveForegroundTools = setOf("open_app", "set_timer", "open_system_settings", "open_website",
         "browser_search", "youtube_search", "youtube_play", "youtube_fullscreen", "go_background", "navigate_device",
-        "scroll_screen")
+        "scroll_screen", "open_app_instance", "youtube_subscribe", "youtube_first_result")
     val ordinaryTools = liveHardwareTools + liveForegroundTools
-    val sensitiveTools = setOf("dial_contact", "whatsapp_draft", "whatsapp_call")
+    val sensitiveTools = setOf("dial_contact", "whatsapp_draft", "whatsapp_call", "whatsapp_delete")
+    data class AppInstance(val label: String, val number: Int)
+    data class DeleteMessage(val target: String, val everyone: Boolean)
     data class Draft(val target: String, val message: String)
     data class WhatsAppCall(val target: String, val video: Boolean)
     fun confirmation(raw: String): Boolean? = when (raw.trim().lowercase(java.util.Locale.ROOT).trimEnd('.', '!', '?').trim()) {
-        "yes", "yeah", "yup", "send it", "confirm", "go ahead", "haan", "haanji", "avunu", "sare", "అవును", "సరే", "పంపించు" -> true
-        "no", "nope", "cancel", "stop", "abort", "nahi", "vaddu", "oddu", "వద్దు", "ఆపు", "క్యాన్సిల్" -> false
+        "yes", "yeah", "yup", "send", "send it", "confirm", "do it", "sure", "okay", "go ahead", "please send",
+        "haan", "haanji", "kardo", "theek hai", "avunu", "sare", "chey", "aamaa", "sari", "ho", "thik ache", "thik ahe",
+        "kar da", "kar do", "అవును", "సరే", "పంపించు" -> true
+        "no", "nope", "cancel", "don't", "dont", "never mind", "stop", "abort", "nahi", "mat karo", "ruko",
+        "vaddu", "oddu", "vendaam", "nako", "thamba", "naahi", "mat kara", "వద్దు", "ఆపు", "క్యాన్సిల్" -> false
         else -> null
     }
     fun parsePlan(raw: String): List<Action>? {
@@ -55,6 +60,20 @@ internal object DirectDeviceCommand {
             else -> null
         }
         if (media != null) return Action("media_control",media)
+        // ELITE CAM's explicit subscribe and first-result commands.
+        if (Regex("^(?:subscribe|hit\\s+subscribe|click\\s+subscribe|press\\s+subscribe|subscribe\\s+to\\s+(?:this|the)\\s+channel|subscribe\\s+(?:karo|kardo|kar\\s+do)|youtube subscribe|సబ్స్క్రైబ్ చేయి)$").matches(q))
+            return Action("youtube_subscribe")
+        if (q in setOf("play first video","play the first video","open first youtube result","click first youtube result","play first youtube result","first video play karo")) return Action("youtube_first_result")
+        val clone = Regex("^(?:open|launch) (?:the )?([\\p{L}\\p{M}\\p{N} ._-]{1,60}?) (?:app |instance |clone |number )?(1|2|one|two|first|second)$").matchEntire(q)
+        if (clone != null) {
+            val label = SmartActionPolicy.canonicalAppLabel(clone.groupValues[1].trim())
+            if (label.isNotBlank() && !Regex("\\b(and|then|or|not|delete|send|pay|if)\\b").containsMatchIn(label))
+                return Action("open_app_instance",AppInstance(label,if(clone.groupValues[2] in setOf("2","two","second")) 2 else 1))
+        }
+        val delEveryone = Regex("^delete\\s+(?:the\\s+)?(?:last\\s+|my\\s+|that\\s+)?(?:whatsapp\\s+)?message(?:\\s+(?:on|from|in)\\s+whatsapp)?\\s*(?:from|for)\\s+everyone(?:\\s+(?:to|for|from)\\s+([\\p{L}\\p{M}\\p{N}+ .()-]{1,80}))?$").matchEntire(q)
+        if (delEveryone != null) return Action("whatsapp_delete",DeleteMessage(delEveryone.groupValues[1].trim(),true))
+        val delMine = Regex("^delete\\s+(?:the\\s+)?(?:last\\s+|my\\s+|that\\s+)?(?:whatsapp\\s+)?message(?:\\s+(?:on|from|in)\\s+whatsapp)?(?:\\s+for me)?(?:\\s+(?:to|for)\\s+([\\p{L}\\p{M}\\p{N}+ .()-]{1,80}))?$").matchEntire(q)
+        if (delMine != null) return Action("whatsapp_delete",DeleteMessage(delMine.groupValues[1].trim(),false))
         if (Regex("^(?:(?:make it|go|make) )?full\\s*screen(?: mode| karo| kardo| kar do)?$").matches(q) ||
             Regex("^(?:expand|maximi[sz]e) (?:the )?(?:video|screen|player)$").matches(q) ||
             q in setOf("youtube fullscreen","youtube full screen","ఫుల్ స్క్రీన్ చేయి")) return Action("youtube_fullscreen")
@@ -67,7 +86,7 @@ internal object DirectDeviceCommand {
             else -> null
         }
         if (nav != null) return Action("navigate_device",nav)
-        if (q in setOf("scroll up","scroll down")) return Action("scroll_screen",q.substringAfter("scroll "))
+        if (q in setOf("scroll up","scroll down","scroll left","scroll right")) return Action("scroll_screen",q.substringAfter("scroll "))
         val section = Regex("^(?:open|launch) (wifi|wi-fi|internet|bluetooth|display|brightness|sound|volume|battery|accessibility|general) settings$").matchEntire(q)
         if (section != null) return Action("open_system_settings",section.groupValues[1])
         if (q in setOf("open settings","launch settings","సెట్టింగ్స్ ఓపెన్ చేయి","సెట్టింగ్స్ తెరువు")) return Action("open_system_settings","general")
@@ -146,13 +165,13 @@ internal object DirectDeviceCommand {
 
     fun parse(raw: String): Action? {
         if (raw.length > 400) return null
-        val original = raw.trim().trimEnd('.', '!').trim()
-            .replace(Regex("^(?:(?:hey|hi|hello|ok|okay) )?jarvis[, :]+", RegexOption.IGNORE_CASE), "")
+        val original = raw.trim().trimEnd('.', '!', '?', ':', ';').trim()
+            .replace(Regex("^(?:(?:hey|hi|hello|ok|okay) )?jarvis[, :]+|^service[, :]+", RegexOption.IGNORE_CASE), "")
             .replace(Regex("^(?:(?:హే|హేయ్|ఏ) )?జార్విస్[ ,:]+"), "")
             .replace(Regex("^(?:(?:can|could|would) you |please |just )+", RegexOption.IGNORE_CASE), "")
-        val q = raw.lowercase(java.util.Locale.ROOT).trim().trimEnd('.', '!').trim()
+        val q = raw.lowercase(java.util.Locale.ROOT).trim().trimEnd('.', '!', '?', ':', ';').trim()
             .replace(Regex("[\\u200C\\u200D]"), "")
-            .replace(Regex("\\s+"), " ").replace(Regex("^(?:(?:hey|hi|hello|ok|okay) )?jarvis[, :]+"), "")
+            .replace(Regex("\\s+"), " ").replace(Regex("^(?:(?:hey|hi|hello|ok|okay) )?jarvis[, :]+|^service[, :]+"), "")
         val normalizedDigits = q.map { ch ->
             if (ch in '\u0C66'..'\u0C6F') ('0'.code + (ch.code - '\u0C66'.code)).toChar() else ch
         }.joinToString("")

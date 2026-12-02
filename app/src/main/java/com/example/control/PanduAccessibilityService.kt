@@ -189,19 +189,21 @@ class PanduAccessibilityService : AccessibilityService() {
     }
 
     suspend fun scrollScreen(direction: String): String = withContext(Dispatchers.Main) {
-        if (!available() || direction.lowercase() !in setOf("up", "down")) {
+        val dir = direction.lowercase(java.util.Locale.ROOT)
+        if (!available() || dir !in setOf("up", "down", "left", "right")) {
             return@withContext "Scroll unavailable or invalid direction."
         }
         val m = resources.displayMetrics
-        val cx = m.widthPixels * 0.5f
-        val isDown = direction.lowercase() != "up"
-        val startY = if (isDown) m.heightPixels * 0.74f else m.heightPixels * 0.28f
-        val endY = if (isDown) m.heightPixels * 0.28f else m.heightPixels * 0.74f
-        AgentHudBus.emitEvent(HudVisualEvent.SwipeTrail(cx, startY, cx, endY))
+        val horizontal = dir in setOf("left","right")
+        val startX = if (!horizontal) m.widthPixels*0.5f else if(dir=="right") m.widthPixels*0.74f else m.widthPixels*0.28f
+        val endX = if (!horizontal) startX else if(dir=="right") m.widthPixels*0.28f else m.widthPixels*0.74f
+        val startY = if (horizontal) m.heightPixels*0.5f else if(dir=="down") m.heightPixels*0.74f else m.heightPixels*0.28f
+        val endY = if (horizontal) startY else if(dir=="down") m.heightPixels*0.28f else m.heightPixels*0.74f
+        AgentHudBus.emitEvent(HudVisualEvent.SwipeTrail(startX, startY, endX, endY))
         val ok = withTimeoutOrNull(3_000L) {
             suspendCancellableCoroutine<Boolean> { cont ->
                 runCatching {
-                    val path = Path().apply { moveTo(cx, startY); lineTo(cx, endY) }
+                    val path = Path().apply { moveTo(startX, startY); lineTo(endX, endY) }
                     val gesture = GestureDescription.Builder()
                         .addStroke(GestureDescription.StrokeDescription(path, 0L, 320L))
                         .build()
@@ -219,7 +221,7 @@ class PanduAccessibilityService : AccessibilityService() {
                 }
             }
         } ?: false
-        if (ok) "Scrolled ${if (isDown) "down" else "up"}." else "Scroll cancelled."
+        if (ok) "Scrolled $dir." else "Scroll cancelled."
     }
 
     /** Send at most once after spoken approval, only in the bound WhatsApp chat. */
@@ -264,6 +266,137 @@ class PanduAccessibilityService : AccessibilityService() {
                 false
             } == true
         }
+
+    private fun clickVisibleNode(node: AccessibilityNodeInfo): Boolean {
+        var candidate: AccessibilityNodeInfo? = node
+        repeat(6) {
+            val n = candidate ?: return false
+            if (n.isVisibleToUser && n.isEnabled && n.isClickable && !n.isPassword)
+                return n.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            candidate = n.parent
+        }
+        return false
+    }
+
+    internal suspend fun youtubeSubscribe(): String = withContext(Dispatchers.Main) {
+        val pkg = "com.google.android.youtube"
+        if (!foregroundPackageMatches(pkg)) return@withContext "Open the YouTube channel first."
+        val nodes = rootInActiveWindow?.findAccessibilityNodeInfosByViewId(pkg+":id/subscribe_button").orEmpty()
+            .filter { it.isVisibleToUser && it.isEnabled }
+        if (nodes.any { (it.text?.toString().orEmpty()+" "+it.contentDescription?.toString().orEmpty()).contains("subscribed",true) })
+            return@withContext "Already subscribed to this channel."
+        val node = nodes.singleOrNull()
+        if (node!=null && foregroundPackageMatches(pkg)) {
+            return@withContext if(clickVisibleNode(node)) "Subscribing to this channel; state not verified." else "Could not subscribe."
+        }
+        clickNodeByText("Subscribe",pkg)
+    }
+
+    private fun youtubeResultNodes(root: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
+        val pkg = "com.google.android.youtube"
+        // Original ELITE CAM uses these renderer IDs in its first-result path.
+        val ids = listOf("thumbnail","video_info","title","compact_renderer")
+        for(id in ids) {
+            val found = root.findAccessibilityNodeInfosByViewId(pkg+":id/"+id).orEmpty().filter { node ->
+                if (!node.isVisibleToUser || !node.isEnabled) false else {
+                    val label = (node.text?.toString().orEmpty()+" "+node.contentDescription?.toString().orEmpty()+
+                        " "+node.parent?.contentDescription?.toString().orEmpty()).lowercase(java.util.Locale.ROOT)
+                    !label.contains("sponsored") && !label.contains("advertisement") && !label.startsWith("ad ")
+                }
+            }
+            if(found.isNotEmpty()) return found.sortedBy { n -> Rect().also { n.getBoundsInScreen(it) }.top }
+        }
+        return emptyList()
+    }
+    internal suspend fun youtubeFirstResult(): String = withContext(Dispatchers.Main) {
+        val pkg = "com.google.android.youtube"
+        val root = rootInActiveWindow
+        if (!foregroundPackageMatches(pkg) || root == null) return@withContext "Open YouTube search results first."
+        if (root.findAccessibilityNodeInfosByViewId(pkg+":id/search_edit_text").orEmpty().none { it.isVisibleToUser })
+            return@withContext "Open YouTube search results first."
+        val first = youtubeResultNodes(root).firstOrNull()
+            ?: return@withContext "Could not find a YouTube video result."
+        if (foregroundPackageMatches(pkg) && clickVisibleNode(first)) "First YouTube video requested; playback not verified."
+        else "Could not open first video."
+    }
+
+    internal suspend fun selectYouTubeSearchResult(query: String): String = withContext(Dispatchers.Main) {
+        val pkg = "com.google.android.youtube"
+        val wanted = query.trim()
+        if (wanted.isBlank()) return@withContext "Invalid YouTube search."
+        val clicked = withTimeoutOrNull(6_000L) {
+            while(available()) {
+                val root = rootInActiveWindow
+                if (root != null && root.packageName?.toString()==pkg) {
+                    val fields = root.findAccessibilityNodeInfosByViewId(pkg+":id/search_edit_text").orEmpty()
+                    if (fields.any { it.isVisibleToUser && it.text?.toString()?.trim()?.equals(wanted,true)==true }) {
+                        val first = youtubeResultNodes(root).firstOrNull()
+                        if(first!=null && foregroundPackageMatches(pkg)) {
+                            // Dispatch at most one click for the confirmed search query.
+                            return@withTimeoutOrNull clickVisibleNode(first)
+                        }
+                    }
+                }
+                delay(180L)
+            }
+            false
+        } == true
+        if(clicked) "YouTube playback requested for $wanted; player state not verified."
+        else "YouTube search opened for $wanted; select the intended video."
+    }
+
+    private fun whatsappHeaderMatches(root: AccessibilityNodeInfo,pkg: String,label: String,number: String): Boolean {
+        val ids = listOf("conversation_contact_name","conversation_contact","conversation_contact_name_text")
+        return ids.flatMap { root.findAccessibilityNodeInfosByViewId(pkg+":id/"+it).orEmpty() }.any { node ->
+            val value = node.text?.toString().orEmpty().trim()
+            val digits = value.filter { it in '0'..'9' }
+            node.isVisibleToUser && value.isNotBlank() &&
+                (if (value.all { it.isDigit() || it in "+ ()-" })
+                    digits==number || (number.length==12 && number.startsWith("91") && digits==number.drop(2))
+                else label.isNotBlank() && value.equals(label,true))
+        }
+    }
+
+    internal suspend fun waitForWhatsAppChat(pkg: String,label: String,number: String): Boolean = withContext(Dispatchers.Main) {
+        if (pkg !in setOf("com.whatsapp","com.whatsapp.w4b")) return@withContext false
+        withTimeoutOrNull(5_000L) {
+            while (available()) {
+                val root = rootInActiveWindow
+                if (root != null && root.packageName?.toString()==pkg && whatsappHeaderMatches(root,pkg,label,number)) return@withTimeoutOrNull true
+                delay(150L)
+            }
+            false
+        } == true
+    }
+
+    internal suspend fun requestWhatsAppCall(pkg: String,label: String,number: String,video: Boolean): Boolean = withContext(Dispatchers.Main) {
+        if (!waitForWhatsAppChat(pkg,label,number)) return@withContext false
+        val root = rootInActiveWindow ?: return@withContext false
+        if (root.packageName?.toString()!=pkg || !whatsappHeaderMatches(root,pkg,label,number)) return@withContext false
+        val labels = if(video) setOf("video call") else setOf("voice call","audio call","call")
+        val ids = if(video) listOf("video_call_btn","video_call") else listOf("voice_call_btn","voice_call","call_btn")
+        val direct = ids.flatMap { root.findAccessibilityNodeInfosByViewId(pkg+":id/"+it).orEmpty() }
+            .filter { it.isVisibleToUser && it.isEnabled }.distinct()
+        val node = if(direct.size==1) direct.single() else findBounded(root) { n ->
+            n.isVisibleToUser && n.isEnabled && n.contentDescription?.toString()?.lowercase(java.util.Locale.ROOT) in labels
+        }
+        if (node==null || !foregroundPackageMatches(pkg)) return@withContext false
+        clickVisibleNode(node)
+    }
+
+    internal suspend fun openSelectedWhatsAppDelete(mode: String): String = withContext(Dispatchers.Main) {
+        val root = rootInActiveWindow ?: return@withContext "Open a WhatsApp chat first."
+        val pkg = root.packageName?.toString().orEmpty()
+        if (pkg !in setOf("com.whatsapp","com.whatsapp.w4b") || !foregroundPackageMatches(pkg))
+            return@withContext "Open a WhatsApp chat first."
+        // Use WhatsApp's own selected-message delete menu. Do not long-press
+        // an arbitrary visible bubble, or confirm an unknown destructive target.
+        val button = root.findAccessibilityNodeInfosByViewId(pkg+":id/menuitem_delete").orEmpty()
+            .filter { it.isVisibleToUser && it.isEnabled }.singleOrNull()
+        if (button==null) return@withContext "Select the message in WhatsApp, then choose $mode."
+        if (!foregroundPackageMatches(pkg) || !clickVisibleNode(button)) return@withContext "Could not open WhatsApp delete options."
+        "WhatsApp delete options opened. Choose $mode."
+    }
 
     internal suspend fun youtubeFullscreen(): String = withContext(Dispatchers.Main) {
         val pkg = "com.google.android.youtube"

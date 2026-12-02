@@ -10,9 +10,55 @@ class LocalCommandRouter(
 ) {
     private data class PendingDraft(val recipient: String, val label: String, val body: String, val expiresAt: Long)
     private val pendingDraft = java.util.concurrent.atomic.AtomicReference<PendingDraft?>(null)
+    private data class ContactChoice(val action: DirectDeviceCommand.Action, val choices: List<com.example.control.ContactMatch>, val expiresAt: Long)
+    private val pendingContact = java.util.concurrent.atomic.AtomicReference<ContactChoice?>(null)
     internal fun awaitingConfirmation(): Boolean = pendingDraft.get()?.let {
         android.os.SystemClock.elapsedRealtime() < it.expiresAt
     } == true
+
+    internal fun handlesFollowUp(raw: String): Boolean {
+        if (awaitingConfirmation() && DirectDeviceCommand.confirmation(raw) != null) return true
+        val pending = pendingContact.get() ?: return false
+        return android.os.SystemClock.elapsedRealtime() < pending.expiresAt &&
+            (DirectDeviceCommand.confirmation(raw) == false || selectContact(raw,pending.choices) != null)
+    }
+
+    private fun selectContact(raw: String, choices: List<com.example.control.ContactMatch>): com.example.control.ContactMatch? {
+        val text = raw.trim().trimEnd('.', '!', '?').lowercase(java.util.Locale.ROOT)
+        val index = when (text.removePrefix("number ").removePrefix("option ")) {
+            "1","one","first","మొదటిది" -> 0
+            "2","two","second","రెండవది" -> 1
+            "3","three","third","మూడవది" -> 2
+            else -> -1
+        }
+        if (index >= 0) return choices.getOrNull(index)
+        return choices.filter { it.displayName.equals(text,true) || text.matches(Regex("\\+?[0-9]{4,15}")) &&
+            (it.phoneNumber == text || (text.length==4 && it.phoneNumber.endsWith(text))) }.singleOrNull()
+    }
+    private fun choicePrompt(choice: ContactChoice): LocalRouteResult {
+        val entries = choice.choices.mapIndexed { i,c -> "${i+1}. ${c.displayName} (ending ${c.phoneNumber.takeLast(4)})" }
+        return LocalRouteResult("Which contact? "+entries.joinToString("; ")+". Say the number or exact name.",
+            choice.action.tool,status="pending_confirmation")
+    }
+    private suspend fun routeContact(action: DirectDeviceCommand.Action, recipient: com.example.control.ContactMatch, allowed: () -> Boolean, ambiguousLabel: Boolean = false): LocalRouteResult {
+        if (!allowed() || !executor.foregroundActionAllowed()) return LocalRouteResult("Open JARVIS for this command.",action.tool,status="blocked")
+        val verifiedLabel = if (ambiguousLabel) recipient.phoneNumber else recipient.displayName
+        if (action.tool=="whatsapp_draft") {
+            val draft = action.argument as DirectDeviceCommand.Draft
+            pendingDraft.set(PendingDraft(recipient.phoneNumber,verifiedLabel,draft.message,android.os.SystemClock.elapsedRealtime()+30_000L))
+            return LocalRouteResult("Draft ready for ${recipient.displayName}: ${draft.message}. Should I send it? Say yes or no.",
+                "whatsapp_draft",status="pending_confirmation")
+        }
+        val args = arguments(action)
+        when(action.tool) {
+            "dial_contact" -> args.put("contact_or_number",recipient.phoneNumber)
+            "whatsapp_call" -> args.put("target",recipient.phoneNumber).put("recipient_label",verifiedLabel)
+            "whatsapp_delete" -> args.put("target",recipient.phoneNumber).put("recipient_label",verifiedLabel)
+        }
+        val out = executor.executeExplicitTool(action.tool,args,allowed)
+        return LocalRouteResult(out.responseJson.optString("result"),action.tool,
+            verified=out.responseJson.optBoolean("verified"),status=out.responseJson.optString("status","unverified"))
+    }
 
     internal companion object {
         fun arguments(action: DirectDeviceCommand.Action): JSONObject = JSONObject().apply {
@@ -22,6 +68,12 @@ class LocalCommandRouter(
                 "adjust_media_volume", "adjust_brightness" -> put("direction", action.argument as String)
                 "set_timer" -> put("seconds", action.argument as Int)
                 "open_app" -> put("app_name", action.argument as String)
+                "open_app_instance" -> (action.argument as DirectDeviceCommand.AppInstance).let {
+                    put("app_name",it.label); put("app_number",it.number)
+                }
+                "whatsapp_delete" -> (action.argument as DirectDeviceCommand.DeleteMessage).let {
+                    put("target",it.target); put("everyone",it.everyone)
+                }
                 "open_system_settings" -> put("section", action.argument as String)
                 "media_control", "navigate_device" -> put("action", action.argument as String)
                 "scroll_screen" -> put("direction", action.argument as String)
@@ -41,6 +93,21 @@ class LocalCommandRouter(
 
     /** Shared foreground explicit direct command path; no model output executes here. */
     suspend fun executeExplicit(rawPrompt: String, allowed: () -> Boolean = { true }): LocalRouteResult? {
+        val contact = pendingContact.getAndSet(null)
+        if (contact != null && android.os.SystemClock.elapsedRealtime() < contact.expiresAt && allowed() && executor.foregroundActionAllowed()) {
+            if (DirectDeviceCommand.confirmation(rawPrompt) == false)
+                return LocalRouteResult("Contact selection cancelled.",contact.action.tool,status="cancelled")
+            val recipient = selectContact(rawPrompt,contact.choices)
+            if (recipient != null) return routeContact(contact.action,recipient,allowed,
+                ambiguousLabel=contact.choices.count { it.displayName.equals(recipient.displayName,true) } > 1)
+            val choiceText = rawPrompt.trim().lowercase(java.util.Locale.ROOT)
+            if (choiceText in setOf("yes","no","first","second","third","1","2","3","one","two","three") ||
+                choiceText.startsWith("option ") || choiceText.startsWith("number ") ||
+                contact.choices.any { it.displayName.equals(choiceText,true) }) {
+                pendingContact.set(contact)
+                return choicePrompt(contact)
+            }
+        }
         val pending = pendingDraft.getAndSet(null)
         val confirmation = DirectDeviceCommand.confirmation(rawPrompt)
         if (pending != null && confirmation != null) {
@@ -64,16 +131,25 @@ class LocalCommandRouter(
                 messages.add("Device action no longer authorized.")
                 break
             }
-            if (action.tool == "whatsapp_draft") {
-                if (!executor.foregroundActionAllowed()) return LocalRouteResult("Open JARVIS to prepare a WhatsApp draft.", "whatsapp_draft", status = "blocked")
-                val draft = action.argument as DirectDeviceCommand.Draft
-                val recipient = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    executor.phoneControl.resolveExplicitRecipient(draft.target)
-                } ?: return LocalRouteResult("Contact missing or ambiguous. Say the exact name or international number.", "whatsapp_draft", status = "failed")
-                if (!allowed() || !executor.foregroundActionAllowed()) return LocalRouteResult("Draft authorization expired.", "whatsapp_draft", status = "blocked")
-                pendingDraft.set(PendingDraft(recipient.phoneNumber,recipient.displayName,draft.message,android.os.SystemClock.elapsedRealtime()+30_000L))
-                return LocalRouteResult("Draft ready for ${recipient.displayName}: ${draft.message}. Should I send it? Say yes or no.",
-                    "whatsapp_draft",status="pending_confirmation")
+            if (action.tool in setOf("dial_contact","whatsapp_call","whatsapp_draft","whatsapp_delete")) {
+                val target = when(action.tool) {
+                    "dial_contact" -> action.argument as String
+                    "whatsapp_call" -> (action.argument as DirectDeviceCommand.WhatsAppCall).target
+                    "whatsapp_draft" -> (action.argument as DirectDeviceCommand.Draft).target
+                    else -> (action.argument as DirectDeviceCommand.DeleteMessage).target
+                }
+                if (target.isNotBlank()) {
+                    if (!executor.foregroundActionAllowed()) return LocalRouteResult("Open JARVIS for this command.",action.tool,status="blocked")
+                    val candidates = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        executor.phoneControl.explicitRecipientChoices(target)
+                    }
+                    if (!allowed() || !executor.foregroundActionAllowed()) return LocalRouteResult("Command authorization expired.",action.tool,status="blocked")
+                    if (candidates.isEmpty()) return LocalRouteResult("I couldn't find a phone number for $target.",action.tool,status="failed")
+                    if (candidates.size==1) return routeContact(action,candidates.single(),allowed)
+                    val choice = ContactChoice(action,candidates.take(3),android.os.SystemClock.elapsedRealtime()+30_000L)
+                    pendingContact.set(choice)
+                    return choicePrompt(choice)
+                }
             }
             val args = arguments(action)
             val out = executor.executeExplicitTool(action.tool, args, allowed)

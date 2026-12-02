@@ -276,7 +276,7 @@ class PanduAiRepository(
         val s = settingsProvider()
         val plan = MasterAiBrain.classifyAndPlan(prompt, s.intelligenceMode, configuredLanguage = s.languageTag,
             webSearchEnabled = s.webSearchGrounding, deepResearchEnabled = s.deepResearchEnabled)
-        if ((localRouter.awaitingConfirmation() && DirectDeviceCommand.confirmation(prompt)!=null) ||
+        if (localRouter.handlesFollowUp(prompt) ||
             DirectDeviceCommand.parsePlan(prompt) != null || OfflineUnitConverter.answer(prompt) != null || plan.releaseAction != null) return true
         if (preferNativeSearch && !s.zeroQuotaWebSearch && s.webSearchGrounding && plan.requiresWebSearch && !plan.prefersDeepResearch) return false
         return plan.requiresWebSearch || plan.prefersDeepResearch || plan.intelligenceMode == IntelligenceMode.DEEP
@@ -397,7 +397,7 @@ class PanduAiRepository(
         )
         lastBrainPlan = plan
         val isDirect = attachedImageBase64.isNullOrBlank() && (DirectDeviceCommand.parsePlan(userMessage) != null ||
-            (localRouter.awaitingConfirmation() && DirectDeviceCommand.confirmation(userMessage)!=null))
+            localRouter.handlesFollowUp(userMessage))
         lastRouteResult = SmartAiTaskRouter.route(
             plan = plan,
             activeProvider = s.activeProvider,

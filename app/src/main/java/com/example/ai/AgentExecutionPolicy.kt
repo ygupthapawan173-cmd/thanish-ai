@@ -65,6 +65,8 @@ object AgentExecutionPolicy {
             m.startsWith("multiple apps matched") || m.contains("missing or ambiguous")) return "failed"
         return when (tool) {
             "open_app" -> if (m.startsWith("app foreground verified: ")) "verified" else "dispatched_unverified"
+            "youtube_subscribe" -> if (m.startsWith("already subscribed")) "verified" else "dispatched_unverified"
+            "whatsapp_delete" -> "pending_confirmation"
             "toggle_flashlight" -> if (m in setOf("flashlight turned on.", "flashlight turned off.")) "verified" else "unverified"
             "set_media_volume", "adjust_media_volume" -> if (m.startsWith("media volume set to ")) "verified" else "unverified"
             "set_brightness", "adjust_brightness" -> if (m.startsWith("screen brightness set to ")) "verified" else "unverified"
