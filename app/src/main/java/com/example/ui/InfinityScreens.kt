@@ -117,6 +117,7 @@ fun HomeTabScreen(
     }
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val replyVisible = active || uiState.lastAiReply.isNotBlank() || uiState.streamingReply.isNotBlank()
+    val acousticFrame by com.example.voice.AudioSpectrumBus.frame.collectAsState()
     val neuralActive = uiState.isThinking || uiState.aiActivityState == com.example.ai.AiActivityState.SEARCHING
     val telemetryColor = if (neuralActive) Color(0xFFFFC65A) else if (uiState.isSpeaking) Color(0xFF23E6B2) else OmegaColors.NeonCyan
     androidx.compose.foundation.layout.BoxWithConstraints(
@@ -139,6 +140,11 @@ fun HomeTabScreen(
         Spacer(Modifier.height(6.dp))
         Text(if (neuralActive) "COGNITIVE CORE ACTIVE" else "NEURAL SYNC", color = telemetryColor,
             fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.8.sp)
+        if (uiState.isListening && !acousticFrame.playback && acousticFrame.vocalPitchHz > 0 &&
+            android.os.SystemClock.elapsedRealtime() - acousticFrame.pitchAtMs in 0L..500L) {
+            Text("VOICE PITCH ~${acousticFrame.vocalPitchHz} Hz • VARIATION ${acousticFrame.pitchVariationPercent}%",
+                color = OmegaColors.MutedSlate, fontSize = 10.sp)
+        }
         androidx.compose.animation.AnimatedVisibility(
             visible = replyVisible,
             modifier = Modifier.fillMaxWidth(0.88f).padding(top = 10.dp),

@@ -207,6 +207,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         apiKeyProvider = { slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty() },
         liveModelProvider = { preferences.settings.value.geminiLiveVoiceModel },
         backgroundOwned = false,
+        playbackGainProvider = { com.example.voice.VocalStressRadar.currentNightGain(preferences.settings.value.nightWhisperEnabled) },
         allowedProvider = { preferences.settings.value.cloudAudioConsentGranted && !preferences.settings.value.micPrivacyMuted &&
             AgentHudBus.isAppInForeground.value &&
             runCatching { appContext.getSystemService(PowerManager::class.java).isInteractive &&

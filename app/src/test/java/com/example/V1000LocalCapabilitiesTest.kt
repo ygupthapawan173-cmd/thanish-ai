@@ -11,8 +11,8 @@ class V1000LocalCapabilitiesTest {
         val all = manifest.modules.flatMap { it.capabilities }
         assertEquals(100, all.size)
         assertEquals(31, all.count { it.status == JarvisCapabilityManifest.Status.IMPLEMENTED })
-        assertEquals(36, all.count { it.status == JarvisCapabilityManifest.Status.CONDITIONAL })
-        assertEquals(33, all.count { it.status == JarvisCapabilityManifest.Status.PLANNED })
+        assertEquals(39, all.count { it.status == JarvisCapabilityManifest.Status.CONDITIONAL })
+        assertEquals(30, all.count { it.status == JarvisCapabilityManifest.Status.PLANNED })
         listOf("what features do you have", "list your capabilities", "నీలో ఏమేమి ఫీచర్లు ఉన్నాయి",
             "నువ్వు ఏమేమి చేయగలవు", "Hey Jarvis, what can you do?", "nee features cheppu").forEach {
             assertTrue(it, manifest.isRequest(it))
@@ -70,6 +70,74 @@ class V1000LocalCapabilitiesTest {
         assertFalse(WebResearchClient.authorizedSearchEngineOrder("latest news").contains("Google WebView"))
         assertTrue(WebResearchClient.authorizedSearchEngineOrder("latest news").containsAll(
             listOf("GDELT", "Google News RSS", "DuckDuckGo")))
+    }
+
+    @Test fun antiGhostWakeRequiresFreshEnergyAndMeaningfulIntent() {
+        val p = com.example.voice.AntiGhostWakePolicy
+        assertNull(p.recentEnergyAt(270, null, 1000L))
+        assertNull(p.recentEnergyAt(419, null, 1000L))
+        assertEquals(1000L, p.recentEnergyAt(420, null, 1000L))
+        assertTrue(p.acceptsWake(true, "hey jarvis", 1000L, 2600L))
+        assertFalse(p.acceptsWake(true, "hey jarvis", 1000L, 2601L))
+        assertFalse(p.acceptsWake(false, "hey jarvis", 1000L, 1001L))
+        assertFalse(p.acceptsWake(true, "superjarvis", 1000L, 1001L))
+        assertTrue(p.coolingDown(1000L, 2199L))
+        assertFalse(p.coolingDown(1000L, 2200L))
+        listOf("um uh", "yes boss", "random ambient chatter", "ఆ ఊ", "weather").forEach {
+            assertFalse(it, p.acceptsCommand(it))
+        }
+        listOf("turn on flashlight", "నాకు బంగారం ధర చెప్పు", "నువ్వు ఏమేమి చేయగలవు", "what features do you have").forEach {
+            assertTrue(it, p.acceptsCommand(it))
+        }
+    }
+
+    @Test fun dailyExpenseLedgerUsesExactAmountsAndNeverDisclosesWhenUnauthorized() {
+        class MemoryStore : VoiceExpenseLedger.Store {
+            var encoded: String? = null
+            var fail = false
+            override fun load(): String? = encoded
+            override fun save(value: String): Boolean {
+                if (fail) return false
+                encoded = value
+                return true
+            }
+        }
+        val store = MemoryStore()
+        val ledger = VoiceExpenseLedger(store)
+        val date = java.time.LocalDate.of(2026, 12, 2)
+        assertTrue(ledger.answer("expense 250 food", date, false) { false }!!.contains("unlocked"))
+        assertNull(store.encoded)
+        assertTrue(ledger.answer("expense 250 food", date, false) { true }!!.contains("₹250.00"))
+        assertTrue(ledger.answer("expense 12.50 travel", date, false) { true }!!.contains("₹262.50"))
+        assertTrue(ledger.answer("ఖర్చు 10 ఆహారం", date, true) { true }!!.contains("₹272.50"))
+        assertTrue(ledger.answer("today expenses", date, false) { true }!!.contains("3 entries"))
+        assertTrue(ledger.answer("today expenses", date.plusDays(1), false) { true }!!.contains("₹0.00"))
+        val old = store.encoded
+        store.fail = true
+        assertTrue(ledger.answer("expense 1 food", date, false) { true }!!.contains("no change confirmed"))
+        assertEquals(old, store.encoded)
+        assertFalse(SmartAiTaskRouter.safeAutomaticVoiceSearch("today expenses"))
+        assertEquals("expense 250 food", SmartAiTaskRouter.explicitExpenseQuery("Hey Jarvis, expense 250 food"))
+        assertNull(SmartAiTaskRouter.explicitExpenseQuery("gold price today"))
+    }
+
+    @Test fun acousticAnalysisIsBoundedAndNightGainNeverRaisesVolume() {
+        val p = com.example.voice.VocalStressRadar
+        val pcm = ByteArray(3200)
+        for (i in 0 until 1600) {
+            val sample = (3000.0 * kotlin.math.sin(2.0 * kotlin.math.PI * 200 * i / 16000)).toInt()
+            pcm[2 * i] = sample.toByte()
+            pcm[2 * i + 1] = (sample shr 8).toByte()
+        }
+        assertTrue(kotlin.math.abs(p.pitch(pcm, pcm.size, 16000) - 200) <= 4)
+        assertEquals(0, p.pitch(ByteArray(3200), 3200, 16000))
+        assertEquals(0, p.pitch(pcm, pcm.size + 2, 16000))
+        assertEquals(0, p.reading(0, 200).pitchHz)
+        assertEquals(100, p.reading(200, 100).variationPercent)
+        assertEquals(0.45f, p.nightGain(true, 22), 0.001f)
+        assertEquals(0.45f, p.nightGain(true, 5), 0.001f)
+        assertEquals(1f, p.nightGain(true, 6), 0.001f)
+        assertEquals(1f, p.nightGain(false, 23), 0.001f)
     }
 
     @Test fun localRouteWorksWithoutWebOrGeminiAndDoesNotClaimOtherCommands() {

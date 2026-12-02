@@ -295,7 +295,7 @@ class OnlineBackgroundVoiceService : Service() {
     // Yield during calls and our own TTS/foreground mic; the existing ack player owns playback focus.
     private fun wakeAudioBusy(): Boolean {
         val mode = runCatching { getSystemService(AudioManager::class.java)?.mode }.getOrNull()
-        return foregroundBusy() || AgentHudBus.isTtsBusy.value || AgentHudBus.isMainMicBusy.value ||
+        return foregroundBusy() || AgentHudBus.wakeAcousticBlocked() || AgentHudBus.isMainMicBusy.value ||
             mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION ||
             mode == AudioManager.MODE_RINGTONE
     }
@@ -436,7 +436,8 @@ class OnlineBackgroundVoiceService : Service() {
         liveLanguageAtStart = settings.languageTag
         liveVoiceAtStart = settings.geminiTtsVoice
         listenDeadline = 0L
-        val continuous = settings.continuousConversation && !lockedVoiceSession
+        // Wake-triggered requests are single shot; manual foreground Live is unchanged.
+        val continuous = false
         replyDeadline = if (continuous) 0L else SystemClock.elapsedRealtime() + HandsFreeWakePolicy.REPLY_DEADLINE_MS
         _serviceLiveState.value = LiveDuplexState(isConnecting = true, statusText = "Connecting Gemini Live")
         publish("Connecting Gemini Live native audio")
@@ -504,6 +505,8 @@ class OnlineBackgroundVoiceService : Service() {
                 prefs.settings.value.useLiveSessionAudio && prefs.settings.value.autoSpeak &&
                 slotManager.slots.value.any { it.provider == com.example.data.SlotProvider.GEMINI && it.enabled && it.apiKey == liveKey && it.status != com.example.data.SlotStatus.INVALID_AUTH } },
             captureStartAllowed = { !ackPlaying },
+            requireConfirmedWakeCommand = { wakeMode },
+            playbackGainProvider = { com.example.voice.VocalStressRadar.currentNightGain(prefs.settings.value.nightWhisperEnabled) },
             voiceNameProvider = { prefs.settings.value.geminiTtsVoice },
             languageProvider = { prefs.settings.value.languageTag },
             singleTurn = true,
@@ -786,9 +789,11 @@ class OnlineBackgroundVoiceService : Service() {
         }
         if (phase != "Listening" && phase != "Acknowledging") return
         val command = HandsFreeWakePolicy.commandAfterWake(text)
-        if (command.isBlank()) {
-            voiceFailure("Wake-only transcript; no command captured")
-            returnToWake("Wake-only transcript — ready for Hey JARVIS")
+        if (command.isBlank() || (wakeMode && !com.example.voice.AntiGhostWakePolicy.acceptsCommand(
+                command, com.example.ai.DirectDeviceCommand.parsePlan(command) != null ||
+                    com.example.ai.JarvisCapabilityManifest.isRequest(command) ||
+                    com.example.ai.VoiceExpenseLedger.isRequest(command)))) {
+            returnToWake("Listening for Hey JARVIS")
             return
         }
         voiceStage("Command transcript captured; AI request started")

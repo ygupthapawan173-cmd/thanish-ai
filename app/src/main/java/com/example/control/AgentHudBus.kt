@@ -43,6 +43,15 @@ object AgentHudBus {
     private val _isMainMicBusy = MutableStateFlow(false)
     private val micOwners = mutableSetOf<Any>()
     private val speakerOwners = mutableSetOf<Any>()
+    private var lastPlaybackEndMs: Long? = null
+
+    /** Monotonic standby-only echo protection, also used by native Live playback. */
+    @Synchronized internal fun notePlaybackEnded() {
+        lastPlaybackEndMs = android.os.SystemClock.elapsedRealtime()
+    }
+    @Synchronized internal fun wakeAcousticBlocked(): Boolean =
+        speakerOwners.isNotEmpty() || com.example.voice.AntiGhostWakePolicy.coolingDown(
+            lastPlaybackEndMs, android.os.SystemClock.elapsedRealtime())
     private val _isTtsBusy = MutableStateFlow(false)
     val isTtsBusy: StateFlow<Boolean> = _isTtsBusy.asStateFlow()
     val isMainMicBusy: StateFlow<Boolean> = _isMainMicBusy.asStateFlow()
@@ -63,7 +72,9 @@ object AgentHudBus {
         _isMainMicBusy.value = micOwners.isNotEmpty()
     }
     @Synchronized fun setTtsBusy(owner: Any, busy: Boolean) {
+        val hadPlayback = speakerOwners.isNotEmpty()
         if (busy) speakerOwners.add(owner) else speakerOwners.remove(owner)
+        if (hadPlayback && speakerOwners.isEmpty()) lastPlaybackEndMs = android.os.SystemClock.elapsedRealtime()
         _isTtsBusy.value = speakerOwners.isNotEmpty()
     }
     fun setAppInForeground(inForeground: Boolean) { _isAppInForeground.value = inForeground }

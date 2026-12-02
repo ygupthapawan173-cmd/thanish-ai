@@ -33,6 +33,9 @@ object SmartAiTaskRouter {
     private val explicitSearchSuffix = Regex(
         """(?i)\s+(?:(?:online|internet|web)\s+(?:lo\s+)?search\s+(?:chey(?:i|andi)?|cheyyi|chesi|cheyyandi)(?:\s+(?:cheppu|tell\s+me))?|(?:ఆన్‌లైన్‌లో|ఆన్లైన్లో|ఆన్‌లైన్లో|ఇంటర్నెట్‌లో|ఇంటర్నెట్లో|వెబ్‌లో|వెబ్లో)\s+(?:సెర్చ్\s+(?:చేయి|చెయ్|చేసి\s+చెప్పు)|వెతుకు|వెతకండి)|సెర్చ్\s+(?:చేసి\s+చెప్పు|చేయి|చెయ్)|search\s+online|look\s+it\s+up\s+online)\s*[.!?]*$""")
 
+    internal fun explicitExpenseQuery(raw: String): String? =
+        raw.trim().replace(searchWakePrefix, "").trim().takeIf(VoiceExpenseLedger::isRequest)
+
     /** Local explicit utilities take precedence over model routing; no credential or web access. */
     internal fun localUtilityAnswer(raw: String, configuredLanguage: String, webEnabled: Boolean, geminiEnabled: Boolean): String? {
         val q = raw.trim().replace(searchWakePrefix, "").trim()
@@ -94,6 +97,7 @@ object SmartAiTaskRouter {
     internal fun safeAutomaticVoiceSearch(raw: String): Boolean {
         val q = raw.trim()
         if (q.length !in 3..400 || q.any { it.isISOControl() && !it.isWhitespace() }) return false
+        if (explicitExpenseQuery(q) != null) return false
         if (com.example.security.DiagnosticRedaction.clean(q).contains("[REDACTED]")) return false
         val privateOrOptOut = Regex("""(?i)\b(?:my|mine|our|password|passcode|otp|api\s*key|contacts?|messages?|notifications?|bank account|don't search|do not search|never search|offline only)\b|(?<![\p{L}\p{M}\p{N}_])(?:నా|మా)(?!కు)\s*(?:ఫోన్|మెసేజ్|కాల్|కాంటాక్ట్|బ్యాంక్|పాస్‌వర్డ్|అకౌంట్|స్క్రీన్)|పాస్‌వర్డ్|పాస్వర్డ్|ఓటీపీ|ఓటిపి|సెర్చ్ చేయకు|వెతకవద్దు|వెతకకు|ఆఫ్‌లైన్ మాత్రమే""")
         return !privateOrOptOut.containsMatchIn(q)

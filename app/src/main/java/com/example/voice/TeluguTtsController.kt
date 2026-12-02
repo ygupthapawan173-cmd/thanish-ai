@@ -408,6 +408,8 @@ class TeluguTtsController(
                                 } catch (e: Exception) { eq.release(); throw e }
                             }.getOrNull()
                         }
+                        val nightGain = VocalStressRadar.currentNightGain((cloudSettings?.invoke() ?: s).nightWhisperEnabled)
+                        player.setVolume(nightGain, nightGain)
                         player.start()
                         hasSpeechPlaybackStarted = true
                         prepareNextSentence()

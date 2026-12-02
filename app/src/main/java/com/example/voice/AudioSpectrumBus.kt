@@ -6,7 +6,10 @@ import kotlin.math.*
 
 /** 256-point Hann-window radix-2 FFT, 16 frequency bands; never opens another microphone. */
 object AudioSpectrumBus {
-    data class Frame(val bands: List<Float> = List(16) { 0f }, val playback: Boolean = false, val time: Long = 0L)
+    data class Frame(val bands: List<Float> = List(16) { 0f }, val playback: Boolean = false, val time: Long = 0L,
+        val vocalPitchHz: Int = 0, val pitchVariationPercent: Int = 0, val pitchAtMs: Long = 0L)
+    private var lastPitchAtMs = 0L
+    private var lastPitchHz = 0
     private val fftWindow = DoubleArray(256) { 0.5 - 0.5 * cos(2.0 * PI * it / 255) }
     private val fftCos = DoubleArray(256) { cos(-2.0 * PI * it / 256) }
     private val fftSin = DoubleArray(256) { sin(-2.0 * PI * it / 256) }
@@ -18,7 +21,21 @@ object AudioSpectrumBus {
         if (now - _frame.value.time < 40L && _frame.value.playback == playback) return
         if (!playback && _frame.value.playback && now - _frame.value.time < 180L) return
         val bands = analyze(pcm, size, rate)
-        _frame.value = Frame(bands, playback, now)
+        if (playback) {
+            lastPitchAtMs = 0L
+            lastPitchHz = 0
+            _frame.value = Frame(bands, true, now)
+        } else {
+            val old = _frame.value
+            val reading = if (lastPitchAtMs == 0L || now - lastPitchAtMs >= 250L) {
+                val pitch = VocalStressRadar.pitch(pcm, size, rate)
+                val result = VocalStressRadar.reading(pitch, lastPitchHz)
+                lastPitchAtMs = now
+                lastPitchHz = pitch
+                result
+            } else VocalStressRadar.Reading(old.vocalPitchHz, old.pitchVariationPercent)
+            _frame.value = Frame(bands, false, now, reading.pitchHz, reading.variationPercent, lastPitchAtMs)
+        }
     }
     @Synchronized fun feedVisualizer(fft: ByteArray) {
         if (!com.example.control.AgentHudBus.isAppInForeground.value) return
@@ -32,6 +49,8 @@ object AudioSpectrumBus {
             for (k in lo until hi) { val re = fft[2*k].toDouble(); val im = fft[2*k+1].toDouble(); sum += re*re+im*im }
             (sqrt(sum / (hi-lo)) / 64.0).toFloat().coerceIn(0f,1f)
         }
+        lastPitchAtMs = 0L
+        lastPitchHz = 0
         _frame.value = Frame(values, true, now)
     }
     fun analyze(pcm: ByteArray, size: Int, rate: Int): List<Float> {

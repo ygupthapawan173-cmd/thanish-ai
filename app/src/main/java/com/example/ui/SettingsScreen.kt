@@ -104,7 +104,7 @@ fun SettingsTabScreen(
     val page = uiState.settingsCategoryPage
     if (page == SettingsSearchPolicy.UPDATE_PAGE) {
         Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 20.dp)) {
-            Text("Evolution & Integrity", color = OmegaColors.IceWhite, fontSize = 22.sp, fontWeight = FontWeight.Bold,
+            Text("Autonomous Evolution Hub", color = OmegaColors.IceWhite, fontSize = 22.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
             Box(Modifier.weight(1f).fillMaxWidth()) { VerifiedReleaseSection(uiState, viewModel) }
         }
@@ -475,6 +475,7 @@ internal fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduView
     Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Voice & Language", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
         BrainToggleRow("Robotic command voice", s.roboticCommandVoice) { checked -> viewModel.updateSettings { it.copy(roboticCommandVoice = checked) } }
+        BrainToggleRow("Night whisper (10 PM–6 AM)", s.nightWhisperEnabled) { checked -> viewModel.updateSettings { it.copy(nightWhisperEnabled = checked) } }
         BrainToggleRow("Continue conversation", s.continuousConversation) { checked -> viewModel.updateSettings { it.copy(continuousConversation = checked) } }
         Text("Conversation language", color = OmegaColors.MutedSlate, fontSize = 12.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -601,7 +602,7 @@ private fun PrivacySecuritySection(uiState: PanduUiState, viewModel: PanduViewMo
 
 @Composable
 private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewModel) {
-    Column(Modifier.fillMaxSize().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.fillMaxWidth().omegaGlassCard(22.dp).padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Installed version", color = OmegaColors.MutedSlate, fontSize = 12.sp)
             Text("JARVIS " + BuildConfig.VERSION_NAME.substringBefore(' '), color = OmegaColors.IceWhite, fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -617,15 +618,19 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
             Text("CAPABILITY INVENTORY", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Text("${capabilities.size} tracked • $implemented implemented • $conditional conditional • $planned planned",
                 color = OmegaColors.IceWhite, fontSize = 13.sp)
-            Text("CLOUD FACTORY: Not connected. Signed-release checks remain available.",
+            Text("CORE INTEGRITY • Signed release verification", color = OmegaColors.NeonCyan, fontSize = 12.sp)
+            Text("CLOUD FACTORY: Not connected. Cloud coding and build stages are unavailable.",
                 color = OmegaColors.MutedSlate, fontSize = 12.sp)
+            if (uiState.isCheckingUpdate) {
+                androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = OmegaColors.NeonCyan)
+                Text("Checking or verifying the release", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+            }
         }
-        Spacer(Modifier.weight(1f))
-        Button(onClick = { viewModel.checkSignedUpdates(autoInstallIfNewer = true) },
+        Button(onClick = { if (uiState.availableRelease != null) viewModel.downloadVerifyAndInstall() else viewModel.checkSignedUpdates() },
             enabled = !uiState.isCheckingUpdate,
             shape = RoundedCornerShape(24.dp),
             colors = ButtonDefaults.buttonColors(containerColor = OmegaColors.NeonBlue),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(if (uiState.isCheckingUpdate) "Updating…" else "Update") }
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(if (uiState.isCheckingUpdate) "Verifying…" else if (uiState.availableRelease != null) "INSTALL NEW EVOLUTION" else "CHECK VERIFIED RELEASE") }
     }
 }
 

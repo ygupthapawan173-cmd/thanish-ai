@@ -73,6 +73,38 @@ class PanduAiRepository(
     private val slotManager: ApiSlotManager,
     private val actionExecutor: DeviceActionExecutor
 ) {
+    private val expenseLedger by lazy {
+        val file = android.util.AtomicFile(java.io.File(actionExecutor.webSearchContext.noBackupFilesDir, "jarvis_expenses.enc"))
+        VoiceExpenseLedger(object : VoiceExpenseLedger.Store {
+            override fun load(): String? {
+                val encrypted = try {
+                    file.openRead().use { input ->
+                        require(input.available() in 1..180_000)
+                        input.readBytes().toString(Charsets.UTF_8)
+                    }
+                } catch (e: java.io.FileNotFoundException) {
+                    if (file.baseFile.exists()) throw e
+                    return null
+                }
+                require(encrypted.startsWith("ENC1:"))
+                return com.example.security.KeystoreCryptoManager.decryptStrict(encrypted)
+            }
+            override fun save(value: String): Boolean {
+                val encrypted = com.example.security.KeystoreCryptoManager.encrypt(value)
+                require(encrypted.startsWith("ENC1:"))
+                val output = file.startWrite()
+                try {
+                    output.write(encrypted.toByteArray(Charsets.UTF_8))
+                    file.finishWrite(output)
+                } catch (e: Exception) {
+                    file.failWrite(output)
+                    throw e
+                }
+                // Verify the durable ciphertext round-trip before reporting success.
+                return load() == value
+            }
+        })
+    }
     private val localRouter = LocalCommandRouter(actionExecutor)
     private val discoveryService = ModelDiscoveryService()
     private data class StreamReply(val text: String, val model: String)
@@ -290,6 +322,7 @@ class PanduAiRepository(
 
     internal fun requiresCommandRouting(prompt: String, preferNativeSearch: Boolean = false): Boolean {
         val s = settingsProvider()
+        if (SmartAiTaskRouter.explicitExpenseQuery(prompt) != null) return true
         if (SmartAiTaskRouter.localUtilityAnswer(prompt, s.languageTag, s.webSearchGrounding, s.geminiEnabled) != null) return true
         if (SmartAiTaskRouter.isCasualConversation(prompt) && !localRouter.handlesFollowUp(prompt)) return false
         val plan = MasterAiBrain.classifyAndPlan(prompt, s.intelligenceMode, configuredLanguage = s.languageTag,
@@ -348,6 +381,14 @@ class PanduAiRepository(
 
     suspend fun answerBackgroundQuestion(prompt: String, allowExplicitLocal: () -> Boolean = { false }, onSpeechPartial: (String) -> Unit = {}): Result<BackgroundSearchReply> = withContext(Dispatchers.IO) {
         val localSettings = settingsProvider()
+        SmartAiTaskRouter.explicitExpenseQuery(prompt)?.let { query ->
+            val requestJob = coroutineContext[kotlinx.coroutines.Job]
+            val reply = expenseLedger.answer(query, java.time.LocalDate.now(),
+                MasterAiBrain.detectResponseLanguage(query, localSettings.languageTag) == "te-IN") {
+                requestJob?.isActive != false && allowExplicitLocal() && actionExecutor.foregroundActionAllowed()
+            }
+            return@withContext Result.success(BackgroundSearchReply(requireNotNull(reply), nativeWebReply = true, offlineSpeechOnly = true))
+        }
         SmartAiTaskRouter.localUtilityAnswer(prompt, localSettings.languageTag, localSettings.webSearchGrounding, localSettings.geminiEnabled)?.let {
             return@withContext Result.success(BackgroundSearchReply(it, nativeWebReply = true, offlineSpeechOnly = true))
         }
@@ -433,6 +474,18 @@ class PanduAiRepository(
         val s = settingsProvider()
         val started = System.currentTimeMillis()
         if (attachedImageBase64.isNullOrBlank()) {
+            SmartAiTaskRouter.explicitExpenseQuery(userMessage)?.let { query ->
+                val requestJob = coroutineContext[kotlinx.coroutines.Job]
+                val answer = expenseLedger.answer(query, java.time.LocalDate.now(),
+                    MasterAiBrain.detectResponseLanguage(query, s.languageTag) == "te-IN") {
+                    requestJob?.isActive != false && actionExecutor.foregroundActionAllowed()
+                }
+                lastBrainPlan = null
+                lastRouteResult = null
+                return@withContext Result.success(AgentReplyResult(replyText = requireNotNull(answer),
+                    usedModel = "local-expense-ledger", providerUsed = "Encrypted local utility",
+                    intelligenceMode = IntelligenceMode.FAST, nativeWebReply = true, offlineSpeechOnly = true))
+            }
             SmartAiTaskRouter.localUtilityAnswer(userMessage, s.languageTag, s.webSearchGrounding, s.geminiEnabled)?.let { answer ->
                 lastBrainPlan = null
                 lastRouteResult = null

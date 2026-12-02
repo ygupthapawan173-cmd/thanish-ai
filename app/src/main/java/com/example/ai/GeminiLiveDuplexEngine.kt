@@ -227,7 +227,9 @@ class GeminiLiveDuplexEngine(
     private val deviceTool: (suspend (String, () -> Boolean) -> LocalRouteResult?)? = null,
     private val silentExecutionProvider: () -> Boolean = { false },
     private val liveToolEnabledProvider: () -> Boolean = { false },
-    private val liveTool: (suspend (String, JSONObject, () -> Boolean) -> LocalRouteResult?)? = null
+    private val liveTool: (suspend (String, JSONObject, () -> Boolean) -> LocalRouteResult?)? = null,
+    private val requireConfirmedWakeCommand: () -> Boolean = { false },
+    private val playbackGainProvider: () -> Float = { 1f }
 ) {
     private val appContext = context.applicationContext
     private val httpClient = OkHttpClient.Builder()
@@ -328,6 +330,9 @@ class GeminiLiveDuplexEngine(
     private val completedLiveTurns = java.util.ArrayDeque<String>()
     private val inputTranscript = StringBuilder()
     private var turnHasNativeAudio = false
+    private var wakeCommandConfirmed = false
+    private var wakeOutputSuppressed = false
+    private var nativePlaybackSeen = false
     private val outputTranscript = StringBuilder()
 
     private fun addTranscript(target: StringBuilder, text: String) {
@@ -343,6 +348,8 @@ class GeminiLiveDuplexEngine(
         inputTranscript.clear()
         outputTranscript.clear()
         turnHasNativeAudio = false
+        wakeCommandConfirmed = false
+        wakeOutputSuppressed = false
         turnUsedSearch = false
         searchCallsThisTurn = 0
         liveToolCallsThisTurn = 0
@@ -656,6 +663,52 @@ class GeminiLiveDuplexEngine(
                 val interrupted = sc?.optBoolean("interrupted", false) == true
                 val event = sc?.optJSONObject("inputTranscription") ?: sc?.optJSONObject("input_transcription")
                 val calls = LiveSearchProtocol.calls(json)
+                if (backgroundOwned && requireConfirmedWakeCommand() && singleTurnComplete) return
+                // A wake-originated turn cannot play audio or invoke tools until a final
+                // transcript passes the local intent gate. Manual Live retains its path.
+                if (backgroundOwned && requireConfirmedWakeCommand() && !wakeGreetingPending && !wakeCommandConfirmed) {
+                    if (interrupted) {
+                        inputTranscript.clear()
+                        wakeOutputSuppressed = false
+                        return
+                    }
+                    val merged = StringBuilder(inputTranscript.toString())
+                    addTranscript(merged, com.example.voice.VoiceSessionDeadlinePolicy.transcriptionText(event))
+                    if (!LiveSearchProtocol.inputComplete(sc, event)) {
+                        inputTranscript.clear()
+                        inputTranscript.append(merged)
+                        wakeOutputSuppressed = wakeOutputSuppressed || calls.isNotEmpty() ||
+                            sc?.has("modelTurn") == true || sc?.has("outputTranscription") == true
+                        for (call in calls) {
+                            if (!ws.send(LiveSearchProtocol.deviceResponse(call, null,
+                                    "Wait for a confirmed user command").toString())) {
+                                fail(token, "Live tool response send failed")
+                                return
+                            }
+                        }
+                        return
+                    }
+                    val command = com.example.voice.HandsFreeWakePolicy.commandAfterWake(merged.toString())
+                    val explicit = DirectDeviceCommand.parsePlan(command) != null ||
+                        JarvisCapabilityManifest.isRequest(command) || VoiceExpenseLedger.isRequest(command)
+                    if (!com.example.voice.AntiGhostWakePolicy.acceptsCommand(command, explicit)) {
+                        disconnect()
+                        val rejectedGeneration = connectionGeneration
+                        main.post {
+                            synchronized(this@GeminiLiveDuplexEngine) {
+                                if (connectionGeneration == rejectedGeneration && isAllowed()) onTurnFinished()
+                            }
+                        }
+                        return
+                    }
+                    // If early output was dropped, recover the verified utterance via
+                    // the existing command/REST/TTS path, never play a clipped reply.
+                    if (wakeOutputSuppressed || calls.isNotEmpty()) {
+                        dispatchConfirmedInput(command)
+                        return
+                    }
+                    wakeCommandConfirmed = true
+                }
                 // Ordinary speech packets need only the single handler below.
                 // Combined transcript/tool packets must still route the confirmed
                 // input before dispatching a tool.
@@ -1014,6 +1067,8 @@ class GeminiLiveDuplexEngine(
                 inputTranscript.clear()
                 outputTranscript.clear()
                 turnHasNativeAudio = false
+                wakeCommandConfirmed = false
+                wakeOutputSuppressed = false
                 interruptPlayback()
                 _state.value = _state.value.copy(isAiSpeaking = false, statusText = "Listening...")
                 return
@@ -1030,6 +1085,7 @@ class GeminiLiveDuplexEngine(
                         val pcm = Base64.decode(inline.optString("data"), Base64.DEFAULT)
                         check(pcm.isNotEmpty() && pcm.size % 2 == 0) { "Invalid Gemini PCM16 frame" }
                         turnHasNativeAudio = true
+                        nativePlaybackSeen = true
                         _state.value = _state.value.copy(isAiSpeaking = true, statusText = "Speaking...")
                         if (playbackQueue?.trySend(playbackEpoch to pcm)?.isSuccess != true) {
                             fail(session, "Live playback queue overflow")
@@ -1104,6 +1160,8 @@ class GeminiLiveDuplexEngine(
         try {
             check(track.state == AudioTrack.STATE_INITIALIZED) { "AudioTrack not initialized" }
             applySpeakerPreference(track)
+            val gain = playbackGainProvider().takeIf { it.isFinite() }?.coerceIn(0.1f, 1f) ?: 1f
+            track.setVolume(gain)
             track.play()
             check(track.playState == AudioTrack.PLAYSTATE_PLAYING) { "AudioTrack failed to start" }
             return track
@@ -1424,6 +1482,8 @@ class GeminiLiveDuplexEngine(
         renewAfterDrain = false
         serverRenewRequested = false
         turnHasNativeAudio = false
+        wakeCommandConfirmed = false
+        wakeOutputSuppressed = false
         connectedAtMs = 0L
         ++playbackEpoch
         setupTimeout?.cancel(); setupTimeout = null
@@ -1434,6 +1494,8 @@ class GeminiLiveDuplexEngine(
         playbackQueue?.close(); playbackQueue = null
         releaseMicRecorder()
         runCatching { audioTrack?.pause() }; runCatching { audioTrack?.flush() }; runCatching { audioTrack?.release() }; audioTrack = null
+        if (nativePlaybackSeen) AgentHudBus.notePlaybackEnded()
+        nativePlaybackSeen = false
         runCatching { webSocket?.close(1000, "Done") }; webSocket = null
         VoiceMic.lease.release(this)
         AgentHudBus.setMainMicBusy(false, this)
