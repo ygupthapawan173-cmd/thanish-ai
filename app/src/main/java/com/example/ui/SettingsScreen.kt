@@ -82,7 +82,7 @@ private data class SettingsSectionMeta(val index: Int, val title: String, val su
 
 private val SETTINGS_SECTIONS = listOf(
     SettingsSectionMeta(0, "API Connections", "Two Gemini keys · built-in internet search", "api key gemini"),
-    SettingsSectionMeta(1, "Voice & Language", "Telugu priority · natural voice", "voice offline wake lock telugu live audio"),
+    SettingsSectionMeta(1, "Voice & Language", "Tenglish (TE + EN) · natural voice", "voice offline wake lock telugu english tenglish live audio"),
     SettingsSectionMeta(2, "AI Model Management", "Free-only catalog discovery", "models discover health free paid"),
     SettingsSectionMeta(3, "Background Service", "Foreground microphone service & battery optimization", "battery background service ram"),
     SettingsSectionMeta(4, "System Permissions", "Microphone, Notifications, Camera, Contacts, Accessibility", "permissions mic notification camera accessibility"),
@@ -485,8 +485,8 @@ internal fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduView
         BrainToggleRow("Night whisper (10 PM–6 AM)", s.nightWhisperEnabled) { checked -> viewModel.updateSettings { it.copy(nightWhisperEnabled = checked) } }
         BrainToggleRow("Continue conversation", s.continuousConversation) { checked -> viewModel.updateSettings { it.copy(continuousConversation = checked) } }
         Text("Conversation language", color = OmegaColors.MutedSlate, fontSize = 12.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            listOf("auto" to "Auto", "te-IN" to "Telugu", "en-IN" to "English").forEach { (tag, label) ->
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            listOf("auto" to "Tenglish (TE + EN)", "te-IN" to "Telugu", "en-IN" to "English").forEach { (tag, label) ->
                 FilterChip(selected = s.languageTag == tag, onClick = { viewModel.updateSettings { it.copy(languageTag = tag) } }, label = { Text(label) })
             }
         }

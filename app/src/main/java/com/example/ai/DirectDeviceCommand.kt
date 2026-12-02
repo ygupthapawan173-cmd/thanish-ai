@@ -216,7 +216,7 @@ internal object DirectDeviceCommand {
     val foregroundScreenTools = setOf("click_ui_element", "type_text", "task_completed", "youtube_accessibility_action")
     val explicitAllowedTools = ordinaryTools + sensitiveTools + foregroundScreenTools
     data class Sms(val target: String, val message: String)
-    data class Alarm(val hour24: Int, val minute: Int)
+    data class Alarm(val hour24: Int, val minute: Int, val tomorrow: Boolean = false)
     data class AppInstance(val label: String, val number: Int)
     data class DeleteMessage(val target: String, val everyone: Boolean)
     data class Draft(val target: String, val message: String, val typingOnly: Boolean = false, val explicitSend: Boolean = false)
@@ -509,7 +509,23 @@ internal object DirectDeviceCommand {
         return Action("send_sms", Sms(target, message))
     }
 
+    /** Exact mixed-language time request. Do not translate arbitrary commands or discard dates. */
+    internal fun parseMixedAlarm(core: String): Alarm? {
+        val match = Regex("""^(?:(tomorrow|రేపు|repu)\s+)?(morning|ఉదయం|udayam|evening|సాయంత్రం|sayankalam)\s+(\d{1,2})(?::(\d{2}))?\s*(?:కి|కు|ki|ku)\s+(?:alarm|అలారం)\s+(?:పెట్టు|pettu|set\s+chey(?:i|yi)?)$""").matchEntire(core) ?: return null
+        val hour = match.groupValues[3].toIntOrNull() ?: return null
+        val minute = if (match.groupValues[4].isEmpty()) 0 else match.groupValues[4].toIntOrNull() ?: return null
+        if (hour !in 1..12 || minute !in 0..59) return null
+        val pm = match.groupValues[2] in setOf("evening", "సాయంత్రం", "sayankalam")
+        return Alarm(hour % 12 + if (pm) 12 else 0, minute, match.groupValues[1].isNotEmpty())
+    }
+
+    /** ACTION_SET_ALARM cannot choose an arbitrary calendar date. Check next occurrence. */
+    internal fun nextAlarmIsTomorrow(hour: Int, minute: Int, now: java.time.LocalTime): Boolean =
+        hour in 0..23 && minute in 0..59 &&
+            java.time.LocalTime.of(hour, minute).isBefore(now.truncatedTo(java.time.temporal.ChronoUnit.MINUTES))
+
     private fun parseExplicitAlarm(core: String): Action? {
+        parseMixedAlarm(core)?.let { return Action("set_alarm", it) }
         val match = Regex("""^(?:set (?:an )?alarm (?:for|at)|alarm (?:for|at)|అలారం)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s+(?:పెట్టు|pettu))?$""").matchEntire(core) ?: return null
         val hour = match.groupValues[1].toIntOrNull() ?: return null
         val minute = match.groupValues[2].toIntOrNull() ?: 0

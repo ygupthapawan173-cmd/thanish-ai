@@ -94,6 +94,7 @@ class LocalCommandRouter(
                 "set_timer" -> put("seconds", action.argument as Int)
                 "set_alarm" -> (action.argument as DirectDeviceCommand.Alarm).let {
                     put("hour_24", it.hour24); put("minute", it.minute)
+                    if (it.tomorrow) put("tomorrow", true)
                 }
                 "send_sms" -> (action.argument as DirectDeviceCommand.Sms).let {
                     put("target", it.target); put("message", it.message)

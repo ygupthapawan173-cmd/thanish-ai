@@ -450,6 +450,8 @@ fun AiBrainTabScreen(
                 val route by com.example.ai.OmegaSupremeOrchestrator.lastDecision.collectAsState()
                 Text(route?.let { "OMEGA • ${it.pillar.label}" } ?: "OMEGA • Ready for request", color = OmegaColors.NeonCyan, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 Text(route?.stage ?: "No route selected", color = OmegaColors.AmberWarn, fontSize = 11.sp)
+                Text(com.example.voice.VoiceSpeechPolicy.conversationLabel(s.languageTag), color = OmegaColors.NeonCyan,
+                    fontSize = 11.sp, modifier = Modifier.clickable { viewModel.openSettingsPage(1) }.padding(vertical = 4.dp))
                 Text(model.modelId.ifBlank { "No active model selected" }, color = OmegaColors.MutedSlate, fontSize = 11.sp)
                 if (model.shiftReason.isNotBlank()) {
                     Text("Shifted to ${model.modelId} · ${model.shiftReason}", color = OmegaColors.EmeraldLive, fontSize = 11.sp,

@@ -7,7 +7,7 @@ internal object VoiceSpeechPolicy {
 
     // Central language policy. Response language and literal speech pronunciation
     // are distinct: never reinterpret a literal Telugu string as English audio.
-    private val romanTelugu = Regex("\\b(?:cheppu|cheppandi|chudu|choodandi|cheyandi|cheyali|enti|emiti|ela|enduku|ippudu|epudu|naku|naaku|telugulo|telugu lo|matladu|matladandi|kavali|undali|chesey|chestava|avuthundi|vundi|chestundi|chesanu|chestunnanu|ivvu|evu|cheya|sare|ledu|kadha|kada|khadu|khada)\\b", RegexOption.IGNORE_CASE)
+    private val romanTelugu = Regex("\\b(?:cheppu|cheppandi|chudu|choodandi|cheyandi|cheyali|enti|emiti|ela|enduku|ippudu|epudu|naku|naaku|telugulo|telugu lo|matladu|matladandi|kavali|undali|chesey|chestava|avuthundi|vundi|chestundi|chesanu|chestunnanu|ivvu|evu|cheya|sare|ledu|kadha|kada|khadu|khada|ivala|eroju|entha|pettu|pampu|cheyi|cheyyi|aithe|bangaram|varthalu)\\b", RegexOption.IGNORE_CASE)
     fun mode(configured: String): String = when {
         configured.equals("te-IN", true) -> "te-IN"
         configured.equals("en-IN", true) -> "en-IN"
@@ -23,16 +23,53 @@ internal object VoiceSpeechPolicy {
     fun responseLocale(text: String, configured: String, fallback: String = "te-IN"): String =
         mode(configured).let { if (it == "auto") recognizedLocale(text, fallback) else it }
 
+    /** Existing Auto preference is Tenglish: Telugu syntax plus original English terms. */
+    fun conversationLabel(configured: String): String = when (mode(configured)) {
+        "te-IN" -> "Telugu"
+        "en-IN" -> "English"
+        else -> "Tenglish (TE + EN)"
+    }
+
+    fun responseStyle(locale: String): String = if (locale == "te-IN")
+        "Use everyday conversational Tenglish: Telugu words in Telugu script, English technical and modern terms in English script, natural Telugu grammar and short friendly sentences. For example: ఈరోజు gold rate చెక్ చేసి చెప్తాను. Avoid bookish Telugu and unnecessary translations of technical nouns. Preserve names, numbers, units, citations, code and URLs; honor explicit language or translation requests."
+    else "Use clear everyday English, preserving Telugu quotations and technical terms. Honor explicit language or translation requests."
+
+    data class PreparedSpeech(val text: String, val locale: String)
+    fun prepareSpeech(raw: String, configured: String, preview: String? = null): PreparedSpeech {
+        val locale = language(raw, configured, preview)
+        return PreparedSpeech(normalizeForSpeech(raw, locale == "te-IN"), locale)
+    }
+
+    data class PronunciationRun(val start: Int, val endExclusive: Int, val locale: String)
+    private val teluguScript = Regex("[\\u0C00-\\u0C7F]")
+    private val latinScript = Regex("\\p{IsLatin}")
+    private val spokenScriptRun = Regex("""[\u0C00-\u0C7F\u200C\u200D]+|[\p{IsLatin}][\p{IsLatin}\p{M}\p{N}._+'’/#-]*""")
+    /** Optional locale hints for installed Android voices; never rewrite the actual text. */
+    fun pronunciationRuns(text: String): List<PronunciationRun> {
+        if (text.length > 2400 || !teluguScript.containsMatchIn(text) || !latinScript.containsMatchIn(text)) return emptyList()
+        val runs = mutableListOf<PronunciationRun>()
+        for (match in spokenScriptRun.findAll(text)) {
+            val locale = if (teluguScript.containsMatchIn(match.value)) "te-IN" else if (latinScript.containsMatchIn(match.value)) "en-IN" else continue
+            val previous = runs.lastOrNull()
+            val end = match.range.last + 1
+            if (previous != null && previous.locale == locale &&
+                text.substring(previous.endExclusive, match.range.first).none { it.isLetter() }) {
+                runs[runs.lastIndex] = previous.copy(endExclusive = end)
+            } else runs.add(PronunciationRun(match.range.first, end, locale))
+        }
+        return runs
+    }
+
     fun liveLanguageInstruction(configured: String): String = when (mode(configured)) {
         "te-IN" -> "Respond in natural conversational Andhra Telugu. Every spoken answer, greeting, acknowledgement and clarification must be in Telugu, retaining English names and technical terms where appropriate. Understand Telugu, English and code-mixed input."
         "en-IN" -> "Respond in natural conversational English for all spoken answers, greetings, acknowledgements and clarifications. Understand Telugu, English and code-mixed input."
-        else -> "Default to Telugu when the language is ambiguous. Respond in Telugu for Telugu or Telugu-English mixed input, including Romanized Telugu. Respond in English for clearly English input. Respect explicit language requests."
+        else -> "Default conversational mode is Tenglish (Telugu + English). For Telugu, mixed or Romanized Telugu input, " + responseStyle("te-IN") + " Respond in English for clearly English input. Default to Telugu when ambiguous."
     } + " Speak clearly at a relaxed, natural pace, with short natural pauses. Do not rush, exaggerate an accent, or use robotic syllable timing. For ordinary voice questions, give the useful answer first in one or two short sentences; elaborate when requested. Preserve the user's code-switching naturally. If speech is unclear, ask one brief clarification rather than guessing."
 
     fun transcriptionInstruction(configured: String): String = when (mode(configured)) {
         "te-IN" -> "Prioritize Telugu recognition; preserve spoken English names and terms."
         "en-IN" -> "Prioritize English recognition; preserve spoken Telugu words."
-        else -> "Prioritize Telugu when ambiguous; recognize English and Telugu-English mixed speech."
+        else -> "Recognize natural Tenglish (Telugu-English code switching) and pure English or Telugu. Keep Telugu words in Telugu script and spoken English terms, technical names and acronyms in English script. Prioritize Telugu when ambiguous."
     } + " Transcribe exactly what was spoken in the original languages. Never translate, paraphrase or invent words."
 
     fun premiumMaleVoice(configured: String): String =
@@ -55,7 +92,7 @@ internal object VoiceSpeechPolicy {
             .replace(Regex("```[\\s\\S]*?```"), if (isTelugu) " కోడ్ వివరాలు స్క్రీన్‌పై ఉన్నాయి. " else " Code shown on screen. ")
             .replace(Regex("https?://\\S+"), if (isTelugu) " లింక్ " else " link ")
             .replace("*", "")
-            .replace("#", "")
+            .replace(Regex("(?m)^\\s*#{1,6}\\s+"), "")
             .replace("`", "")
             .replace("•", ", ")
             .replace("₹", if (isTelugu) " రూపాయలు " else " rupees ")
@@ -93,8 +130,8 @@ internal object VoiceSpeechPolicy {
         if (text.trim().equals("Yes Boss.", ignoreCase = true)) {
             return "Speak exactly: Yes Boss. Use a warm, natural, crisp assistant voice, normal pace, no leading or trailing long silence, no extra words. Keep the phrase under two seconds."
         }
-        val style = if (language == "te-IN")
-            "Speak naturally in conversational Andhra Telugu, with relaxed normal speaking pace and brief natural pauses. Pronounce Telugu words clearly and preserve English words with natural English pronunciation. Avoid rushed or robotic syllable timing. Use natural phrase boundaries and pronounce numbers and units clearly without changing the text. Use gentle intonation at commas and sentence endings, and do not read formatting symbols or add filler words."
+        val style = if (language == "te-IN" || teluguScript.containsMatchIn(text))
+            "Speak naturally in conversational Andhra Telugu, with relaxed normal speaking pace and brief natural pauses. Pronounce Telugu words clearly and preserve English words with natural Indian English pronunciation, switching languages smoothly within a phrase without inserting pauses or translating technical names. Avoid rushed or robotic syllable timing. Use natural phrase boundaries and pronounce numbers and units clearly without changing the text. Use gentle intonation at commas and sentence endings, and do not read formatting symbols or add filler words."
         else "Speak in natural conversational Indian English, with clear pronunciation and relaxed pacing."
         return "$style Read only the following text aloud, without adding commentary:\n\n" + text.take(1500)
     }

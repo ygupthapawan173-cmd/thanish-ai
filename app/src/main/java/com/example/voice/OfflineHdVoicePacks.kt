@@ -50,7 +50,13 @@ object OfflineHdVoicePacks {
                             override fun onError(utteranceId: String?) { if (utteranceId == id) done.complete(false) }
                             override fun onStop(utteranceId: String?, interrupted: Boolean) { if (utteranceId == id) done.complete(false) }
                         }) == TextToSpeech.SUCCESS) { "Android TTS callback registration failed" }
-                        check(tts.synthesizeToFile(text.take(TextToSpeech.getMaxSpeechInputLength()), android.os.Bundle(), output, id) == TextToSpeech.SUCCESS) { "Android offline synthesis could not start" }
+                        val literal = text.take(TextToSpeech.getMaxSpeechInputLength())
+                        val spoken = android.text.SpannableString(literal)
+                        for (run in VoiceSpeechPolicy.pronunciationRuns(literal)) {
+                            spoken.setSpan(android.text.style.LocaleSpan(Locale.forLanguageTag(run.locale)),
+                                run.start, run.endExclusive, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        }
+                        check(tts.synthesizeToFile(spoken, android.os.Bundle(), output, id) == TextToSpeech.SUCCESS) { "Android offline synthesis could not start" }
                         check(withTimeoutOrNull(20_000L) { done.await() } == true) { "Android offline synthesis failed" }
                     } finally {
                         runCatching { tts.stop() }

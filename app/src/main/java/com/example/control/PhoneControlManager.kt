@@ -286,6 +286,12 @@ class PhoneControlManager(private val context: Context) {
         "SMS error: ${e.message}"
     }
 
+    internal fun setTomorrowAlarm(hour24: Int, minute: Int, label: String): String {
+        if (!com.example.ai.DirectDeviceCommand.nextAlarmIsTomorrow(hour24, minute, java.time.LocalTime.now()))
+            return "Could not safely schedule tomorrow with this Clock interface. Choose tomorrow's date in Clock; no alarm was requested."
+        return setAlarm(hour24, minute, label, true)
+    }
+
     fun setAlarm(hour24: Int, minute: Int, label: String): String = setAlarm(hour24, minute, label, false)
 
     internal fun setAlarm(hour24: Int, minute: Int, label: String, skipUi: Boolean): String = try {

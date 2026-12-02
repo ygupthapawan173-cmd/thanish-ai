@@ -49,6 +49,9 @@ internal object OmegaSupremeOrchestrator {
         publish(pillar, if (route.target == RouteTarget.BLOCKED_ZERO_CREDITS) "Blocked by policy" else "Route selected")
     }
 
+    /** Shared style mandate for the brain and the existing optional answer reviewer. */
+    fun conversationStyle(locale: String): String = com.example.voice.VoiceSpeechPolicy.responseStyle(locale)
+
     /** Local utilities are deterministic. Never race network requests or dispatch device actions here. */
     fun localAnswer(q: String, locale: String, webEnabled: Boolean, geminiEnabled: Boolean): String? {
         JarvisCapabilityManifest.answer(q, locale, webEnabled, geminiEnabled)?.let {

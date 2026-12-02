@@ -135,8 +135,9 @@ class TeluguTtsController(
         if (!online) return
         val key = effectiveGeminiKey(s)
         if (key.isBlank()) return
-        val locale = VoiceSpeechPolicy.language(raw, configuredLocale, null)
-        val clean = VoiceSpeechPolicy.normalizeForSpeech(raw, locale == "te-IN")
+        val speech = VoiceSpeechPolicy.prepareSpeech(raw, configuredLocale)
+        val locale = speech.locale
+        val clean = speech.text
         if (clean.isBlank()) return
         val speaker = VoiceSpeechPolicy.geminiVoice(s.geminiTtsVoice)
         val audio = scope.async(start = CoroutineStart.LAZY) {
@@ -221,8 +222,9 @@ class TeluguTtsController(
         if (released) return
         lastSpeechSucceeded = false
         val s = cloudSettings?.invoke() ?: OmegaSettings()
-        val langCode = VoiceSpeechPolicy.language(rawText, configuredLocale, previewLanguage)
-        val clean = VoiceSpeechPolicy.normalizeForSpeech(rawText, langCode == "te-IN")
+        val speech = VoiceSpeechPolicy.prepareSpeech(rawText, configuredLocale, previewLanguage)
+        val langCode = speech.locale
+        val clean = speech.text
         if (clean.isBlank()) {
             notifySpeechFinished()
             return

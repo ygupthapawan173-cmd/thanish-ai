@@ -47,6 +47,51 @@ class VoiceSpeechPolicyTest {
     @Test fun explicitPreviewWins() = assertEquals("te-IN", VoiceSpeechPolicy.language("Hello", "en-IN", "te-IN"))
     @Test fun promptPreservesText() = assertTrue(VoiceSpeechPolicy.geminiPrompt("నమస్కారం Boss", "te-IN").endsWith("నమస్కారం Boss"))
 
+    @Test fun tenglishKeepsTechnicalWordsAndScript() {
+        val p = VoiceSpeechPolicy
+        val text = "ఈ రోజు gold rate ఎంత?"
+        assertEquals("Tenglish (TE + EN)", p.conversationLabel("auto"))
+        assertEquals("te-IN", p.responseLocale(text, "auto"))
+        assertEquals("en-IN", p.responseLocale("Explain Kotlin coroutines", "auto"))
+        assertEquals("te-IN", p.responseLocale("ivala gold rate entha", "auto"))
+        assertEquals("en-IN", p.responseLocale(text, "en-IN"))
+        assertEquals(text, p.prepareSpeech(text, "auto").text)
+        assertEquals("C# C++ Kotlin API గురించి చెప్పు", p.prepareSpeech("C# C++ Kotlin API గురించి చెప్పు", "auto").text)
+        assertEquals("te-IN", p.prepareSpeech(text, "auto").locale)
+        assertEquals(listOf("te-IN", "en-IN", "te-IN"), p.pronunciationRuns(text).map { it.locale })
+        assertEquals("gold rate", p.pronunciationRuns(text).filter { it.locale == "en-IN" }.joinToString(" ") { text.substring(it.start, it.endExclusive) })
+        assertTrue(p.pronunciationRuns("Kotlin API").isEmpty())
+        assertTrue(p.pronunciationRuns("తెలుగు").isEmpty())
+        assertTrue(p.responseStyle("te-IN").contains("Tenglish"))
+        assertTrue(p.liveLanguageInstruction("auto").contains("Tenglish"))
+        assertTrue(p.transcriptionInstruction("auto").contains("Never translate"))
+        assertTrue(p.geminiPrompt(text, "en-IN").endsWith(text))
+        val plan = com.example.ai.MasterAiBrain.classifyAndPlan(text)
+        assertEquals("te-IN", plan.responseLanguage)
+        assertTrue(plan.workflowInstruction.contains("Tenglish"))
+        assertTrue(plan.requiresWebSearch)
+        assertEquals("today gold price", com.example.ai.SmartAiTaskRouter.englishIndexSearchQuery(text))
+    }
+
+    @Test fun mixedAlarmPreservesTomorrowAndNeverGuessesTime() {
+        val d = com.example.ai.DirectDeviceCommand
+        val q = "tomorrow morning 7 కి alarm పెట్టు"
+        val a = d.parsePlan(q)!!.single()
+        assertEquals("set_alarm", a.tool)
+        assertEquals(com.example.ai.DirectDeviceCommand.Alarm(7, 0, true), a.argument)
+        assertTrue(com.example.ai.LocalCommandRouter.arguments(a).getBoolean("tomorrow"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Alarm(19, 30), d.parseMixedAlarm("evening 7:30 కి alarm పెట్టు"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Alarm(0, 0, true), d.parseMixedAlarm("రేపు ఉదయం 12 కి అలారం పెట్టు"))
+        assertEquals(null, d.parseMixedAlarm("tomorrow morning 25 కి alarm పెట్టు"))
+        assertEquals(null, d.parseMixedAlarm("tomorrow morning 7:65 కి alarm పెట్టు"))
+        assertEquals(null, d.parsePlan("do not set tomorrow morning 7 కి alarm పెట్టు"))
+        assertTrue(d.nextAlarmIsTomorrow(7, 0, java.time.LocalTime.of(8, 0)))
+        assertTrue(!d.nextAlarmIsTomorrow(7, 0, java.time.LocalTime.of(6, 0)))
+        assertTrue(!d.nextAlarmIsTomorrow(7, 0, java.time.LocalTime.of(7, 0, 30)))
+        assertTrue(!com.example.ai.SmartAiTaskRouter.isPublicVoiceLookup(q))
+        assertTrue(!com.example.ai.MasterAiBrain.classifyAndPlan(q).requiresWebSearch)
+    }
+
     @Test fun sharedLanguageMandateAndRecognition() {
         assertEquals("te-IN", VoiceSpeechPolicy.responseLocale("Open camera", "te-IN"))
         assertEquals("en-IN", VoiceSpeechPolicy.responseLocale("తెలుగు", "en-IN"))

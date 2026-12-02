@@ -209,7 +209,8 @@ object MasterAiBrain {
             rawMode
         }
 
-        val needsSearch = !casual && webSearchEnabled && SmartAiTaskRouter.safeAutomaticVoiceSearch(q) && (
+        val needsSearch = !casual && webSearchEnabled && SmartAiTaskRouter.safeAutomaticVoiceSearch(q) &&
+            DirectDeviceCommand.parsePlan(q) == null && (
             (voicePublicSearch && !hasImage && SmartAiTaskRouter.isPublicVoiceLookup(q)) || urlMatch != null ||
                 domain in setOf(
                     KnowledgeDomain.CURRENT_AFFAIRS,
@@ -323,6 +324,6 @@ object MasterAiBrain {
         val efficiencyNote = if (quotaConstrained) {
             "Token-efficiency mode: answer directly, omit redundant analysis, keep essential evidence and safeguards, and expand only as the question requires. "
         } else ""
-        return "$langNote$modeNote$domainNote$cognitiveNote$efficiencyNote${CreatorIdentity.SYSTEM_CONTEXT} Never fabricate facts, metrics, URLs, or search results."
+        return "$langNote${OmegaSupremeOrchestrator.conversationStyle(lang)} $modeNote$domainNote$cognitiveNote$efficiencyNote${CreatorIdentity.SYSTEM_CONTEXT} Never fabricate facts, metrics, URLs, or search results."
     }
 }

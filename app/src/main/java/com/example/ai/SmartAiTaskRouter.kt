@@ -146,9 +146,17 @@ object SmartAiTaskRouter {
         val clean = cleanPublicSearchQuery(raw)
         // Prefer a fully mapped original Telugu query so adjacent ASR terms and
         // plural suffixes cannot be lost by earlier spelling normalization.
-        return if (clean.any { it in '\u0C00'..'\u0C7F' })
+        val bridged = if (clean.any { it in '\u0C00'..'\u0C7F' })
             OmniWebSwarmEngine.englishIndexQuery(clean) ?: OmniWebSwarmEngine.englishIndexQuery(normalized)
         else OmniWebSwarmEngine.englishIndexQuery(normalized)
+        // Restrict translation to known market phrases. Keep technical nouns and identifiers.
+        return bridged?.let { query ->
+            val market = Regex("""(?i)\b(gold|silver|petrol|diesel|dollar)\s+rates?\b""")
+            val canonical = market.replace(query) { it.groupValues[1] + " price" }
+            if (Regex("""(?i)\b(?:gold|silver|petrol|diesel|dollar)\s+prices?\b""").containsMatchIn(canonical))
+                canonical.replace(Regex("""(?i)\s+how much\s*\?*\s*$"""), "").trim()
+            else canonical
+        }
     }
 
     /** Restrict speculative/streamed voice requests to ordinary questions, not phone actions. */

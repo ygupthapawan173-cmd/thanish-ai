@@ -383,7 +383,10 @@ class DeviceActionExecutor(
                     phoneControl.sendSmsDirect(args.optString("target"), args.optString("message"))
                     else "Invalid SMS authorization."
                 "get_battery_status" -> phoneControl.getBatterySummary()
-                "set_alarm" -> phoneControl.setAlarm(args.optInt("hour_24", 7), args.optInt("minute", 0), args.optString("label"), explicitClockRequest)
+                "set_alarm" -> if (args.optBoolean("tomorrow", false)) {
+                    if (explicitClockRequest) phoneControl.setTomorrowAlarm(args.optInt("hour_24", -1), args.optInt("minute", -1), args.optString("label"))
+                    else "Could not schedule a date-specific alarm without an explicit local request."
+                } else phoneControl.setAlarm(args.optInt("hour_24", 7), args.optInt("minute", 0), args.optString("label"), explicitClockRequest)
                 "set_timer" -> phoneControl.setTimer(args.optInt("seconds", 60), args.optString("label"), explicitClockRequest)
                 "lookup_contact" -> phoneControl.lookupContact(args.optString("name"))
                 "read_calendar" -> phoneControl.readUpcomingCalendarEvents(args.optInt("days", 2))
