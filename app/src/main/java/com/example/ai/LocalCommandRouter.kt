@@ -69,6 +69,14 @@ class LocalCommandRouter(
         val verifiedLabel = if (ambiguousLabel) recipient.phoneNumber else recipient.displayName
         if (action.tool=="whatsapp_draft") {
             val draft = action.argument as DirectDeviceCommand.Draft
+            if (draft.typingOnly) {
+                val out = executor.executeExplicitTool("whatsapp_draft", JSONObject()
+                    .put("target", recipient.phoneNumber).put("recipient_label", verifiedLabel)
+                    .put("message", draft.message), allowed, approvedDraft = true, draftOnly = true)
+                return LocalRouteResult(out.responseJson.optString("result"), "whatsapp_draft",
+                    verified = out.responseJson.optBoolean("verified"),
+                    status = out.responseJson.optString("status", "unverified"))
+            }
             pendingDraft.set(PendingDraft(recipient.phoneNumber,verifiedLabel,draft.message,android.os.SystemClock.elapsedRealtime()+30_000L))
             return LocalRouteResult("Draft ready for ${recipient.displayName}: ${draft.message}. Should I send it? Say yes or no.",
                 "whatsapp_draft",status="pending_confirmation")

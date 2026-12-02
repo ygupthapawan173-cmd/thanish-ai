@@ -595,7 +595,7 @@ class PhoneControlManager(private val context: Context) {
     private fun whatsAppAmbiguityMessage(): String =
         "Multiple WhatsApp apps found. Please specify WhatsApp 1 or 2."
 
-    suspend fun openWhatsAppDraft(target: String,message: String,recipientLabel: String,appNumber: Int? = null): String {
+    suspend fun openWhatsAppDraft(target: String,message: String,recipientLabel: String,appNumber: Int? = null, sendApproved: Boolean = true): String {
         if (message.isBlank() || message.length>500) return "Invalid WhatsApp message."
         val number = whatsappNumber(target) ?: return "Contact missing or ambiguous."
         val selected = selectWhatsAppPackage(appNumber)
@@ -604,6 +604,7 @@ class PhoneControlManager(private val context: Context) {
             .appendQueryParameter("phone",number).appendQueryParameter("text",message).build()
         val pkg = if (startNative(Intent(Intent.ACTION_VIEW,uri).setPackage(selected))) selected
             else return "Could not open WhatsApp."
+        if (!sendApproved) return "WhatsApp draft requested; message not sent. Check the chat."
         val svc = PanduAccessibilityService.instance ?: return "WhatsApp draft opened. Confirm Send in WhatsApp."
         return if (svc.sendApprovedWhatsAppDraft(pkg,recipientLabel,number,message))
             "WhatsApp send requested; delivery not verified."

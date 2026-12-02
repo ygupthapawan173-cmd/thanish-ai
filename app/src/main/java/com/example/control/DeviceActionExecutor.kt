@@ -186,7 +186,7 @@ class DeviceActionExecutor(
     }
 
     /** Local parsed command: preserve background hardware access only when biometric lock is off. */
-    internal suspend fun executeExplicitTool(name: String, args: JSONObject, allowed: () -> Boolean, approvedDraft: Boolean = false): ToolExecutionOutput {
+    internal suspend fun executeExplicitTool(name: String, args: JSONObject, allowed: () -> Boolean, approvedDraft: Boolean = false, draftOnly: Boolean = false): ToolExecutionOutput {
         if (!allowed() || !deviceUnlocked()) return blocked("Device action no longer authorized.")
         val (tool, toolArgs) = com.example.ai.EliteCamTools.normalize(name, args)
         // Explicit, local, low-risk user commands already carry the user's intent.
@@ -197,18 +197,18 @@ class DeviceActionExecutor(
         if ((tool in com.example.ai.DirectDeviceCommand.sensitiveTools ||
                 tool in com.example.ai.DirectDeviceCommand.foregroundScreenTools) && !foregroundActionAllowed())
             return blocked("Unlock and open JARVIS for this action.")
-        val needsBiometric = !directHardware && preferences.settings.value.biometricSafetyLock
+        val needsBiometric = !directHardware && !(tool == "whatsapp_draft" && draftOnly && approvedDraft) && preferences.settings.value.biometricSafetyLock
         if (needsBiometric && (!foregroundActionAllowed() ||
                 !com.example.MainActivity.confirmDeviceActionBiometric(tool)))
             return blocked("Unlock and open JARVIS for biometric approval.")
         coroutineContext.ensureActive()
         if (!allowed() || !deviceUnlocked() || (!directHardware && !foregroundActionAllowed()) ||
-            (!directHardware && preferences.settings.value.biometricSafetyLock && !needsBiometric))
+            (!directHardware && !(tool == "whatsapp_draft" && draftOnly && approvedDraft) && preferences.settings.value.biometricSafetyLock && !needsBiometric))
             return blocked("Device action authorization expired.")
         // ELITE CAM-style exact local call commands are already explicit requests.
         // The separate model/routine path still requires authorization.
         return executeToolInternal(tool, toolArgs, explicitCall = tool in setOf("dial_contact","whatsapp_call"),
-            confirmedWhatsAppDraft = approvedDraft)
+            confirmedWhatsAppDraft = approvedDraft, draftOnly = draftOnly)
     }
 
     suspend fun executeTool(
@@ -225,7 +225,8 @@ class DeviceActionExecutor(
         onActionLog: (String) -> Unit = {},
         forceConfirmation: Boolean = false,
         explicitCall: Boolean = false,
-        confirmedWhatsAppDraft: Boolean = false
+        confirmedWhatsAppDraft: Boolean = false,
+        draftOnly: Boolean = false
     ): ToolExecutionOutput {
         coroutineContext.ensureActive()
         if (name != "live_web_search" && !deviceUnlocked())
@@ -316,7 +317,8 @@ class DeviceActionExecutor(
                 "go_background" -> phoneControl.goBackground()
                 "whatsapp_draft" -> if (confirmedWhatsAppDraft)
                     phoneControl.openWhatsAppDraft(args.optString("target"),args.optString("message"),
-                        args.optString("recipient_label"),if (args.has("app_number")) args.optInt("app_number") else null)
+                        args.optString("recipient_label"),if (args.has("app_number")) args.optInt("app_number") else null,
+                        sendApproved = !draftOnly)
                     else "WhatsApp draft requires spoken confirmation."
                 "whatsapp_call" -> phoneControl.openWhatsAppCall(args.optString("target"),args.optBoolean("video"),
                     allowDirect=explicitCall,recipientLabel=args.optString("recipient_label"),

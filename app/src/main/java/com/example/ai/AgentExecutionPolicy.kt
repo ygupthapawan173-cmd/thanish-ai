@@ -100,6 +100,7 @@ object AgentExecutionPolicy {
             "set_media_volume", "adjust_media_volume", "set_volume_action" -> if (m.startsWith("media volume set to ")) "verified" else "unverified"
             "set_brightness", "adjust_brightness", "set_brightness_action" -> if (m.startsWith("screen brightness set to ")) "verified" else "unverified"
             "whatsapp_draft" -> when {
+                m.startsWith("whatsapp draft requested") -> "dispatched_unverified"
                 m.startsWith("whatsapp draft opened") -> "pending_confirmation"
                 m.startsWith("whatsapp send requested") -> "dispatched_unverified"
                 else -> "unverified"

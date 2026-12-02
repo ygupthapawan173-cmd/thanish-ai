@@ -217,7 +217,7 @@ internal object DirectDeviceCommand {
     val explicitAllowedTools = ordinaryTools + sensitiveTools + foregroundScreenTools
     data class AppInstance(val label: String, val number: Int)
     data class DeleteMessage(val target: String, val everyone: Boolean)
-    data class Draft(val target: String, val message: String)
+    data class Draft(val target: String, val message: String, val typingOnly: Boolean = false)
     data class WhatsAppCall(val target: String, val video: Boolean, val appNumber: Int? = null)
     fun confirmation(raw: String): Boolean? = when (raw.trim().lowercase(java.util.Locale.ROOT).trimEnd('.', '!', '?').trim()) {
         "yes", "yeah", "yup", "send", "send it", "confirm", "do it", "sure", "okay", "go ahead", "please send",
@@ -395,6 +395,15 @@ internal object DirectDeviceCommand {
                 if (urls.all { it != null }) return Action("open_website",urls.filterNotNull().distinct())
             }
         }
+        // A typing request must never press Send, even when Accessibility is active.
+        val typingMessage = Regex(
+            """^(.{1,80}?)\s*(?:కి|కు| ki)\s+(?:whatsapp|వాట్సాప్)(?:లో| lo)?\s+(?:message|మెసేజ్|మెసేజి)\s+(?:టైప్ చేయి|టైప్ చెయ్|టైప్ చెయ్యి|type chey|type cheyyi|రాయి|రాయ్)\s*[:,-]?\s+(.{1,300})$""",
+            RegexOption.IGNORE_CASE).matchEntire(original)
+            ?: Regex("""^(?:type|draft|compose) (?:a )?(?:whatsapp )?message (?:to|for) (.{1,80}?)(?:\s+on whatsapp)?\s*:\s*(.{1,300})$""",
+                RegexOption.IGNORE_CASE).matchEntire(original)
+        if (typingMessage != null) return Action("whatsapp_draft", Draft(
+            typingMessage.groupValues[1].trim(), typingMessage.groupValues[2].trim(), typingOnly = true))
+
         val regionalMessage = Regex(
             """^([\p{L}\p{M}\p{N}+ ._-]{1,80}?) (?:కి|కు|ki) (?:whatsapp|వాట్సాప్) (?:message|మెసేజ్) (?:పంపు|పంపించు|pampu):\s*(.{1,300})$""",
             RegexOption.IGNORE_CASE).matchEntire(original)
@@ -494,6 +503,7 @@ internal object DirectDeviceCommand {
         val on = "(?:on|ఆన్|chalu)"; val off = "(?:off|ఆఫ్|bandh|band)"
         val suffix = "(?: (?:chey|cheyi|cheyyi|cheyu|chesey|cheyandi|karo|pannu|veyi|చేయి|చెయ్|చెయ్యి|చేయండి|వేయి|చెయ్యండి|చేసేయ్|పెట్టు))?"
         val torchCommand = core.trimEnd('?').trim()
+            .replace(Regex("^(?:సరే|okay|ok|sare)\\s*[, ]\\s*"), "")
         if (Regex("^(?:open|enable) (?:the )?$torch$suffix$").matches(torchCommand)) return Action("toggle_flashlight", true)
         if (Regex("^(?:close|disable) (?:the )?$torch$suffix$").matches(torchCommand)) return Action("toggle_flashlight", false)
         if (Regex("^(?:turn |switch )?$on (?:the )?$torch$suffix$").matches(torchCommand) || Regex("^(?:turn |switch )?(?:the )?$torch $on$suffix$").matches(torchCommand)) return Action("toggle_flashlight", true)
@@ -524,11 +534,12 @@ internal object DirectDeviceCommand {
             return null
         }
         val label = "[\\p{L}\\p{N}][\\p{L}\\p{M}\\p{N} ._-]{0,59}"
-        val openWord = "(?:open|launch|ఓపెన్|తెరువు|తెరవండి|తెరుచు)"
+        val openWord = "(?:open|launch|ఓపెన్ చెయ్|ఓపెన్ చేయి|ఓపెన్|తెరువు|తెరవండి|తెరుచు)"
         val appCommand = core.trimEnd('?').trim()
+            .replace(Regex("^(?:సరే|okay|ok|sare)\\s*[, ]\\s*"), "")
         val app = (Regex("^$openWord (?:the )?($label)$").matchEntire(appCommand)?.groupValues?.get(1)
             ?: Regex("^($label) $openWord$suffix$").matchEntire(appCommand)?.groupValues?.get(1)
-            ?: Regex("^($label) (?:pettu|petti|పెట్టు)$").matchEntire(appCommand)?.groupValues?.get(1))
+            ?: Regex("^($label) (?:pettu|petti|పెట్టు|తెరిచి పెట్టు|ఓపెన్ చేసేయ్|ఓపెన్ చెయ్యి|ఓపెన్ చేయండి|ఓపెన్ చెయ్యండి)$").matchEntire(appCommand)?.groupValues?.get(1))
             ?.replace(Regex("\\s+(?:app|application|please|for me|now|యాప్|అప్)$"), "")?.trim()
         if (app != null && app !in setOf("door", "window", "gate", "bottle", "box", "bag",
                 "something", "anything", "background", "tab", "website", "site") &&

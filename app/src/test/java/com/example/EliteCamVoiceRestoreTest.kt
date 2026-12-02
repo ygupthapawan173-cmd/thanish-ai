@@ -219,6 +219,29 @@ class EliteCamVoiceRestoreTest {
         assertNull(p.parse("ఫ్లాష్‌లైట్ ఆన్ చేయకు"))
     }
 
+    @Test fun unexecutedDeviceCallDoesNotBlockFinalSpokenCommand() {
+        val p = com.example.ai.LiveSearchProtocol
+        assertFalse(p.pendingToolBlocksLocalCommand("flashlight on", true, true, false, false))
+        assertTrue(p.pendingToolBlocksLocalCommand("flashlight on", true, true, true, false))
+        assertTrue(p.pendingToolBlocksLocalCommand("flashlight on", true, true, false, true))
+        assertTrue(p.pendingToolBlocksLocalCommand("hello", true, true, false, false))
+        assertTrue(p.inputComplete(org.json.JSONObject().put("turn_complete", true), null))
+        assertFalse(p.inputComplete(org.json.JSONObject(), org.json.JSONObject().put("finished", false)))
+    }
+
+    @Test fun mixedLanguageAppLaunchAndDraftTypingAreExplicit() {
+        val p = com.example.ai.DirectDeviceCommand
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("open_app", "instagram"), p.parse("ఇన్స్టాగ్రామ్ ఓపెన్ చేసేయ్"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("open_app", "whatsapp"), p.parse("WhatsApp ఓపెన్ చేయి"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("toggle_flashlight", true), p.parse("సరే ఫ్లాష్‌లైట్ ఆన్ చేయి"))
+        val draft = requireNotNull(p.parse("రమేష్ కి వాట్సాప్ మెసేజ్ టైప్ చేయి: Hello"))
+        assertEquals("whatsapp_draft", draft.tool)
+        assertTrue((draft.argument as com.example.ai.DirectDeviceCommand.Draft).typingOnly)
+        assertEquals("dispatched_unverified", com.example.ai.AgentExecutionPolicy.resultStatus("whatsapp_draft",
+            "WhatsApp draft requested; message not sent. Check the chat."))
+        assertNull(p.parse("ఇన్స్టాగ్రామ్ ఓపెన్ చేయకు"))
+    }
+
     @Test fun localBrightnessKeepsItsPercentContract() {
         val command = requireNotNull(com.example.ai.DirectDeviceCommand.parse("brightness half"))
         assertEquals(com.example.ai.DirectDeviceCommand.Action("set_brightness", 50), command)

@@ -113,7 +113,7 @@ object SmartActionPolicy {
         "uber" to "com.ubercab", "ola" to "com.olacabs.customer", "weather" to "com.google.android.apps.weather"
     )
     internal fun canonicalAppLabel(raw: String): String = when (normalizeLabel(raw)) {
-        "ఇన్స్టాగ్రామ్", "ఇంస్టాగ్రామ్", "ఇన్స్టాగ్రాం", "ఇన్స్టాగ్రామ", "ఇంస్టాగ్రాం" -> "instagram"
+        "ఇన్స్టాగ్రామ్", "ఇంస్టాగ్రామ్", "ఇన్స్టాగ్రాం", "ఇన్స్టాగ్రామ", "ఇంస్టాగ్రాం", "ఇన్స్టా", "ఇన్స్టగ్రామ్", "ఇంస్టా" -> "instagram"
         "యూట్యూబ్", "యూటుబ్", "యుట్యూబ్" -> "youtube"
         "వాట్సాప్", "వాట్సప్", "వాట్సాప్ప్", "వాట్స్ఆప్" -> "whatsapp"
         "ఫేస్బుక్", "ఫేస్‌బుక్" -> "facebook"
