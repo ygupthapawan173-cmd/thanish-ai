@@ -310,6 +310,21 @@ class V110MasterIntelligenceTest {
     }
 
     @Test
+    fun googleStructuredSnapshotsDeduplicateAndRejectUnpairedEvidence() {
+        fun row(url: String, excerpt: String = "A linked public result with enough text to cite."): JSONObject =
+            JSONObject().put("title", "Evidence").put("url", url).put("excerpt", excerpt)
+        val rows = JSONArray()
+            .put(row("https://example.com/report"))
+            .put(row("https://example.com/report"))
+            .put(row("https://127.0.0.1/report"))
+            .put(row("http://example.org/insecure"))
+            .put(row("https://example.org/empty", ""))
+        val snapshot = JSONObject().put("rows", rows).toString()
+        assertEquals(listOf("https://example.com/report"), WebResearchClient.parseGoogleSnapshot(snapshot)?.sources?.map { it.url })
+        assertNull(WebResearchClient.parseGoogleSnapshot(JSONObject().put("rows", JSONArray()).toString()))
+    }
+
+    @Test
     fun webReplyFormattingDoesNotForceOfflineVoiceForSearchResults() {
         val reply = com.example.ai.AgentReplyResult("Search result", nativeWebReply = true, offlineSpeechOnly = false)
         assertTrue(reply.nativeWebReply)
