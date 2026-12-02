@@ -212,10 +212,10 @@ class EliteCamVoiceRestoreTest {
     @Test fun spokenFlashlightCommandsResolveToVerifiedHardwareRoute() {
         val p = com.example.ai.DirectDeviceCommand
         for (command in listOf("flashlight on", "turn on the flashlight", "ఫ్లాష్‌లైట్ ఆన్ చేయి", "flash light on chey")) {
-            assertEquals(p.Action("toggle_flashlight", true), p.parse(command))
+            assertEquals(com.example.ai.DirectDeviceCommand.Action("toggle_flashlight", true), p.parse(command))
             assertTrue(com.example.ai.LiveSearchProtocol.safeDevicePlan(command, command))
         }
-        assertEquals(p.Action("toggle_flashlight", false), p.parse("ఫ్లాష్‌లైట్ ఆఫ్ చేయి"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("toggle_flashlight", false), p.parse("ఫ్లాష్‌లైట్ ఆఫ్ చేయి"))
         assertNull(p.parse("ఫ్లాష్‌లైట్ ఆన్ చేయకు"))
     }
 }
