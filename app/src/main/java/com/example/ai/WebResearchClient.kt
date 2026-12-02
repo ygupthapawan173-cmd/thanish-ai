@@ -362,8 +362,26 @@ internal class WebResearchClient(private val context: Context? = null) {
                                 // Read ordinary result markup only. Do not read special answer cards separately.
                                 v.evaluateJavascript("""(function(){
                                     if(document.querySelector('form#captcha-form, input[name="captcha"], iframe[src*="recaptcha"]')) return '__JARVIS_BLOCKED__';
-                                    var root=document.getElementById('search');
-                                    return root ? root.outerHTML.slice(0,524288) : '';
+                                    var root=document.getElementById('search') || document.getElementById('rso');
+                                    if (!root) return '';
+                                    var rows=[];
+                                    Array.from(root.querySelectorAll('h3')).slice(0,30).forEach(function(h){
+                                        if(rows.length>=8) return;
+                                        var a=h.closest('a[href]');
+                                        if(!a) return;
+                                        var card=a.parentElement;
+                                        for(var i=0;card && card!==root && i<7;i++,card=card.parentElement){
+                                            if(card.querySelectorAll('h3').length!==1) break;
+                                            var snippet=card.querySelector('.VwiC3b, .IsZvec, .s3v9rd, [data-sncf]');
+                                            if(!snippet) continue;
+                                            var excerpt=(snippet.innerText||'').trim();
+                                            if(excerpt.length<=20) continue;
+                                            rows.push({title:(h.innerText||'').trim().slice(0,180),
+                                                url:a.href.slice(0,2048),excerpt:excerpt.slice(0,700)});
+                                            break;
+                                        }
+                                    });
+                                    return JSON.stringify({rows:rows,html:root.outerHTML.slice(0,524288)});
                                 })()""".trimIndent()) { raw ->
                                     if (!result.isCompleted) {
                                         val value = runCatching { JSONTokener(raw ?: "null").nextValue() as? String }.getOrNull()
@@ -386,7 +404,12 @@ internal class WebResearchClient(private val context: Context? = null) {
                     }
                 }
             } ?: throw IOException("Google WebView search timed out")
-            return parseBuiltInSearch(html, true).copy(engineUsed = "Google WebView Search")
+            val structured = runCatching { JSONObject(html) }.getOrNull()
+            val parsed = if (structured != null) {
+                parseGoogleDomResults(structured.optJSONArray("rows"))
+                    ?: parseBuiltInSearch(structured.optString("html"), true)
+            } else parseBuiltInSearch(html, true)
+            return parsed.copy(engineUsed = "Google WebView Search")
         } finally {
             googleGate.unlock()
         }
@@ -603,7 +626,12 @@ internal class WebResearchClient(private val context: Context? = null) {
         }
         val linked = gathered.filter { it.sources.isNotEmpty() }
         val chosen = linked.ifEmpty { gathered.take(1) }
-        if (chosen.isEmpty()) return@withContext Result.failure(if (result == null) IOException("Search connection timed out") else last)
+        if (chosen.isEmpty()) {
+            val failure = if (result == null) IOException("Search connection timed out") else last
+            com.example.security.CrashRecoveryHandler.recordProviderFailure(
+                "keyless-search", "All public search providers", searchFailureDetail(failure))
+            return@withContext Result.failure(failure)
+        }
         val ranked = rankAndVerifySources(chosen.flatMap { it.sources })
         val marketDate = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).apply {
             timeZone = java.util.TimeZone.getTimeZone("Asia/Kolkata")
@@ -905,6 +933,25 @@ internal class WebResearchClient(private val context: Context? = null) {
                 host == "duckduckgo.com" || host == "html.duckduckgo.com" || host == "www.google.com" ||
                 !host.contains('.') || host.all { it.isDigit() || it == '.' }) return null
             return destination
+        }
+
+        /** Ordinary DOM results only: each excerpt must have its own eligible HTTPS link. */
+        internal fun parseGoogleDomResults(rows: JSONArray?): WebResearchResult? {
+            if (rows == null) return null
+            val sources = LinkedHashMap<String, WebSourceReference>()
+            for (i in 0 until minOf(rows.length(), 8)) {
+                val row = rows.optJSONObject(i) ?: continue
+                val url = searchDestination(row.optString("url").take(2048), true) ?: continue
+                val title = searchPlain(row.optString("title")).take(180)
+                val excerpt = searchPlain(row.optString("excerpt")).take(500)
+                if (title.isBlank() || excerpt.length <= 20 || sources.containsKey(url.toString())) continue
+                sources[url.toString()] = WebSourceReference(title, url.toString(), "Google", excerpt)
+                if (sources.size == 4) break
+            }
+            if (sources.isEmpty()) return null
+            return WebResearchResult("Search excerpts (not independently verified):\n" +
+                sources.values.joinToString("\n") { it.title + ": " + it.excerpt + " [" + it.url + "]" },
+                sources.values.toList(), "Google WebView Search")
         }
 
         /** Parse at most four snippets paired with their actual public HTTPS result links. */

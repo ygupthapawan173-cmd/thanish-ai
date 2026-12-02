@@ -39,10 +39,15 @@ data class AgentReplyResult(
     val domain: KnowledgeDomain = KnowledgeDomain.GENERAL_KNOWLEDGE,
     val intelligenceMode: IntelligenceMode = IntelligenceMode.SMART,
     val releaseAction: ReleaseVoiceAction? = null,
-    val nativeWebReply: Boolean = false
+    val nativeWebReply: Boolean = false,
+    val offlineSpeechOnly: Boolean = nativeWebReply
 )
 
-data class BackgroundSearchReply(val text: String, val nativeWebReply: Boolean = false)
+data class BackgroundSearchReply(
+    val text: String,
+    val nativeWebReply: Boolean = false,
+    val offlineSpeechOnly: Boolean = nativeWebReply
+)
 
 data class ActiveBrainModel(val modelId: String = "", val shiftReason: String = "", val shiftAtMs: Long = 0L)
 
@@ -352,7 +357,7 @@ class PanduAiRepository(
             voicePublicSearch = true
         )
         if (!s.webSearchGrounding && SmartAiTaskRouter.isPublicVoiceLookup(prompt)) {
-            return@withContext Result.success(BackgroundSearchReply(webSearchDisabled(plan), nativeWebReply = true))
+            return@withContext Result.success(BackgroundSearchReply(webSearchDisabled(plan), nativeWebReply = true, offlineSpeechOnly = false))
         }
         val slots = if (s.geminiEnabled) slotManager.getOrderedChatSlots() else emptyList()
         // Public web evidence can be retrieved without a configured model or API key.
@@ -363,7 +368,7 @@ class PanduAiRepository(
             if (plan.requiresWebSearch) {
                 val answer = runSearchPipeline(slots, prompt, plan, s) { _, _ -> }
                     .fold(onSuccess = { it.answerText }, onFailure = { liveSearchUnavailable(plan) })
-                BackgroundSearchReply(answer, nativeWebReply = s.zeroQuotaWebSearch)
+                BackgroundSearchReply(answer, nativeWebReply = s.zeroQuotaWebSearch, offlineSpeechOnly = false)
             } else if (SmartAiTaskRouter.isFastVoiceQuestion(prompt, plan)) {
                 // Background replies remain a single text result; the service itself is unchanged.
                 BackgroundSearchReply(fastVoiceReply(slots, prompt, plan, s, {}, onSpeechPartial).getOrThrow().replyText)
@@ -498,7 +503,7 @@ class PanduAiRepository(
 
         if (fastVoice && attachedImageBase64.isNullOrBlank() && !s.webSearchGrounding && SmartAiTaskRouter.isPublicVoiceLookup(userMessage)) {
             return@withContext Result.success(AgentReplyResult(replyText = webSearchDisabled(plan),
-                nativeWebReply = true, domain = plan.domain, intelligenceMode = plan.intelligenceMode))
+                nativeWebReply = true, offlineSpeechOnly = false, domain = plan.domain, intelligenceMode = plan.intelligenceMode))
         }
 
         // 4. Cost Protection Guard
@@ -549,6 +554,7 @@ class PanduAiRepository(
                         usedModel = res.engineUsed,
                         providerUsed = res.engineUsed,
                         nativeWebReply = s.zeroQuotaWebSearch,
+                        offlineSpeechOnly = false,
                         domain = plan.domain,
                         intelligenceMode = plan.intelligenceMode
                     )
@@ -559,6 +565,7 @@ class PanduAiRepository(
                 replyText = liveSearchUnavailable(plan),
                 providerUsed = "Live web search unavailable: " + WebResearchClient.searchFailureDetail(search.exceptionOrNull()),
                 nativeWebReply = s.zeroQuotaWebSearch,
+                offlineSpeechOnly = false,
                 domain = plan.domain, intelligenceMode = plan.intelligenceMode,
                 latencyMs = (System.currentTimeMillis() - started).coerceAtLeast(1L)
             ))
@@ -855,6 +862,44 @@ class PanduAiRepository(
         val failure = builtIn.exceptionOrNull() ?: IOException("No eligible keyless search source")
         val detail = WebResearchClient.searchFailureDetail(failure)
         MasterIntelligenceCore.recordFailure(EngineId.INTERNET_SEARCH, detail, searchElapsed)
+        // Grounding consumes provider quota: only use when the owner explicitly disables
+        // zero-quota search and the existing cost, discovery and cooldown policies allow it.
+        if (!s.zeroQuotaWebSearch && s.geminiEnabled && SmartAiTaskRouter.safeAutomaticVoiceSearch(query) &&
+            CostProtectionPolicy.evaluateRequest(ApiQuotaTracker.requestsToday(), ApiQuotaTracker.snapshot.value.knownCostUsd,
+                0.0, !s.allowPaidModels || s.freeModelPriority).allowed) {
+            val allowPaid = s.allowPaidModels && !s.freeModelPriority
+            val slot = orderedSlots.firstOrNull { it.provider == SlotProvider.GEMINI && (!it.isPaidTier || allowPaid) }
+            if (slot != null) {
+                val grounded = kotlinx.coroutines.withTimeoutOrNull(15_000L) {
+                    try {
+                        val available = geminiQueue(slot, s.geminiChatModel, s.freeModelPriority)
+                        val model = GeminiModelSelectionPolicy.searchQueue(available, allowPaid)
+                            .firstOrNull { GeminiModelSelectionPolicy.runtimeEligible(it) && !cooling(slot, it) }
+                            ?: return@withTimeoutOrNull null
+                        onActivityChange(AiActivityState.SEARCHING, "Trying authorized Gemini Google Search grounding...")
+                        val response = webResearch.searchGeminiGrounded(slot.apiKey, model, normalized,
+                            plan.workflowInstruction + " Use Google Search evidence only. Answer in the requested language. Cite sources, state dates and units, and never invent current facts. If evidence is incomplete, say so.",
+                            requireGrounding = true, allowPaid = allowPaid)
+                        val error = response.exceptionOrNull()
+                        if (error != null) {
+                            val message = error.message.orEmpty()
+                            if (GeminiModelSelectionPolicy.isQuota(message)) markQuota(slot, model, message)
+                            else markUnavailable(slot, model, message)
+                            val code = parseHttpCode(message)
+                            if (code == 401 || code == 403) slotManager.recordOutcome(slot.id, code, 0L)
+                            com.example.security.CrashRecoveryHandler.recordProviderFailure(
+                                "grounded-search", "Gemini Google Search", WebResearchClient.searchFailureDetail(error))
+                        }
+                        response.getOrNull()
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { null }
+                }
+                if (grounded != null && grounded.sources.isNotEmpty()) {
+                    MasterIntelligenceCore.recordSuccess(EngineId.INTERNET_SEARCH, searchElapsed, "Gemini grounding sources retrieved; factual agreement unverified")
+                    return Result.success(grounded)
+                }
+            }
+        }
         return Result.failure(failure)
     }
 

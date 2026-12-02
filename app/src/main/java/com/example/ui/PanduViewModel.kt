@@ -806,7 +806,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                             ttsController.configure(TeluguVoiceReplies.effectiveLocale(s.languageTag, utterance = reply.replyText))
                             ttsController.speak(
                                 if (reply.nativeWebReply) com.example.ai.formatForSpeech(reply.replyText) else reply.replyText,
-                                offlinePreview = reply.nativeWebReply
+                                offlinePreview = reply.offlineSpeechOnly
                             )
                         } else clearFollowUp()
                     } else {

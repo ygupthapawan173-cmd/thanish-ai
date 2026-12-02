@@ -767,7 +767,7 @@ class OnlineBackgroundVoiceService : Service() {
             if (reply.nativeWebReply) {
                 if (streamStarted) tts.stop()
                 phase = "Speaking"
-                tts.speak(com.example.ai.formatForSpeech(reply.text), offlinePreview = true)
+                tts.speak(com.example.ai.formatForSpeech(reply.text), offlinePreview = reply.offlineSpeechOnly)
             } else if (streamStarted) {
                 if (tts.isSentenceStreamActive) tts.offerSentenceStream(reply.text, final = true)
                 else returnToWake("Voice stream unavailable — rearming wake")

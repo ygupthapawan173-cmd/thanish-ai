@@ -278,6 +278,30 @@ class V110MasterIntelligenceTest {
     }
 
     @Test
+    fun googleDomResultsKeepPairedEvidenceAndRejectUnsafeOrMissingLinks() {
+        val rows = JSONArray()
+            .put(JSONObject().put("title", "Gold report").put("url", "https://example.com/gold")
+                .put("excerpt", "A linked public result with enough text to cite."))
+            .put(JSONObject().put("title", "Unsafe").put("url", "http://example.com/unsafe")
+                .put("excerpt", "An insecure result must not be accepted."))
+            .put(JSONObject().put("title", "Missing").put("excerpt", "A result without a source must not be accepted."))
+        val result = WebResearchClient.parseGoogleDomResults(rows)
+        assertEquals(listOf("https://example.com/gold"), result?.sources?.map { it.url })
+        assertNull(WebResearchClient.parseGoogleDomResults(JSONArray()))
+        assertNull(WebResearchClient.parseGoogleDomResults(null))
+    }
+
+    @Test
+    fun webReplyFormattingDoesNotForceOfflineVoiceForSearchResults() {
+        val reply = com.example.ai.AgentReplyResult("Search result", nativeWebReply = true, offlineSpeechOnly = false)
+        assertTrue(reply.nativeWebReply)
+        assertFalse(reply.offlineSpeechOnly)
+        assertFalse(com.example.ai.BackgroundSearchReply("Search result", nativeWebReply = true, offlineSpeechOnly = false).offlineSpeechOnly)
+        assertTrue(com.example.ai.AgentReplyResult("Local conversion", nativeWebReply = true).offlineSpeechOnly)
+        assertTrue(com.example.ai.BackgroundSearchReply("Local conversion", nativeWebReply = true).offlineSpeechOnly)
+    }
+
+    @Test
     fun eliteLiveSearchProtocolPreservesCallIdAndNeverTreatsErrorsAsSuccess() {
         val call = JSONObject().put("id", "search-42").put("name", LiveSearchProtocol.NAME)
             .put("args", JSONObject().put("query", "Vijayawada weather today"))
