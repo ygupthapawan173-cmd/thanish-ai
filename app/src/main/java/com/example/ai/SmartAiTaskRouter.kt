@@ -33,6 +33,15 @@ object SmartAiTaskRouter {
     private val explicitSearchSuffix = Regex(
         """(?i)\s+(?:(?:online|internet|web)\s+(?:lo\s+)?search\s+(?:chey(?:i|andi)?|cheyyi|chesi|cheyyandi)(?:\s+(?:cheppu|tell\s+me))?|(?:ఆన్‌లైన్‌లో|ఆన్లైన్లో|ఆన్‌లైన్లో|ఇంటర్నెట్‌లో|ఇంటర్నెట్లో|వెబ్‌లో|వెబ్లో)\s+(?:సెర్చ్\s+(?:చేయి|చెయ్|చేసి\s+చెప్పు)|వెతుకు|వెతకండి)|సెర్చ్\s+(?:చేసి\s+చెప్పు|చేయి|చెయ్)|search\s+online|look\s+it\s+up\s+online)\s*[.!?]*$""")
 
+    /** Local explicit utilities take precedence over model routing; no credential or web access. */
+    internal fun localUtilityAnswer(raw: String, configuredLanguage: String, webEnabled: Boolean, geminiEnabled: Boolean): String? {
+        val q = raw.trim().replace(searchWakePrefix, "").trim()
+        val locale = MasterAiBrain.detectResponseLanguage(q, configuredLanguage)
+        return JarvisCapabilityManifest.answer(q, locale, webEnabled, geminiEnabled)
+            ?: CyberSentinelEngine.answer(q, locale)
+            ?: FinancialPulseEngine.answer(q)
+    }
+
     // Exact conversational requests are not public knowledge searches.
     internal fun isCasualConversation(raw: String): Boolean {
         val q = raw.trim().replace(searchWakePrefix, "").trim().trimEnd('?', '!', '.', ' ').lowercase(java.util.Locale.ROOT)

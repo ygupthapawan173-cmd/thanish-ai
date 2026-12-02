@@ -1,0 +1,46 @@
+package com.example.ai
+
+import java.util.Locale
+import kotlin.math.pow
+
+/** Explicit local calculators; no live prices, predictions, transactions or network. */
+internal object FinancialPulseEngine {
+    private val command = Regex("""^(gst|gold cost|emi|sip)\s+([0-9]{1,10}(?:\.[0-9]{1,4})?)\s+([0-9]{1,10}(?:\.[0-9]{1,4})?)(?:\s+([0-9]{1,10}(?:\.[0-9]{1,4})?))?(?:\s+([0-9]{1,10}(?:\.[0-9]{1,4})?))?$""")
+    private fun money(value: Double) = String.format(Locale.ROOT, "₹%.2f", value)
+    fun answer(raw: String): String? {
+        if (raw.length > 150) return null
+        val q = raw.trim().lowercase(Locale.ROOT).replace(Regex("^(?:calculate|compute)\\s+"), "").trimEnd('?').trim()
+        val m = command.matchEntire(q) ?: return null
+        val kind = m.groupValues[1]
+        val a = m.groupValues[2].toDoubleOrNull() ?: return null
+        val b = m.groupValues[3].toDoubleOrNull() ?: return null
+        val c = m.groupValues[4].toDoubleOrNull()
+        val d = m.groupValues[5].toDoubleOrNull()
+        if (a <= 0.0) return "Enter a positive amount."
+        return when (kind) {
+            "gst" -> {
+                if (c != null || d != null || b > 100.0) return "Use gst amount tax-percent (0–100)."
+                "GST: ${money(a * b / 100)}; total: ${money(a * (1 + b / 100))}."
+            }
+            "gold cost" -> {
+                if (c == null || d == null || c > 100 || d > 100 || a > 100000) return "Use gold cost grams price-per-gram wastage-percent tax-percent."
+                val base = a * b
+                val taxable = base * (1 + c / 100)
+                "Metal: ${money(base)}; wastage: ${money(taxable - base)}; tax: ${money(taxable * d / 100)}; total: ${money(taxable * (1 + d / 100))}. Assumes tax applies to metal plus wastage; excludes other fees."
+            }
+            else -> {
+                if (c == null || d != null || c !in 1.0..600.0 || c % 1 != 0.0 || b > 100.0) return "Use $kind amount annual-percent months (1–600)."
+                val r = b / 1200
+                val n = c.toInt()
+                val factor = (1 + r).pow(n)
+                if (kind == "emi") {
+                    val monthly = if (r == 0.0) a / n else a * r / (1 - 1 / factor)
+                    "Monthly EMI: ${money(monthly)}; total interest: ${money((monthly * n - a).coerceAtLeast(0.0))}. Fixed rate, excluding fees."
+                } else {
+                    val total = if (r == 0.0) a * n else a * (factor - 1) / r
+                    "Monthly contribution: ${money(a)}; estimated value: ${money(total)}; invested: ${money(a * n)}. End-of-month contributions, hypothetical constant return, not guaranteed."
+                }
+            }
+        }
+    }
+}

@@ -315,7 +315,8 @@ object MasterAiBrain {
         val cognitiveNote = if (paths > 0) {
             val maxPaths = if (quotaConstrained) 2 else paths
             "Single-pass cognition: Tree-of-Thoughts: consider up to $maxPaths plausible approaches internally and select the best-supported one. " +
-                "Devil's Advocate: perform one internal self-critique for counterexamples, missing evidence and errors; revise if needed. " +
+                "Four-perspective council: for complex decisions, consider relevant scientific evidence, economic trade-offs, legal constraints and strategic alternatives in the same response. These are analytical perspectives, not independent experts or additional model calls. " +
+                "Devil's Advocate: perform one internal self-critique for counterexamples, missing evidence, blind spots, downside risks and errors; revise if needed. " +
                 "Causal Logic: distinguish correlation from causation, identify assumptions and confounders, and qualify causal or counterfactual claims. " +
                 "Return the conclusion and concise supporting rationale, not private deliberation. Do not claim external checks, simulations or proofs that were not performed. "
         } else ""

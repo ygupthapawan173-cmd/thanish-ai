@@ -103,8 +103,8 @@ fun SettingsTabScreen(
 ) {
     val page = uiState.settingsCategoryPage
     if (page == SettingsSearchPolicy.UPDATE_PAGE) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-            Text("Update & Integrity", color = OmegaColors.IceWhite, fontSize = 22.sp, fontWeight = FontWeight.Bold,
+        Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 20.dp)) {
+            Text("Evolution & Integrity", color = OmegaColors.IceWhite, fontSize = 22.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
             Box(Modifier.weight(1f).fillMaxWidth()) { VerifiedReleaseSection(uiState, viewModel) }
         }
@@ -607,6 +607,17 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
             Text("JARVIS " + BuildConfig.VERSION_NAME.substringBefore(' '), color = OmegaColors.IceWhite, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Text("Build " + BuildConfig.VERSION_CODE, color = OmegaColors.MutedSlate, fontSize = 12.sp)
             Text(uiState.updateStatusMessage?.let(DiagnosticRedaction::clean) ?: "Check for latest verified APK",
+                color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        }
+        Column(Modifier.fillMaxWidth().omegaGlassCard(22.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            val capabilities = com.example.ai.JarvisCapabilityManifest.modules.flatMap { it.capabilities }
+            val implemented = capabilities.count { it.status == com.example.ai.JarvisCapabilityManifest.Status.IMPLEMENTED }
+            val conditional = capabilities.count { it.status == com.example.ai.JarvisCapabilityManifest.Status.CONDITIONAL }
+            val planned = capabilities.count { it.status == com.example.ai.JarvisCapabilityManifest.Status.PLANNED }
+            Text("CAPABILITY INVENTORY", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text("${capabilities.size} tracked • $implemented implemented • $conditional conditional • $planned planned",
+                color = OmegaColors.IceWhite, fontSize = 13.sp)
+            Text("CLOUD FACTORY: Not connected. Signed-release checks remain available.",
                 color = OmegaColors.MutedSlate, fontSize = 12.sp)
         }
         Spacer(Modifier.weight(1f))

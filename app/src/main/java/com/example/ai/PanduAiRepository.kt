@@ -290,6 +290,7 @@ class PanduAiRepository(
 
     internal fun requiresCommandRouting(prompt: String, preferNativeSearch: Boolean = false): Boolean {
         val s = settingsProvider()
+        if (SmartAiTaskRouter.localUtilityAnswer(prompt, s.languageTag, s.webSearchGrounding, s.geminiEnabled) != null) return true
         if (SmartAiTaskRouter.isCasualConversation(prompt) && !localRouter.handlesFollowUp(prompt)) return false
         val plan = MasterAiBrain.classifyAndPlan(prompt, s.intelligenceMode, configuredLanguage = s.languageTag,
             webSearchEnabled = s.webSearchGrounding, deepResearchEnabled = s.deepResearchEnabled, voicePublicSearch = true)
@@ -346,6 +347,10 @@ class PanduAiRepository(
     }
 
     suspend fun answerBackgroundQuestion(prompt: String, allowExplicitLocal: () -> Boolean = { false }, onSpeechPartial: (String) -> Unit = {}): Result<BackgroundSearchReply> = withContext(Dispatchers.IO) {
+        val localSettings = settingsProvider()
+        SmartAiTaskRouter.localUtilityAnswer(prompt, localSettings.languageTag, localSettings.webSearchGrounding, localSettings.geminiEnabled)?.let {
+            return@withContext Result.success(BackgroundSearchReply(it, nativeWebReply = true, offlineSpeechOnly = true))
+        }
         CreatorIdentity.reply(prompt)?.let { return@withContext Result.success(BackgroundSearchReply(it)) }
         OfflineUnitConverter.answer(prompt)?.let { return@withContext Result.success(BackgroundSearchReply(it, nativeWebReply = true)) }
         val explicit = DirectDeviceCommand.parsePlan(prompt)
@@ -427,6 +432,17 @@ class PanduAiRepository(
     ): Result<AgentReplyResult> = withContext(Dispatchers.IO) {
         val s = settingsProvider()
         val started = System.currentTimeMillis()
+        if (attachedImageBase64.isNullOrBlank()) {
+            SmartAiTaskRouter.localUtilityAnswer(userMessage, s.languageTag, s.webSearchGrounding, s.geminiEnabled)?.let { answer ->
+                lastBrainPlan = null
+                lastRouteResult = null
+                return@withContext Result.success(AgentReplyResult(replyText = answer,
+                    usedModel = "local-v1000", providerUsed = "Offline utility",
+                    intelligenceMode = IntelligenceMode.FAST,
+                    latencyMs = (System.currentTimeMillis() - started).coerceAtLeast(0L),
+                    nativeWebReply = true, offlineSpeechOnly = true))
+            }
+        }
         val plan = MasterAiBrain.classifyAndPlan(
             userMessage = userMessage,
             configuredMode = s.intelligenceMode,
