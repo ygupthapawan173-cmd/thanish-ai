@@ -3,242 +3,138 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>JARVIS Neural Reactor</title>
+<title>JARVIS Precision Dyson Reactor</title>
 <style>
-  * { margin: 0; padding: 0; box-sizing: border-box; }
-  html, body { width: 100%; height: 100%; overflow: hidden; background: transparent; }
-  #stage { position: relative; width: 100%; height: 100%; cursor: grab; touch-action: none; }
-  #stage:active { cursor: grabbing; }
-  canvas { display: block; width: 100%; height: 100%; }
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #000000; }
+#stage { width: 100%; height: 100%; touch-action: none; }
+canvas { display: block; width: 100%; height: 100%; }
 </style>
 </head>
-<body>
-<div id="stage"><canvas id="c"></canvas></div>
+<body><div id="stage"><canvas id="c"></canvas></div>
 <script src="three.min.js"></script>
 <script>
 (function(){
   "use strict";
   try {
-  const canvas = document.getElementById("c");
-  const stage = document.getElementById("stage");
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-  renderer.setClearColor(0x000000, 0);
-  const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 50);
-  camera.position.z = 5.2;
-  const U = {
-    uTime: { value: 0 },
-    uAmp: { value: 0.0 },
-    uSpeed: { value: 0.6 },
-    uSpike: { value: 0.22 },
-    uColorA: { value: new THREE.Color(0x0ea5e9) },
-    uColorB: { value: new THREE.Color(0x8b5cf6) },
-    uColorCore: { value: new THREE.Color(0x090d16) }
-  };
-  const vertexShader = `
-    uniform float uTime;
-    uniform float uAmp;
-    uniform float uSpike;
-    varying vec3 vNormal;
-    varying vec3 vViewPosition;
-    varying float vNoise;
-    float snoise(vec3 p) {
-      return sin(p.x * 2.1 + uTime) * cos(p.y * 2.3 - uTime * 0.8) * sin(p.z * 2.2 + uTime * 0.6)
-           + 0.5 * sin(p.x * 4.5 - uTime * 1.4) * cos(p.y * 4.2 + uTime * 1.1) * sin(p.z * 4.8);
+    const canvas = document.getElementById("c"), stage = document.getElementById("stage");
+    const renderer = new THREE.WebGLRenderer({canvas, antialias: true, alpha: false});
+    renderer.setClearColor(0x000000, 1);
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(43, 1, 0.1, 30);
+    camera.position.z = 5.85;
+    const reactor = new THREE.Group();
+    scene.add(reactor);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.2);
+    keyLight.position.set(3, 4, 5); scene.add(keyLight);
+    const materials = [], geometries = [], gears = [], dials = [];
+    function mesh(geometry, material) {
+      geometries.push(geometry); materials.push(material);
+      return new THREE.Mesh(geometry, material);
     }
-    void main() {
-      float n = snoise(position * 1.4);
-      float detail = snoise(position * 3.5 + uTime * 0.5) * 0.35;
-      float disp = (n + detail) * (uSpike + uAmp * 0.65);
-      vNoise = n;
-      vec3 newPos = position + normal * disp;
-      vec4 mvPosition = modelViewMatrix * vec4(newPos, 1.0);
-      vViewPosition = -mvPosition.xyz;
-      vNormal = normalize(normalMatrix * normal);
-      gl_Position = projectionMatrix * mvPosition;
+    function metal(color, emissive) {
+      return new THREE.MeshStandardMaterial({color, emissive: color, emissiveIntensity: emissive,
+        roughness: 0.32, metalness: 0.48, flatShading: true});
     }
-  `;
-  const fragmentShader = `
-    uniform vec3 uColorA;
-    uniform vec3 uColorB;
-    uniform vec3 uColorCore;
-    uniform float uAmp;
-    varying vec3 vNormal;
-    varying vec3 vViewPosition;
-    varying float vNoise;
-    void main() {
-      vec3 normal = normalize(vNormal);
-      vec3 viewDir = normalize(vViewPosition);
-      float fresnel = pow(1.0 - abs(dot(normal, viewDir)), 2.4);
-      vec3 energyCol = mix(uColorA, uColorB, smoothstep(-0.6, 0.8, vNoise));
-      vec3 col = mix(uColorCore, energyCol, fresnel * (1.25 + uAmp));
-      col += energyCol * pow(fresnel, 4.0) * (0.9 + uAmp * 1.5);
-      gl_FragColor = vec4(col, clamp(0.88 + fresnel * 0.12, 0.0, 1.0));
+    const core = mesh(new THREE.IcosahedronGeometry(0.76, 0), metal(0x24cfff, 0.38));
+    reactor.add(core);
+    function gear(radius, teeth, hole, depth, tiltX, tiltY) {
+      const shape = new THREE.Shape();
+      for (let i = 0; i < teeth * 4; i++) {
+        const a = i * Math.PI * 2 / (teeth * 4);
+        const r = radius - ((i % 4 === 1 || i % 4 === 2) ? 0 : 0.095);
+        const x = Math.cos(a) * r, y = Math.sin(a) * r;
+        if (i === 0) shape.moveTo(x, y); else shape.lineTo(x, y);
+      }
+      shape.closePath();
+      const bore = new THREE.Path();
+      bore.absarc(0, 0, hole, 0, 2 * Math.PI, true);
+      shape.holes.push(bore);
+      const geometry = new THREE.ExtrudeGeometry(shape, {depth, bevelEnabled: false, curveSegments: 32, steps: 1});
+      geometry.translate(0, 0, -depth / 2);
+      const material = metal(0x0b7ac9, 0.19);
+      const wheel = mesh(geometry, material);
+      const pivot = new THREE.Group(); pivot.rotation.set(tiltX, tiltY, 0);
+      pivot.add(wheel); reactor.add(pivot); gears.push(wheel);
     }
-  `;
-  const geo = new THREE.IcosahedronGeometry(1.03, 5);
-  const mat = new THREE.ShaderMaterial({
-    vertexShader, fragmentShader, uniforms: U, transparent: true
-  });
-  const sphere = new THREE.Mesh(geo, mat);
-  scene.add(sphere);
-  const haloGeo = new THREE.RingGeometry(1.75, 1.78, 128);
-  const haloMat = new THREE.MeshBasicMaterial({
-    color: 0x38bdf8, transparent: true, opacity: 0.35, side: THREE.DoubleSide, blending: THREE.AdditiveBlending
-  });
-  const halo = new THREE.Mesh(haloGeo, haloMat);
-  halo.rotation.x = 1.1;
-  scene.add(halo);
-  // Local-only Dyson mechanics: bounded draw calls, no textures or remote assets.
-  const mechanics = [];
-  function gear(radius, teeth, tiltX, tiltY) {
-    const points = [];
-    for (let i = 0; i < teeth * 4; i++) {
-      const theta = i * Math.PI * 2 / (teeth * 4);
-      const r = radius + ((i % 4 === 1 || i % 4 === 2) ? 0.045 : 0);
-      points.push(new THREE.Vector3(Math.cos(theta) * r, Math.sin(theta) * r, 0));
+    gear(1.12, 18, 0.85, 0.12, 0.24, 0.18);
+    gear(1.39, 28, 1.21, 0.10, -0.30, 0.35);
+    function dial(radius, tiltX, tiltY) {
+      const pivot = new THREE.Group(); pivot.rotation.set(tiltX, tiltY, 0);
+      const rim = mesh(new THREE.RingGeometry(radius - 0.032, radius, 128),
+        new THREE.MeshBasicMaterial({color: 0x39cbff, side: THREE.DoubleSide}));
+      pivot.add(rim);
+      const points = [];
+      for (let i = 0; i < 72; i++) {
+        const a = i * Math.PI / 36, inner = radius - (i % 6 === 0 ? 0.13 : 0.065);
+        points.push(new THREE.Vector3(Math.cos(a) * inner, Math.sin(a) * inner, 0.009),
+          new THREE.Vector3(Math.cos(a) * (radius - 0.035), Math.sin(a) * (radius - 0.035), 0.009));
+      }
+      const geometry = new THREE.BufferGeometry().setFromPoints(points);
+      const material = new THREE.LineBasicMaterial({color: 0x8ceaff, transparent: true, opacity: 0.82});
+      geometries.push(geometry); materials.push(material);
+      const ticks = new THREE.LineSegments(geometry, material); pivot.add(ticks);
+      reactor.add(pivot); dials.push({pivot, rim, ticks});
     }
-    const geometry = new THREE.BufferGeometry().setFromPoints(points);
-    const material = new THREE.LineBasicMaterial({ color: 0x37cfff, transparent: true, opacity: 0.78 });
-    const group = new THREE.Group();
-    group.rotation.set(tiltX, tiltY, 0);
-    group.add(new THREE.LineLoop(geometry, material));
-    const ticks = [];
-    for (let i = 0; i < 60; i++) {
-      const a = i * Math.PI * 2 / 60;
-      const inner = radius - (i % 5 === 0 ? 0.13 : 0.055);
-      ticks.push(new THREE.Vector3(Math.cos(a) * inner, Math.sin(a) * inner, 0),
-                 new THREE.Vector3(Math.cos(a) * radius, Math.sin(a) * radius, 0));
+    dial(1.57, 0.22, -0.14); dial(1.79, 0.72, 0.30); dial(2.00, 0, 0);
+    const palettes = {idle:[0x24cfff,0x1658bd], listening:[0x35e9ff,0x207bff],
+      thinking:[0xffc65a,0xc82b49], searching:[0xffd97b,0xe03654], speaking:[0x22e4bd,0x38cfff]};
+    let state = "idle", extAudio = 0, extTime = 0, energy = 0, clock = 0;
+    let running = false, frameBudget = 33, dprLimit = 2, raf = 0, idleTimer = 0, last = 0, disposed = false;
+    let drag = false, px = 0, py = 0;
+    function applyPalette() {
+      const pair = palettes[state] || palettes.idle;
+      core.material.color.setHex(pair[0]); core.material.emissive.setHex(pair[0]);
+      gears.forEach((g,i) => { g.material.color.setHex(pair[i % 2]); g.material.emissive.setHex(pair[i % 2]); });
+      dials.forEach((d,i) => { d.rim.material.color.setHex(pair[i % 2]); d.ticks.material.color.setHex(pair[0]); });
     }
-    const tickGeometry = new THREE.BufferGeometry().setFromPoints(ticks);
-    const tickMaterial = new THREE.LineBasicMaterial({ color: 0x78eaff, transparent: true, opacity: 0.52 });
-    group.add(new THREE.LineSegments(tickGeometry, tickMaterial));
-    scene.add(group);
-    mechanics.push({ group, geometry, material, tickGeometry, tickMaterial });
-  }
-  gear(1.23, 24, 0.35, 0.2);
-  gear(1.55, 36, 1.05, 0.28);
-  gear(1.84, 48, 0.2, 0.97);
-  const cageGeo = new THREE.IcosahedronGeometry(1.43, 1);
-  const cageMat = new THREE.MeshBasicMaterial({ color: 0x36d9ff, wireframe: true, transparent: true, opacity: 0.22 });
-  const cage = new THREE.Mesh(cageGeo, cageMat);
-  const nodeMat = new THREE.PointsMaterial({ color: 0x92efff, size: 0.026, transparent: true, opacity: 0.82 });
-  cage.add(new THREE.Points(cageGeo, nodeMat));
-  scene.add(cage);
-  const palettes = {
-    idle: [0x0e78c8, 0x1956b3],
-    listening: [0x20dfff, 0x1d65ff],
-    thinking: [0xffc558, 0xe3284f],
-    searching: [0xffd773, 0xec3654],
-    speaking: [0x32e4ff, 0x18e8a1]
-  };
-  function applyPalette() {
-    const pair = palettes[state] || palettes.idle;
-    U.uColorA.value.setHex(pair[0]);
-    U.uColorB.value.setHex(pair[1]);
-    haloMat.color.setHex(pair[0]);
-    cageMat.color.setHex(pair[0]);
-    nodeMat.color.setHex(pair[1]);
-    mechanics.forEach((m, i) => {
-      m.material.color.setHex(pair[i % 2]);
-      m.tickMaterial.color.setHex(pair[0]);
-    });
-  }
-  let state = "idle", extAudio = 0, extTime = 0, velX = 0, velY = 0, drag = false, px = 0, py = 0;
-  let running = false, frameBudget = 33, dprLimit = 2, raf = 0, idleTimer = 0, last = 0, disposed = false;
-  stage.addEventListener("pointerdown", e => { drag = true; px = e.clientX; py = e.clientY; });
-  window.addEventListener("pointermove", e => {
-    if (!drag) return;
-    velY += (e.clientX - px) * 0.008;
-    velX += (e.clientY - py) * 0.008;
-    px = e.clientX; py = e.clientY;
-  });
-  window.addEventListener("pointerup", () => drag = false);
-  window.addEventListener("pointercancel", () => drag = false);
-  function renderOnce() {
-    if (!disposed) renderer.render(scene, camera);
-  }
-  function resize() {
-    const w = stage.clientWidth || 300, h = stage.clientHeight || 300;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprLimit));
-    renderer.setSize(w, h, false);
-    camera.aspect = w / h;
-    camera.updateProjectionMatrix();
-    renderOnce();
-  }
-  function schedule() {
-    if (raf || idleTimer || !running || disposed || document.hidden) return;
-    if (state === "idle") {
-      idleTimer = setTimeout(() => {
-        idleTimer = 0;
-        if (running && !disposed && !document.hidden) raf = requestAnimationFrame(animate);
-      }, Math.max(100, frameBudget));
-    } else raf = requestAnimationFrame(animate);
-  }
-  function pause() {
-    if (raf) cancelAnimationFrame(raf);
-    if (idleTimer) clearTimeout(idleTimer);
-    raf = 0; idleTimer = 0; last = 0;
-  }
-  function animate(now) {
-    raf = 0;
-    if (!running || disposed || document.hidden) return;
-    schedule();
-    if (last && now - last < frameBudget - 1) return;
-    const dt = last ? Math.min((now - last) / 1000, 0.15) : 0.016;
-    last = now;
-    // Only real, fresh microphone/playback energy drives the audio response.
-    const activeAudio = (state === "listening" || state === "speaking") && now - extTime < 250 ? extAudio : 0;
-    const reasoning = state === "thinking" || state === "searching";
-    const targetSpeed = reasoning ? 2.2 : state === "speaking" ? 1.4 : state === "idle" ? 0.25 : 0.65;
-    U.uSpeed.value += (targetSpeed - U.uSpeed.value) * Math.min(1, dt * 4);
-    U.uTime.value += dt * U.uSpeed.value;
-    U.uAmp.value += (activeAudio - U.uAmp.value) * Math.min(1, dt * 10);
-    sphere.rotation.y += dt * 0.25 + velY;
-    sphere.rotation.x += velX;
-    velX *= 0.92; velY *= 0.92;
-    halo.rotation.z -= dt * 0.4;
-    const breath = state === "idle" ? Math.sin(U.uTime.value * 2) * 0.012 : 0;
-    halo.scale.setScalar(1 + breath + U.uAmp.value * 0.18);
-    sphere.scale.setScalar(1 + breath);
-    cage.rotation.y += dt * (reasoning ? 0.8 : 0.14);
-    cage.rotation.x += dt * 0.12;
-    cage.scale.setScalar(1 + breath + U.uAmp.value * 0.09);
-    mechanics.forEach((m, i) => {
-      const spin = reasoning ? 1.9 : state === "idle" ? 0.10 : 0.42;
-      m.group.rotation.z += dt * spin * (i % 2 ? -1 : 1) * (1 + i * 0.2);
-      m.group.scale.setScalar(1 + U.uAmp.value * (0.035 + i * 0.018));
-    });
-    renderOnce();
-  }
-  window.addEventListener("resize", resize);
-  document.addEventListener("visibilitychange", () => { if (document.hidden) pause(); else schedule(); });
-  canvas.addEventListener("webglcontextlost", e => { e.preventDefault(); pause(); document.title = "JARVIS_ORB_FAILED"; });
-  window.addEventListener("pagehide", () => {
-    pause(); disposed = true;
-    geo.dispose(); mat.dispose(); haloGeo.dispose(); haloMat.dispose();
-    cageGeo.dispose(); cageMat.dispose(); nodeMat.dispose();
-    mechanics.forEach(m => { m.geometry.dispose(); m.material.dispose(); m.tickGeometry.dispose(); m.tickMaterial.dispose(); });
-    renderer.dispose();
-  });
-  resize();
-  window.JarvisOrb = {
-    update: function(nextState, lvl, active, budget, pixelLimit) {
-      if (state !== nextState) { state = nextState; applyPalette(); }
-      else if (state === "idle") applyPalette();
-      extAudio = Math.max(0, Math.min(1, Number(lvl) || 0));
-      extTime = performance.now();
+    function renderOnce() { if (!disposed) renderer.render(scene, camera); }
+    function resize() {
+      const w = stage.clientWidth || 300, h = stage.clientHeight || 300;
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprLimit)); renderer.setSize(w, h, false);
+      camera.aspect = w / h; camera.position.z = 5.85 * Math.max(1, h / w); camera.updateProjectionMatrix(); renderOnce();
+    }
+    function pause() { if (raf) cancelAnimationFrame(raf); if (idleTimer) clearTimeout(idleTimer); raf = 0; idleTimer = 0; last = 0; }
+    function schedule() {
+      if (raf || idleTimer || !running || disposed || document.hidden) return;
+      if (state === "idle") idleTimer = setTimeout(() => { idleTimer = 0; if (running && !disposed && !document.hidden) raf = requestAnimationFrame(animate); }, Math.max(100, frameBudget));
+      else raf = requestAnimationFrame(animate);
+    }
+    function animate(now) {
+      raf = 0; if (!running || disposed || document.hidden) return; schedule();
+      if (last && now - last < frameBudget - 1) return;
+      const dt = last ? Math.min((now - last) / 1000, 0.15) : 0.016; last = now; clock += dt;
+      const audio = (state === "listening" || state === "speaking") && now - extTime < 250 ? extAudio : 0;
+      energy += (audio - energy) * Math.min(1, dt * 9);
+      const reasoning = state === "thinking" || state === "searching";
+      const speed = reasoning ? 1.35 : state === "idle" ? 0.12 : 0.42;
+      core.rotation.y += dt * speed; core.rotation.x += dt * speed * 0.35;
+      core.scale.setScalar(1 + (state === "idle" ? Math.sin(clock * 1.4) * 0.018 : energy * 0.12));
+      core.material.emissiveIntensity = 0.38 + energy * 0.45;
+      gears.forEach((g,i) => { g.rotation.z += dt * speed * (i ? -0.65 : 1); });
+      dials.forEach((d,i) => { d.rim.rotation.z += dt * speed * 0.12 * (i ? -1 : 1); d.ticks.rotation.z += dt * speed * 0.12 * (i ? -1 : 1); d.pivot.scale.setScalar(1 + energy * 0.025); });
+      renderOnce();
+    }
+    stage.addEventListener("pointerdown", e => { drag = true; px = e.clientX; py = e.clientY; });
+    window.addEventListener("pointermove", e => { if (!drag) return; reactor.rotation.y += (e.clientX - px) * 0.006; reactor.rotation.x += (e.clientY - py) * 0.006; px = e.clientX; py = e.clientY; renderOnce(); });
+    window.addEventListener("pointerup", () => drag = false); window.addEventListener("pointercancel", () => drag = false);
+    window.addEventListener("resize", resize);
+    document.addEventListener("visibilitychange", () => { if (document.hidden) pause(); else schedule(); });
+    canvas.addEventListener("webglcontextlost", e => { e.preventDefault(); pause(); document.title = "JARVIS_ORB_FAILED"; });
+    window.addEventListener("pagehide", () => { pause(); disposed = true; geometries.forEach(g => g.dispose()); materials.forEach(m => m.dispose()); renderer.dispose(); });
+    applyPalette(); resize();
+    window.JarvisOrb = {update: function(nextState, lvl, active, budget, pixelLimit) {
+      if (disposed) return;
+      const next = Object.prototype.hasOwnProperty.call(palettes, nextState) ? nextState : "idle";
+      if (state !== next) { pause(); state = next; applyPalette(); }
+      extAudio = Math.max(0, Math.min(1, Number(lvl) || 0)); extTime = performance.now();
       frameBudget = Math.max(16, Math.min(100, Number(budget) || 33));
-      const cap = Math.max(1, Math.min(2, Number(pixelLimit) || 2));
-      if (cap !== dprLimit) { dprLimit = cap; resize(); }
+      const cap = Math.max(1, Math.min(2, Number(pixelLimit) || 2)); if (cap !== dprLimit) { dprLimit = cap; resize(); }
       running = Boolean(active);
-      if (running) schedule(); else { pause(); U.uAmp.value = 0; renderOnce(); }
-    }
-  };
-  } catch (e) {
-    document.title = "JARVIS_ORB_FAILED";
-  }
+      if (running) schedule(); else { pause(); energy = 0; core.scale.setScalar(1); core.material.emissiveIntensity = 0.38; dials.forEach(d => d.pivot.scale.setScalar(1)); renderOnce(); }
+    }};
+  } catch (e) { document.title = "JARVIS_ORB_FAILED"; }
 })();
 </script>
-</body>
-</html>
+</body></html>

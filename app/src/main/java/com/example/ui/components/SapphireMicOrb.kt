@@ -1,7 +1,5 @@
 package com.example.ui.components
 
-import android.graphics.RuntimeShader
-import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -37,15 +35,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.ShaderBrush
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.example.R
 import com.example.ai.AiActivityState
 import com.example.ai.MasterIntelligenceCore
 import com.example.control.AgentHudBus
@@ -54,7 +47,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** Original local ELITE CAM WebGL renderer with native AGSL/Canvas fallback. */
+/** Local precision reactor with a distortion-free native geometric fallback. */
 @Composable
 fun SapphireMicOrb(
     rawAmplitude: Float,
@@ -82,14 +75,11 @@ fun SapphireMicOrb(
         },
         animationSpec = androidx.compose.animation.core.tween(100), label = "voice energy"
     )
-    val context = LocalContext.current
     val reduced = LocalReducedRendering.current
     val foreground by AgentHudBus.isAppInForeground.collectAsState()
     val core by MasterIntelligenceCore.snapshot.collectAsState()
     val screenInteractive = LocalScreenInteractive.current
     val frameMs = if (reduced) 66L else maxOf(LocalRenderFrameMs.current, core.budget.targetFrameMs).coerceIn(16L, 100L)
-    val particleScale = minOf(LocalParticleScale.current, if (reduced) 0.15f else core.budget.particleScale.coerceIn(0f, 1f))
-    val shaderQuality = if (reduced) 0.35f else particleScale
     val speed = when (listeningState.label.lowercase()) { "thinking", "searching" -> 2.2f; "speaking" -> 1.4f; "listening" -> 0.65f; else -> 0.25f }
     val isActive = listeningState != AiActivityState.STANDBY
     var rendererFailed by remember { androidx.compose.runtime.mutableStateOf(false) }
@@ -108,20 +98,7 @@ fun SapphireMicOrb(
         return
     }
 
-    // Load AGSL RuntimeShader once on API 33+
-    val orbShader = remember(pureOrb) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            runCatching {
-                val src = context.resources.openRawResource(R.raw.mic_sapphire_orb)
-                    .bufferedReader().use { it.readText() }
-                RuntimeShader(src)
-            }.getOrNull()
-        } else {
-            null
-        }
-    }
-
-    val shaderBrush = remember(orbShader) { orbShader?.let { ShaderBrush(it) } }
+    // Keep a single native geometric renderer when WebGL is unavailable.
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragY by remember { mutableFloatStateOf(0f) }
 
@@ -167,39 +144,8 @@ fun SapphireMicOrb(
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val center = Offset(size.width * 0.5f, size.height * 0.5f)
-            val minDim = size.minDimension
-            val haloRadius = minDim * 0.425f * (1f + amplitude * 0.18f)
-            val haloHeight = haloRadius * cos(1.1f)
-            val haloTop = Offset(center.x - haloRadius, center.y - haloHeight)
-            val telemetryColor = when (listeningState) {
-                AiActivityState.THINKING, AiActivityState.SEARCHING -> Color(0xFFFFC65A)
-                AiActivityState.SPEAKING -> Color(0xFF23E6B2)
-                else -> Color(0xFF38BDF8)
-            }
-            drawOval(telemetryColor.copy(alpha = 0.35f), topLeft = haloTop,
-                size = Size(haloRadius * 2f, haloHeight * 2f), style = Stroke(width = (minDim * 0.006f).coerceAtLeast(1f)))
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && orbShader != null) {
-                orbShader.setFloatUniform("iResolution", size.width, size.height)
-                orbShader.setFloatUniform("iTime", timeSeconds)
-                orbShader.setFloatUniform("iAmplitude", amplitude)
-                orbShader.setFloatUniform("iQuality", shaderQuality)
-                orbShader.setFloatUniform("iActive", if (isActive) 1f else 0f)
-                orbShader.setFloatUniform("iPure", 1f)
-                orbShader.setFloatUniform("iRotation", dragX, dragY)
-                shaderBrush?.let { drawRect(brush = it) }
-            } else {
-                drawMinimalGlassOrb(center, minDim * 0.324f, amplitude, timeSeconds, isActive, listeningState)
-            }
-            // Lightweight calibrated outer dial also survives a WebGL/AGSL fallback.
-            for (i in 0 until 48) {
-                val a = timeSeconds * 0.12f + i * (2f * PI.toFloat() / 48f)
-                val unit = Offset(cos(a), sin(a))
-                val outer = minDim * 0.465f
-                val inner = outer - minDim * (if (i % 4 == 0) 0.027f else 0.012f)
-                drawLine(telemetryColor.copy(alpha = if (i % 4 == 0) 0.8f else 0.4f),
-                    start = center + unit * inner, end = center + unit * outer,
-                    strokeWidth = (minDim * 0.004f).coerceAtLeast(1f))
-            }
+            drawPrecisionReactor(center, size.minDimension * 0.47f, amplitude,
+                timeSeconds + dragY, dragX, listeningState)
         }
     }
 }
@@ -335,65 +281,64 @@ private fun OriginalEliteOrb(
     )
 }
 
-/** Native Canvas fallback for devices without RuntimeShader. */
-private fun DrawScope.drawMinimalGlassOrb(center: Offset, baseRadius: Float, amplitude: Float, time: Float, active: Boolean, state: AiActivityState) {
+/** Clean, bounded 2D projection of the same reactor for devices without WebGL. */
+private fun DrawScope.drawPrecisionReactor(center: Offset, radius: Float, amplitude: Float, time: Float, tilt: Float, state: AiActivityState) {
+    if (radius <= 0f) return
     val energy = amplitude.coerceIn(0f, 1f)
-    val breath = if (active) 0.008f else 0.012f * sin(time * 1.4f)
-    val r = baseRadius * (1f + breath + energy * 0.045f)
-    if (r <= 0f) return
-    val cyan = Color(0xFF31E8FF)
-    val blue = Color(0xFF145BFF)
-    val violet = Color(0xFFAA54FF)
-    val accent = when (state) {
-        AiActivityState.THINKING, AiActivityState.SEARCHING -> Color(0xFFFFC65A)
-        AiActivityState.SPEAKING -> Color(0xFF23E6B2)
-        else -> cyan
+    val reasoning = state == AiActivityState.THINKING || state == AiActivityState.SEARCHING
+    val accent = when {
+        reasoning -> Color(0xFFFFC65A)
+        state == AiActivityState.SPEAKING -> Color(0xFF23E6B2)
+        else -> Color(0xFF38D8FF)
     }
-    // Floating light bloom and elliptical reflection beneath the sphere.
-    drawCircle(Brush.radialGradient(listOf(accent.copy(alpha = 0.19f + energy * 0.15f), Color.Transparent),
-        center, r * 1.30f), radius = r * 1.30f, center = center)
-    val floor = Offset(center.x, center.y + r * 1.10f)
-    drawOval(Brush.radialGradient(listOf(blue.copy(alpha = 0.33f), Color.Transparent), floor, r * 0.9f),
-        topLeft = Offset(floor.x - r * 0.88f, floor.y - r * 0.09f), size = Size(r * 1.76f, r * 0.18f))
-    drawCircle(Brush.radialGradient(listOf(Color(0xFF10295D), Color(0xFF040A20), Color(0xFF01030C)),
-        Offset(center.x - r * 0.28f, center.y - r * 0.40f), r * 1.42f), radius = r, center = center)
-    val globe = Path().apply { addOval(androidx.compose.ui.geometry.Rect(center.x - r, center.y - r, center.x + r, center.y + r)) }
-    clipPath(globe) {
-        // Two interleaved silk bands. Real speech expands the wave, not the idle animation clock.
-        val phase = time * (if (active) 1.7f else 0.48f)
-        for (band in 0..1) {
-            val count = 19
-            for (i in 0 until count) {
-                val layer = i.toFloat() / (count - 1)
-                val path = Path()
-                for (j in 0..42) {
-                    val x = j / 42f * 2f - 1f
-                    val span = (1f - x * x).coerceAtLeast(0f)
-                    val sweep = sin(x * 3.05f + phase + band * 2.1f)
-                    val cross = sin(x * 2.1f - phase * 0.65f + layer * 0.7f)
-                    val y = (if (band == 0) -0.17f else 0.24f) +
-                        sweep * (0.29f + energy * 0.20f) +
-                        (layer - 0.5f) * (0.31f + energy * 0.10f) * span +
-                        cross * 0.12f * span
-                    val px = center.x + x * r
-                    val py = center.y + y * r
-                    if (j == 0) path.moveTo(px, py) else path.lineTo(px, py)
-                }
-                val edge = 0.18f + 0.62f * sin(layer * PI.toFloat()).coerceAtLeast(0f)
-                val colors = if (band == 0) listOf(cyan.copy(alpha = edge), blue.copy(alpha = edge * 0.85f), violet.copy(alpha = edge))
-                    else listOf(blue.copy(alpha = edge), violet.copy(alpha = edge), cyan.copy(alpha = edge * 0.9f))
-                drawPath(path, Brush.horizontalGradient(colors, center.x - r, center.x + r),
-                    style = Stroke(width = (0.60f + energy * 0.35f).dp.toPx(), cap = StrokeCap.Round))
-            }
+    val secondary = when {
+        reasoning -> Color(0xFFCC284A)
+        state == AiActivityState.SPEAKING -> Color(0xFF27CFFF)
+        else -> Color(0xFF235AC9)
+    }
+    val tau = 2f * PI.toFloat()
+    fun point(r: Float, a: Float, aspect: Float = 1f): Offset =
+        center + Offset(cos(a) * r, sin(a) * r * aspect)
+    drawCircle(Color.Black, radius = radius, center = center)
+    for (ring in 0..2) {
+        val r = radius * (0.76f + ring * 0.11f)
+        val aspect = if (ring == 2) 1f else (0.80f + 0.12f * cos(tilt + ring)).coerceIn(0.65f, 1f)
+        drawOval(if (ring == 1) secondary else accent, topLeft = center - Offset(r, r * aspect),
+            size = Size(r * 2, r * aspect * 2), style = Stroke(width = (radius * 0.013f).coerceAtLeast(1f)))
+        for (i in 0 until 72) {
+            val a = i * tau / 72f + time * 0.08f * (if (ring == 1) -1 else 1)
+            val length = radius * if (i % 6 == 0) 0.054f else 0.024f
+            drawLine(accent.copy(alpha = if (i % 6 == 0) 0.9f else 0.45f),
+                start = point(r - length, a, aspect), end = point(r, a, aspect),
+                strokeWidth = (radius * 0.007f).coerceAtLeast(1f))
         }
-        // Fresnel glass rim and a softly shaded lower hemisphere.
-        drawCircle(Brush.radialGradient(listOf(Color.Transparent, Color.Transparent, blue.copy(alpha = 0.28f),
-            accent.copy(alpha = 0.76f)), center, r), radius = r, center = center)
-        drawCircle(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.56f), cyan.copy(alpha = 0.19f), Color.Transparent),
-            Offset(center.x - r * 0.48f, center.y - r * 0.74f), r * 0.53f), radius = r, center = center)
     }
-    drawCircle(Brush.sweepGradient(listOf(cyan, Color(0xFF386AFF), violet, Color(0xFFEFACFF), blue, cyan), center),
-        radius = r, center = center, style = Stroke(width = (1.6f + energy).dp.toPx()))
-    if (active) drawCircle(accent.copy(alpha = 0.14f + energy * 0.22f), radius = r * (1.07f + energy * 0.05f),
-        center = center, style = Stroke(width = 1.4.dp.toPx()))
+    for (wheel in 0..1) {
+        val r = radius * (0.53f + wheel * 0.16f)
+        val teeth = if (wheel == 0) 18 else 28
+        val phase = time * (if (wheel == 0) 0.45f else -0.29f)
+        val outline = Path().apply {
+            for (i in 0 until teeth * 4) {
+                val toothRadius = if (i % 4 in 1..2) r else r - radius * 0.045f
+                val pt = point(toothRadius, i * tau / (teeth * 4) + phase)
+                if (i == 0) moveTo(pt.x, pt.y) else lineTo(pt.x, pt.y)
+            }
+            close()
+        }
+        val color = if (wheel == 0) accent else secondary
+        drawPath(outline, color, style = Stroke(width = (radius * 0.035f).coerceAtLeast(1f)))
+        drawCircle(color.copy(alpha = 0.65f), radius = r - radius * 0.085f, center = center,
+            style = Stroke(width = (radius * 0.018f).coerceAtLeast(1f)))
+    }
+    val core = radius * 0.36f * (1f + energy * 0.12f +
+        if (state == AiActivityState.STANDBY) sin(time * 1.4f) * 0.018f else 0f)
+    val phase = time * 0.3f
+    for (i in 0 until 6) {
+        val a = point(core, i * tau / 6f + phase)
+        val b = point(core, (i + 1) * tau / 6f + phase)
+        val face = Path().apply { moveTo(center.x, center.y); lineTo(a.x, a.y); lineTo(b.x, b.y); close() }
+        drawPath(face, Brush.linearGradient(listOf(accent.copy(alpha = 0.8f), secondary.copy(alpha = 0.65f)),
+            start = center - Offset(core, core), end = center + Offset(core, core)))
+        drawPath(face, accent.copy(alpha = 0.85f), style = Stroke(width = (radius * 0.006f).coerceAtLeast(1f)))
+    }
 }

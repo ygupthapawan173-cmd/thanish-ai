@@ -442,7 +442,7 @@ internal class WebResearchClient(private val context: Context? = null) {
                 // Public headlines only. Keep the publisher and publication date; never
                 // treat a search index headline as a verified price or article body.
                 val feeds = coroutineScope {
-                    listOf("te" to "IN:te", "en-IN" to "IN:en").map { (lang, edition) ->
+                    listOf("en-IN" to "IN:en").map { (lang, edition) ->
                         async {
                             try {
                                 val xml = fetchPublic(engine, publicUrl("https://news.google.com/rss/search",
@@ -466,8 +466,7 @@ internal class WebResearchClient(private val context: Context? = null) {
                     rows, engine)
             }
             "Wikipedia" -> {
-                val lang = if (query.any { it in '\u0C00'..'\u0C7F' }) "te" else "en"
-                val obj = publicJson(engine, "https://" + lang + ".wikipedia.org/w/api.php",
+                val obj = publicJson(engine, "https://en.wikipedia.org/w/api.php",
                     "action" to "query", "generator" to "search", "gsrsearch" to query,
                     "gsrlimit" to "3", "prop" to "extracts|info", "exintro" to "1",
                     "explaintext" to "1", "exchars" to "900", "inprop" to "url",
@@ -574,7 +573,16 @@ internal class WebResearchClient(private val context: Context? = null) {
             }
             keylessCache[key]?.let { return@withContext Result.success(it.value) }
         }
-        val order = authorizedSearchEngineOrder(cleanQuery)
+        val indexQuery = SmartAiTaskRouter.englishIndexSearchQuery(original.ifBlank { cleanQuery })
+            ?: SmartAiTaskRouter.englishIndexSearchQuery(cleanQuery)
+        val scopeQuery = indexQuery ?: cleanQuery
+        val englishOnly = setOf("GDELT", "Google News RSS", "Wikipedia")
+        // Unknown Telugu terms are not silently dropped or sent to English-only indexes.
+        // DuckDuckGo and Wikidata retain Unicode query support.
+        val order = authorizedSearchEngineOrder(indexQuery ?: cleanQuery)
+            .filter { it !in englishOnly || indexQuery != null }
+        val unicodeQuery = if (indexQuery == null && SmartAiTaskRouter.safeAutomaticVoiceSearch(original))
+            original else cleanQuery
         val marketDate = currentMarketDate()
         val gathered = mutableListOf<WebResearchResult>()
         var last: Throwable = IOException("Search returned no grounding sources")
@@ -587,12 +595,16 @@ internal class WebResearchClient(private val context: Context? = null) {
                             val outcome =
                             withTimeoutOrNull(if (engine == "Open-Meteo") 13_000L else 8_000L) {
                                 try {
-                                    val value = try { retrieveSource(engine, cleanQuery, allowUnlinkedSnippets) }
+                                    val providerQuery = if (engine in englishOnly) requireNotNull(indexQuery)
+                                        else if (engine == "DuckDuckGo") indexQuery ?: unicodeQuery
+                                        else indexQuery ?: cleanQuery
+                                    val value = try { retrieveSource(engine, providerQuery, allowUnlinkedSnippets) }
                                     catch (e: CancellationException) { throw e }
                                     catch (e: Exception) {
                                         // Bilingual fallback only for public encyclopedia/entity lookup,
                                         // never retry a provider rate-limit with a different query.
-                                        if (engine !in setOf("Wikipedia", "Wikidata") || original.isBlank() || original == cleanQuery ||
+                                        if (engine != "Wikidata" || original.isBlank() || original == providerQuery ||
+                                            !SmartAiTaskRouter.safeAutomaticVoiceSearch(original) ||
                                             e.message.orEmpty().contains("HTTP") || e.message.orEmpty().contains("cooling down")) throw e
                                         retrieveSource(engine, original, allowUnlinkedSnippets)
                                     }
@@ -614,18 +626,22 @@ internal class WebResearchClient(private val context: Context? = null) {
                             outcome.exceptionOrNull()?.let { error ->
                                 last = error
                                 val detail = searchFailureDetail(error)
-                                if (detail == "Provider returned no search citations") {
+                                if (engine == "GDELT") {
+                                    // A failed optional index must not become a fatal voice error.
+                                    // fetchPublic still retains HTTP 403/429 cooldowns.
+                                    context?.let { com.example.security.CrashRecoveryHandler.recordRecoverable(it, engine, detail) }
+                                } else if (detail == "Provider returned no search citations") {
                                     context?.let { com.example.security.CrashRecoveryHandler.recordRecoverable(it, engine, detail) }
                                 } else com.example.security.CrashRecoveryHandler.recordProviderFailure("keyless-search", engine, detail)
                             }
-                            if (searchEvidenceSufficient(cleanQuery, gathered, multiSource, marketDate)) break
+                            if (searchEvidenceSufficient(scopeQuery, gathered, multiSource, marketDate)) break
                         }
                     } finally {
                         jobs.forEach { it.cancel() }
                         results.cancel()
                     }
                 }
-                if (searchEvidenceSufficient(cleanQuery, gathered, multiSource, marketDate)) break
+                if (searchEvidenceSufficient(scopeQuery, gathered, multiSource, marketDate)) break
             }
             true
         }
@@ -638,19 +654,19 @@ internal class WebResearchClient(private val context: Context? = null) {
             return@withContext Result.failure(failure)
         }
         val ranked = rankAndVerifySources(chosen.flatMap { it.sources })
-        val sources = diverseSources(if (isPreciousMetalQuery(cleanQuery))
-            ranked.sortedByDescending { marketExcerptScore(cleanQuery, it.excerpt) +
-                if (marketExcerptHasScope(cleanQuery, it.excerpt, marketDate)) 10 else 0 } else ranked, 6)
+        val sources = diverseSources(if (isPreciousMetalQuery(scopeQuery))
+            ranked.sortedByDescending { marketExcerptScore(scopeQuery, it.excerpt) +
+                if (marketExcerptHasScope(scopeQuery, it.excerpt, marketDate)) 10 else 0 } else ranked, 6)
         val hostCount = independentHostCount(sources)
         val telugu = MasterAiBrain.detectResponseLanguage(original.ifBlank { cleanQuery }, "auto") == "te-IN"
         val note = if (telugu) "ఇంటర్నెట్‌లో $hostCount వేర్వేరు వెబ్‌సైట్ మూలాల నుంచి సమాచారం దొరికింది. వాటి ఖచ్చితత్వం ఇంకా స్వతంత్రంగా నిర్ధారించలేదు."
             else "Public excerpts from $hostCount distinct registrable source domains; ownership, independence and factual agreement are not verified."
-        val direct = structuredWeatherAnswer(cleanQuery, original.ifBlank { cleanQuery }, sources)
-        val insufficient = !searchEvidenceSufficient(cleanQuery, chosen, multiSource, marketDate)
+        val direct = structuredWeatherAnswer(scopeQuery, original.ifBlank { cleanQuery }, sources)
+        val insufficient = !searchEvidenceSufficient(scopeQuery, chosen, multiSource, marketDate)
         val combined = WebResearchResult(
             ((if (insufficient) (if (telugu) "తగిన తాజా లేదా సంబంధిత ఆధారాలు పూర్తిగా లభించలేదు.\n" else "Evidence is incomplete; scope or verification not established.\n") else "") +
-                (if (direct != null && !multiSource) direct else note + "\n" + (if (isPreciousMetalQuery(cleanQuery))
-                (if (sources.any { marketExcerptHasScope(cleanQuery, it.excerpt, marketDate) })
+                (if (direct != null && !multiSource) direct else note + "\n" + (if (isPreciousMetalQuery(scopeQuery))
+                (if (sources.any { marketExcerptHasScope(scopeQuery, it.excerpt, marketDate) })
                     if (telugu) "కొన్ని ఫలితాలు అడిగిన ప్రాంతం, నేటి తేదీకి సరిపోతున్నాయి. ధరలు స్వతంత్రంగా నిర్ధారించబడలేదు.\n"
                     else "Some excerpts match the requested location and today's date. They are not independently verified market quotes.\n"
                 else if (telugu) "నేటి తేదీ, ప్రాంతం, క్యారెట్, ధర యూనిట్ అన్నీ సరిపోలే నిర్ధారిత ధర దొరకలేదు. నగరం, 22 లేదా 24 క్యారెట్లు చెప్పండి. కిందివి వెబ్‌లో దొరికిన నిర్ధారించని వివరాలు.\n"
@@ -661,7 +677,7 @@ internal class WebResearchClient(private val context: Context? = null) {
             evidenceSufficient = !insufficient
         )
         if (sources.isNotEmpty() && !insufficient) synchronized(keylessCache) {
-            val ttl = searchCacheTtlMs(cleanQuery, sources)
+            val ttl = searchCacheTtlMs(scopeQuery, sources)
             keylessCache[key] = CachedSearch(android.os.SystemClock.elapsedRealtime() + ttl, combined)
             val limit = if (MasterIntelligenceCore.currentResources().lowMemory) 4 else 24
             while (keylessCache.size > limit || keylessCache.values.sumOf {
@@ -1104,6 +1120,7 @@ internal class WebResearchClient(private val context: Context? = null) {
             val code = Regex("HTTP\\s+(\\d{3})").find(message)?.groupValues?.getOrNull(1)
             return when {
                 message.contains("local model budget", true) -> "Local request budget exhausted"
+                message.contains("HTTP null", true) -> "Search provider did not return an HTTP status"
                 code == "401" -> "HTTP 401: API authentication rejected"
                 code == "403" -> "HTTP 403: Search permission or billing restriction"
                 code == "429" -> "HTTP 429: Search quota or billing limit"

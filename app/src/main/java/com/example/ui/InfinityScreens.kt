@@ -81,7 +81,6 @@ import com.example.omega.TimeAutomationScheduler
 import com.example.ui.components.SapphireMicOrb
 import com.example.ui.components.MicTelemetryPanels
 import com.example.ui.components.MicEngineCommandCenter
-import com.example.ui.components.ParticleRibbonWaveform
 import com.example.ui.theme.OmegaColors
 import com.example.ui.theme.omegaGlassCard
 import com.example.ui.theme.omegaSwitchColors
@@ -136,7 +135,6 @@ fun HomeTabScreen(
                 viewModel.toggleVoiceListening()
             }
         )
-        ParticleRibbonWaveform(isActive = uiState.isListening || uiState.isSpeaking || uiState.liveDuplexState.isConnected, audioAmplitude = uiState.audioAmplitude, height = 44.dp, modifier = Modifier.fillMaxWidth(0.84f))
         Text(if (active) uiState.liveDuplexState.statusText.takeIf { uiState.liveDuplexState.isConnected || uiState.liveDuplexState.isConnecting } ?: detail else "HEY JARVIS", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
         Spacer(Modifier.height(6.dp))
         Text(if (neuralActive) "COGNITIVE CORE ACTIVE" else "NEURAL SYNC", color = telemetryColor,

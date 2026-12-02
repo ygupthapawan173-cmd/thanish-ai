@@ -49,6 +49,29 @@ class V1000LocalCapabilitiesTest {
         assertNull(c.answer("what is phishing", "en-IN"))
     }
 
+    @Test fun englishIndexBridgePreservesScopeAndDoesNotLeakPrivateOrUnknownScript() {
+        val r = SmartAiTaskRouter
+        assertEquals("gold price", r.englishIndexSearchQuery("నాకు బంగారం ధర సెర్చ్ చేసి చెప్పు"))
+        assertEquals("today 22k gold price in Vijayawada",
+            r.englishIndexSearchQuery("విజయవాడలో ఈరోజు 22 క్యారెట్ బంగారం ధర ఎంత"))
+        assertEquals("Hyderabad weather tomorrow", r.englishIndexSearchQuery("హైదరాబాద్ వాతావరణం రేపు"))
+        assertEquals("Telangana latest news", r.englishIndexSearchQuery("తెలంగాణ తాజా వార్తలు"))
+        assertEquals("rain not", r.englishIndexSearchQuery("వర్షం లేదు"))
+        assertEquals("gold prices in Vijayawada", r.englishIndexSearchQuery("విజయవాడలో బంగారం ధరలు"))
+        assertEquals("weather in Vijayawada", r.englishIndexSearchQuery("విజయవాడలో వాతావరణం"))
+        assertTrue(WebResearchClient.marketExcerptHasScope("today 22k gold price in Vijayawada",
+            "Vijayawada 2026-12-02 gold 22k INR 12000 per gram", "2026-12-02"))
+        assertNull(r.englishIndexSearchQuery("తెలియని ఊరు బంగారం ధర"))
+        assertNull(r.englishIndexSearchQuery("నా ఫోన్"))
+        assertNull(r.englishIndexSearchQuery("ఓటీపీ 123456"))
+        assertNull(r.englishIndexSearchQuery("సెర్చ్ చేయకు"))
+        assertEquals("Search provider did not return an HTTP status",
+            WebResearchClient.searchFailureDetail(java.io.IOException("GDELT HTTP null")))
+        assertFalse(WebResearchClient.authorizedSearchEngineOrder("latest news").contains("Google WebView"))
+        assertTrue(WebResearchClient.authorizedSearchEngineOrder("latest news").containsAll(
+            listOf("GDELT", "Google News RSS", "DuckDuckGo")))
+    }
+
     @Test fun localRouteWorksWithoutWebOrGeminiAndDoesNotClaimOtherCommands() {
         val r = SmartAiTaskRouter
         assertNotNull(r.localUtilityAnswer("Hey Jarvis, list your capabilities", "en-IN", false, false))

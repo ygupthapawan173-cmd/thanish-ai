@@ -136,6 +136,19 @@ object SmartAiTaskRouter {
             .replace(Regex("""\s+"""), " ").trim()
     }
 
+    /** English-only index bridge; retain the original for language and Unicode-capable search. */
+    internal fun englishIndexSearchQuery(raw: String): String? {
+        if (!safeAutomaticVoiceSearch(raw)) return null
+        val normalized = normalizeVoiceSearchQuery(raw)
+        if (!safeAutomaticVoiceSearch(normalized)) return null
+        val clean = cleanPublicSearchQuery(raw)
+        // Prefer a fully mapped original Telugu query so adjacent ASR terms and
+        // plural suffixes cannot be lost by earlier spelling normalization.
+        return if (clean.any { it in '\u0C00'..'\u0C7F' })
+            OmniWebSwarmEngine.englishIndexQuery(clean) ?: OmniWebSwarmEngine.englishIndexQuery(normalized)
+        else OmniWebSwarmEngine.englishIndexQuery(normalized)
+    }
+
     /** Restrict speculative/streamed voice requests to ordinary questions, not phone actions. */
     internal fun isFastVoiceQuestion(question: String, plan: BrainTaskPlan): Boolean {
         if (plan.requiresWebSearch || plan.extractedUrl != null || plan.releaseAction != null ||
