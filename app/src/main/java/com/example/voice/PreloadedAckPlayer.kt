@@ -155,7 +155,7 @@ object PreloadedAckPlayer {
         if (!premium && !soundReady) return false
         val clipId = if (premium) premiumId else soundId
         val playbackRate = if (premium) 1f else ACK_PLAYBACK_RATE
-        val handoffMs = if (premium) premiumDurationMs + 150L else ACK_HANDOFF_MS
+        val handoffMs = if (premium) premiumDurationMs + 25L else ACK_HANDOFF_MS
         val audio = context.applicationContext.getSystemService(AudioManager::class.java) ?: return false
         val owner = Any()
         var stream = 0
@@ -168,7 +168,7 @@ object PreloadedAckPlayer {
             if (stream != 0) runCatching { pool.stop(stream) }
             if (Build.VERSION.SDK_INT >= 26) request?.let { runCatching { audio.abandonAudioFocusRequest(it) } }
             else runCatching { audio.abandonAudioFocus(listener) }
-            com.example.control.AgentHudBus.setTtsBusy(owner, false)
+            com.example.control.AgentHudBus.setTtsBusy(owner, false, applyEchoCooldown = false)
         }
         fun finish() {
             if (done) return
@@ -199,7 +199,7 @@ object PreloadedAckPlayer {
                                 playCachedMp3(context, ramAckCache, detectedAt, onDone)
                             }
                         } finally {
-                            com.example.control.AgentHudBus.setTtsBusy(owner, false)
+                            com.example.control.AgentHudBus.setTtsBusy(owner, false, applyEchoCooldown = false)
                         }
                     }, 100L)
                 } else finish()
@@ -351,7 +351,7 @@ object PreloadedAckPlayer {
                 else legacyListener?.let { runCatching { audio.abandonAudioFocus(it) } }
                 focusRequest = null
                 legacyListener = null
-                com.example.control.AgentHudBus.setTtsBusy(player, false)
+                com.example.control.AgentHudBus.setTtsBusy(player, false, applyEchoCooldown = false)
                 if (failed && !started) {
                     usingCachedLocalAudio = false
                     if (allowChimeFallback) {
@@ -442,7 +442,7 @@ object PreloadedAckPlayer {
                 track?.let { t ->
                     runCatching { t.stop() }
                     runCatching { t.release() }
-                    com.example.control.AgentHudBus.setTtsBusy(t, false)
+                    com.example.control.AgentHudBus.setTtsBusy(t, false, applyEchoCooldown = false)
                 }
                 if (Build.VERSION.SDK_INT >= 26) request?.let { runCatching { audio.abandonAudioFocusRequest(it) } }
                 else listener?.let { runCatching { audio.abandonAudioFocus(it) } }

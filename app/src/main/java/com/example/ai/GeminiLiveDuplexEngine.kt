@@ -340,7 +340,7 @@ class GeminiLiveDuplexEngine(
     private val completedLiveTurns = java.util.ArrayDeque<String>()
     private val inputTranscript = StringBuilder()
     private var turnHasNativeAudio = false
-    private var wakeCommandConfirmed = false
+    @Volatile private var wakeCommandConfirmed = false
     private var wakeOutputSuppressed = false
     private var nativePlaybackSeen = false
     @Volatile private var wakeNearFieldSeen = false
@@ -558,6 +558,10 @@ class GeminiLiveDuplexEngine(
                                     .put("outputAudioTranscription", JSONObject())
                                     .put("generationConfig", generation)
                             )
+                            if (backgroundOwned && requireConfirmedWakeCommand()) {
+                                setup.getJSONObject("setup").put("realtimeInputConfig", JSONObject()
+                                    .put("automaticActivityDetection", JSONObject().put("silenceDurationMs", 900)))
+                            }
                             val declarations = JSONArray()
                             val seenNames = HashSet<String>()
                             fun addDeclaration(declaration: JSONObject) {
@@ -711,13 +715,20 @@ class GeminiLiveDuplexEngine(
                     val explicit = DirectDeviceCommand.parsePlan(command) != null ||
                         JarvisCapabilityManifest.isRequest(command) || VoiceExpenseLedger.isRequest(command)
                     if (!com.example.voice.AntiGhostWakePolicy.acceptsCapturedCommand(command, explicit, wakeNearFieldSeen)) {
-                        disconnect()
-                        val rejectedGeneration = connectionGeneration
-                        main.post {
-                            synchronized(this@GeminiLiveDuplexEngine) {
-                                if (connectionGeneration == rejectedGeneration && isAllowed()) onTurnFinished()
+                        // A silence/echo turn before a confirmed command is not a reply.
+                        // Keep this microphone session alive until its own listening deadline.
+                        inputTranscript.clear()
+                        outputTranscript.clear()
+                        wakeOutputSuppressed = false
+                        wakeNearFieldSeen = false
+                        for (call in calls) {
+                            if (!ws.send(LiveSearchProtocol.deviceResponse(call, null,
+                                    "Wait for a confirmed user command").toString())) {
+                                fail(token, "Live tool response send failed")
+                                return
                             }
                         }
+                        _state.value = _state.value.copy(statusText = "Listening for command...")
                         return
                     }
                     // If early output was dropped, recover the verified utterance via
@@ -1380,10 +1391,24 @@ class GeminiLiveDuplexEngine(
 
         watchdog = scope.launch {
             while (isActive && token == session && wanted) {
-                delay(500L)
+                delay(if (backgroundOwned && requireConfirmedWakeCommand()) 100L else 500L)
                 if (!isAllowed()) { fail(token, "Live session paused by privacy policy"); break }
-                if (singleTurnComplete || !_state.value.isConnected) continue
+                if (singleTurnComplete) continue
                 val cur = SystemClock.elapsedRealtime()
+                if (backgroundOwned && requireConfirmedWakeCommand() && !wakeGreetingPending &&
+                    !wakeCommandConfirmed && cur - now >= 8_000L &&
+                    (!wakeNearFieldSeen || cur - lastVoiceAt >= 900L || cur - now >= 15_000L)) {
+                    main.post {
+                        synchronized(this@GeminiLiveDuplexEngine) {
+                            if (token == session && wanted && !wakeCommandConfirmed && isAllowed()) {
+                                disconnect()
+                                onTurnFinished()
+                            }
+                        }
+                    }
+                    break
+                }
+                if (!_state.value.isConnected) continue
                 if (cur - lastFrameAt > 4_000L) {
                     micRecoveryRequested = true
                 }

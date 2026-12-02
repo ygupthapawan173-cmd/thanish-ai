@@ -71,10 +71,10 @@ object AgentHudBus {
         if (busy) micOwners.add(owner) else micOwners.remove(owner)
         _isMainMicBusy.value = micOwners.isNotEmpty()
     }
-    @Synchronized fun setTtsBusy(owner: Any, busy: Boolean) {
+    @Synchronized fun setTtsBusy(owner: Any, busy: Boolean, applyEchoCooldown: Boolean = true) {
         val hadPlayback = speakerOwners.isNotEmpty()
         if (busy) speakerOwners.add(owner) else speakerOwners.remove(owner)
-        if (hadPlayback && speakerOwners.isEmpty()) lastPlaybackEndMs = android.os.SystemClock.elapsedRealtime()
+        if (hadPlayback && speakerOwners.isEmpty() && applyEchoCooldown) lastPlaybackEndMs = android.os.SystemClock.elapsedRealtime()
         _isTtsBusy.value = speakerOwners.isNotEmpty()
     }
     fun setAppInForeground(inForeground: Boolean) { _isAppInForeground.value = inForeground }

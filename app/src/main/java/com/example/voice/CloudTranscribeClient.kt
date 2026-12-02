@@ -69,14 +69,16 @@ internal class CloudTranscribeClient(
     private var earlyWakeJob: Job? = null
     private var earlyWakeText = ""
     private var startMs = 0L
+    @Volatile private var backgroundCommand = false
     private var lease = false
     @Volatile private var lastFrameAt = 0L
     @Volatile private var speechWithoutTranscriptAt = 0L
     @Volatile private var lastTranscriptAt = 0L
 
     @Synchronized
-    fun start(languageTag: String, remainingMs: Long = 35_000L) {
+    fun start(languageTag: String, remainingMs: Long = 35_000L, backgroundCommand: Boolean = false) {
         if (finished) return
+        this.backgroundCommand = backgroundCommand
         if (remainingMs <= 0L) { fail("Speech session timed out"); return }
         val captureBudget = if (continuousWake) remainingMs.coerceIn(15_000L, 300_000L) else remainingMs.coerceAtMost(35_000L)
         if (!gemini || key.isBlank() || !allowed()) { fail("Cloud transcription unavailable"); return }
@@ -319,7 +321,7 @@ internal class CloudTranscribeClient(
                 if (!allowed() || finished) { fail("Cloud audio stopped"); return }
                 if (!captureStarted) { pending.offer(pcm, n); continue }
                 if (!pending.drain { sendPcm(it, it.size) } || !sendPcm(pcm, n)) error("Transcription socket stalled")
-                if (!continuousWake && voiced >= 3 && (now - lastSpeech > VoiceSessionDeadlinePolicy.END_SILENCE_MS || now - start > 22000L)) {
+                if (!continuousWake && voiced >= 3 && (now - lastSpeech > (if (backgroundCommand) 900L else VoiceSessionDeadlinePolicy.END_SILENCE_MS) || now - start > 22000L)) {
                     finalizingAtMs = now
                     val end = JSONObject().put("realtimeInput", JSONObject().put("audioStreamEnd", true))
                     if (!allowed() || finished || !ws.send(end.toString())) error("Transcription commit failed")
@@ -327,7 +329,7 @@ internal class CloudTranscribeClient(
                     _state.value = _state.value.copy(amplitude = 0f, diagnosticsNote = "Finalizing transcript")
                     return
                 }
-                if (!continuousWake && voiced < 3 && now - start > 10000L && _state.value.partialTranscript.isBlank()) error("No speech detected (peak PCM RMS " + peakRms.toInt() + ")")
+                if (!continuousWake && voiced < 3 && now - start > (if (backgroundCommand) 8_000L else 10_000L) && _state.value.partialTranscript.isBlank()) error("No speech detected (peak PCM RMS " + peakRms.toInt() + ")")
             }
             if (!finished) fail("Cloud audio stopped")
         } catch (e: CancellationException) { throw e }

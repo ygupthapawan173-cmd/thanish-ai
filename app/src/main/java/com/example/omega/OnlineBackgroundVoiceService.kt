@@ -281,8 +281,9 @@ class OnlineBackgroundVoiceService : Service() {
         input.stopListening()
         tts.stop()
         releaseWake(keepCpuAwake = true)
-        retryAt = SystemClock.elapsedRealtime() + 100L
+        retryAt = SystemClock.elapsedRealtime()
         publish(message)
+        if (offlineWake == null && offlineWakeAllowed()) armWake()
     }
 
     private fun yieldForeground() {
@@ -402,7 +403,7 @@ class OnlineBackgroundVoiceService : Service() {
                 _wakeAckResult.value = PreloadedAckPlayer.lastMeasuredAckMs to
                     (PreloadedAckPlayer.usingCachedLocalAudio && PreloadedAckPlayer.lastMeasuredAckMs > 0L)
                 when (phase) {
-                    "Live" -> Unit // The socket is already opening; capture gate is now open.
+                    "Live" -> publish("Listening for command...") // Acknowledgement is not a completed reply.
                     "Locked acknowledgement" -> returnToWake("Listening for Hey JARVIS")
                     "Acknowledging" -> {
                         if (!allowedOnlineAction()) {
@@ -512,7 +513,7 @@ class OnlineBackgroundVoiceService : Service() {
             languageProvider = { prefs.settings.value.languageTag },
             singleTurn = true,
             onTurnFinished = {
-                if (phase == "Live") {
+                if (phase == "Live" && !ackPlaying) {
                     voiceStage("Gemini Live turn finished")
                     returnToWake("Listening for Hey JARVIS")
                 }
@@ -571,7 +572,7 @@ class OnlineBackgroundVoiceService : Service() {
             input.state.collect { st ->
                 if (started && phase == "Listening" && st.errorMessage != null) {
                     voiceFailure("Command transcription failed — " + st.errorMessage)
-                    returnToWake("Ready — ${st.errorMessage}")
+                    returnToWake("Listening for Hey JARVIS")
                 }
             }
         }
@@ -664,7 +665,7 @@ class OnlineBackgroundVoiceService : Service() {
                 }
                 if (phase == "Listening" && listenDeadline != 0L && now >= listenDeadline) {
                     voiceFailure("Command capture deadline exceeded")
-                    returnToWake("Command timed out — rearming wake")
+                    returnToWake("Listening for Hey JARVIS")
                 }
                 if (phase == "Live" && (!allowedOnlineAction() || !prefs.settings.value.useLiveSessionAudio || !prefs.settings.value.autoSpeak ||
                     prefs.settings.value.languageTag != liveLanguageAtStart || prefs.settings.value.geminiTtsVoice != liveVoiceAtStart ||
@@ -889,7 +890,13 @@ class OnlineBackgroundVoiceService : Service() {
 
         // Redacted diagnostic status remains available inside the app; never forward raw
         // provider errors or private command text into the notification shade.
-        val status = com.example.ai.OmegaSupremeOrchestrator.notificationStatus(message)
+        val status = if (phase == "Live" && !ackPlaying && message != "Speaking..." && message != "Finishing audio") {
+            when {
+                message.startsWith("Thinking", ignoreCase = true) -> "Thinking..."
+                message.contains("Speaking", ignoreCase = true) -> "Speaking..."
+                else -> "Listening for command..."
+            }
+        } else com.example.ai.OmegaSupremeOrchestrator.notificationStatus(message)
 
         return builder
             .setSmallIcon(com.example.R.drawable.mic_ic_jarvis_helmet)

@@ -190,7 +190,7 @@ class VoiceInputController(
                 }
             }
         }
-        client.start(language, remainingSessionMs())
+        client.start(language, remainingSessionMs(), backgroundCommand = owner == "background-capture")
     }
 
     private fun hasValidatedInternet(): Boolean {

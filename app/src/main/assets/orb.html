@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>JARVIS Precision Dyson Reactor</title>
+<title>JARVIS Celestial Aurora Silk</title>
 <style>
 * { margin: 0; padding: 0; box-sizing: border-box; }
 html, body { width: 100%; height: 100%; overflow: hidden; background: #000000; }
@@ -25,69 +25,59 @@ canvas { display: block; width: 100%; height: 100%; }
     camera.position.z = 5.85;
     const reactor = new THREE.Group();
     scene.add(reactor);
-    scene.add(new THREE.AmbientLight(0xffffff, 0.6));
-    const keyLight = new THREE.DirectionalLight(0xffffff, 1.2);
-    keyLight.position.set(3, 4, 5); scene.add(keyLight);
-    const materials = [], geometries = [], gears = [], dials = [];
-    function mesh(geometry, material) {
+    const materials = [], geometries = [], ribbons = [];
+    const palettes = {idle:1, listening:1, thinking:1, searching:1, speaking:1};
+    const cyan = new THREE.Color(0x00e5ff), gold = new THREE.Color(0xffb300);
+    const vertex = `
+      uniform float t, energy, phase, radius, inclination;
+      varying vec2 vUv;
+      varying float glow;
+      void main() {
+        vUv = uv;
+        float a = uv.x * 6.2831853;
+        float wave = sin(a * 3.0 + phase + t * 0.72);
+        float curl = sin(a * 2.0 - t * 0.51 + phase);
+        float width = (uv.y - 0.5) * (0.28 + 0.09 * wave);
+        float r = radius + 0.12 * wave + width + energy * 0.07;
+        vec3 p = vec3(r*cos(a), r*sin(a), 0.32*curl + 0.18*wave + width*sin(a*4.0+phase+t));
+        float ca = cos(inclination), sa = sin(inclination);
+        p = vec3(p.x, ca*p.y-sa*p.z, sa*p.y+ca*p.z);
+        float b = phase * 0.61;
+        p = vec3(cos(b)*p.x+sin(b)*p.z, p.y, -sin(b)*p.x+cos(b)*p.z);
+        glow = 0.55 + 0.45*sin(a*3.0 + phase - t*0.8);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p,1.0);
+      }`;
+    const fragment = `
+      uniform vec3 gold, cyan;
+      uniform float phase, energy, t;
+      varying vec2 vUv;
+      varying float glow;
+      void main() {
+        float edge = pow(max(0.0,sin(vUv.y*3.14159265)), 1.8);
+        float fold = 0.45+0.55*sin(vUv.x*18.84956 + phase + t*0.55);
+        vec3 color = mix(cyan,gold,clamp(fold,0.0,1.0));
+        float seam = exp(-pow((vUv.y-0.52)*10.0,2.0));
+        gl_FragColor = vec4(color*(0.65+0.32*seam), edge*(0.12+0.15*glow+0.05*energy));
+      }`;
+    for (let i=0; i<10; i++) {
+      const geometry = new THREE.PlaneGeometry(1,1,128,8);
+      const material = new THREE.ShaderMaterial({
+        uniforms:{t:{value:0}, energy:{value:0}, phase:{value:i*1.33},
+          radius:{value:1.02+i*0.092}, inclination:{value:0.48+i*0.28},
+          cyan:{value:cyan}, gold:{value:gold}},
+        vertexShader:vertex, fragmentShader:fragment, transparent:true,
+        depthWrite:false, depthTest:false, side:THREE.DoubleSide, blending:THREE.AdditiveBlending
+      });
       geometries.push(geometry); materials.push(material);
-      return new THREE.Mesh(geometry, material);
+      const ribbon = new THREE.Mesh(geometry,material);
+      ribbon.frustumCulled=false; reactor.add(ribbon); ribbons.push(ribbon);
     }
-    function metal(color, emissive) {
-      return new THREE.MeshStandardMaterial({color, emissive: color, emissiveIntensity: emissive,
-        roughness: 0.32, metalness: 0.48, flatShading: true});
-    }
-    const core = mesh(new THREE.IcosahedronGeometry(0.76, 0), metal(0x24cfff, 0.38));
-    reactor.add(core);
-    function gear(radius, teeth, hole, depth, tiltX, tiltY) {
-      const shape = new THREE.Shape();
-      for (let i = 0; i < teeth * 4; i++) {
-        const a = i * Math.PI * 2 / (teeth * 4);
-        const r = radius - ((i % 4 === 1 || i % 4 === 2) ? 0 : 0.095);
-        const x = Math.cos(a) * r, y = Math.sin(a) * r;
-        if (i === 0) shape.moveTo(x, y); else shape.lineTo(x, y);
-      }
-      shape.closePath();
-      const bore = new THREE.Path();
-      bore.absarc(0, 0, hole, 0, 2 * Math.PI, true);
-      shape.holes.push(bore);
-      const geometry = new THREE.ExtrudeGeometry(shape, {depth, bevelEnabled: false, curveSegments: 32, steps: 1});
-      geometry.translate(0, 0, -depth / 2);
-      const material = metal(0x0b7ac9, 0.19);
-      const wheel = mesh(geometry, material);
-      const pivot = new THREE.Group(); pivot.rotation.set(tiltX, tiltY, 0);
-      pivot.add(wheel); reactor.add(pivot); gears.push(wheel);
-    }
-    gear(1.12, 18, 0.85, 0.12, 0.24, 0.18);
-    gear(1.39, 28, 1.21, 0.10, -0.30, 0.35);
-    function dial(radius, tiltX, tiltY) {
-      const pivot = new THREE.Group(); pivot.rotation.set(tiltX, tiltY, 0);
-      const rim = mesh(new THREE.RingGeometry(radius - 0.032, radius, 128),
-        new THREE.MeshBasicMaterial({color: 0x39cbff, side: THREE.DoubleSide}));
-      pivot.add(rim);
-      const points = [];
-      for (let i = 0; i < 72; i++) {
-        const a = i * Math.PI / 36, inner = radius - (i % 6 === 0 ? 0.13 : 0.065);
-        points.push(new THREE.Vector3(Math.cos(a) * inner, Math.sin(a) * inner, 0.009),
-          new THREE.Vector3(Math.cos(a) * (radius - 0.035), Math.sin(a) * (radius - 0.035), 0.009));
-      }
-      const geometry = new THREE.BufferGeometry().setFromPoints(points);
-      const material = new THREE.LineBasicMaterial({color: 0x8ceaff, transparent: true, opacity: 0.82});
-      geometries.push(geometry); materials.push(material);
-      const ticks = new THREE.LineSegments(geometry, material); pivot.add(ticks);
-      reactor.add(pivot); dials.push({pivot, rim, ticks});
-    }
-    dial(1.57, 0.22, -0.14); dial(1.79, 0.72, 0.30); dial(2.00, 0, 0);
-    const palettes = {idle:[0x24cfff,0x1658bd], listening:[0x35e9ff,0x207bff],
-      thinking:[0xffc65a,0xc82b49], searching:[0xffd97b,0xe03654], speaking:[0x22e4bd,0x38cfff]};
     let state = "idle", extAudio = 0, extTime = 0, energy = 0, clock = 0;
     let running = false, frameBudget = 33, dprLimit = 2, raf = 0, idleTimer = 0, last = 0, disposed = false;
     let drag = false, px = 0, py = 0;
     function applyPalette() {
-      const pair = palettes[state] || palettes.idle;
-      core.material.color.setHex(pair[0]); core.material.emissive.setHex(pair[0]);
-      gears.forEach((g,i) => { g.material.color.setHex(pair[i % 2]); g.material.emissive.setHex(pair[i % 2]); });
-      dials.forEach((d,i) => { d.rim.material.color.setHex(pair[i % 2]); d.ticks.material.color.setHex(pair[0]); });
+      // Preserve the solar-gold/cyan palette in every voice state.
+      ribbons.forEach(r => { r.material.uniforms.energy.value = energy; });
     }
     function renderOnce() { if (!disposed) renderer.render(scene, camera); }
     function resize() {
@@ -98,7 +88,7 @@ canvas { display: block; width: 100%; height: 100%; }
     function pause() { if (raf) cancelAnimationFrame(raf); if (idleTimer) clearTimeout(idleTimer); raf = 0; idleTimer = 0; last = 0; }
     function schedule() {
       if (raf || idleTimer || !running || disposed || document.hidden) return;
-      if (state === "idle") idleTimer = setTimeout(() => { idleTimer = 0; if (running && !disposed && !document.hidden) raf = requestAnimationFrame(animate); }, Math.max(100, frameBudget));
+      if (state === "idle") idleTimer = setTimeout(() => { idleTimer = 0; if (running && !disposed && !document.hidden) raf = requestAnimationFrame(animate); }, Math.max(33, frameBudget));
       else raf = requestAnimationFrame(animate);
     }
     function animate(now) {
@@ -108,12 +98,14 @@ canvas { display: block; width: 100%; height: 100%; }
       const audio = (state === "listening" || state === "speaking") && now - extTime < 250 ? extAudio : 0;
       energy += (audio - energy) * Math.min(1, dt * 9);
       const reasoning = state === "thinking" || state === "searching";
-      const speed = reasoning ? 1.35 : state === "idle" ? 0.12 : 0.42;
-      core.rotation.y += dt * speed; core.rotation.x += dt * speed * 0.35;
-      core.scale.setScalar(1 + (state === "idle" ? Math.sin(clock * 1.4) * 0.018 : energy * 0.12));
-      core.material.emissiveIntensity = 0.38 + energy * 0.45;
-      gears.forEach((g,i) => { g.rotation.z += dt * speed * (i ? -0.65 : 1); });
-      dials.forEach((d,i) => { d.rim.rotation.z += dt * speed * 0.12 * (i ? -1 : 1); d.ticks.rotation.z += dt * speed * 0.12 * (i ? -1 : 1); d.pivot.scale.setScalar(1 + energy * 0.025); });
+      const speed = reasoning ? 1.15 : state === "idle" ? 0.45 : 0.78;
+      reactor.rotation.y += dt * speed * 0.12;
+      reactor.rotation.x += dt * speed * 0.047;
+      reactor.scale.setScalar(1 + energy * 0.085 + Math.sin(clock * 0.8) * 0.018);
+      ribbons.forEach(r => {
+        r.material.uniforms.t.value += dt * speed;
+        r.material.uniforms.energy.value = energy;
+      });
       renderOnce();
     }
     stage.addEventListener("pointerdown", e => { drag = true; px = e.clientX; py = e.clientY; });
@@ -132,7 +124,7 @@ canvas { display: block; width: 100%; height: 100%; }
       frameBudget = Math.max(16, Math.min(100, Number(budget) || 33));
       const cap = Math.max(1, Math.min(2, Number(pixelLimit) || 2)); if (cap !== dprLimit) { dprLimit = cap; resize(); }
       running = Boolean(active);
-      if (running) schedule(); else { pause(); energy = 0; core.scale.setScalar(1); core.material.emissiveIntensity = 0.38; dials.forEach(d => d.pivot.scale.setScalar(1)); renderOnce(); }
+      if (running) schedule(); else { pause(); energy = 0; reactor.scale.setScalar(1); applyPalette(); renderOnce(); }
     }};
   } catch (e) { document.title = "JARVIS_ORB_FAILED"; }
 })();
