@@ -44,6 +44,16 @@ object SmartAiTaskRouter {
             "ధన్యవాదాలు", "థాంక్స్", "బాగున్నావా", "ela unnavu", "ela unnaru", "nee peru enti", "nuvvu evaru")
     }
 
+    private val followUpPrefix = Regex(
+        """(?i)^(?:మరి|ఇంకా|ఇంకేంటి|ఇంకేమైనా|అలాగే|అయితే|దాని|దానిని|దానిపై|దానికి|దీని|దీనిని|దీనిపై|దీనికి|mari|inka|inkenti|inkemaina|aithe|ayithe|alage|dani|deeni|dini|what\s+about|how\s+about|tell\s+me\s+more|and\s+then|what\s+else|why\s+is\s+that|explain\s+that)(?![\p{L}\p{M}\p{N}_])""")
+
+    /** Lexical hint only; a caller must still establish context and authorize any action. */
+    internal fun isFollowUpQuestion(raw: String): Boolean {
+        val q = raw.trim().replace(searchWakePrefix, "").trim()
+        if (q.length !in 3..400 || q.any { it.isISOControl() && !it.isWhitespace() }) return false
+        return !isCasualConversation(q) && followUpPrefix.containsMatchIn(q)
+    }
+
     private val googleAnswerPrefix = Regex("""(?i)^(?:please\s+)?(?:google search for|search google for|google\s+(?:lo\s+)?search\s+(?:chesi\s+cheppu|chey(?:i|andi)?|cheyyi)|గూగుల్(?:లో|\s+లో)\s+(?:సెర్చ్\s+(?:చేసి చెప్పు|చేయి|చెయ్)|వెతుకు|వెతకండి))\s+""")
     private val googleAnswerSuffix = Regex("""(?i)\s+(?:google\s+(?:lo\s+)?search\s+(?:chesi\s+cheppu|chey(?:i|andi)?|cheyyi)|గూగుల్(?:లో|\s+లో)\s+(?:సెర్చ్\s+(?:చేసి చెప్పు|చేయి|చెయ్)|వెతుకు|వెతకండి))\s*[.!?]*$""")
 
@@ -88,16 +98,30 @@ object SmartAiTaskRouter {
         return publicFact.containsMatchIn(q)
     }
 
-    // Deterministic, quota-free spelling normalization for common ASR market terms.
-    // Preserve locations, purity, dates and the user's original query for language selection.
+    // Deterministic, quota-free spelling normalization for common ASR terms.
+    // Preserve locations, purity, dates, negation and the original query for language selection.
+    private val searchAliases = listOf(
+        Regex("""(?i)\b(?:bangaram|gold)\b|గోల్డు|గోల్డ్|బంగారం""") to "gold",
+        Regex("""(?i)\b(?:vendi|silver)\b|సిల్వర్|వెండి""") to "silver",
+        Regex("""(?i)\b(?:petrol|petroll?u)\b|పెట్రోలు|పెట్రోల్""") to "petrol",
+        Regex("""(?i)\b(?:diesel|dieselu|deesel|dizel)\b|డీజిలు|డీజిల్""") to "diesel",
+        Regex("""(?i)\b(?:dollar|dollaru|dalar|dalaru)\b|డాలరు|డాలర్""") to "dollar",
+        Regex("""(?i)\b(?:weather|vathavaranam|vatavaranam|vaathavaranam)\b|వాతావరణం|వెదర్|వెదరు""") to "weather",
+        // Rain is a specific weather event; do not broaden it to generic weather.
+        Regex("""(?i)\b(?:rain|varsham|varshamu|varsam)\b|వర్షం|వర్షము""") to "rain",
+        Regex("""(?i)\b(?:news|varthalu|vaartalu|vartalu|vaarthalu)\b|వార్తలు|న్యూస్""") to "news"
+    )
+    private val marketTerms = Regex("""(?i)\b(?:gold|silver|petrol|diesel|dollar)\b""")
+
     internal fun normalizeVoiceSearchQuery(raw: String): String {
         val q = cleanPublicSearchQuery(raw)
-        if (!safeAutomaticVoiceSearch(q)) return q
-        val market = Regex("""(?i)\b(?:gold|silver|bangaram|vendi)\b|గోల్డ్|గోల్డు|బంగారం|సిల్వర్|వెండి""")
-        if (!market.containsMatchIn(q)) return q
-        return q.replace(Regex("""(?i)\b(?:bangaram|gold)\b|గోల్డ్|గోల్డు|బంగారం"""), "gold")
-            .replace(Regex("""(?i)\b(?:vendi|silver)\b|సిల్వర్|వెండి"""), "silver")
-            .replace(Regex("""(?i)\b(?:price|rate|dhar(a|alu))\b|ప్రైస్|ప్రైసు|రేటు|రేట్|ధర"""), "price")
+        if (!safeAutomaticVoiceSearch(q) || searchAliases.none { (pattern, _) -> pattern.containsMatchIn(q) }) return q
+        var normalized = q
+        for ((pattern, replacement) in searchAliases) normalized = pattern.replace(normalized, replacement)
+        if (marketTerms.containsMatchIn(normalized)) {
+            normalized = normalized.replace(Regex("""(?i)\b(?:price|rate|dhar(a|alu))\b|ప్రైసు|ప్రైస్|రేటు|రేట్|ధర"""), "price")
+        }
+        return normalized
             .replace(Regex("""(?i)\b(?:check|search)\s+(?:chesi|cheysi)\s+(?:cheppu|cheppandi)\b|చెక్\s*చేసి\s*చెప్పు|సెర్చ్\s*చేసి\s*చెప్పు|వెతికి\s*చెప్పు"""), "")
             .replace(Regex("""\s+"""), " ").trim()
     }
@@ -106,13 +130,16 @@ object SmartAiTaskRouter {
     internal fun isFastVoiceQuestion(question: String, plan: BrainTaskPlan): Boolean {
         if (plan.requiresWebSearch || plan.extractedUrl != null || plan.releaseAction != null ||
             plan.intelligenceMode == IntelligenceMode.DEEP) return false
-        val q = question.trim()
-        if (q.length !in 3..400 || SmartModelPolicy.task(q, false) != SmartModelPolicy.Task.CHAT) return false
-        val begins = Regex("^(?:what is|what are|who is|who was|when was|where is|explain|define|tell me about)\\b", RegexOption.IGNORE_CASE)
-        val actions = Regex("\\b(?:my|phone|screen|open|launch|send|call|message|delete|install|turn|set|notification|camera|settings)\\b", RegexOption.IGNORE_CASE)
-        return !actions.containsMatchIn(q) && (begins.containsMatchIn(q) ||
-            listOf("అంటే ఏమిటి", "అంటే ఏంటి", "ఎవరు", "గురించి చెప్పు", "వివరించు").any { it in q } &&
-            listOf("నా", "ఫోన్", "మెసేజ్", "కాల్", "తెరువు", "ఆన్ చేయి", "ఆఫ్ చేయి").none { it in q })
+        val q = question.trim().replace(Regex("""\s+"""), " ")
+        if (q.length !in 3..400 || isCasualConversation(q) || SmartModelPolicy.task(q, false) != SmartModelPolicy.Task.CHAT) return false
+        val begins = Regex("""(?i)^(?:what is|what are|who is|who was|when was|where is|explain|define|tell me about|ela|enduku|ante enti|vivarinchu)(?![\p{L}\p{M}\p{N}_])""")
+        val actions = Regex("""(?i)\b(?:my|mine|our|phone|screen|open|launch|send|call|message|messages|delete|install|turn|set|notification|notifications|camera|settings|naa|naaku|naku|na|teruvu|theruvu|on\s+chey\w*|off\s+chey\w*)\b""")
+        val teluguActions = listOf("నా", "ఫోన్", "మెసేజ్", "కాల్", "తెరువు", "ఆన్ చేయి", "ఆఫ్ చేయి")
+        if (actions.containsMatchIn(q) || teluguActions.any { it in q }) return false
+        val teluguExplanation = Regex("""^(?:ఎలా|ఎందుకు)(?![\p{L}\p{M}\p{N}_])""")
+        val romanExplanation = Regex("""(?i)\b(?:ante\s+enti|vivarinchu)\b""")
+        return begins.containsMatchIn(q) || teluguExplanation.containsMatchIn(q) || romanExplanation.containsMatchIn(q) ||
+            listOf("అంటే ఏమిటి", "అంటే ఏంటి", "ఎవరు", "గురించి చెప్పు", "వివరించు").any { it in q }
     }
 
 
