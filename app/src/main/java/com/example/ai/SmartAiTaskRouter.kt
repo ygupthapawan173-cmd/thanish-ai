@@ -33,13 +33,30 @@ object SmartAiTaskRouter {
     private val explicitSearchSuffix = Regex(
         """(?i)\s+(?:(?:online|internet|web)\s+(?:lo\s+)?search\s+(?:chey(?:i|andi)?|cheyyi|chesi|cheyyandi)(?:\s+(?:cheppu|tell\s+me))?|(?:ఆన్‌లైన్‌లో|ఆన్లైన్లో|ఆన్‌లైన్లో|ఇంటర్నెట్‌లో|ఇంటర్నెట్లో|వెబ్‌లో|వెబ్లో)\s+(?:సెర్చ్\s+(?:చేయి|చెయ్|చేసి\s+చెప్పు)|వెతుకు|వెతకండి)|search\s+online|look\s+it\s+up\s+online)\s*[.!?]*$""")
 
+    // Exact conversational requests are not public knowledge searches.
+    internal fun isCasualConversation(raw: String): Boolean {
+        val q = raw.trim().replace(searchWakePrefix, "").trim().trimEnd('?', '!', '.', ' ').lowercase(java.util.Locale.ROOT)
+        return q in setOf("hi", "hello", "hey", "good morning", "good evening", "good night", "thanks",
+            "thank you", "how are you", "how are you doing", "what's up", "what is your name",
+            "who are you", "are you there", "can you hear me", "are you listening", "what can you do",
+            "హలో", "హాయ్", "నమస్కారం", "ఎలా ఉన్నావు", "ఎలా ఉన్నారు", "నీ పేరు ఏంటి",
+            "నీ పేరు ఏమిటి", "నువ్వు ఎవరు", "నువ్వు ఉన్నావా", "వినిపిస్తుందా", "వింటున్నావా",
+            "ధన్యవాదాలు", "థాంక్స్", "బాగున్నావా", "ela unnavu", "ela unnaru", "nee peru enti", "nuvvu evaru")
+    }
+
+    private val googleAnswerPrefix = Regex("""(?i)^(?:please\s+)?(?:google search for|search google for|google\s+(?:lo\s+)?search\s+(?:chesi\s+cheppu|chey(?:i|andi)?|cheyyi)|గూగుల్(?:లో|\s+లో)\s+(?:సెర్చ్\s+(?:చేసి చెప్పు|చేయి|చెయ్)|వెతుకు|వెతకండి))\s+""")
+    private val googleAnswerSuffix = Regex("""(?i)\s+(?:google\s+(?:lo\s+)?search\s+(?:chesi\s+cheppu|chey(?:i|andi)?|cheyyi)|గూగుల్(?:లో|\s+లో)\s+(?:సెర్చ్\s+(?:చేసి చెప్పు|చేయి|చెయ్)|వెతుకు|వెతకండి))\s*[.!?]*$""")
+
     /** Extract only a current, explicitly requested public lookup; never a model-invented query. */
     internal fun explicitPublicSearchQuery(raw: String): String? {
         val text = raw.trim().replace(searchWakePrefix, "").trim()
         if (text.length !in 3..1000 || text.any { it.isISOControl() && !it.isWhitespace() }) return null
         if (Regex("""(?i)^(?:please\s+)?(?:do\s+not|don't|dont|never|stop)\s+(?:search|look|find)\b""").containsMatchIn(text) ||
             text.endsWith("సెర్చ్ చేయకు") || text.endsWith("వెతకవద్దు")) return null
+        if (!safeAutomaticVoiceSearch(text)) return null
         val query = when {
+            googleAnswerPrefix.containsMatchIn(text) -> text.replaceFirst(googleAnswerPrefix, "")
+            googleAnswerSuffix.containsMatchIn(text) -> text.replaceFirst(googleAnswerSuffix, "")
             explicitSearchPrefix.containsMatchIn(text) -> text.replaceFirst(explicitSearchPrefix, "")
             explicitSearchSuffix.containsMatchIn(text) -> text.replaceFirst(explicitSearchSuffix, "")
             else -> return null
@@ -63,7 +80,7 @@ object SmartAiTaskRouter {
     }
 
     internal fun isPublicVoiceLookup(raw: String): Boolean {
-        if (!safeAutomaticVoiceSearch(raw)) return false
+        if (!safeAutomaticVoiceSearch(raw) || isCasualConversation(raw)) return false
         val q = raw.trim().replace(searchWakePrefix, "").trim()
         if (DirectDeviceCommand.parsePlan(q) != null || OfflineUnitConverter.answer(q) != null) return false
         if (explicitPublicSearchQuery(q) != null) return true

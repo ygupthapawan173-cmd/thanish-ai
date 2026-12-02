@@ -571,6 +571,37 @@ class V110MasterIntelligenceTest {
         assertFalse(WebResearchClient.hasLinkedEvidence(listOf(a.copy(sources = emptyList()))))
     }
 
+    @Test fun omegaConversationAndGoogleRoutingAreBounded() {
+        for (q in listOf("who are you", "what is your name", "నీ పేరు ఏంటి", "నువ్వు ఎవరు", "thanks")) {
+            assertTrue(q, SmartAiTaskRouter.isCasualConversation(q))
+            assertFalse(q, SmartAiTaskRouter.isPublicVoiceLookup(q))
+            val plan = MasterAiBrain.classifyAndPlan(q, IntelligenceMode.DEEP, voicePublicSearch = true)
+            assertFalse(plan.requiresWebSearch)
+            assertEquals(com.example.ai.CognitiveLevel.LIGHTNING, plan.cognitiveLevel)
+        }
+        assertEquals("gold price today", SmartAiTaskRouter.explicitPublicSearchQuery("google search for gold price today"))
+        assertEquals("బంగారం ధర", SmartAiTaskRouter.explicitPublicSearchQuery("బంగారం ధర గూగుల్ లో సెర్చ్ చేసి చెప్పు"))
+        assertNull(SmartAiTaskRouter.explicitPublicSearchQuery("google search for my password"))
+        assertFalse(MasterAiBrain.classifyAndPlan("deep research my bank account", voicePublicSearch = true).prefersDeepResearch)
+        assertTrue(MasterAiBrain.classifyAndPlan("latest diabetes treatment").workflowInstruction.contains("Medical safeguard"))
+        assertTrue(MasterAiBrain.classifyAndPlan("latest stock price").workflowInstruction.contains("Financial safeguard"))
+        assertFalse(WebResearchClient.authorizedSearchEngineOrder("gold price today").contains("Google WebView"))
+        assertTrue(WebResearchClient.authorizedSearchEngineOrder("latest news").contains("Google News RSS"))
+    }
+
+    @Test fun omegaMarketScopeCannotBeSatisfiedByUnrelatedLinks() {
+        val query = "22k gold price today in Vijayawada"
+        val date = "2026-12-02"
+        val source = com.example.ai.WebSourceReference("Gold", "https://example.com/gold", "Public",
+            "Vijayawada gold 22K 2026-12-02 ₹7,500 per gram")
+        val row = com.example.ai.WebResearchResult("a", listOf(source), "Public")
+        assertTrue(WebResearchClient.searchEvidenceSufficient(query, listOf(row), false, date))
+        val stale = row.copy(sources = listOf(source.copy(excerpt = source.excerpt.replace(date, "2026-12-01"))))
+        assertFalse(WebResearchClient.searchEvidenceSufficient(query, listOf(stale), false, date))
+        assertFalse(WebResearchClient.searchEvidenceSufficient(query, listOf(row), true, date))
+        assertFalse(WebResearchClient.searchEvidenceSufficient("weather in Vijayawada", listOf(row), false, date))
+    }
+
     @Test fun saturatedQuotaHasStrongerRankingPenalty() {
         val policy = com.example.ai.GeminiModelSelectionPolicy
         assertEquals(0.0, policy.quotaRankingPenalty(0.0), 0.0)

@@ -279,12 +279,13 @@ class PanduAiRepository(
 
     internal fun requiresCommandRouting(prompt: String, preferNativeSearch: Boolean = false): Boolean {
         val s = settingsProvider()
+        if (SmartAiTaskRouter.isCasualConversation(prompt)) return false
         val plan = MasterAiBrain.classifyAndPlan(prompt, s.intelligenceMode, configuredLanguage = s.languageTag,
             webSearchEnabled = s.webSearchGrounding, deepResearchEnabled = s.deepResearchEnabled, voicePublicSearch = true)
         if (localRouter.handlesFollowUp(prompt) ||
             DirectDeviceCommand.parsePlan(prompt) != null || OfflineUnitConverter.answer(prompt) != null || plan.releaseAction != null) return true
         // Confirmed public voice lookups are app-routed, not dependent on a model choosing a tool.
-        if (SmartAiTaskRouter.isPublicVoiceLookup(prompt)) return true
+        if (s.webSearchGrounding && SmartAiTaskRouter.isPublicVoiceLookup(prompt)) return true
         if (preferNativeSearch && !s.zeroQuotaWebSearch && s.webSearchGrounding && plan.requiresWebSearch && !plan.prefersDeepResearch) return false
         return plan.requiresWebSearch || plan.prefersDeepResearch || plan.intelligenceMode == IntelligenceMode.DEEP
     }
@@ -808,20 +809,22 @@ class PanduAiRepository(
         s: OmegaSettings,
         onActivityChange: (AiActivityState, String) -> Unit
     ): Result<WebResearchResult> {
-        // Send only the current query to the built-in search providers.
+        // Send only the current public query to the built-in search providers.
+        if (!SmartAiTaskRouter.safeAutomaticVoiceSearch(query))
+            return Result.failure(IOException("Private, oversized or opted-out search query"))
         onActivityChange(AiActivityState.SEARCHING, "Searching the web with built-in search...")
         val searchQuery = SmartAiTaskRouter.normalizeVoiceSearchQuery(query)
         val normalized = if (s.zeroQuotaWebSearch) searchQuery
             else normalizePublicSearchQuery(searchQuery, orderedSlots, s)
-        val multiSource = plan.prefersDeepResearch || plan.domain in setOf(
-            KnowledgeDomain.FACT_VERIFICATION, KnowledgeDomain.MULTI_SOURCE_ANALYSIS)
+        val multiSource = plan.cognitiveLevel in setOf(CognitiveLevel.RESEARCH, CognitiveLevel.OMEGA) ||
+            plan.prefersDeepResearch || plan.domain in setOf(KnowledgeDomain.FACT_VERIFICATION, KnowledgeDomain.MULTI_SOURCE_ANALYSIS)
         val searchStarted = System.nanoTime()
         val builtIn = webResearch.searchKeyless(normalized, originalQuery = query, multiSource = multiSource)
         val searchElapsed = ((System.nanoTime() - searchStarted) / 1_000_000L).coerceAtLeast(1L)
         val evidence = builtIn.getOrNull()
         if (evidence != null) {
             MasterIntelligenceCore.recordSuccess(EngineId.INTERNET_SEARCH, searchElapsed, "Keyless excerpts retrieved; factual agreement unverified")
-            if (s.zeroQuotaWebSearch) return Result.success(evidence)
+            if (s.zeroQuotaWebSearch || !evidence.evidenceSufficient) return Result.success(evidence)
             // Synthesis is text-only: untrusted snippets cannot invoke device tools.
             val payload = JSONObject()
                 .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text",

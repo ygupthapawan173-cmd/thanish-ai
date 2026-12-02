@@ -37,6 +37,8 @@ enum class AiActivityState(val label: String) {
     EXECUTING("Executing")
 }
 
+enum class CognitiveLevel { LIGHTNING, SMART, KNOWLEDGE, RESEARCH, COGNITIVE, HYPER, OMEGA }
+
 data class BrainTaskPlan(
     val domain: KnowledgeDomain,
     val intelligenceMode: IntelligenceMode,
@@ -45,7 +47,8 @@ data class BrainTaskPlan(
     val prefersDeepResearch: Boolean,
     val extractedUrl: String?,
     val releaseAction: ReleaseVoiceAction? = null,
-    val workflowInstruction: String
+    val workflowInstruction: String,
+    val cognitiveLevel: CognitiveLevel = CognitiveLevel.SMART
 )
 
 /**
@@ -60,7 +63,7 @@ object MasterAiBrain {
     private val TELUGU_SCRIPT = Regex("[\\u0C00-\\u0C7F]")
     private val HTTPS_URL = Regex("""https://[^\s<>"']+""", RegexOption.IGNORE_CASE)
     private val LIVE_NEWS_OR_WEB = Regex(
-        "\\b(?:latest|today|current|news|scores?|prices?|stock|weather|forecast|sports|cricket|football|match result|exchange rate|release|update|now|2025|2026|who won|live|verify|fact check|search the web|search online|google search|search google)\\b",
+        "\\b(?:latest|today|current|news|scores?|prices?|stock|weather|forecast|sports|cricket|football|match result|exchange rate|release|update|now|who won|live|verify|fact check|search the web|search online|google search|search google)\\b",
         RegexOption.IGNORE_CASE
     )
     private val TELUGU_LIVE_WORDS = listOf("ఈరోజు", "ఈ రోజు", "తాజా", "వార్తలు", "వాతావరణం", "ధర", "లైవ్", "సెర్చ్", "వెతకండి", "స్కోర్", "క్రికెట్", "మ్యాచ్", "ఎవరు గెలిచారు", "నిజమా", "రేటు", "ఇప్పుడు", "నేటి", "ప్రైస్", "రేట్", "న్యూస్", "వెదర్", "స్కోరు")
@@ -77,7 +80,14 @@ object MasterAiBrain {
             LIVE_NEWS_OR_WEB.containsMatchIn(query) ||
             TELUGU_LIVE_WORDS.any { it in query } ||
             MARKET_RATE_QUERY.containsMatchIn(query) ||
-            PRESENT_FACT_QUERY.containsMatchIn(query)
+            PRESENT_FACT_QUERY.containsMatchIn(query) || mentionsCurrentYear(query)
+
+    // Recognize years relative to the current calendar, not a permanently fixed release year.
+    private fun mentionsCurrentYear(query: String): Boolean {
+        val year = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        return Regex("\\b(?:current|latest|new|updated|release|news|price|as of)\\b", RegexOption.IGNORE_CASE)
+            .containsMatchIn(query) && Regex("\\b" + year + "\\b").containsMatchIn(query)
+    }
 
     private val DEEP_RESEARCH_WORDS = Regex(
         "\\b(?:deep research|comprehensive|compare multiple|thorough report|multi[-\\s]?source|evidence review|research)\\b",
@@ -137,6 +147,7 @@ object MasterAiBrain {
         val urlMatch = HTTPS_URL.find(q)?.value?.trimEnd('.', ',', ')', ';')
         val releaseAct = VoiceUpgradeIntentParser.parse(q)
 
+        val casual = !hasImage && releaseAct == null && urlMatch == null && SmartAiTaskRouter.isCasualConversation(q)
         val domain = when {
             hasImage -> KnowledgeDomain.IMAGE_UNDERSTANDING
             urlMatch != null -> KnowledgeDomain.WEBSITE_UNDERSTANDING
@@ -165,6 +176,7 @@ object MasterAiBrain {
         val startedNs = System.nanoTime()
         val budget = MasterIntelligenceCore.currentBudget()
         val rawMode = when {
+            casual -> IntelligenceMode.FAST
             domain in setOf(KnowledgeDomain.DEEP_RESEARCH, KnowledgeDomain.MULTI_SOURCE_ANALYSIS, KnowledgeDomain.PROBLEM_SOLVING) ->
                 IntelligenceMode.DEEP
             configuredMode == IntelligenceMode.FAST -> IntelligenceMode.FAST
@@ -180,7 +192,7 @@ object MasterAiBrain {
             rawMode
         }
 
-        val needsSearch = webSearchEnabled && (!voicePublicSearch || SmartAiTaskRouter.safeAutomaticVoiceSearch(q)) && (
+        val needsSearch = !casual && webSearchEnabled && SmartAiTaskRouter.safeAutomaticVoiceSearch(q) && (
             (voicePublicSearch && !hasImage && SmartAiTaskRouter.isPublicVoiceLookup(q)) || urlMatch != null ||
                 domain in setOf(
                     KnowledgeDomain.CURRENT_AFFAIRS,
@@ -193,15 +205,31 @@ object MasterAiBrain {
                 needsCurrentFacts(q)
             )
 
-        val wantsDeep = webSearchEnabled && deepResearchEnabled &&
+        val wantsDeep = needsSearch && deepResearchEnabled &&
             (domain == KnowledgeDomain.DEEP_RESEARCH || (effectiveMode == IntelligenceMode.DEEP && needsSearch && q.length > 90))
 
-        val instruction = buildWorkflowInstruction(domain, effectiveMode, lang)
+        val level = when {
+            casual -> CognitiveLevel.LIGHTNING
+            needsSearch && wantsDeep && q.length > 220 -> CognitiveLevel.OMEGA
+            needsSearch && (wantsDeep || domain in setOf(KnowledgeDomain.FACT_VERIFICATION, KnowledgeDomain.MULTI_SOURCE_ANALYSIS)) -> CognitiveLevel.RESEARCH
+            needsSearch -> CognitiveLevel.KNOWLEDGE
+            effectiveMode == IntelligenceMode.DEEP && q.length > 220 -> CognitiveLevel.HYPER
+            effectiveMode == IntelligenceMode.DEEP -> CognitiveLevel.COGNITIVE
+            else -> CognitiveLevel.SMART
+        }
+        val crossDomainSafety =
+            (if (domain != KnowledgeDomain.MEDICAL && (MEDICAL.containsMatchIn(q) ||
+                listOf("మందు", "జ్వరం", "మధుమేహం", "రక్తపోటు", "చికిత్స", "లక్షణాలు").any { it in q }))
+                "Medical safeguard: general information only; do not diagnose or prescribe; consult a qualified clinician. " else "") +
+            (if (domain != KnowledgeDomain.FINANCIAL && (FINANCIAL.containsMatchIn(q) ||
+                listOf("పెట్టుబడి", "షేర్లు", "వడ్డీ", "రుణం", "పన్ను").any { it in q }))
+                "Financial safeguard: informational analysis, not personalized financial advice. " else "")
+        val instruction = buildWorkflowInstruction(domain, effectiveMode, lang) + " " + crossDomainSafety
         val planLatencyMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(1L)
         MasterIntelligenceCore.recordSuccess(
             EngineId.AI_BRAIN,
             planLatencyMs,
-            "${domain.label} • ${effectiveMode.label} (${budget.label})"
+            "${domain.label} • ${effectiveMode.label} • ${level.name} (${budget.label})"
         )
         return BrainTaskPlan(
             domain = domain,
@@ -211,7 +239,8 @@ object MasterAiBrain {
             prefersDeepResearch = wantsDeep,
             extractedUrl = urlMatch,
             releaseAction = releaseAct,
-            workflowInstruction = instruction
+            workflowInstruction = instruction,
+            cognitiveLevel = level
         )
     }
 

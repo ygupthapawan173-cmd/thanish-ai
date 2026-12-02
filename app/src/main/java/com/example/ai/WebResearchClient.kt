@@ -44,7 +44,8 @@ data class WebResearchResult(
     val answerText: String,
     val sources: List<WebSourceReference>,
     val engineUsed: String,
-    val usedDeepResearch: Boolean = false
+    val usedDeepResearch: Boolean = false,
+    val evidenceSufficient: Boolean = true
 )
 
 /**
@@ -430,7 +431,7 @@ internal class WebResearchClient(private val context: Context? = null) {
             }
         }
         when (engine) {
-            "Google WebView" -> return googleWebViewSearch(query)
+            "Google WebView" -> throw IOException("Automated Google WebView access not authorized")
             "DuckDuckGo" -> {
                 val html = fetchPublic(engine, publicUrl("https://html.duckduckgo.com/html/", "q" to query, "kl" to "in-en"), "text/html")
                 return if (allowUnlinked) parseLiveSearch(html, false, query) else parseBuiltInSearch(html, false)
@@ -571,7 +572,8 @@ internal class WebResearchClient(private val context: Context? = null) {
             }
             keylessCache[key]?.let { return@withContext Result.success(it.value) }
         }
-        val order = searchEngineOrder(cleanQuery)
+        val order = authorizedSearchEngineOrder(cleanQuery)
+        val marketDate = currentMarketDate()
         val gathered = mutableListOf<WebResearchResult>()
         var last: Throwable = IOException("Search returned no grounding sources")
         val result = withTimeoutOrNull(if (multiSource) 23_000L else 17_000L) {
@@ -602,25 +604,26 @@ internal class WebResearchClient(private val context: Context? = null) {
                     }
                     try {
                         for (i in group.indices) {
-                            val pair = if (multiSource || !hasLinkedEvidence(gathered) ||
-                                (weatherCity(cleanQuery) != null && gathered.none { it.engineUsed == "Open-Meteo" }))
-                                results.receive()
-                            else withTimeoutOrNull(900L) { results.receive() } ?: break
+                            // A link alone is not enough evidence. Keep the bounded
+                            // group alive until the required scope or deadline is met.
+                            val pair = results.receive()
                             val (engine, outcome) = pair
                             outcome.onSuccess { gathered.add(it) }
                             outcome.exceptionOrNull()?.let { error ->
                                 last = error
-                                com.example.security.CrashRecoveryHandler.recordProviderFailure("keyless-search", engine, searchFailureDetail(error))
+                                val detail = searchFailureDetail(error)
+                                if (detail == "Provider returned no search citations") {
+                                    context?.let { com.example.security.CrashRecoveryHandler.recordRecoverable(it, engine, detail) }
+                                } else com.example.security.CrashRecoveryHandler.recordProviderFailure("keyless-search", engine, detail)
                             }
-                            if (searchEvidenceSufficient(cleanQuery, gathered, multiSource)) break
+                            if (searchEvidenceSufficient(cleanQuery, gathered, multiSource, marketDate)) break
                         }
                     } finally {
                         jobs.forEach { it.cancel() }
                         results.cancel()
                     }
                 }
-                if (searchEvidenceSufficient(cleanQuery, gathered, multiSource) ||
-                    (!multiSource && hasLinkedEvidence(gathered))) break
+                if (searchEvidenceSufficient(cleanQuery, gathered, multiSource, marketDate)) break
             }
             true
         }
@@ -633,9 +636,6 @@ internal class WebResearchClient(private val context: Context? = null) {
             return@withContext Result.failure(failure)
         }
         val ranked = rankAndVerifySources(chosen.flatMap { it.sources })
-        val marketDate = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).apply {
-            timeZone = java.util.TimeZone.getTimeZone("Asia/Kolkata")
-        }.format(java.util.Date())
         val sources = diverseSources(if (isPreciousMetalQuery(cleanQuery))
             ranked.sortedByDescending { marketExcerptScore(cleanQuery, it.excerpt) +
                 if (marketExcerptHasScope(cleanQuery, it.excerpt, marketDate)) 10 else 0 } else ranked, 6)
@@ -644,9 +644,9 @@ internal class WebResearchClient(private val context: Context? = null) {
         val note = if (telugu) "ఇంటర్నెట్‌లో $hostCount వేర్వేరు వెబ్‌సైట్ మూలాల నుంచి సమాచారం దొరికింది. వాటి ఖచ్చితత్వం ఇంకా స్వతంత్రంగా నిర్ధారించలేదు."
             else "Public excerpts from $hostCount distinct registrable source domains; ownership, independence and factual agreement are not verified."
         val direct = structuredWeatherAnswer(cleanQuery, original.ifBlank { cleanQuery }, sources)
-        val insufficient = multiSource && !searchEvidenceSufficient(cleanQuery, chosen, true)
+        val insufficient = !searchEvidenceSufficient(cleanQuery, chosen, multiSource, marketDate)
         val combined = WebResearchResult(
-            ((if (insufficient) (if (telugu) "పలు మూలాల నుంచి పూర్తి ఆధారాలు లభించలేదు.\n" else "Multiple-source evidence is incomplete; verification not established.\n") else "") +
+            ((if (insufficient) (if (telugu) "తగిన తాజా లేదా సంబంధిత ఆధారాలు పూర్తిగా లభించలేదు.\n" else "Evidence is incomplete; scope or verification not established.\n") else "") +
                 (if (direct != null && !multiSource) direct else note + "\n" + (if (isPreciousMetalQuery(cleanQuery))
                 (if (sources.any { marketExcerptHasScope(cleanQuery, it.excerpt, marketDate) })
                     if (telugu) "కొన్ని ఫలితాలు అడిగిన ప్రాంతం, నేటి తేదీకి సరిపోతున్నాయి. ధరలు స్వతంత్రంగా నిర్ధారించబడలేదు.\n"
@@ -655,7 +655,8 @@ internal class WebResearchClient(private val context: Context? = null) {
                 else "No excerpt passed the strict date/location/purity/unit scope check. Do not treat these as verified live quotes.\n") +
                     sources.joinToString("\n") { it.excerpt + " [" + it.url + "]" }
                 else chosen.joinToString("\n\n") { it.engineUsed + ":\n" + it.answerText }))).take(4800),
-            sources, chosen.joinToString(" + ") { it.engineUsed }
+            sources, chosen.joinToString(" + ") { it.engineUsed },
+            evidenceSufficient = !insufficient
         )
         if (sources.isNotEmpty() && !insufficient) synchronized(keylessCache) {
             val ttl = searchCacheTtlMs(cleanQuery, sources)
@@ -868,13 +869,35 @@ internal class WebResearchClient(private val context: Context? = null) {
         internal fun hasLinkedEvidence(results: List<WebResearchResult>): Boolean =
             results.any { it.sources.isNotEmpty() }
 
-        internal fun searchEvidenceSufficient(query: String, results: List<WebResearchResult>, multiSource: Boolean): Boolean {
+        private fun currentMarketDate(): String = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).apply {
+            timeZone = java.util.TimeZone.getTimeZone("Asia/Kolkata")
+        }.format(java.util.Date())
+
+        internal fun searchEvidenceSufficient(query: String, results: List<WebResearchResult>, multiSource: Boolean,
+            marketDate: String = currentMarketDate()): Boolean {
             val linked = results.filter { it.sources.isNotEmpty() }
+            if (isPreciousMetalQuery(query)) {
+                val scoped = linked.map { row -> row.copy(sources = row.sources.filter {
+                    marketExcerptHasScope(query, it.excerpt, marketDate)
+                }) }.filter { it.sources.isNotEmpty() }
+                return if (multiSource) scoped.map { it.engineUsed }.distinct().size >= 2 &&
+                    independentHostCount(scoped.flatMap { it.sources }) >= 2
+                else scoped.isNotEmpty()
+            }
+            if (weatherCity(query) != null) {
+                if (structuredWeatherAnswer(query, query, linked.flatMap { it.sources }) == null) return false
+                if (!multiSource) return true
+            }
             if (multiSource) return linked.map { it.engineUsed }.distinct().size >= 2 &&
                 independentHostCount(linked.flatMap { it.sources }) >= 2
-            if (weatherCity(query) != null) return linked.any { it.engineUsed == "Open-Meteo" }
             return independentHostCount(linked.flatMap { it.sources }) >= 2
         }
+
+        // No automated Google result extraction without a verified access grant.
+        // Keep the existing parser for authorized fixtures and the user-facing
+        // browser command; public RSS and supported grounding are separate paths.
+        internal fun authorizedSearchEngineOrder(query: String): List<String> =
+            searchEngineOrder(query).filterNot { it == "Google WebView" }
 
         internal fun searchEngineOrder(query: String): List<String> {
             val q = query.lowercase(java.util.Locale.ROOT)
