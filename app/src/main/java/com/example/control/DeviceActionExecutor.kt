@@ -86,6 +86,14 @@ class DeviceActionExecutor(
                     }
             }
             if (equivalent) return executeExplicitTool(explicit.tool, expected, ::foregroundActionAllowed)
+            // Do not ask the owner to approve a mismatching model proposal for an
+            // ordinary command. The local route is the sole source of exact intent.
+            return blocked("Requested command and proposed action differ. Repeat the exact command.")
+        }
+        if (toolName in com.example.ai.DirectDeviceCommand.liveHardwareTools ||
+            toolName in setOf("open_app", "open_system_settings", "open_app_instance",
+                "media_control", "set_volume_action", "set_brightness_action")) {
+            return blocked("Repeat the requested phone action with its exact target.")
         }
         val chain = if (name == "execute_approved_chain") {
             AgentExecutionPolicy.parseApprovedChain(args.optString("steps_json"))

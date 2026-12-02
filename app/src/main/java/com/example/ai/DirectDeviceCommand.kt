@@ -217,7 +217,7 @@ internal object DirectDeviceCommand {
     val explicitAllowedTools = ordinaryTools + sensitiveTools + foregroundScreenTools
     data class AppInstance(val label: String, val number: Int)
     data class DeleteMessage(val target: String, val everyone: Boolean)
-    data class Draft(val target: String, val message: String, val typingOnly: Boolean = false)
+    data class Draft(val target: String, val message: String, val typingOnly: Boolean = false, val explicitSend: Boolean = false)
     data class WhatsAppCall(val target: String, val video: Boolean, val appNumber: Int? = null)
     fun confirmation(raw: String): Boolean? = when (raw.trim().lowercase(java.util.Locale.ROOT).trimEnd('.', '!', '?').trim()) {
         "yes", "yeah", "yup", "send", "send it", "confirm", "do it", "sure", "okay", "go ahead", "please send",
@@ -405,12 +405,12 @@ internal object DirectDeviceCommand {
             typingMessage.groupValues[1].trim(), typingMessage.groupValues[2].trim(), typingOnly = true))
 
         val regionalMessage = Regex(
-            """^([\p{L}\p{M}\p{N}+ ._-]{1,80}?) (?:కి|కు|ki) (?:whatsapp|వాట్సాప్) (?:message|మెసేజ్) (?:పంపు|పంపించు|pampu):\s*(.{1,300})$""",
+            """^([\p{L}\p{M}\p{N}+ ._-]{1,80}?)\s*(?:కి|కు| ki)\s+(?:whatsapp|వాట్సాప్)(?:లో| lo)?\s+(?:message|మెసేజ్|మెసేజి)\s+(?:పంపు|పంపించు|పంపేయ్|pampu)\s*[:,-]?\s+(.{1,300})$""",
             RegexOption.IGNORE_CASE).matchEntire(original)
         if (regionalMessage != null)
             return Action("whatsapp_draft", Draft(
                 regionalMessage.groupValues[1].trim(),
-                regionalMessage.groupValues[2].trim()))
+                regionalMessage.groupValues[2].trim(), explicitSend = true))
 
         val regionalCall = Regex(
             """^([\p{L}\p{M}\p{N}+ ._-]{1,80}?) (?:కి|కు|ki) (?:whatsapp|వాట్సాప్) (video|voice|వీడియో|వాయిస్) (?:call chey|call cheyyi|కాల్ చేయి|కాల్ చెయ్)$""",
@@ -425,7 +425,14 @@ internal object DirectDeviceCommand {
             ?: Regex("^(?:whatsapp|message) (.{1,80}?) (?:on whatsapp )?(?:saying|message) (.{1,500})$",RegexOption.IGNORE_CASE).matchEntire(original)
             ?: Regex("^(?:send (?:a )?whatsapp message to|whatsapp message to|send whatsapp to|whatsapp to) ([\\p{L}\\p{M}\\p{N}+_-]{1,80}) (?:that |saying )?(.{1,500})$",RegexOption.IGNORE_CASE).matchEntire(original)
             ?: Regex("^([\\p{L}\\p{M}\\p{N}+_-]{1,80}) ko whatsapp (?:message|msg)?\\s*(?:bhejo|karo|bhej do)\\s*(.{1,500})$",RegexOption.IGNORE_CASE).matchEntire(original)
-        if (msg != null) return Action("whatsapp_draft",Draft(msg.groupValues[1].trim(),msg.groupValues[2].trim()))
+        if (msg != null) {
+            val send = Regex("^(?:send (?:a )?whatsapp message to|send whatsapp to)\\s+", RegexOption.IGNORE_CASE)
+                .containsMatchIn(original) ||
+                Regex("""^[\p{L}\p{M}\p{N}+_-]{1,80} ko whatsapp (?:message|msg)?\s*(?:bhejo|bhej do)\s+""", RegexOption.IGNORE_CASE)
+                    .containsMatchIn(original)
+            return Action("whatsapp_draft", Draft(msg.groupValues[1].trim(), msg.groupValues[2].trim(),
+                typingOnly = !send, explicitSend = send))
+        }
         val wa = Regex("^(?:whatsapp (voice|video) call|(?:make (?:a )?)?(voice|video) call on whatsapp) (?:to )?(.{1,80})$",RegexOption.IGNORE_CASE).matchEntire(original)
         if (wa != null) return Action("whatsapp_call",WhatsAppCall(wa.groupValues[3].trim(),
             (wa.groupValues[1]+wa.groupValues[2]).equals("video",true)))

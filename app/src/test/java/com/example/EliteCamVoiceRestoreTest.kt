@@ -242,6 +242,20 @@ class EliteCamVoiceRestoreTest {
         assertNull(p.parse("ఇన్స్టాగ్రామ్ ఓపెన్ చేయకు"))
     }
 
+    @Test fun explicitMessageSendAndDraftRemainDistinct() {
+        val parser = com.example.ai.DirectDeviceCommand
+        fun draft(command: String) = requireNotNull(parser.parse(command)).argument as com.example.ai.DirectDeviceCommand.Draft
+        val send = draft("రమేష్ కి వాట్సాప్ మెసేజ్ పంపు Hello")
+        assertTrue(send.explicitSend)
+        assertFalse(send.typingOnly)
+        assertEquals("Hello", send.message)
+        assertEquals("రమేష్", send.target)
+        assertTrue(draft("send whatsapp message to Ravi: Hello").explicitSend)
+        assertTrue(draft("రమేష్ కి వాట్సాప్ మెసేజ్ టైప్ చేయి: Hello").typingOnly)
+        assertFalse(draft("whatsapp message to Ravi: Hello").explicitSend)
+        assertNull(parser.parse("రమేష్ కి వాట్సాప్ మెసేజ్ పంపు వద్దు"))
+    }
+
     @Test fun localBrightnessKeepsItsPercentContract() {
         val command = requireNotNull(com.example.ai.DirectDeviceCommand.parse("brightness half"))
         assertEquals(com.example.ai.DirectDeviceCommand.Action("set_brightness", 50), command)

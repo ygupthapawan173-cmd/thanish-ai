@@ -8,16 +8,10 @@ data class LocalRouteResult(val replyText: String, val executedTool: String, val
 class LocalCommandRouter(
     private val executor: DeviceActionExecutor
 ) {
-    private data class PendingDraft(val recipient: String, val label: String, val body: String, val expiresAt: Long)
-    private val pendingDraft = java.util.concurrent.atomic.AtomicReference<PendingDraft?>(null)
     private data class ContactChoice(val action: DirectDeviceCommand.Action, val choices: List<com.example.control.ContactMatch>, val expiresAt: Long)
     private val pendingContact = java.util.concurrent.atomic.AtomicReference<ContactChoice?>(null)
-    internal fun awaitingConfirmation(): Boolean = pendingDraft.get()?.let {
-        android.os.SystemClock.elapsedRealtime() < it.expiresAt
-    } == true
 
     internal fun handlesFollowUp(raw: String): Boolean {
-        if (awaitingConfirmation() && DirectDeviceCommand.confirmation(raw) != null) return true
         val pending = pendingContact.get() ?: return false
         return android.os.SystemClock.elapsedRealtime() < pending.expiresAt &&
             (DirectDeviceCommand.confirmation(raw) != null ||
@@ -69,17 +63,15 @@ class LocalCommandRouter(
         val verifiedLabel = if (ambiguousLabel) recipient.phoneNumber else recipient.displayName
         if (action.tool=="whatsapp_draft") {
             val draft = action.argument as DirectDeviceCommand.Draft
-            if (draft.typingOnly) {
-                val out = executor.executeExplicitTool("whatsapp_draft", JSONObject()
-                    .put("target", recipient.phoneNumber).put("recipient_label", verifiedLabel)
-                    .put("message", draft.message), allowed, approvedDraft = true, draftOnly = true)
-                return LocalRouteResult(out.responseJson.optString("result"), "whatsapp_draft",
-                    verified = out.responseJson.optBoolean("verified"),
-                    status = out.responseJson.optString("status", "unverified"))
-            }
-            pendingDraft.set(PendingDraft(recipient.phoneNumber,verifiedLabel,draft.message,android.os.SystemClock.elapsedRealtime()+30_000L))
-            return LocalRouteResult("Draft ready for ${recipient.displayName}: ${draft.message}. Should I send it? Say yes or no.",
-                "whatsapp_draft",status="pending_confirmation")
+            // The current, locally parsed request plus a resolved recipient authorizes
+            // only its exact draft. A non-send request never presses Send.
+            val out = executor.executeExplicitTool("whatsapp_draft", JSONObject()
+                .put("target", recipient.phoneNumber).put("recipient_label", verifiedLabel)
+                .put("message", draft.message), allowed, approvedDraft = true,
+                draftOnly = draft.typingOnly || !draft.explicitSend)
+            return LocalRouteResult(out.responseJson.optString("result"), "whatsapp_draft",
+                verified = out.responseJson.optBoolean("verified"),
+                status = out.responseJson.optString("status", "unverified"))
         }
         val args = arguments(action)
         when(action.tool) {
@@ -161,19 +153,6 @@ class LocalCommandRouter(
                 return choicePrompt(contact)
             }
         }
-        val pending = pendingDraft.getAndSet(null)
-        val confirmation = DirectDeviceCommand.confirmation(rawPrompt)
-        if (pending != null && confirmation != null) {
-            if (!confirmation) return LocalRouteResult("WhatsApp draft cancelled. Nothing sent.", "whatsapp_draft", status = "cancelled")
-            if (!allowed() || !executor.foregroundActionAllowed() ||
-                android.os.SystemClock.elapsedRealtime() >= pending.expiresAt)
-                return LocalRouteResult("WhatsApp draft expired. Request it again.", "whatsapp_draft", status = "blocked")
-            val result = executor.executeExplicitTool("whatsapp_draft", JSONObject()
-                .put("target",pending.recipient).put("recipient_label",pending.label).put("message",pending.body), allowed, approvedDraft = true)
-            return LocalRouteResult(result.responseJson.optString("result"),"whatsapp_draft",
-                verified=result.responseJson.optBoolean("verified"),
-                status=result.responseJson.optString("status","unverified"))
-        }
         val plan = DirectDeviceCommand.parsePlan(rawPrompt) ?: return null
         val messages = mutableListOf<String>()
         val executed = mutableListOf<String>()
@@ -199,7 +178,15 @@ class LocalCommandRouter(
                     }
                     if (!allowed() || !executor.foregroundActionAllowed()) return LocalRouteResult("Command authorization expired.",action.tool,status="blocked")
                     if (candidates.isEmpty()) return LocalRouteResult("I couldn't find a phone number for $target.",action.tool,status="failed")
-                    if (candidates.size==1) return routeContact(action,candidates.single(),allowed)
+                    if (candidates.size == 1) {
+                        val exactRequired = action.tool == "whatsapp_draft" &&
+                            (action.argument as DirectDeviceCommand.Draft).explicitSend
+                        val exact = !exactRequired || kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            executor.phoneControl.resolveExplicitRecipient(target)?.phoneNumber == candidates.single().phoneNumber
+                        }
+                        if (exact) return routeContact(action, candidates.single(), allowed)
+                        // A single fuzzy contact match is not sufficient for automatic sending.
+                    }
                     val choice = ContactChoice(action,candidates.take(3),android.os.SystemClock.elapsedRealtime()+30_000L)
                     pendingContact.set(choice)
                     return choicePrompt(choice)
