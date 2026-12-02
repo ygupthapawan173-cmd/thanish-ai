@@ -37,7 +37,12 @@ class V105SmartActionTest {
             p.parse("WhatsApp 2 open chey"))
         assertEquals(p.parse("WhatsApp video call Ravi"),
             p.parse("Ravi ki whatsapp video call chey"))
+        // Explicit send is equivalent across languages; a draft is deliberately different.
+        assertEquals(p.parse("send WhatsApp message to Ravi: Hello"),
+            p.parse("Ravi ki whatsapp message pampu: Hello"))
         assertEquals(p.parse("WhatsApp message to Ravi: Hello"),
+            p.parse("type WhatsApp message to Ravi: Hello"))
+        assertNotEquals(p.parse("WhatsApp message to Ravi: Hello"),
             p.parse("Ravi ki whatsapp message pampu: Hello"))
         assertNull(p.parse("do not open WhatsApp 2"))
         assertEquals("failed",
@@ -74,7 +79,8 @@ class V105SmartActionTest {
         assertEquals(com.example.ai.DirectDeviceCommand.Action("go_background"),p.parse("background ki vellu"))
         assertEquals(com.example.ai.DirectDeviceCommand.Action("whatsapp_call",com.example.ai.DirectDeviceCommand.WhatsAppCall("Ravi",false)),p.parse("WhatsApp call Ravi"))
         assertNull(p.parse("call him"))
-        assertEquals(com.example.ai.DirectDeviceCommand.Action("whatsapp_draft",com.example.ai.DirectDeviceCommand.Draft("Ravi","Hello")),p.parse("WhatsApp message to Ravi: Hello"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("whatsapp_draft",com.example.ai.DirectDeviceCommand.Draft("Ravi","Hello", typingOnly = true)),p.parse("WhatsApp message to Ravi: Hello"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("whatsapp_draft",com.example.ai.DirectDeviceCommand.Draft("Ravi","Hello", explicitSend = true)),p.parse("send WhatsApp message to Ravi: Hello"))
         assertEquals(com.example.ai.DirectDeviceCommand.Action("whatsapp_call",com.example.ai.DirectDeviceCommand.WhatsAppCall("Ravi",true)),p.parse("WhatsApp video call Ravi"))
         assertEquals(true,p.confirmation("అవును"))
         assertEquals(false,p.confirmation("వద్దు"))
