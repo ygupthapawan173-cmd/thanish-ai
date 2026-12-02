@@ -65,6 +65,15 @@ internal object DirectDeviceCommand {
             return Action("youtube_subscribe")
         if (q in setOf("play first video","play the first video","open first youtube result","click first youtube result","play first youtube result","first video play karo")) return Action("youtube_first_result")
         val clone = Regex("^(?:open|launch) (?:the )?([\\p{L}\\p{M}\\p{N} ._-]{1,60}?) (?:app |instance |clone |number )?(1|2|one|two|first|second)$").matchEntire(q)
+        val regionalClone = Regex(
+            """^([\p{L}\p{M}\p{N} ._-]{1,60}?) (1|2) (?:open chey|open cheyyi|ఓపెన్ చేయి|తెరువు)$"""
+        ).matchEntire(q)
+        if (regionalClone != null) {
+            val label = SmartActionPolicy.canonicalAppLabel(regionalClone.groupValues[1])
+            if (!Regex("""\b(and|then|or|not|delete|send|pay|if)\b""").containsMatchIn(label))
+                return Action("open_app_instance",
+                    AppInstance(label,regionalClone.groupValues[2].toInt()))
+        }
         if (clone != null) {
             val label = SmartActionPolicy.canonicalAppLabel(clone.groupValues[1].trim())
             if (label.isNotBlank() && !Regex("\\b(and|then|or|not|delete|send|pay|if)\\b").containsMatchIn(label))
@@ -113,6 +122,18 @@ internal object DirectDeviceCommand {
         val section = Regex("^(?:open|launch) (wifi|wi-fi|internet|bluetooth|display|brightness|sound|volume|battery|accessibility|general) settings$").matchEntire(q)
         if (section != null) return Action("open_system_settings",section.groupValues[1])
         if (q in setOf("open settings","launch settings","సెట్టింగ్స్ ఓపెన్ చేయి","సెట్టింగ్స్ తెరువు")) return Action("open_system_settings","general")
+        val teluguPlay = Regex(
+            """^(.{1,160}?) (?:యూట్యూబ్‌లో|యూట్యూబ్లో|youtube lo) (?:ప్లే చేయి|ప్లే చెయ్|play chey|play cheyyi)$""",
+            RegexOption.IGNORE_CASE).matchEntire(original)
+        if (teluguPlay != null)
+            return Action("youtube_play", teluguPlay.groupValues[1].trim())
+
+        val teluguSearch = Regex(
+            """^(.{1,160}?) (?:యూట్యూబ్‌లో|యూట్యూబ్లో|youtube lo) (?:సెర్చ్ చేయి|సెర్చ్ చెయ్|search chey|search cheyyi)$""",
+            RegexOption.IGNORE_CASE).matchEntire(original)
+        if (teluguSearch != null)
+            return Action("youtube_search", teluguSearch.groupValues[1].trim())
+
         val youtubePlay = Regex("^play (?:on|in|from) youtube (.{1,160})$",RegexOption.IGNORE_CASE).matchEntire(original)
             ?: Regex("^play (.{1,160}) (?:on|in|from) youtube$",RegexOption.IGNORE_CASE).matchEntire(original)
             ?: Regex("^open youtube (?:and |& )?play (.{1,160})$",RegexOption.IGNORE_CASE).matchEntire(original)
@@ -141,6 +162,23 @@ internal object DirectDeviceCommand {
                 if (urls.all { it != null }) return Action("open_website",urls.filterNotNull().distinct())
             }
         }
+        val regionalMessage = Regex(
+            """^([\p{L}\p{M}\p{N}+ ._-]{1,80}?) (?:కి|కు|ki) (?:whatsapp|వాట్సాప్) (?:message|మెసేజ్) (?:పంపు|పంపించు|pampu):\s*(.{1,300})$""",
+            RegexOption.IGNORE_CASE).matchEntire(original)
+        if (regionalMessage != null)
+            return Action("whatsapp_draft", Draft(
+                regionalMessage.groupValues[1].trim(),
+                regionalMessage.groupValues[2].trim()))
+
+        val regionalCall = Regex(
+            """^([\p{L}\p{M}\p{N}+ ._-]{1,80}?) (?:కి|కు|ki) (?:whatsapp|వాట్సాప్) (video|voice|వీడియో|వాయిస్) (?:call chey|call cheyyi|కాల్ చేయి|కాల్ చెయ్)$""",
+            RegexOption.IGNORE_CASE).matchEntire(original)
+        if (regionalCall != null)
+            return Action("whatsapp_call", WhatsAppCall(
+                regionalCall.groupValues[1].trim(),
+                regionalCall.groupValues[2].lowercase(java.util.Locale.ROOT)
+                    in setOf("video","వీడియో")))
+
         val msg = Regex("^(?:send (?:a )?whatsapp message to|whatsapp message to|message on whatsapp to) ([^:\\n]{1,80}):\\s*(.{1,500})$",RegexOption.IGNORE_CASE).matchEntire(original)
             ?: Regex("^(?:whatsapp|message) (.{1,80}?) (?:on whatsapp )?(?:saying|message) (.{1,500})$",RegexOption.IGNORE_CASE).matchEntire(original)
             ?: Regex("^(?:send (?:a )?whatsapp message to|whatsapp message to|send whatsapp to|whatsapp to) ([\\p{L}\\p{M}\\p{N}+_-]{1,80}) (?:that |saying )?(.{1,500})$",RegexOption.IGNORE_CASE).matchEntire(original)

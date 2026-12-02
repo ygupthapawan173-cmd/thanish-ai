@@ -29,6 +29,22 @@ class V105SmartActionTest {
         assertNull(p.parse("కెమెరా ఓపెన్ చేయకు"))
     }
 
+    @Test fun regionalCommandParity() {
+        val p = com.example.ai.DirectDeviceCommand
+        assertEquals(p.parse("play Telugu songs on YouTube"),
+            p.parse("Telugu songs youtube lo play chey"))
+        assertEquals(p.parse("open WhatsApp 2"),
+            p.parse("WhatsApp 2 open chey"))
+        assertEquals(p.parse("WhatsApp video call Ravi"),
+            p.parse("Ravi ki whatsapp video call chey"))
+        assertEquals(p.parse("WhatsApp message to Ravi: Hello"),
+            p.parse("Ravi ki whatsapp message pampu: Hello"))
+        assertNull(p.parse("do not open WhatsApp 2"))
+        assertEquals("failed",
+            com.example.ai.AgentExecutionPolicy.resultStatus(
+                "navigate_device", "Failed back."))
+    }
+
     @Test fun hardwareOutcomesAndExplicitChains() {
         val policy = com.example.ai.AgentExecutionPolicy
         assertEquals("verified", policy.resultStatus("toggle_flashlight", "Flashlight turned OFF."))

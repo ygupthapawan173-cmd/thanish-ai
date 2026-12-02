@@ -143,6 +143,7 @@ class LocalCommandRouter(
             val result = executor.executeExplicitTool("whatsapp_draft", JSONObject()
                 .put("target",pending.recipient).put("recipient_label",pending.label).put("message",pending.body), allowed, approvedDraft = true)
             return LocalRouteResult(result.responseJson.optString("result"),"whatsapp_draft",
+                verified=result.responseJson.optBoolean("verified"),
                 status=result.responseJson.optString("status","unverified"))
         }
         val plan = DirectDeviceCommand.parsePlan(rawPrompt) ?: return null

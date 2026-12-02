@@ -62,6 +62,13 @@ object AgentExecutionPolicy {
             (m.contains("is off.") && !m.startsWith("flashlight turned")) ||
             m.startsWith("no rear flashlight") || m.startsWith("could not") ||
             m.startsWith("invalid") || m.startsWith("unable") || m.startsWith("no installed app") ||
+            m.startsWith("accessibility unavailable") ||
+            m.startsWith("accessibility automation service is off") ||
+            m.startsWith("device locked") ||
+            m.startsWith("failed ") ||
+            m.startsWith("scroll unavailable") ||
+            m.startsWith("app instance not available") ||
+            m.startsWith("app instance 2 is not available") ||
             m.startsWith("multiple apps matched") || m.contains("missing or ambiguous")) return "failed"
         return when (tool) {
             "open_app" -> if (m.startsWith("app foreground verified: ")) "verified" else "dispatched_unverified"

@@ -299,9 +299,12 @@ class PanduAiRepository(
     // Live returns the excerpts on its own socket. Only Telugu query normalization may use a bounded free text call.
     internal suspend fun searchLiveWeb(query: String): Result<WebResearchResult> {
         val current = settingsProvider()
-        if (!current.webSearchGrounding || current.zeroQuotaWebSearch || !current.cloudAudioConsentGranted || current.micPrivacyMuted) {
-            return Result.failure(IOException("Web search is disabled"))
-        }
+        if (!current.webSearchGrounding)
+            return Result.failure(IOException("Web search is off in Settings"))
+        if (current.zeroQuotaWebSearch)
+            return Result.failure(IOException("Use the built-in free search route"))
+        if (!current.cloudAudioConsentGranted || current.micPrivacyMuted)
+            return Result.failure(IOException("Cloud voice session unavailable"))
         val normalized = if (current.zeroQuotaWebSearch) SmartAiTaskRouter.cleanPublicSearchQuery(query)
             else normalizePublicSearchQuery(query, slotManager.getOrderedChatSlots(), current)
         val started = System.nanoTime()
