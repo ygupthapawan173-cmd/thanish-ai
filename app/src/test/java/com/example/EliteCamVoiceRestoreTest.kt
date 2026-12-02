@@ -320,6 +320,27 @@ class EliteCamVoiceRestoreTest {
         assertTrue(sent.isEmpty())
     }
 
+    @Test fun directLiveRouteMemoSkipsRepeatedClassificationButRechecksNewInput() {
+        val memo = com.example.ai.LiveSearchProtocol.DirectRouteMemo()
+        var checks = 0
+        val decide: (String) -> Boolean = { command ->
+            checks++
+            command == "gold price today"
+        }
+        assertFalse(memo.shouldRoute("hello", false, decide))
+        assertFalse(memo.shouldRoute("hello", false, decide))
+        assertEquals(1, checks)
+        assertFalse(memo.shouldRoute("hello", true, decide))
+        assertEquals(2, checks)
+        assertTrue(memo.shouldRoute("gold price today", true, decide))
+        assertEquals(3, checks)
+        assertFalse(memo.shouldRoute("hello", true, decide))
+        assertEquals(4, checks)
+        memo.clear()
+        assertFalse(memo.shouldRoute("hello", true, decide))
+        assertEquals(5, checks)
+    }
+
     @Test fun regionalOrdinaryCommandsUseLocalRouteWithoutModelApproval() {
         val p = com.example.ai.DirectDeviceCommand
         assertEquals(p.parse("brightness up"), p.parse("brightness penchu"))

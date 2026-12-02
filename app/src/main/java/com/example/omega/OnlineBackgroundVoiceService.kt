@@ -380,8 +380,6 @@ class OnlineBackgroundVoiceService : Service() {
     }
 
     private fun handleWakeTriggered(wakeDetectedAtMs: Long, inlineCommand: String) {
-        voiceDiagnosticChain = java.util.UUID.randomUUID().toString()
-        voiceStage("Wake detected; starting acknowledgement")
         val settings = prefs.settings.value
         val locked = !screenReady()
         lockedVoiceSession = locked && lockedConversationAllowed()
@@ -418,6 +416,10 @@ class OnlineBackgroundVoiceService : Service() {
         // but the existing capture gate keeps the mic closed until acknowledgement ends.
         publish(if (locked) "Local voice acknowledgement" else "Acknowledging")
         PreloadedAckPlayer.playImmediateAck(this, settings.languageTag, wakeDetectedAtMs, finishAck)
+        // Acknowledge on the #281 fast path before diagnostic allocation/formatting.
+        // The completion callback is posted to main, so the chain is ready before it runs.
+        voiceDiagnosticChain = "wake-${wakeDetectedAtMs}-${token}"
+        voiceStage("Wake detected; acknowledgement scheduled")
         if ((!locked || lockedVoiceSession) && inlineCommand.isBlank()) startNativeLiveIfAllowed()
     }
 
