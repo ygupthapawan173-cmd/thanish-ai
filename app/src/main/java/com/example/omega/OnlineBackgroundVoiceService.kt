@@ -488,6 +488,10 @@ class OnlineBackgroundVoiceService : Service() {
             deviceEnabledProvider = { prefs.settings.value.nativeLiveDeviceControl && allowedOnlineAction() &&
                 HandsFreeWakePolicy.localActionAllowed(screenReady(), lockedVoiceSession, prefs.settings.value.biometricSafetyLock) },
             deviceTool = { command, allowed -> repository.executeLiveDeviceCommand(command, allowed) },
+            silentExecutionProvider = { prefs.settings.value.silentExecution },
+            liveToolEnabledProvider = { prefs.settings.value.nativeLiveDeviceControl && allowedOnlineAction() &&
+                HandsFreeWakePolicy.localActionAllowed(screenReady(), lockedVoiceSession, prefs.settings.value.biometricSafetyLock) },
+            liveTool = { name, args, allowed -> repository.executeLiveTool(name, args, allowed) },
             onRoutedInput = { command ->
                 if (phase == "Live" && allowedOnlineAction()) {
                     phase = "Listening"

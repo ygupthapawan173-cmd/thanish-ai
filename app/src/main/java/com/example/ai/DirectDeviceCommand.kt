@@ -1,19 +1,222 @@
 package com.example.ai
 
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Exact ELITE CAM (com.jarvis.assistant 1.8.7) Gemini function declarations.
+ * The catalog is shared by the foreground model schema and the Live bridge so
+ * both routes speak the original tool language instead of repo-internal names.
+ */
+internal object EliteCamTools {
+    val names: Set<String> = linkedSetOf(
+        "open_app", "open_website", "search_in_chrome", "search_and_play_youtube",
+        "search_youtube", "youtube_accessibility_action", "media_playback_control",
+        "send_whatsapp_message", "whatsapp_call", "call_contact", "set_volume",
+        "set_brightness", "builtin_chrome_search", "go_to_background", "set_flashlight",
+        "click_ui_element", "type_text", "scroll_screen", "press_key", "task_completed",
+        "inspect_screen"
+    )
+
+    fun isElite(name: String): Boolean = name in names
+
+    private fun prop(type: String, description: String, enum: List<String>? = null): JSONObject =
+        JSONObject().put("type", type).put("description", description).apply {
+            if (enum != null) put("enum", JSONArray(enum))
+        }
+
+    private fun add(
+        out: JSONArray,
+        name: String,
+        description: String,
+        properties: Map<String, JSONObject> = emptyMap(),
+        required: List<String> = emptyList()
+    ) {
+        val declaration = JSONObject().put("name", name).put("description", description)
+        if (properties.isNotEmpty()) {
+            val params = JSONObject().put("type", "OBJECT").put("properties", JSONObject().apply {
+                properties.forEach { (key, value) -> put(key, value) }
+            })
+            if (required.isNotEmpty()) params.put("required", JSONArray(required))
+            declaration.put("parameters", params)
+        }
+        out.put(declaration)
+    }
+
+    /** The original 21 declarations, in the original order. */
+    fun declarations(): JSONArray = JSONArray().apply {
+        add(this, "open_app",
+            "Opens an app installed on the user's phone, e.g. YouTube, WhatsApp, Camera, Settings. If multiple instances exist, app_number specifies 1 or 2.",
+            mapOf("app_name" to prop("STRING", "The name of the app to open (e.g. \"YouTube\", \"WhatsApp\", \"Instagram\")."),
+                "app_number" to prop("INTEGER", "Optional 1-based index (1 or 2) when opening a dual/cloned app instance.")),
+            listOf("app_name"))
+        add(this, "open_website",
+            "Opens one or more websites/URLs in Google Chrome in separate tabs. Use whenever the user asks to open a website, visit a URL, or open multiple websites/URLs in different tabs.",
+            mapOf("urls" to prop("ARRAY", "Array of website URLs or domain names to open, each in its own tab (e.g. [\"github.com\", \"names21st.dev\"]).").put("items", JSONObject().put("type", "STRING")),
+                "query" to prop("STRING", "Optional string containing the website URL(s) or query.")))
+        add(this, "search_in_chrome",
+            "Opens Google Chrome and searches for a topic/question, or opens a website URL in a tab (e.g. \"search xyz in Chrome\", \"google xyz\").",
+            mapOf("query" to prop("STRING", "Query or topic to search in Google Chrome, or website URL.")), listOf("query"))
+        add(this, "search_and_play_youtube",
+            "Searches YouTube and IMMEDIATELY OPENS AND PLAYS the requested video or song. Use whenever the user directly commands you to PLAY a video or song. If the user says 'play', ALWAYS use this tool, NEVER search_youtube.",
+            mapOf("query" to prop("STRING", "What video/song to search for and immediately play, e.g. \"Tum Hi Ho Arijit Singh\".")), listOf("query"))
+        add(this, "search_youtube",
+            "Opens YouTube and searches for a topic/query, displaying the SEARCH RESULTS SCREEN ONLY WITHOUT auto-playing or tapping any video. Use ONLY when the user explicitly asks to SEARCH on YouTube without asking to play.",
+            mapOf("query" to prop("STRING", "The query/topic to search on YouTube, e.g. \"Python tutorial\", \"latest news\".")), listOf("query"))
+        add(this, "youtube_accessibility_action",
+            "Performs an in-app YouTube action using accessibility: skipping an ad ('skip_ad'), liking the video ('like'), subscribing to the channel ('subscribe'), opening the channel ('open_channel'), or toggling fullscreen ('fullscreen').",
+            mapOf("action" to prop("STRING", "YouTube action.", listOf("skip_ad", "like", "subscribe", "open_channel", "fullscreen", "click_first"))),
+            listOf("action"))
+        add(this, "media_playback_control",
+            "Controls whatever video/audio is currently playing (e.g. YouTube): play, pause, next, previous, stop.",
+            mapOf("action" to prop("STRING", "Playback action.", listOf("play", "pause", "next", "previous", "stop"))),
+            listOf("action"))
+        add(this, "send_whatsapp_message",
+            "Opens WhatsApp and queues sending a text to a named contact (e.g. \"message Rahul that I will be late\"). The tool response distinguishes opening/queuing from a verified send; inspect the current chat before claiming the message was sent. If 2 WhatsApp apps exist and app_number is not specified, ask the user which one.",
+            mapOf("recipient_name" to prop("STRING", "Name of the contact as spoken by the user (e.g. \"Rahul\", \"Priya\", \"Dad\")."),
+                "message" to prop("STRING", "The text message content to send to the recipient."),
+                "app_number" to prop("INTEGER", "Optional 1-based index (1 or 2) if dual WhatsApp is installed."),
+                "confirmed" to prop("BOOLEAN", "True if user already confirmed sending.")),
+            listOf("recipient_name", "message"))
+        add(this, "whatsapp_call",
+            "Initiates a WhatsApp voice call or WhatsApp video call to a contact (e.g. \"WhatsApp call Mom\", \"WhatsApp video call Rahul\").",
+            mapOf("recipient_name" to prop("STRING", "Name of the contact to call as spoken by the user."),
+                "call_type" to prop("STRING", "\"voice\" for voice call or \"video\" for video call."),
+                "app_number" to prop("INTEGER", "Optional 1-based index (1 or 2) if dual WhatsApp is installed."),
+                "confirmed" to prop("BOOLEAN", "True if user already confirmed calling.")),
+            listOf("recipient_name", "call_type"))
+        add(this, "call_contact",
+            "Places a standard phone call to a saved contact by spoken name, e.g. \"call mom\", \"call Rahul\", \"phone Dad\".",
+            mapOf("contact_name" to prop("STRING", "The contact's name as the user said it, e.g. \"mom\", \"Rahul\".")),
+            listOf("contact_name"))
+        add(this, "set_volume",
+            "Adjusts media volume on device. Supports relative commands ('increase', 'decrease') or exact level ('set').",
+            mapOf("action" to prop("STRING", "Action to perform: 'increase', 'decrease', or 'set'."),
+                "percentage" to prop("INTEGER", "Target percentage level from 0 to 100 if specified.")),
+            listOf("action"))
+        add(this, "set_brightness",
+            "Adjusts screen brightness on device. Supports relative commands ('increase', 'decrease') or exact level ('set').",
+            mapOf("action" to prop("STRING", "Action to perform: 'increase', 'decrease', or 'set'."),
+                "percentage" to prop("INTEGER", "Target percentage level from 0 to 100 if specified.")),
+            listOf("action"))
+        add(this, "builtin_chrome_search",
+            "Performs invisible, background web research using JARVIS's built-in Chrome engine. Use whenever the user asks a question, topic, real-time factual query, news, weather, or live information that you don't know off-hand.",
+            mapOf("query" to prop("STRING", "Search query or topic to look up on the web.")), listOf("query"))
+        add(this, "go_to_background",
+            "Sends JARVIS to the background, minimizes the app to the home screen, and enters standby wake-word listening. Use immediately whenever user says 'go to background', 'go background', 'minimize', 'close', 'background me jao', 'go to home screen', 'go to sleep', or 'enter standby'.")
+        add(this, "set_flashlight",
+            "Turns the phone's torch or flashlight on or off. ALWAYS call this tool unconditionally whenever the user commands to turn on, enable, turn off, or disable the torch/flashlight.",
+            mapOf("enabled" to prop("BOOLEAN", "True to turn on the torch/flashlight, false to turn it off.")), listOf("enabled"))
+        add(this, "click_ui_element",
+            "Clicks or toggles a specific UI button, switch, link, icon, tab, or element. Prefer a unique current element_id or target_name. When Screen Share is active, normalized coordinates x/y (0-1000) may be used for a clearly visible unlabeled target; the tool checks the hit target and returns whether a screen change was verified. Never treat a dispatched gesture alone as proof of success.",
+            mapOf("target_name" to prop("STRING", "Label, text, icon name, or description of the UI element to click (e.g., 'Generate', 'Arrow', 'Video', 'Search', 'Install')."),
+                "x" to prop("INTEGER", "Normalized X coordinate (0-1000) of the visual center of the element on screen."),
+                "y" to prop("INTEGER", "Normalized Y coordinate (0-1000) of the visual center of the element on screen."),
+                "element_id" to prop("INTEGER", "Optional 1-based element ID if known from current screen state summary."),
+                "is_toggle" to prop("BOOLEAN", "True if flipping a toggle switch or checkbox."),
+                "description" to prop("STRING", "Additional visual context.")),
+            listOf("target_name"))
+        add(this, "type_text",
+            "Types text into a grounded input field. The result is successful only when the text is read back from the target; a clipboard paste or dispatched gesture alone is not proof. Never report text entered unless success=true and verified=true.",
+            mapOf("text" to prop("STRING", "The exact text query or prompt to type."),
+                "x" to prop("INTEGER", "Normalized X coordinate (0-1000) of the text box center on screen."),
+                "y" to prop("INTEGER", "Normalized Y coordinate (0-1000) of the text box center on screen."),
+                "target_input_name" to prop("STRING", "Optional name or hint of the input field (e.g., 'What do you want to create', 'Search')."),
+                "submit" to prop("BOOLEAN", "Whether to submit or press enter after typing.")),
+            listOf("text"))
+        add(this, "scroll_screen",
+            "Scrolls the active screen in a given direction to reveal elements that are offscreen. Supports gentle line-by-line scrolling for inspecting photos and lists.",
+            mapOf("direction" to prop("STRING", "Direction to scroll: 'down', 'up', 'left', or 'right'."),
+                "distance" to prop("STRING", "Optional scroll distance: 'small' (gentle line-by-line scroll), 'medium' (half screen), or 'large' (full page). Defaults to 'small'.")),
+            listOf("direction"))
+        add(this, "press_key",
+            "Executes system-level navigation gestures: 'back', 'home', or 'recents'.",
+            mapOf("key" to prop("STRING", "The system action: 'back', 'home', or 'recents'.")), listOf("key"))
+        add(this, "task_completed",
+            "Call this tool only after the user's requested task is visibly confirmed complete. Do not call it right after typing into a search bar; when searching for a chat or file, first open the matching result and verify the resulting screen.",
+            mapOf("summary" to prop("STRING", "Brief summary of what was completed.")), listOf("summary"))
+        add(this, "inspect_screen",
+            "Reads the foreground app, screen title, and accessible UI elements (text, buttons, tabs). This tool returns accessibility text, not a visual image. Only claim live visual access when Screen Share is confirmed active and a recent captured frame has been received.")
+    }
+
+    private fun looksLikeYouTubePlayIntent(query: String): Boolean {
+        val q = query.trim().lowercase(java.util.Locale.ROOT)
+        if (q.isBlank()) return false
+        return q.startsWith("play ") ||
+            q in setOf("play", "video", "play video", "a video", "song", "play song", "a song", "music") ||
+            q.endsWith(" chalao") || q.endsWith(" bajao")
+    }
+
+    private fun stripLeadingPlay(query: String): String =
+        query.replace(Regex("(?i)^play\\s+"), "").trim().ifBlank { query.trim() }
+
+    /**
+     * Converts an original ELITE CAM call into the repo-internal executor
+     * contract without changing the user's arguments or widening permissions.
+     */
+    fun normalize(name: String, args: JSONObject): Pair<String, JSONObject> {
+        val out = JSONObject(args.toString())
+        return when (name) {
+            "send_whatsapp_message" -> "whatsapp_draft" to out.apply {
+                if (!has("target")) put("target", optString("recipient_name"))
+                if (!has("recipient_label")) put("recipient_label", optString("recipient_name"))
+            }
+            "whatsapp_call" -> "whatsapp_call" to out.apply {
+                if (!has("target")) put("target", optString("recipient_name"))
+                if (!has("recipient_label")) put("recipient_label", optString("recipient_name"))
+                if (!has("video")) put("video", optString("call_type", "voice").equals("video", true))
+            }
+            "call_contact" -> "dial_contact" to JSONObject().apply {
+                put("contact_or_number", out.optString("contact_name"))
+            }
+            "search_in_chrome" -> "browser_search" to out
+            "builtin_chrome_search" -> "live_web_search" to out
+            "search_and_play_youtube" -> "youtube_play" to out.apply {
+                put("query", stripLeadingPlay(optString("query")))
+            }
+            // Original ELITE CAM reroutes a play-intent search to immediate playback.
+            "search_youtube" -> if (looksLikeYouTubePlayIntent(out.optString("query")))
+                "youtube_play" to out.apply { put("query", stripLeadingPlay(optString("query"))) }
+            else "youtube_search" to out
+            "media_playback_control" -> "media_control" to out.apply {
+                put("action", optString("action").lowercase(java.util.Locale.ROOT))
+            }
+            "set_volume" -> "set_volume_action" to out
+            "set_brightness" -> "set_brightness_action" to out
+            "set_flashlight" -> "toggle_flashlight" to out
+            "go_to_background" -> "go_background" to out
+            "youtube_accessibility_action" -> "youtube_accessibility_action" to out.apply {
+                put("action", optString("action").lowercase(java.util.Locale.ROOT))
+            }
+            "press_key" -> "press_key" to out
+            "open_website" -> {
+                if (!out.has("urls") && out.optString("query").isNotBlank()) {
+                    out.put("urls", JSONArray().put(out.optString("query")))
+                }
+                "open_website" to out
+            }
+            else -> name to out
+        }
+    }
+}
+
 /** Only explicit, bounded utterances may cause a local device action. */
 internal object DirectDeviceCommand {
     data class Action(val tool: String, val argument: Any? = null)
     val liveHardwareTools = setOf("toggle_flashlight", "set_media_volume", "adjust_media_volume", "get_battery_status",
-        "set_brightness", "adjust_brightness", "media_control")
+        "set_brightness", "adjust_brightness", "media_control", "set_volume_action", "set_brightness_action")
     val liveForegroundTools = setOf("open_app", "set_timer", "open_system_settings", "open_website",
         "browser_search", "youtube_search", "youtube_play", "youtube_fullscreen", "go_background", "navigate_device",
-        "scroll_screen", "open_app_instance", "youtube_subscribe", "youtube_first_result")
+        "scroll_screen", "open_app_instance", "youtube_subscribe", "youtube_first_result", "youtube_like",
+        "youtube_skip_ad", "youtube_open_channel", "inspect_screen", "press_key")
     val ordinaryTools = liveHardwareTools + liveForegroundTools
     val sensitiveTools = setOf("dial_contact", "whatsapp_draft", "whatsapp_call", "whatsapp_delete")
+    val foregroundScreenTools = setOf("click_ui_element", "type_text", "task_completed", "youtube_accessibility_action")
+    val explicitAllowedTools = ordinaryTools + sensitiveTools + foregroundScreenTools
     data class AppInstance(val label: String, val number: Int)
     data class DeleteMessage(val target: String, val everyone: Boolean)
     data class Draft(val target: String, val message: String)
-    data class WhatsAppCall(val target: String, val video: Boolean)
+    data class WhatsAppCall(val target: String, val video: Boolean, val appNumber: Int? = null)
     fun confirmation(raw: String): Boolean? = when (raw.trim().lowercase(java.util.Locale.ROOT).trimEnd('.', '!', '?').trim()) {
         "yes", "yeah", "yup", "send", "send it", "confirm", "do it", "sure", "okay", "go ahead", "please send",
         "haan", "haanji", "kardo", "theek hai", "avunu", "sare", "chey", "aamaa", "sari", "ho", "thik ache", "thik ahe",
@@ -53,17 +256,28 @@ internal object DirectDeviceCommand {
         if (q in setOf("sound up","crank up","up the volume","volume badha do","make it louder","raise the volume","audio up","volume badhao","raise volume","awaz badhao","turn up volume","volume increase","awaz badha do","pump up the volume","more volume","louder")) return Action("adjust_media_volume","up")
         if (q in setOf("sound down","lower the volume","volume kam karo","make it quieter","lower volume","audio down","volume kam","turn down volume","volume decrease","less volume","quieter","softer")) return Action("adjust_media_volume","down")
         val media = when (q) {
-            "pause", "pause music", "pause song", "pause playback", "stop music", "pause video", "పాట ఆపు" -> "pause"
+            "pause", "pause music", "pause song", "pause playback", "pause video", "పాట ఆపు" -> "pause"
             "resume", "resume music", "resume playback", "continue playing", "play music", "play song", "play", "పాట ప్లే చేయి" -> "play"
             "next", "next song", "next track", "skip song", "skip to next", "తర్వాత పాట" -> "next"
             "previous", "previous song", "previous track", "last song", "go to previous", "ముందు పాట" -> "previous"
+            "stop", "stop music", "stop song", "stop playback", "stop video", "stop playing", "పాట ఆపేయి", "వీడియో ఆపు" -> "stop"
             else -> null
         }
         if (media != null) return Action("media_control",media)
-        // ELITE CAM's explicit subscribe and first-result commands.
+        // ELITE CAM's explicit subscribe, like, skip-ad, channel and first-result commands.
         if (Regex("^(?:subscribe|hit\\s+subscribe|click\\s+subscribe|press\\s+subscribe|subscribe\\s+to\\s+(?:this|the)\\s+channel|subscribe\\s+(?:karo|kardo|kar\\s+do)|youtube subscribe|సబ్స్క్రైబ్ చేయి)$").matches(q))
             return Action("youtube_subscribe")
+        if (Regex("^(?:like|hit\\s+like|click\\s+like|press\\s+like|like\\s+(?:this|the)\\s+video|youtube like|లైక్ చేయి)$").matches(q))
+            return Action("youtube_like")
+        if (Regex("^(?:skip\\s+(?:the\\s+)?ad|skip\\s+ads?|youtube skip ad|ప్రకటన దాటవేయి)$").matches(q))
+            return Action("youtube_skip_ad")
+        if (Regex("^(?:open|go\\s+to)\\s+(?:the\\s+)?(?:youtube\\s+)?channel(?:\\s+page)?$|^(?:open\\s+channel|youtube channel)$").matches(q))
+            return Action("youtube_open_channel")
         if (q in setOf("play first video","play the first video","open first youtube result","click first youtube result","play first youtube result","first video play karo")) return Action("youtube_first_result")
+        if (q in setOf("inspect screen","inspect the screen","read my screen","read the screen","describe my screen",
+                "what's on my screen","what is on my screen","what is on the screen","screen pe kya hai",
+                "screen pe kya dikh raha hai","screen lo emi undi","screen chudu","నా స్క్రీన్లో ఏమి ఉంది",
+                "స్క్రీన్ చూడు","స్క్రీన్ను చూడు","స్క్రీన్ వివరించు")) return Action("inspect_screen")
         val clone = Regex("^(?:open|launch) (?:the )?([\\p{L}\\p{M}\\p{N} ._-]{1,60}?) (?:app |instance |clone |number )?(1|2|one|two|first|second)$").matchEntire(q)
         val regionalClone = Regex(
             """^([\p{L}\p{M}\p{N} ._-]{1,60}?) (1|2) (?:open chey|open cheyyi|ఓపెన్ చేయి|తెరువు)$"""
@@ -109,11 +323,22 @@ internal object DirectDeviceCommand {
         }
         if (direction != null)
             return Action("scroll_screen", direction)
+        val scrollWithDistance = Regex("^(?:scroll|swipe) (up|down|left|right)(?: (a little|a bit|small|slowly|gently|medium|large|full page|one page))?$").matchEntire(q)
+        if (scrollWithDistance != null) {
+            val dir = scrollWithDistance.groupValues[1]
+            val size = when (scrollWithDistance.groupValues[2]) {
+                "medium" -> "medium"
+                "large", "full page", "one page" -> "large"
+                "a little", "a bit", "small", "slowly", "gently" -> "small"
+                else -> ""
+            }
+            return Action("scroll_screen", if (size.isBlank()) dir else "$dir:$size")
+        }
 
         val nav = when(q) {
             "go home","home screen","press home","home ki vellu","హోమ్‌కి వెళ్ళు" -> "home"
             "go back","press back","back","back ki vellu","వెనక్కి వెళ్ళు" -> "back"
-            "open recent apps","recent apps","recents","రీసెంట్ యాప్స్ తెరువు" -> "recents"
+            "open recent apps","recent apps","recents","press recents","రీసెంట్ యాప్స్ తెరువు" -> "recents"
             "open notifications","show notifications" -> "notifications"
             else -> null
         }
@@ -191,6 +416,21 @@ internal object DirectDeviceCommand {
             ?: Regex("^call (.{1,80}) on whatsapp$",RegexOption.IGNORE_CASE).matchEntire(original)
             ?: Regex("^(.{1,80}) ko whatsapp call (?:karo|lagao|kardo)$",RegexOption.IGNORE_CASE).matchEntire(original)
         if (waVoice != null) return Action("whatsapp_call",WhatsAppCall(waVoice.groupValues[1].trim(),false))
+        val dualCall = Regex("^(?:whatsapp|wa) ([12]) (voice|video) call (?:to )?(.{1,80})$",RegexOption.IGNORE_CASE).matchEntire(original)
+            ?: Regex("^(voice|video) call (?:to )?(.{1,80}) on whatsapp ([12])$",RegexOption.IGNORE_CASE).matchEntire(original)
+        if (dualCall != null) {
+            val first = dualCall.groupValues[1]
+            if (first in setOf("1","2")) {
+                return Action("whatsapp_call", WhatsAppCall(
+                    dualCall.groupValues[3].trim(),
+                    dualCall.groupValues[2].equals("video", true),
+                    first.toInt()))
+            }
+            return Action("whatsapp_call", WhatsAppCall(
+                dualCall.groupValues[2].trim(),
+                first.equals("video", true),
+                dualCall.groupValues[3].toInt()))
+        }
         val call = Regex("^(?:make (?:a )?(?:phone )?call to|phone call to|call(?: to)?|dial|phone) ([\\p{L}\\p{M}\\p{N}+ .()_-]{1,80})$",RegexOption.IGNORE_CASE).matchEntire(original)
             ?: Regex("^([\\p{L}\\p{M}\\p{N}+ .()_-]{1,80}) (?:ki call chey|call chey|కి కాల్ చేయి|కి ఫోన్ చేయి|ko call karo|ko call lagao|ko phone karo|ko phone lagao)$",RegexOption.IGNORE_CASE).matchEntire(original)
         if (call != null) {

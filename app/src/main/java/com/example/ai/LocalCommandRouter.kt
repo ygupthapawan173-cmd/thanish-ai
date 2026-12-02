@@ -100,7 +100,12 @@ class LocalCommandRouter(
                 }
                 "open_system_settings" -> put("section", action.argument as String)
                 "media_control", "navigate_device" -> put("action", action.argument as String)
-                "scroll_screen" -> put("direction", action.argument as String)
+                "scroll_screen" -> {
+                    val raw = action.argument as String
+                    val parts = raw.split(":", limit = 2)
+                    put("direction", parts[0])
+                    if (parts.size == 2) put("distance", parts[1])
+                }
                 "open_website" -> put("urls", org.json.JSONArray(action.argument as List<*>))
                 "browser_search", "youtube_search", "youtube_play" -> put("query", action.argument as String)
                 "dial_contact" -> put("contact_or_number", action.argument as String)
@@ -109,7 +114,22 @@ class LocalCommandRouter(
                 }
                 "whatsapp_call" -> (action.argument as DirectDeviceCommand.WhatsAppCall).let {
                     put("target",it.target); put("video",it.video)
+                    it.appNumber?.let { number -> put("app_number", number) }
                 }
+                "youtube_accessibility_action", "youtube_like", "youtube_skip_ad",
+                "youtube_subscribe", "youtube_open_channel", "youtube_fullscreen" -> {
+                    val mapped = when (action.tool) {
+                        "youtube_like" -> "like"
+                        "youtube_skip_ad" -> "skip_ad"
+                        "youtube_subscribe" -> "subscribe"
+                        "youtube_open_channel" -> "open_channel"
+                        "youtube_fullscreen" -> "fullscreen"
+                        else -> action.argument as? String ?: ""
+                    }
+                    put("action", mapped)
+                }
+                "press_key" -> put("key", action.argument as String)
+                "inspect_screen", "task_completed" -> Unit
                 else -> Unit
             }
         }

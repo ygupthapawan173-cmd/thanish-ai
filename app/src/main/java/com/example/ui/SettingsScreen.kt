@@ -586,6 +586,9 @@ private fun PrivacySecuritySection(uiState: PanduUiState, viewModel: PanduViewMo
             viewModel.updateSettings { it.copy(privatePriorityAlerts = checked) }
         }
         BrainToggleRow("Confirm Sensitive Phone Actions", s.confirmSensitiveActions) { checked -> viewModel.updateSettings { it.copy(confirmSensitiveActions = checked) } }
+        BrainToggleRow("Silent Execution Mode (no spoken replies)", s.silentExecution) { checked ->
+            viewModel.updateSettings { it.copy(silentExecution = checked) }
+        }
         BrainToggleRow("Biometric Safety Lock (Replies/Routines)", s.biometricSafetyLock) { checked -> viewModel.updateSettings { it.copy(biometricSafetyLock = checked) } }
         Spacer(Modifier.height(8.dp))
         Text("All API keys and tokens are encrypted with Android Keystore AES-256-GCM. Screen-lock wake requires local microphone consent and lock-screen wake permission.", color = OmegaColors.MutedSlate, fontSize = 11.sp)

@@ -188,24 +188,45 @@ class PanduAccessibilityService : AccessibilityService() {
         return null
     }
 
-    suspend fun scrollScreen(direction: String): String = withContext(Dispatchers.Main) {
+    /** ELITE CAM scroll distances: small (gentle line-by-line), medium (half screen), large (full page). */
+    suspend fun scrollScreen(direction: String, distance: String = "small"): String = withContext(Dispatchers.Main) {
         val dir = direction.lowercase(java.util.Locale.ROOT)
+        val size = distance.lowercase(java.util.Locale.ROOT)
         if (!available() || dir !in setOf("up", "down", "left", "right")) {
             return@withContext "Scroll unavailable or invalid direction."
         }
         val m = resources.displayMetrics
-        val horizontal = dir in setOf("left","right")
-        val startX = if (!horizontal) m.widthPixels*0.5f else if(dir=="right") m.widthPixels*0.74f else m.widthPixels*0.28f
-        val endX = if (!horizontal) startX else if(dir=="right") m.widthPixels*0.28f else m.widthPixels*0.74f
-        val startY = if (horizontal) m.heightPixels*0.5f else if(dir=="down") m.heightPixels*0.74f else m.heightPixels*0.28f
-        val endY = if (horizontal) startY else if(dir=="down") m.heightPixels*0.28f else m.heightPixels*0.74f
+        val delta = (if (size == "small") 0.18f else if (size == "large") 0.45f else 0.28f) * m.heightPixels
+        val duration = if (size == "small") 600L else if (size == "large") 400L else 550L
+        val startX: Float
+        val startY: Float
+        val endX: Float
+        val endY: Float
+        when (dir) {
+            "up" -> {
+                startX = m.widthPixels * 0.5f; startY = m.heightPixels * 0.42f
+                endX = startX; endY = startY + delta
+            }
+            "down" -> {
+                startX = m.widthPixels * 0.5f; startY = m.heightPixels * 0.58f
+                endX = startX; endY = startY - delta
+            }
+            "left" -> {
+                startX = m.widthPixels * 0.75f; startY = m.heightPixels * 0.5f
+                endX = m.widthPixels * 0.25f; endY = startY
+            }
+            else -> {
+                startX = m.widthPixels * 0.25f; startY = m.heightPixels * 0.5f
+                endX = m.widthPixels * 0.75f; endY = startY
+            }
+        }
         AgentHudBus.emitEvent(HudVisualEvent.SwipeTrail(startX, startY, endX, endY))
         val ok = withTimeoutOrNull(3_000L) {
             suspendCancellableCoroutine<Boolean> { cont ->
                 runCatching {
                     val path = Path().apply { moveTo(startX, startY); lineTo(endX, endY) }
                     val gesture = GestureDescription.Builder()
-                        .addStroke(GestureDescription.StrokeDescription(path, 0L, 320L))
+                        .addStroke(GestureDescription.StrokeDescription(path, 0L, duration))
                         .build()
                     val dispatched = dispatchGesture(gesture, object : GestureResultCallback() {
                         override fun onCompleted(gestureDescription: GestureDescription?) {
@@ -221,7 +242,222 @@ class PanduAccessibilityService : AccessibilityService() {
                 }
             }
         } ?: false
-        if (ok) "Scrolled $dir." else "Scroll cancelled."
+        if (ok) "Scrolled $dir ($size)." else "Scroll cancelled."
+    }
+
+    private data class ScreenElement(
+        val label: String,
+        val description: String,
+        val className: String,
+        val bounds: Rect,
+        val clickable: Boolean,
+        val editable: Boolean,
+        val toggleable: Boolean
+    )
+
+    @Volatile private var lastElements: List<ScreenElement> = emptyList()
+    @Volatile private var lastElementsPackage: String = ""
+    @Volatile private var lastElementsAtMs: Long = 0L
+
+    private fun collectScreenElements(root: AccessibilityNodeInfo): List<ScreenElement> {
+        val out = mutableListOf<ScreenElement>()
+        val pending = java.util.ArrayDeque<AccessibilityNodeInfo>()
+        pending.add(root)
+        var visited = 0
+        while (pending.isNotEmpty() && visited++ < 1200 && out.size < 120) {
+            val node = pending.removeLast()
+            runCatching {
+                val label = node.text?.toString()?.trim().orEmpty()
+                val desc = node.contentDescription?.toString()?.trim().orEmpty()
+                val cls = node.className?.toString().orEmpty()
+                if ((label.isNotBlank() || desc.isNotBlank()) && node.isVisibleToUser && !node.isPassword) {
+                    val rect = Rect().also { node.getBoundsInScreen(it) }
+                    if (!rect.isEmpty) {
+                        out.add(ScreenElement(
+                            label = label.ifBlank { desc },
+                            description = desc,
+                            className = cls,
+                            bounds = rect,
+                            clickable = node.isClickable,
+                            editable = node.isEditable,
+                            toggleable = node.isCheckable
+                        ))
+                    }
+                }
+                val childCount = node.childCount
+                for (i in minOf(childCount, 200) - 1 downTo 0) {
+                    if (pending.size + visited >= 1200) break
+                    node.getChild(i)?.let { pending.add(it) }
+                }
+            }
+        }
+        return out
+    }
+
+    /** ELITE CAM inspect_screen: foreground app, screen title and accessible element list. */
+    suspend fun inspectScreen(): String = withContext(Dispatchers.Main) {
+        if (!available()) return@withContext "Screen context unavailable: Accessibility Service is not active."
+        val root = rootInActiveWindow ?: return@withContext "Screen context unavailable: Screen is blank or inaccessible."
+        val pkg = root.packageName?.toString().orEmpty()
+        val elements = collectScreenElements(root)
+        lastElements = elements
+        lastElementsPackage = pkg
+        lastElementsAtMs = android.os.SystemClock.elapsedRealtime()
+        val title = elements.firstOrNull { it.label.isNotBlank() && it.className.contains("TextView", true) }?.label.orEmpty()
+        val body = if (elements.isEmpty()) {
+            "Screen context unavailable: Screen is blank or inaccessible."
+        } else {
+            elements.take(60).mapIndexed { i, e ->
+                val flags = buildList {
+                    if (e.clickable) add("clickable")
+                    if (e.editable) add("editable")
+                    if (e.toggleable) add("toggle")
+                }
+                val desc = if (e.description.isNotBlank() && e.description != e.label) " desc=\"${e.description.take(60)}\"" else ""
+                val flagText = if (flags.isEmpty()) "" else " [${flags.joinToString(",")}]"
+                "${i + 1}. \"${e.label.take(80)}\"$desc$flagText"
+            }.joinToString("; ")
+        }
+        "Screen inspected successfully. App: ${pkg.ifBlank { "(unknown)" }}. Screen title: ${title.ifBlank { "(unknown)" }}. Visible elements: $body"
+    }
+
+    private fun nodeMatching(root: AccessibilityNodeInfo, required: List<String>, excluded: List<String>): AccessibilityNodeInfo? =
+        findBounded(root) { n ->
+            if (!n.isVisibleToUser || !n.isEnabled || n.isPassword) false else {
+                val label = (n.text?.toString().orEmpty() + " " + n.contentDescription?.toString().orEmpty())
+                    .lowercase(java.util.Locale.ROOT)
+                required.any { label.contains(it) } && excluded.none { label.contains(it) }
+            }
+        }
+
+    private suspend fun clickFirstMatching(pkg: String, required: List<String>, excluded: List<String>): Boolean {
+        val root = rootInActiveWindow ?: return false
+        if (root.packageName?.toString() != pkg) return false
+        val node = nodeMatching(root, required, excluded) ?: return false
+        if (!foregroundPackageMatches(pkg)) return false
+        return clickVisibleNode(node)
+    }
+
+    private fun youtubePackage(): String? =
+        listOf("com.google.android.youtube", "app.revanced.android.youtube").firstOrNull { pkg ->
+            runCatching { rootInActiveWindow?.packageName?.toString() == pkg }.getOrDefault(false)
+        }
+
+    /** ELITE CAM youtube_accessibility_action: skip_ad, like, subscribe, open_channel, fullscreen, click_first. */
+    suspend fun youtubeAccessibilityAction(action: String): String = withContext(Dispatchers.Main) {
+        val pkg = youtubePackage() ?: return@withContext "Open YouTube first."
+        when (action.trim().lowercase(java.util.Locale.ROOT)) {
+            "subscribe" -> youtubeSubscribe()
+            "fullscreen" -> youtubeFullscreen()
+            "click_first" -> youtubeFirstResult()
+            "skip_ad" -> if (clickFirstMatching(pkg, listOf("skip ad", "skip ads", "skip"), emptyList()))
+                "Skipped the ad." else "Could not find a Skip Ad control."
+            "like" -> {
+                val root = rootInActiveWindow
+                val alreadyLiked = root != null && nodeMatching(root, listOf("unlike"), emptyList()) != null
+                if (alreadyLiked) "Video is already liked."
+                else if (clickFirstMatching(pkg, listOf("like"), listOf("dislike"))) "Liked this video."
+                else "Could not find the Like control."
+            }
+            "open_channel" -> {
+                val root = rootInActiveWindow
+                val channel = root?.let { r ->
+                    findBounded(r) { n ->
+                        n.isVisibleToUser && n.isClickable && !n.isPassword &&
+                            (n.text?.toString().orEmpty() + " " + n.contentDescription?.toString().orEmpty())
+                                .contains("channel", true)
+                    }
+                }
+                if (channel != null && foregroundPackageMatches(pkg) && clickVisibleNode(channel)) "Opened the channel."
+                else if (clickFirstMatching(pkg, listOf("subscribe"), emptyList())) "Opened the channel."
+                else "Could not find a channel control."
+            }
+            else -> "Unknown YouTube action: $action"
+        }
+    }
+
+    /** ELITE CAM click_ui_element: current element_id, exact label, or normalized visual coordinates. */
+    suspend fun clickUiElement(
+        targetName: String,
+        elementId: Int?,
+        isToggle: Boolean,
+        x: Int?,
+        y: Int?,
+        description: String
+    ): String = withContext(Dispatchers.Main) {
+        if (!available()) return@withContext "Accessibility unavailable or device locked."
+        val pkg = rootInActiveWindow?.packageName?.toString().orEmpty()
+        if (elementId != null) {
+            val fresh = pkg == lastElementsPackage &&
+                android.os.SystemClock.elapsedRealtime() - lastElementsAtMs in 0L..30_000L
+            val element = if (fresh) lastElements.getOrNull(elementId - 1) else null
+            if (element == null) return@withContext "Element $elementId is stale; inspect the screen again."
+            if (targetName.isNotBlank() &&
+                !element.label.contains(targetName, true) &&
+                !element.description.contains(targetName, true))
+                return@withContext "Element $elementId does not match '$targetName'; inspect again."
+            if (!foregroundPackageMatches(pkg)) return@withContext "Active app changed; action blocked."
+            val tapped = performVisualTap(
+                element.bounds.exactCenterX(), element.bounds.exactCenterY(),
+                "Tapping '${element.label}'", element.bounds)
+            return@withContext if (tapped) "Tapped '${element.label}' (element $elementId)."
+            else "Tap cancelled or blocked."
+        }
+        if (x != null && y != null) {
+            return@withContext tapNormalizedCoordinates(x, y, targetName.ifBlank { description })
+        }
+        if (targetName.isBlank()) return@withContext "Target empty."
+        clickNodeByText(targetName)
+    }
+
+    /** ELITE CAM type_text: named input or focused field, with optional submit. */
+    suspend fun typeTextElite(
+        text: String,
+        targetInputName: String,
+        submit: Boolean,
+        x: Int?,
+        y: Int?
+    ): String = withContext(Dispatchers.Main) {
+        if (!available()) return@withContext "Accessibility unavailable or device locked."
+        if (text.isBlank() || text.length > 4000) return@withContext "Invalid text length."
+        if (x != null && y != null) {
+            val focus = tapNormalizedCoordinates(x, y, "Focus input")
+            if (focus.startsWith("Tap cancelled")) return@withContext focus
+            delay(180L)
+        }
+        val typed = if (targetInputName.isNotBlank()) {
+            val root = rootInActiveWindow ?: return@withContext "No active window."
+            val target = findBounded(root) { n ->
+                if (!n.isVisibleToUser || !n.isEditable || !n.isEnabled || n.isPassword) false else {
+                    val hint = if (Build.VERSION.SDK_INT >= 26) n.hintText?.toString().orEmpty() else ""
+                    hint.equals(targetInputName, true) ||
+                        n.contentDescription?.toString().orEmpty().equals(targetInputName, true) ||
+                        n.text?.toString().orEmpty().equals(targetInputName, true)
+                }
+            } ?: return@withContext "No matching input field found."
+            val args = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+            }
+            if (!target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) "Unable to type."
+            else if (target.refresh() && target.text?.toString() == text) "Typed text; field value verified."
+            else "Typed text; outcome unverified."
+        } else typeTextIntoFocusedField(text)
+        if (submit && typed == "Typed text; field value verified.") {
+            val root = rootInActiveWindow
+            val submitLabels = setOf("search", "send", "go", "submit", "generate", "next", "done", "enter")
+            val submitNode = root?.let { r ->
+                findBounded(r) { n ->
+                    n.isVisibleToUser && n.isClickable && !n.isPassword &&
+                        (n.text?.toString().orEmpty().lowercase(java.util.Locale.ROOT) in submitLabels ||
+                            n.contentDescription?.toString().orEmpty().lowercase(java.util.Locale.ROOT) in submitLabels)
+                }
+            }
+            if (submitNode != null) submitNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            else if (Build.VERSION.SDK_INT >= 30)
+                root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                    ?.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        }
+        typed
     }
 
     /** Send at most once after spoken approval, only in the bound WhatsApp chat. */
@@ -279,8 +515,7 @@ class PanduAccessibilityService : AccessibilityService() {
     }
 
     internal suspend fun youtubeSubscribe(): String = withContext(Dispatchers.Main) {
-        val pkg = "com.google.android.youtube"
-        if (!foregroundPackageMatches(pkg)) return@withContext "Open the YouTube channel first."
+        val pkg = youtubePackage() ?: return@withContext "Open the YouTube channel first."
         val nodes = rootInActiveWindow?.findAccessibilityNodeInfosByViewId(pkg+":id/subscribe_button").orEmpty()
             .filter { it.isVisibleToUser && it.isEnabled }
         if (nodes.any { (it.text?.toString().orEmpty()+" "+it.contentDescription?.toString().orEmpty()).contains("subscribed",true) })
@@ -293,7 +528,8 @@ class PanduAccessibilityService : AccessibilityService() {
     }
 
     private fun youtubeResultNodes(root: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
-        val pkg = "com.google.android.youtube"
+        val pkg = root.packageName?.toString() ?: return emptyList()
+        if (pkg !in setOf("com.google.android.youtube", "app.revanced.android.youtube")) return emptyList()
         // Original ELITE CAM uses these renderer IDs in its first-result path.
         val ids = listOf("thumbnail","video_info","title","compact_renderer")
         for(id in ids) {
@@ -309,9 +545,9 @@ class PanduAccessibilityService : AccessibilityService() {
         return emptyList()
     }
     internal suspend fun youtubeFirstResult(): String = withContext(Dispatchers.Main) {
-        val pkg = "com.google.android.youtube"
+        val pkg = youtubePackage() ?: return@withContext "Open YouTube search results first."
         val root = rootInActiveWindow
-        if (!foregroundPackageMatches(pkg) || root == null) return@withContext "Open YouTube search results first."
+        if (root == null) return@withContext "Open YouTube search results first."
         if (root.findAccessibilityNodeInfosByViewId(pkg+":id/search_edit_text").orEmpty().none { it.isVisibleToUser })
             return@withContext "Open YouTube search results first."
         val first = youtubeResultNodes(root).firstOrNull()
@@ -321,7 +557,7 @@ class PanduAccessibilityService : AccessibilityService() {
     }
 
     internal suspend fun selectYouTubeSearchResult(query: String): String = withContext(Dispatchers.Main) {
-        val pkg = "com.google.android.youtube"
+        val pkg = youtubePackage() ?: return@withContext "Open YouTube search results first."
         val wanted = query.trim()
         if (wanted.isBlank()) return@withContext "Invalid YouTube search."
         val clicked = withTimeoutOrNull(6_000L) {
@@ -399,8 +635,7 @@ class PanduAccessibilityService : AccessibilityService() {
     }
 
     internal suspend fun youtubeFullscreen(): String = withContext(Dispatchers.Main) {
-        val pkg = "com.google.android.youtube"
-        if (!foregroundPackageMatches(pkg)) return@withContext "Open a YouTube video first."
+        val pkg = youtubePackage() ?: return@withContext "Open a YouTube video first."
         val button = rootInActiveWindow?.findAccessibilityNodeInfosByViewId(pkg+":id/fullscreen_button").orEmpty()
             .filter { it.isVisibleToUser && it.isEnabled && it.isClickable }.singleOrNull()
         if (button != null && foregroundPackageMatches(pkg)) {

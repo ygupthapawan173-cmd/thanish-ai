@@ -15,7 +15,15 @@ object AgentExecutionPolicy {
         "adjust_media_volume", "dial_contact", "tap_ui_text", "tap_screen_coordinates",
         "type_screen_text", "scroll_screen", "navigate_device", "capture_screen_vision",
         "read_notifications", "reply_notification", "set_alarm", "set_timer",
-        "get_battery_status", "open_system_settings", "run_routine", "execute_approved_chain"
+        "get_battery_status", "open_system_settings", "run_routine", "execute_approved_chain",
+        // Original ELITE CAM tool names
+        "open_website", "search_in_chrome", "search_and_play_youtube", "search_youtube",
+        "youtube_accessibility_action", "media_playback_control", "send_whatsapp_message",
+        "whatsapp_call", "call_contact", "set_volume", "set_brightness",
+        "builtin_chrome_search", "go_to_background", "set_flashlight", "click_ui_element",
+        "type_text", "press_key", "task_completed", "inspect_screen",
+        // Internal aliases used by the shared normalizer
+        "set_volume_action", "set_brightness_action"
     )
 
     internal data class ChainStep(val tool: String, val args: org.json.JSONObject)
@@ -56,6 +64,20 @@ object AgentExecutionPolicy {
         tool in modelTools && SmartActionPolicy.permits(request)
 
     fun resultStatus(tool: String, message: String): String {
+        val effective = when (tool) {
+            "send_whatsapp_message" -> "whatsapp_draft"
+            "call_contact" -> "dial_contact"
+            "search_in_chrome" -> "browser_search"
+            "builtin_chrome_search" -> "live_web_search"
+            "search_and_play_youtube" -> "youtube_play"
+            "search_youtube" -> "youtube_search"
+            "media_playback_control" -> "media_control"
+            "set_volume" -> "set_volume_action"
+            "set_brightness" -> "set_brightness_action"
+            "set_flashlight" -> "toggle_flashlight"
+            "go_to_background" -> "go_background"
+            else -> tool
+        }
         val m = message.trim().lowercase(java.util.Locale.ROOT)
         if (m.isBlank() || (m.startsWith("action ") && m.contains(" failed:")) ||
             m.startsWith("unknown tool") || m.contains("error:") || m.contains("permission not granted") ||
@@ -70,13 +92,13 @@ object AgentExecutionPolicy {
             m.startsWith("app instance not available") ||
             m.startsWith("app instance 2 is not available") ||
             m.startsWith("multiple apps matched") || m.contains("missing or ambiguous")) return "failed"
-        return when (tool) {
+        return when (effective) {
             "open_app" -> if (m.startsWith("app foreground verified: ")) "verified" else "dispatched_unverified"
             "youtube_subscribe" -> if (m.startsWith("already subscribed")) "verified" else "dispatched_unverified"
             "whatsapp_delete" -> "pending_confirmation"
             "toggle_flashlight" -> if (m in setOf("flashlight turned on.", "flashlight turned off.")) "verified" else "unverified"
-            "set_media_volume", "adjust_media_volume" -> if (m.startsWith("media volume set to ")) "verified" else "unverified"
-            "set_brightness", "adjust_brightness" -> if (m.startsWith("screen brightness set to ")) "verified" else "unverified"
+            "set_media_volume", "adjust_media_volume", "set_volume_action" -> if (m.startsWith("media volume set to ")) "verified" else "unverified"
+            "set_brightness", "adjust_brightness", "set_brightness_action" -> if (m.startsWith("screen brightness set to ")) "verified" else "unverified"
             "whatsapp_draft" -> when {
                 m.startsWith("whatsapp draft opened") -> "pending_confirmation"
                 m.startsWith("whatsapp send requested") -> "dispatched_unverified"
@@ -84,15 +106,23 @@ object AgentExecutionPolicy {
             }
             "whatsapp_call" -> if (m.startsWith("whatsapp chat opened")) "pending_confirmation" else "dispatched_unverified"
             "get_battery_status" -> if (m.startsWith("battery is at ")) "verified" else "unverified"
-            "type_screen_text" -> if (m == "typed text; field value verified.") "verified" else "dispatched_unverified"
+            "type_screen_text", "type_text" -> if (m == "typed text; field value verified.") "verified" else "dispatched_unverified"
             "capture_screen_vision" -> if (m.startsWith("live screen screenshot captured")) "verified" else "unverified"
+            "inspect_screen" -> if (m.startsWith("screen inspected")) "verified" else "unverified"
+            "task_completed" -> if (m.startsWith("task marked complete: ") ||
+                m.startsWith("silent execution:")) "verified" else "failed"
+            "click_ui_element", "press_key", "youtube_accessibility_action" -> "dispatched_unverified"
             "dial_contact", "make_phone_call", "reply_notification", "set_timer", "set_alarm", "create_calendar_event" -> "pending_confirmation"
             else -> "dispatched_unverified"
         }
     }
     fun isScreenMutation(tool: String): Boolean = tool in setOf(
         "open_app", "tap_ui_text", "tap_screen_coordinates", "type_screen_text",
-        "scroll_screen", "navigate_device", "open_system_settings", "execute_approved_chain"
+        "scroll_screen", "navigate_device", "open_system_settings", "execute_approved_chain",
+        "click_ui_element", "type_text", "press_key", "youtube_accessibility_action",
+        "open_website", "search_in_chrome", "search_and_play_youtube", "search_youtube",
+        "media_playback_control", "send_whatsapp_message", "whatsapp_call", "call_contact",
+        "go_to_background"
     )
 
     /** Never report a routine completed when a prior action was only dispatched. */

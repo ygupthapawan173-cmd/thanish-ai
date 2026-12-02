@@ -223,6 +223,12 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             runCatching { appContext.getSystemService(PowerManager::class.java).isInteractive &&
                 !appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked }.getOrDefault(false) },
         deviceTool = { command, allowed -> repository.executeLiveDeviceCommand(command, allowed) },
+        silentExecutionProvider = { preferences.settings.value.silentExecution },
+        liveToolEnabledProvider = { preferences.settings.value.nativeLiveDeviceControl && preferences.settings.value.geminiEnabled &&
+            AgentHudBus.isAppInForeground.value &&
+            runCatching { appContext.getSystemService(PowerManager::class.java).isInteractive &&
+                !appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked }.getOrDefault(false) },
+        liveTool = { name, args, allowed -> repository.executeLiveTool(name, args, allowed) },
         onRoutedInput = { command -> askAssistant(command, voiceTurn = true, acknowledge = false) },
         onAuthRejected = { key, code ->
             slotManager.slots.value.filter { it.provider == SlotProvider.GEMINI && it.apiKey == key }

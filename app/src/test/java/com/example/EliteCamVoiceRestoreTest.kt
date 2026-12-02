@@ -99,4 +99,96 @@ class EliteCamVoiceRestoreTest {
         assertTrue(GeminiCompatibility.tryAnotherModel("HTTP 502: bad gateway"))
         assertFalse(GeminiCompatibility.tryAnotherModel("HTTP 403: forbidden"))
     }
+
+    @Test fun eliteCamCatalogMatchesOriginalTwentyOneTools() {
+        val expected = listOf(
+            "open_app", "open_website", "search_in_chrome", "search_and_play_youtube",
+            "search_youtube", "youtube_accessibility_action", "media_playback_control",
+            "send_whatsapp_message", "whatsapp_call", "call_contact", "set_volume",
+            "set_brightness", "builtin_chrome_search", "go_to_background", "set_flashlight",
+            "click_ui_element", "type_text", "scroll_screen", "press_key", "task_completed",
+            "inspect_screen"
+        )
+        assertEquals(expected.toSet(), com.example.ai.EliteCamTools.names)
+        assertEquals(21, com.example.ai.EliteCamTools.names.size)
+        val declared = com.example.ai.EliteCamTools.declarations()
+        assertEquals(21, declared.length())
+        val declaredNames = (0 until declared.length()).map { declared.getJSONObject(it).getString("name") }
+        assertEquals(expected, declaredNames)
+        assertTrue(com.example.ai.EliteCamTools.isElite("send_whatsapp_message"))
+        assertFalse(com.example.ai.EliteCamTools.isElite("toggle_flashlight"))
+    }
+
+    @Test fun eliteCamNamesNormalizeToExecutableArguments() {
+        fun normalize(name: String, args: org.json.JSONObject) =
+            com.example.ai.EliteCamTools.normalize(name, args)
+        normalize("send_whatsapp_message", org.json.JSONObject()
+            .put("recipient_name", "Ravi").put("message", "Hi")).let { (tool, args) ->
+            assertEquals("whatsapp_draft", tool)
+            assertEquals("Ravi", args.getString("target"))
+            assertEquals("Ravi", args.getString("recipient_label"))
+            assertEquals("Hi", args.getString("message"))
+        }
+        normalize("whatsapp_call", org.json.JSONObject()
+            .put("recipient_name", "Ravi").put("call_type", "video").put("app_number", 2)).let { (tool, args) ->
+            assertEquals("whatsapp_call", tool)
+            assertEquals("Ravi", args.getString("target"))
+            assertTrue(args.getBoolean("video"))
+            assertEquals(2, args.getInt("app_number"))
+        }
+        normalize("call_contact", org.json.JSONObject().put("contact_name", "Dad")).let { (tool, args) ->
+            assertEquals("dial_contact", tool)
+            assertEquals("Dad", args.getString("contact_or_number"))
+        }
+        assertEquals("browser_search",
+            normalize("search_in_chrome", org.json.JSONObject().put("query", "Android 16")).first)
+        assertEquals("live_web_search",
+            normalize("builtin_chrome_search", org.json.JSONObject().put("query", "news")).first)
+        assertEquals("youtube_play",
+            normalize("search_and_play_youtube", org.json.JSONObject().put("query", "song")).first)
+        normalize("search_and_play_youtube", org.json.JSONObject().put("query", "play Tum Hi Ho")).let { (tool, args) ->
+            assertEquals("youtube_play", tool)
+            assertEquals("Tum Hi Ho", args.getString("query"))
+        }
+        assertEquals("youtube_play",
+            normalize("search_youtube", org.json.JSONObject().put("query", "song")).first)
+        normalize("search_youtube", org.json.JSONObject().put("query", "play Tum Hi Ho")).let { (tool, args) ->
+            assertEquals("youtube_play", tool)
+            assertEquals("Tum Hi Ho", args.getString("query"))
+        }
+        assertEquals("youtube_search",
+            normalize("search_youtube", org.json.JSONObject().put("query", "python tutorial")).first)
+        normalize("media_playback_control", org.json.JSONObject().put("action", "STOP")).let { (tool, args) ->
+            assertEquals("media_control", tool)
+            assertEquals("stop", args.getString("action"))
+        }
+        assertEquals("set_volume_action",
+            normalize("set_volume", org.json.JSONObject().put("action", "increase")).first)
+        assertEquals("set_brightness_action",
+            normalize("set_brightness", org.json.JSONObject().put("action", "set").put("percentage", 40)).first)
+        assertEquals("toggle_flashlight",
+            normalize("set_flashlight", org.json.JSONObject().put("enabled", true)).first)
+        assertEquals("go_background",
+            normalize("go_to_background", org.json.JSONObject()).first)
+        normalize("open_website", org.json.JSONObject().put("query", "wikipedia.org")).let { (tool, args) ->
+            assertEquals("open_website", tool)
+            assertEquals("wikipedia.org", args.getJSONArray("urls").getString(0))
+        }
+        // Names that already match the executor are passed through unchanged.
+        assertEquals("inspect_screen",
+            normalize("inspect_screen", org.json.JSONObject()).first)
+        assertEquals("click_ui_element",
+            normalize("click_ui_element", org.json.JSONObject().put("target_name", "Send")).first)
+    }
+
+    @Test fun liveProtocolPreservesOriginalToolArguments() {
+        val message = org.json.JSONObject().put("toolCall", org.json.JSONObject().put("functionCalls",
+            org.json.JSONArray().put(org.json.JSONObject()
+                .put("id", "call-1").put("name", "set_volume")
+                .put("args", org.json.JSONObject().put("action", "increase")))))
+        val call = com.example.ai.LiveSearchProtocol.calls(message).single()
+        assertEquals("call-1", call.id)
+        assertEquals("set_volume", call.name)
+        assertEquals("increase", call.args.getString("action"))
+    }
 }

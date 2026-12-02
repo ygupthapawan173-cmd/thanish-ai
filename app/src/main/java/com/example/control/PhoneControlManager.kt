@@ -406,12 +406,22 @@ class PhoneControlManager(private val context: Context) {
         return setBrightness((current + if (direction=="up") 20 else -20).coerceIn(0,100))
     }
 
+    /** ELITE CAM set_brightness(action=increase|decrease|set, percentage). */
+    fun setBrightnessAction(action: String, percentage: Int?): String = when (action.lowercase(Locale.ROOT)) {
+        "set" -> if (percentage != null && percentage in 0..100) setBrightness(percentage)
+            else "Invalid brightness percentage."
+        "increase" -> adjustBrightness("up")
+        "decrease" -> adjustBrightness("down")
+        else -> "Brightness unchanged."
+    }
+
     fun mediaCommand(action: String): String {
         val key = when(action) {
             "play" -> android.view.KeyEvent.KEYCODE_MEDIA_PLAY
             "pause" -> android.view.KeyEvent.KEYCODE_MEDIA_PAUSE
             "next" -> android.view.KeyEvent.KEYCODE_MEDIA_NEXT
             "previous" -> android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            "stop" -> android.view.KeyEvent.KEYCODE_MEDIA_STOP
             else -> return "Invalid media command."
         }
         return try {
@@ -420,6 +430,15 @@ class PhoneControlManager(private val context: Context) {
             am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP,key))
             "Media $action requested; playback not verified."
         } catch (e: Exception) { "Media error: "+(e.message ?: "unavailable") }
+    }
+
+    /** ELITE CAM set_volume(action=increase|decrease|set, percentage). */
+    fun setVolumeAction(action: String, percentage: Int?): String = when (action.lowercase(Locale.ROOT)) {
+        "set" -> if (percentage != null && percentage in 0..100) setMediaVolume(percentage)
+            else "Invalid volume percentage."
+        "increase" -> adjustMediaVolume("up")
+        "decrease" -> adjustMediaVolume("down")
+        else -> "Volume unchanged."
     }
 
     private fun browserIntent(url: String, preferredPackage: String? = "com.android.chrome"): Boolean {
@@ -496,36 +515,64 @@ class PhoneControlManager(private val context: Context) {
             else -> null
         }
     }
-    suspend fun openWhatsAppDraft(target: String,message: String,recipientLabel: String): String {
+
+    private fun installedWhatsAppPackages(): List<String> {
+        val pm = context.packageManager
+        return listOf("com.whatsapp", "com.whatsapp.w4b").filter { pkg ->
+            runCatching { pm.getPackageInfo(pkg, 0) }.isSuccess
+        }
+    }
+
+    /**
+     * ELITE CAM asks the user to choose when both WhatsApp apps are installed
+     * and no app_number was supplied. Returns null in that ambiguous case.
+     */
+    private fun selectWhatsAppPackage(appNumber: Int?): String? {
+        val installed = installedWhatsAppPackages()
+        if (appNumber != null) {
+            if (appNumber !in 1..2) return null
+            val preferred = if (appNumber == 1) "com.whatsapp" else "com.whatsapp.w4b"
+            if (preferred in installed) return preferred
+            return installed.getOrNull(appNumber - 1)
+        }
+        return when (installed.size) {
+            0 -> null
+            1 -> installed.single()
+            else -> null
+        }
+    }
+
+    private fun whatsAppAmbiguityMessage(): String =
+        "Multiple WhatsApp apps found. Please specify WhatsApp 1 or 2."
+
+    suspend fun openWhatsAppDraft(target: String,message: String,recipientLabel: String,appNumber: Int? = null): String {
         if (message.isBlank() || message.length>500) return "Invalid WhatsApp message."
         val number = whatsappNumber(target) ?: return "Contact missing or ambiguous."
+        val selected = selectWhatsAppPackage(appNumber)
+            ?: return if (installedWhatsAppPackages().size > 1) whatsAppAmbiguityMessage() else "Could not open WhatsApp."
         val uri = Uri.parse("https://api.whatsapp.com/send").buildUpon()
             .appendQueryParameter("phone",number).appendQueryParameter("text",message).build()
-        val pkg = when {
-            startNative(Intent(Intent.ACTION_VIEW,uri).setPackage("com.whatsapp")) -> "com.whatsapp"
-            startNative(Intent(Intent.ACTION_VIEW,uri).setPackage("com.whatsapp.w4b")) -> "com.whatsapp.w4b"
-            else -> return "Could not open WhatsApp."
-        }
+        val pkg = if (startNative(Intent(Intent.ACTION_VIEW,uri).setPackage(selected))) selected
+            else return "Could not open WhatsApp."
         val svc = PanduAccessibilityService.instance ?: return "WhatsApp draft opened. Confirm Send in WhatsApp."
         return if (svc.sendApprovedWhatsAppDraft(pkg,recipientLabel,number,message))
             "WhatsApp send requested; delivery not verified."
         else "WhatsApp draft opened. Confirm Send in WhatsApp."
     }
-    suspend fun openWhatsAppCall(target: String,video: Boolean,allowDirect: Boolean,recipientLabel: String = ""): String {
+    suspend fun openWhatsAppCall(target: String,video: Boolean,allowDirect: Boolean,recipientLabel: String = "",appNumber: Int? = null): String {
         val recipient = resolveExplicitRecipient(target) ?: return "Contact missing or ambiguous."
         val number = whatsappNumber(recipient.phoneNumber) ?: return "Invalid WhatsApp phone number."
+        val selected = selectWhatsAppPackage(appNumber)
+            ?: return if (installedWhatsAppPackages().size > 1) whatsAppAmbiguityMessage() else "Could not open WhatsApp."
         val type = if(video) "video" else "voice"
         if (allowDirect) {
             val data = contactsHelper.whatsappCallData(recipient.phoneNumber,video)
-            if (data != null && startNative(Intent(Intent.ACTION_VIEW).setDataAndType(data.first,data.second).setPackage("com.whatsapp")))
+            if (data != null && startNative(Intent(Intent.ACTION_VIEW).setDataAndType(data.first,data.second).setPackage(selected)))
                 return "WhatsApp $type call requested; connection not verified."
         }
         val uri = Uri.parse("https://api.whatsapp.com/send").buildUpon().appendQueryParameter("phone",number).build()
-        val pkg = when {
-            startNative(Intent(Intent.ACTION_VIEW,uri).setPackage("com.whatsapp")) -> "com.whatsapp"
-            startNative(Intent(Intent.ACTION_VIEW,uri).setPackage("com.whatsapp.w4b")) -> "com.whatsapp.w4b"
-            else -> return "Could not open WhatsApp."
-        }
+        val pkg = if (startNative(Intent(Intent.ACTION_VIEW,uri).setPackage(selected))) selected
+            else return "Could not open WhatsApp."
         if (allowDirect) {
             val svc = PanduAccessibilityService.instance
             if (svc != null && svc.requestWhatsAppCall(pkg,recipientLabel.ifBlank { recipient.displayName },number,video))

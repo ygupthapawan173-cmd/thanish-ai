@@ -229,4 +229,41 @@ class V105SmartActionTest {
         assertEquals("verified", p.resultStatus("type_screen_text", "Typed text; field value verified."))
     }
 
+    @Test fun remainingEliteCamParityCommandsParse() {
+        val p = com.example.ai.DirectDeviceCommand
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("media_control", "stop"), p.parse("stop music"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("media_control", "stop"), p.parse("stop video"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("scroll_screen", "down:large"), p.parse("scroll down full page"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("scroll_screen", "up:small"), p.parse("scroll up a little"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("scroll_screen", "down:medium"), p.parse("scroll down medium"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("youtube_like"), p.parse("like this video"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("youtube_skip_ad"), p.parse("skip the ad"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("youtube_open_channel"), p.parse("open channel"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("inspect_screen"), p.parse("what's on my screen"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("inspect_screen"), p.parse("నా స్క్రీన్లో ఏమి ఉంది"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("whatsapp_call",
+            com.example.ai.DirectDeviceCommand.WhatsAppCall("Ravi", false, 2)),
+            p.parse("whatsapp 2 voice call Ravi"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("whatsapp_call",
+            com.example.ai.DirectDeviceCommand.WhatsAppCall("Ravi", true, 2)),
+            p.parse("video call Ravi on whatsapp 2"))
+        assertNull(p.parse("do not skip ad"))
+        assertNull(p.parse("skip ads later"))
+    }
+
+    @Test fun eliteCamResultStatusesMapToOriginalNames() {
+        val p = com.example.ai.AgentExecutionPolicy
+        assertEquals("verified", p.resultStatus("task_completed", "SILENT EXECUTION: Do NOT speak or play audio. Task completed silently."))
+        assertEquals("verified", p.resultStatus("task_completed", "Task marked complete: Opened WhatsApp."))
+        assertEquals("failed", p.resultStatus("task_completed", "Invalid completion summary."))
+        assertEquals("verified", p.resultStatus("inspect_screen", "Screen inspected successfully. App: com.whatsapp."))
+        assertEquals("unverified", p.resultStatus("inspect_screen", "Screen context unavailable: Screen is blank or inaccessible."))
+        assertEquals("verified", p.resultStatus("set_volume", "Media volume set to 50%."))
+        assertEquals("verified", p.resultStatus("set_brightness", "Screen brightness set to 40%."))
+        assertEquals("dispatched_unverified", p.resultStatus("search_and_play_youtube", "YouTube playback requested for song; player state not verified."))
+        assertTrue(p.isScreenMutation("send_whatsapp_message"))
+        assertTrue(p.isScreenMutation("search_youtube"))
+        assertFalse(p.isScreenMutation("task_completed"))
+    }
+
 }
