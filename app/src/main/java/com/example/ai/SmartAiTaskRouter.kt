@@ -155,7 +155,7 @@ object SmartAiTaskRouter {
             val canonical = market.replace(query) { it.groupValues[1] + " price" }
             if (Regex("""(?i)\b(?:gold|silver|petrol|diesel|dollar)\s+prices?\b""").containsMatchIn(canonical))
                 canonical.replace(Regex("""(?i)\s+how much\s*\?*\s*$"""), "").trim()
-            else canonical
+            else canonical.trim()
         }
     }
 

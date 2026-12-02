@@ -471,6 +471,7 @@ class PanduAiRepository(
         onPartialReply: (String) -> Unit = {},
         onSpeechPartial: (String) -> Unit = {}
     ): Result<AgentReplyResult> = withContext(Dispatchers.IO) {
+        if (fastVoice) OmegaSupremeOrchestrator.recordVoiceInput() else OmegaSupremeOrchestrator.recordTextInput()
         val s = settingsProvider()
         val started = System.currentTimeMillis()
         if (attachedImageBase64.isNullOrBlank()) {
@@ -860,6 +861,7 @@ class PanduAiRepository(
     }
 
     private suspend fun normalizePublicSearchQuery(query: String, slots: List<ApiSlot>, settings: OmegaSettings): String {
+        SmartAiTaskRouter.englishIndexSearchQuery(query)?.let { return it }
         val safe = com.example.security.DiagnosticRedaction.clean(query.trim().take(400))
         if (safe.isBlank() || safe.contains("[REDACTED]") || !safe.any { it in '\u0C00'..'\u0C7F' }) return safe
         val slot = slots.firstOrNull { it.provider == SlotProvider.GEMINI && !it.isPaidTier } ?: return safe
@@ -911,13 +913,13 @@ class PanduAiRepository(
         }
         onActivityChange(AiActivityState.SEARCHING, "Searching the web with built-in search...")
         val searchQuery = SmartAiTaskRouter.normalizeVoiceSearchQuery(query)
-        val normalized = if (s.zeroQuotaWebSearch) searchQuery
-            else normalizePublicSearchQuery(searchQuery, orderedSlots, s)
+        val normalized = SmartAiTaskRouter.englishIndexSearchQuery(query) ?:
+            if (s.zeroQuotaWebSearch) searchQuery else normalizePublicSearchQuery(searchQuery, orderedSlots, s)
         val searchStarted = System.nanoTime()
         val builtIn = webResearch.searchKeyless(normalized, originalQuery = query, multiSource = multiSource)
         val searchElapsed = ((System.nanoTime() - searchStarted) / 1_000_000L).coerceAtLeast(1L)
         val evidence = builtIn.getOrNull()
-        if (evidence != null) {
+        if (evidence != null && evidence.sources.isNotEmpty()) {
             MasterIntelligenceCore.recordSuccess(EngineId.INTERNET_SEARCH, searchElapsed, "Keyless excerpts retrieved; factual agreement unverified")
             if (cacheKey != null && evidence.evidenceSufficient && evidence.sources.isNotEmpty() &&
                 evidence.answerText.isNotBlank() && evidence.answerText.length <= 8000 &&
@@ -966,7 +968,7 @@ class PanduAiRepository(
             // Honest source excerpts remain available even when the AI synthesis fails.
             return Result.success(evidence)
         }
-        val failure = builtIn.exceptionOrNull() ?: IOException("No eligible keyless search source")
+        val failure = builtIn.exceptionOrNull() ?: IOException("Search returned no grounding sources")
         val detail = WebResearchClient.searchFailureDetail(failure)
         MasterIntelligenceCore.recordFailure(EngineId.INTERNET_SEARCH, detail, searchElapsed)
         // Grounding consumes provider quota: only use when the owner explicitly disables
@@ -974,8 +976,8 @@ class PanduAiRepository(
         if (!s.zeroQuotaWebSearch && s.geminiEnabled && SmartAiTaskRouter.safeAutomaticVoiceSearch(query) &&
             CostProtectionPolicy.evaluateRequest(ApiQuotaTracker.requestsToday(), ApiQuotaTracker.snapshot.value.knownCostUsd,
                 0.0, !s.allowPaidModels || s.freeModelPriority).allowed) {
-            val allowPaid = s.allowPaidModels && !s.freeModelPriority
-            val slot = orderedSlots.firstOrNull { it.provider == SlotProvider.GEMINI && (!it.isPaidTier || allowPaid) }
+            val allowPaid = false
+            val slot = orderedSlots.firstOrNull { it.provider == SlotProvider.GEMINI && !it.isPaidTier }
             if (slot != null) {
                 val grounded = kotlinx.coroutines.withTimeoutOrNull(15_000L) {
                     try {

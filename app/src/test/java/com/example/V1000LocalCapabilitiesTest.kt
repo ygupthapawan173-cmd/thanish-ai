@@ -90,6 +90,23 @@ class V1000LocalCapabilitiesTest {
         assertEquals("Standby • Check voice status in app", o.notificationStatus("private command payload"))
     }
 
+    @Test fun liveReplyDeadlineNeverReplaysAnActionAndRequiresNearFieldCapture() {
+        val p = com.example.voice.AntiGhostWakePolicy
+        assertEquals(2500L, p.FIRST_AUDIO_DEADLINE_MS)
+        assertFalse(p.acceptsCapturedCommand("tell me news", true, false))
+        assertTrue(p.acceptsCapturedCommand("tell me news", true, true))
+        assertFalse(p.acceptsCapturedCommand("um uh", true, true))
+        assertTrue(p.awaitingFirstAudio("tell me news", false, false, false, false))
+        assertFalse(p.awaitingFirstAudio("tell me news", true, false, false, false))
+        assertFalse(p.awaitingFirstAudio("tell me news", false, true, false, false))
+        assertFalse(p.awaitingFirstAudio("tell me news", false, false, true, false))
+        assertFalse(p.awaitingFirstAudio("tell me news", false, false, false, true))
+        assertTrue(com.example.ai.LiveDuplexState().diagnosticModel.isNotBlank())
+        assertEquals("verified-live", com.example.ai.LiveDuplexState(isConnected = true, activeModel = "verified-live").diagnosticModel)
+        assertEquals("today gold price", SmartAiTaskRouter.englishIndexSearchQuery("ఈ రోజు gold rate ఎంత ఉంది"))
+        assertEquals("Telangana latest news", SmartAiTaskRouter.englishIndexSearchQuery("తెలంగాణ లేటెస్ట్ న్యూస్"))
+    }
+
     @Test fun antiGhostWakeRequiresFreshEnergyAndMeaningfulIntent() {
         val p = com.example.voice.AntiGhostWakePolicy
         assertNull(p.recentEnergyAt(270, null, 1000L))

@@ -7,9 +7,11 @@ manifest = (root / 'AndroidManifest.xml').read_text()
 
 # 1. Verify Package, Version & APK Naming
 assert 'applicationId = "com.aistudio.pandubabu.omega.v19ultra"' in gradle
-assert 'versionCode = 121' in gradle or ('versionCode = jarvisVersionCode' in gradle and '121L + (finalRunNumber ?: 0L)' in gradle)
-assert 'versionName = "V113 PREMIUM VOICE INTELLIGENCE"' in gradle
-assert 'JARVIS-INFINITY-V113-PREMIUM-VOICE-INTELLIGENCE.apk' in Path('ci/sign-release.sh').read_text()
+assert 'versionCode = jarvisVersionCode' in gradle and '1000L + finalRunNumber' in gradle
+assert 'versionName = "V1000.$finalRunNumber"' in gradle
+assert 'JARVIS-V1000-OMEGA-CORE.apk' in Path('ci/sign-release.sh').read_text()
+assert 'android:label="@string/app_name"' in manifest
+assert 'JARVIS V1000 • OMEGA CORE' in (root / 'res/values/strings.xml').read_text()
 
 # 2. Verify Forbidden Patterns & Hardcoded Secrets
 forbidden_main_patterns = [
@@ -124,4 +126,4 @@ assert 'FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYP
 assert 'android:showWhenLocked="true"' in manifest and 'android:turnScreenOn="true"' in manifest
 assert 'armSherpaWake' not in (root / 'java/com/example/omega/OnlineBackgroundVoiceService.kt').read_text()
 
-print('PASS: JARVIS V113 PREMIUM VOICE INTELLIGENCE source audit passed')
+print('PASS: JARVIS V1000 OMEGA CORE source audit passed')

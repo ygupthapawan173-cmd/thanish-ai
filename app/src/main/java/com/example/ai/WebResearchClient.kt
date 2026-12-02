@@ -179,9 +179,12 @@ internal class WebResearchClient(private val context: Context? = null) {
         requireGrounding: Boolean = false,
         allowPaid: Boolean = false
     ): Result<WebResearchResult> = withContext(Dispatchers.IO) {
+        var reserved = false
+        val started = System.nanoTime()
+        val cleanModel = model.removePrefix("models/").trim()
         runCatching {
             require(apiKey.isNotBlank()) { "Gemini API key missing" }
-            val cleanModel = model.removePrefix("models/").trim().ifBlank { "gemini-2.5-flash" }
+            require(cleanModel.isNotBlank() && GeminiModelSelectionPolicy.runtimeEligible(cleanModel)) { "No eligible grounding model" }
             require(GeminiModelSelectionPolicy.isSearchModel(cleanModel, allowPaid)) { "Model excluded from Gemini Search policy" }
             val payload = JSONObject().apply {
                 put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction))))
@@ -207,6 +210,7 @@ internal class WebResearchClient(private val context: Context? = null) {
             if (!GeminiModelSelectionPolicy.requestBudget.reserveSearch(cleanModel, GeminiModelSelectionPolicy.estimatedTokens(payload.toString()), allowPaid = allowPaid)) {
                 throw IOException("HTTP 429 local model budget exhausted")
             }
+            reserved = true
             val url = "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent"
             val req = Request.Builder()
                 .url(url)
@@ -254,7 +258,13 @@ internal class WebResearchClient(private val context: Context? = null) {
                     usedDeepResearch = false
                 )
             }
-        }.onFailure { if (it is CancellationException) throw it }
+        }.onSuccess {
+            if (reserved) com.example.data.ApiQuotaTracker.recordSuccess(cleanModel, null, null,
+                ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L))
+        }.onFailure {
+            if (reserved) com.example.data.ApiQuotaTracker.recordFailure(cleanModel)
+            if (it is CancellationException) throw it
+        }
     }
 
     // Fixed HTTPS origins only. Never attach Gemini keys or conversation history.

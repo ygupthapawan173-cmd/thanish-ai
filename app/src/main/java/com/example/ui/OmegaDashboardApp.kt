@@ -138,7 +138,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
         ) {
             if (uiState.currentTab == JarvisTab.HOME) {
                 Text(
-                    text = "JARVIS INFINITY ${BuildConfig.VERSION_NAME.substringBefore(' ')}",
+                    text = "JARVIS V1000 • OMEGA CORE",
                     modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp, bottom = 4.dp),
                     color = OmegaColors.MutedSlate, fontSize = 11.sp, letterSpacing = 1.2.sp
                 )
@@ -162,7 +162,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                         letterSpacing = 0.8.sp
                     )
                     Text(
-                        text = "${BuildConfig.VERSION_NAME.substringBefore(' ')} · MASTER INTELLIGENCE CORE",
+                        text = "V1000 • OMEGA CORE",
                         color = OmegaColors.NeonCyan,
                         fontSize = 11.sp,
                         maxLines = 1,

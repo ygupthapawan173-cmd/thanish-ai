@@ -26,7 +26,7 @@ enum class IntelligenceMode(val label: String, val description: String) {
 
 data class OmegaSettings(
     val userName: String = "Boss",
-    val assistantName: String = "JARVIS INFINITY",
+    val assistantName: String = "JARVIS V1000 • OMEGA CORE",
     val activeProvider: AiProvider = AiProvider.GEMINI,
     val geminiApiKey: String = "",
     val geminiChatModel: String = "gemini-3.5-flash-lite",
@@ -103,7 +103,7 @@ class OmegaPreferences(context: Context) {
         val provider = AiProvider.GEMINI
         return OmegaSettings(
             userName = prefs.getString(KEY_USER_NAME, "Boss") ?: "Boss",
-            assistantName = "JARVIS INFINITY",
+            assistantName = "JARVIS V1000 • OMEGA CORE",
             activeProvider = provider,
             geminiApiKey = KeystoreCryptoManager.decrypt(prefs.getString(KEY_GEMINI_KEY, "").orEmpty()),
             geminiChatModel = prefs.getString(KEY_GEMINI_CHAT_MODEL, "gemini-3.5-flash-lite")?.ifBlank { "gemini-3.5-flash-lite" } ?: "gemini-3.5-flash-lite",
@@ -163,7 +163,7 @@ class OmegaPreferences(context: Context) {
     fun update(transform: (OmegaSettings) -> OmegaSettings) {
         val old = _settings.value
         val requested = transform(old)
-        val u = requested.copy(assistantName = "JARVIS INFINITY", activeProvider = AiProvider.GEMINI,
+        val u = requested.copy(assistantName = "JARVIS V1000 • OMEGA CORE", activeProvider = AiProvider.GEMINI,
             freeModelPriority = true, allowPaidModels = false,
             customWakePhrase = com.example.voice.AudioCapturePolicy.normalizeCustomWake(requested.customWakePhrase))
         val geminiEnc = keepOrProtect(u.geminiApiKey, old.geminiApiKey, KEY_GEMINI_KEY)

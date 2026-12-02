@@ -30,7 +30,8 @@ data class ReleaseUpdateInfo(
     val deltaDownloadUrl: String? = null,
     val deltaSha256: String? = null,
     val deltaBytes: Long = 0L,
-    val deltaBaseSha256: String? = null
+    val deltaBaseSha256: String? = null,
+    val apkBytes: Long = 0L
 )
 
 class SecureSelfUpdater(
@@ -44,11 +45,37 @@ class SecureSelfUpdater(
         .followSslRedirects(false)
         .build()
 
+    /** Build metadata is informational; only the separately signed V1000 release is installable. */
+    suspend fun latestSuccessfulBuild(repoSlug: String, branch: String, token: String): Int? =
+        withContext(Dispatchers.IO) {
+            if (!UpdateTransferPolicy.validRepo(repoSlug) || branch !in setOf("v115-omega-brain", "main"))
+                return@withContext null
+            kotlinx.coroutines.withTimeoutOrNull(5_000L) {
+                try {
+                    val req = Request.Builder()
+                        .url("https://api.github.com/repos/$repoSlug/actions/runs?branch=$branch&status=success&per_page=10")
+                        .addHeader("Accept", "application/vnd.github+json")
+                        .apply { if (token.isNotBlank()) addHeader("Authorization", "Bearer ${token.trim()}") }.build()
+                    client.newCall(req).awaitParsed { resp ->
+                        if (!resp.isSuccessful) return@awaitParsed null
+                        val rows = JSONObject(resp.boundedJsonText(2L * 1024L * 1024L)).optJSONArray("workflow_runs")
+                            ?: return@awaitParsed null
+                        (0 until rows.length()).mapNotNull { i ->
+                            val row = rows.optJSONObject(i) ?: return@mapNotNull null
+                            row.optInt("run_number").takeIf { it > 0 && row.optString("head_branch") == branch &&
+                                row.optString("conclusion") == "success" && row.optString("name").contains("APK", true) }
+                        }.maxOrNull()
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { null }
+            }
+        }
+
     suspend fun checkLatestRelease(repoSlug: String, token: String): Result<ReleaseUpdateInfo> = withContext(Dispatchers.IO) {
         if (!UpdateTransferPolicy.validRepo(repoSlug.trim())) return@withContext Result.failure(IllegalArgumentException("Set GitHub Repo (owner/repo) first."))
         runCatching {
             val req = Request.Builder()
-                .url("https://api.github.com/repos/${repoSlug.trim()}/releases/latest")
+                .url("https://api.github.com/repos/${repoSlug.trim()}/releases?per_page=100")
                 .addHeader("Accept", "application/vnd.github+json")
                 .apply { if (token.isNotBlank()) addHeader("Authorization", "Bearer ${token.trim()}") }
                 .get()
@@ -56,7 +83,12 @@ class SecureSelfUpdater(
 
             val obj = client.newCall(req).awaitParsed { resp ->
                 if (!resp.isSuccessful) throw IOException("Release check HTTP ${resp.code}")
-                JSONObject(resp.boundedJsonText(1024L * 1024))
+                val releases = org.json.JSONArray(resp.boundedJsonText(8L * 1024L * 1024L))
+                (0 until releases.length()).mapNotNull { i -> releases.optJSONObject(i) }
+                    .filter { !it.optBoolean("draft") && !it.optBoolean("prerelease") &&
+                        ReleaseVersionPolicy.omegaBuildCode(it.optString("tag_name")) != null }
+                    .maxByOrNull { ReleaseVersionPolicy.omegaBuildCode(it.optString("tag_name")) ?: 0L }
+                    ?: throw IOException("No signed V1000 release published yet")
             }
             val tag = obj.optString("tag_name", "unknown")
             val body = obj.optString("body", "No changelog provided.")
@@ -73,6 +105,7 @@ class SecureSelfUpdater(
             val apks = valid.filter { it.first.endsWith(".apk", ignoreCase = true) }
             val apk = apks.singleOrNull() ?: throw IOException("Release must contain exactly one eligible APK; ambiguous or missing APK blocked")
             val (apkName, apkUrl) = apk
+            require(apkName == "JARVIS-V1000-OMEGA-CORE.apk") { "Unexpected V1000 release asset" }
             val checksums = valid.filter { it.first == "$apkName.sha256" || it.first == apkName.removeSuffix(".apk") + ".sha256" || it.first == "SHA256SUMS.txt" }
             val expectedSha: String? = if (checksums.isNotEmpty()) {
                 val hashes = checksums.map { (name, url) ->
@@ -87,7 +120,10 @@ class SecureSelfUpdater(
                 Regex("""(?im)^SHA256:\s*([a-fA-F0-9]{64})\s*$""").findAll(body).map { it.groupValues[1].lowercase(java.util.Locale.ROOT) }.toSet().singleOrNull()
             }
             val isNewer = ReleaseVersionPolicy.newerBuild(tag, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE.toLong())
-            val info = ReleaseUpdateInfo(tag, body, apkUrl, expectedSha, isNewer)
+            val fullBytes = (0 until (assets?.length() ?: 0)).mapNotNull { i -> assets?.optJSONObject(i) }
+                .singleOrNull { it.optString("name") == apkName }?.optLong("size", -1L) ?: -1L
+            require(fullBytes in 1L..UpdateTransferPolicy.MAX_APK_BYTES) { "Invalid APK size" }
+            val info = ReleaseUpdateInfo(tag, body, apkUrl, expectedSha, isNewer, apkBytes = fullBytes)
             // Split installs or altered APK bytes cannot use a monolithic signed APK patch.
             if (!isNewer || !context.applicationInfo.splitSourceDirs.isNullOrEmpty()) return@runCatching info
             val installed = File(context.applicationInfo.sourceDir)
@@ -112,7 +148,7 @@ class SecureSelfUpdater(
     }
 
     /**
-     * Downloads only a compatible delta, reconstructs the signed APK locally, creates an encrypted backup,
+     * Downloads a verified delta when available or the full signed APK, creates an encrypted backup,
      * enforces MANDATORY SHA-256 & Signing Certificate checks,
      * and launches Android's user-approved installation dialog.
      */
@@ -122,14 +158,19 @@ class SecureSelfUpdater(
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             require(release.isNewerThanInstalled) { "Release is not a newer recognized version" }
-            val deltaUrl = requireNotNull(release.deltaDownloadUrl) { "No compatible delta. Full APK download disabled." }
-            require(UpdateTransferPolicy.allowedAsset(deltaUrl)) { "Untrusted delta URL" }
-            require(UpdateTransferPolicy.validHash(release.deltaSha256) && UpdateTransferPolicy.validHash(release.deltaBaseSha256)) { "Missing delta verification metadata" }
-            require(release.deltaBytes in 1L..UpdateTransferPolicy.MAX_APK_BYTES) { "Invalid delta size" }
-            require(context.applicationInfo.splitSourceDirs.isNullOrEmpty()) { "Split APK installation cannot use this delta" }
-            val installed = File(context.applicationInfo.sourceDir)
-            require(installed.isFile && VerifiedApkUpdater.sha256OfFile(installed).equals(release.deltaBaseSha256, ignoreCase = true)) { "Installed APK does not match delta base" }
+            require(ReleaseVersionPolicy.omegaBuildCode(release.tagName)?.let { it > BuildConfig.VERSION_CODE } == true) {
+                "Update is outside the V1000 channel or is not newer"
+            }
             require(UpdateTransferPolicy.validHash(release.expectedSha256)) { "Missing or invalid SHA-256" }
+            require(UpdateTransferPolicy.allowedAsset(release.apkDownloadUrl) &&
+                release.apkBytes in 1L..UpdateTransferPolicy.MAX_APK_BYTES) { "Invalid full APK metadata" }
+            val installed = File(context.applicationInfo.sourceDir)
+            val deltaUrl = release.deltaDownloadUrl
+            val useDelta = deltaUrl != null && UpdateTransferPolicy.allowedAsset(deltaUrl) &&
+                UpdateTransferPolicy.validHash(release.deltaSha256) && UpdateTransferPolicy.validHash(release.deltaBaseSha256) &&
+                release.deltaBytes in 1L until release.apkBytes &&
+                context.applicationInfo.splitSourceDirs.isNullOrEmpty() && installed.isFile &&
+                VerifiedApkUpdater.sha256OfFile(installed).equals(release.deltaBaseSha256, ignoreCase = true)
             // 1. Mandatory pre-update encrypted backup
             onProgress("Creating encrypted pre-update backup...")
             val backupDir = File(context.filesDir, "backups").apply { mkdirs() }
@@ -141,60 +182,61 @@ class SecureSelfUpdater(
             val expectedHash = release.expectedSha256
                 ?: throw SecurityException("Update blocked: Release missing mandatory SHA-256 checksum.")
 
-            // 3. Download ONLY the smaller delta to isolated cache; no full APK fallback.
-            onProgress("Downloading ${release.tagName} delta (${release.deltaBytes / 1024} KiB)...")
+            // 3. Download a bounded transfer; never skip integrity checks.
+            val size = if (useDelta) release.deltaBytes else release.apkBytes
+            val url = if (useDelta) requireNotNull(deltaUrl) else release.apkDownloadUrl
+            onProgress("Downloading ${release.tagName} ${if (useDelta) "delta" else "signed APK"} (${size / 1024} KiB)...")
             val updateDir = File(context.cacheDir, "updates").apply { mkdirs() }
             runCatching { UpdateTransferPolicy.pruneStaleUpdates(context.cacheDir) }
             val apkFile = File.createTempFile("infinity-update-", ".apk", updateDir)
             var handedOff = false
             var patchFile: File? = null
             try {
-            val deltaFile = File.createTempFile("infinity-update-", ".jdp.gz", updateDir)
-            patchFile = deltaFile
-            val req = Request.Builder().url(deltaUrl).get().build()
-            var downloaded = false
-            for (attempt in 1..3) {
-                coroutineContext.ensureActive()
-                try {
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) throw IOException("Delta download failed HTTP ${resp.code}")
-                val body = resp.body ?: throw IOException("Empty delta stream.")
-                require(body.contentLength() < 0L || body.contentLength() == release.deltaBytes) { "Delta size mismatch" }
-                body.byteStream().use { input ->
-                    deltaFile.outputStream().use { out ->
-                        val buffer = ByteArray(64 * 1024)
-                        var total = 0L
-                        while (true) {
-                            coroutineContext.ensureActive()
-                            val n = input.read(buffer)
-                            if (n < 0) break
-                            if (n == 0) throw IOException("APK stream made no progress")
-                            total += n
-                            require(total <= release.deltaBytes) { "Delta exceeds size limit" }
-                            out.write(buffer, 0, n)
+                val target = if (useDelta) File.createTempFile("infinity-update-", ".jdp.gz", updateDir).also { patchFile = it } else apkFile
+                val req = Request.Builder().url(url).get().build()
+                var downloaded = false
+                for (attempt in 1..3) {
+                    coroutineContext.ensureActive()
+                    try {
+                        client.newCall(req).execute().use { resp ->
+                            if (!resp.isSuccessful) throw IOException("Update download failed HTTP ${resp.code}")
+                            val body = resp.body ?: throw IOException("Empty update stream")
+                            require(body.contentLength() < 0L || body.contentLength() == size) { "Update size mismatch" }
+                            body.byteStream().use { input ->
+                                target.outputStream().use { output ->
+                                    val buffer = ByteArray(64 * 1024)
+                                    var total = 0L
+                                    while (true) {
+                                        coroutineContext.ensureActive()
+                                        val n = input.read(buffer)
+                                        if (n < 0) break
+                                        if (n == 0) throw IOException("Update stream made no progress")
+                                        total += n
+                                        require(total <= size) { "Update exceeds size limit" }
+                                        output.write(buffer, 0, n)
+                                    }
+                                    if (total != size) throw IOException("Incomplete update stream")
+                                }
+                            }
                         }
-                        if (total != release.deltaBytes) throw IOException("Incomplete delta stream")
+                        downloaded = true
+                        break
+                    } catch (e: IOException) {
+                        coroutineContext.ensureActive()
+                        if (attempt == 3) throw e
+                        target.outputStream().use { }
+                        onProgress("Download interrupted — retrying (" + (attempt + 1) + "/3)")
+                        kotlinx.coroutines.delay(750L * attempt)
                     }
                 }
-            }
-
-                    downloaded = true
-                    break
-                } catch (e: IOException) {
-                    coroutineContext.ensureActive()
-                    if (attempt == 3) throw e
-                    // Never append unverified partial bytes; retry a clean bounded transfer.
-                    deltaFile.outputStream().use { }
-                    onProgress("Download interrupted — retrying (" + (attempt + 1) + "/3)")
-                    kotlinx.coroutines.delay(750L * attempt)
+                check(downloaded) { "Update download incomplete" }
+                if (useDelta) {
+                    require(VerifiedApkUpdater.sha256OfFile(target).equals(release.deltaSha256, ignoreCase = true)) { "Delta SHA-256 mismatch" }
+                    onProgress("Reconstructing signed APK locally...")
+                    val updateContext = coroutineContext
+                    UpdateTransferPolicy.applyDelta(installed, target, apkFile) { updateContext.ensureActive() }
+                    target.delete()
                 }
-            }
-            check(downloaded) { "Delta download incomplete" }
-            require(VerifiedApkUpdater.sha256OfFile(deltaFile).equals(release.deltaSha256, ignoreCase = true)) { "Delta SHA-256 mismatch" }
-            onProgress("Reconstructing signed APK locally...")
-            val updateContext = coroutineContext
-            UpdateTransferPolicy.applyDelta(installed, deltaFile, apkFile) { updateContext.ensureActive() }
-            deltaFile.delete()
 
             // 4. Mandatory SHA-256 verification
             onProgress("Verifying SHA-256 integrity...")
@@ -212,6 +254,13 @@ class SecureSelfUpdater(
                 apkFile.delete()
                 throw SecurityException("Signing certificate mismatch! APK is not signed with the same certificate as installed app.")
             }
+
+            // Reject a signed APK whose declared release code does not match its bytes.
+            val archive = context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
+                ?: throw SecurityException("Unreadable APK")
+            @Suppress("DEPRECATION")
+            val incomingCode = if (Build.VERSION.SDK_INT >= 28) archive.longVersionCode else archive.versionCode.toLong()
+            require(incomingCode == ReleaseVersionPolicy.omegaBuildCode(release.tagName)) { "Release tag and APK version mismatch" }
 
             // 6. Launch Android OS user-approved installation screen
             onProgress("Verified! Launching user-approved installer...")

@@ -18,6 +18,13 @@ internal object AntiGhostWakePolicy {
         finalizedMatch && hasWakeToken(text) && energyAtMs != null && nowMs - energyAtMs in 0L..WAKE_ENERGY_WINDOW_MS
     fun coolingDown(lastPlaybackEndMs: Long?, nowMs: Long): Boolean =
         lastPlaybackEndMs != null && nowMs - lastPlaybackEndMs in 0L until POST_TTS_COOLDOWN_MS
+    const val FIRST_AUDIO_DEADLINE_MS = 2500L
+    fun acceptsCapturedCommand(text: String, explicitIntent: Boolean, nearFieldSeen: Boolean): Boolean =
+        nearFieldSeen && acceptsCommand(text, explicitIntent)
+    fun awaitingFirstAudio(confirmedText: String, toolPending: Boolean, toolAttempted: Boolean,
+        audioStarted: Boolean, turnComplete: Boolean): Boolean =
+        confirmedText.isNotBlank() && !toolPending && !toolAttempted && !audioStarted && !turnComplete
+
     fun acceptsCommand(text: String, explicitIntent: Boolean = false): Boolean {
         if (text.length !in 3..1000 || text.any { it.isISOControl() && !it.isWhitespace() }) return false
         val tokens = words.findAll(text.lowercase(Locale.ROOT)).map { it.value }.filter { it !in filler }.take(2).count()

@@ -137,6 +137,7 @@ data class PanduUiState(
     val isCheckingUpdate: Boolean = false,
     val availableRelease: ReleaseUpdateInfo? = null,
     val updateStatusMessage: String? = null,
+    val updateBuildSummary: String? = null,
     val batteryPercent: Int = 100,
     val isCharging: Boolean = false,
     val mediaVolumePercent: Int = 50,
@@ -1386,17 +1387,27 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         if ((automatic && !preferences.settings.value.autoCheckVerifiedUpdates) || _uiState.value.isCheckingUpdate || updateDownloadRunning) return
         _uiState.update { it.copy(isCheckingUpdate = true, availableRelease = null, updateStatusMessage = "Checking verified release...") }
         viewModelScope.launch(engineHandler) {
-            val res = updater.checkLatestRelease("ygupthapawan173-cmd/thanish-ai", "")
+            val repo = "ygupthapawan173-cmd/thanish-ai"
+            val token = preferences.settings.value.releaseAuthToken
+            if (!automatic) {
+                val v115 = updater.latestSuccessfulBuild(repo, "v115-omega-brain", token)
+                val main = updater.latestSuccessfulBuild(repo, "main", token)
+                _uiState.update { it.copy(updateBuildSummary =
+                    "V115 CI: " + (v115?.let { "#$it" } ?: "unavailable") +
+                    " • main CI: " + (main?.let { "#$it" } ?: "unavailable")) }
+            }
+            val res = updater.checkLatestRelease(repo, token)
             res.onSuccess { info ->
-                val ready = info.isNewerThanInstalled && !info.expectedSha256.isNullOrBlank() &&
-                    info.deltaDownloadUrl != null && !info.deltaSha256.isNullOrBlank() && info.deltaBytes > 0L
+                val ready = info.isNewerThanInstalled &&
+                    com.example.autonomous.UpdateTransferPolicy.validHash(info.expectedSha256) &&
+                    info.apkBytes in 1L..com.example.autonomous.UpdateTransferPolicy.MAX_APK_BYTES
                 _uiState.update {
                     it.copy(
                         isCheckingUpdate = false,
                         availableRelease = info.takeIf { ready },
-                        statusBanner = if (automatic && ready) "Update metadata available: ${info.tagName}. Open System Updates to download delta and approve." else it.statusBanner,
+                        statusBanner = if (automatic && ready) "Update metadata available: ${info.tagName}. Open Evolution Hub to download and approve." else it.statusBanner,
                         updateStatusMessage = if (info.isNewerThanInstalled) {
-                            if (ready) "Delta ${info.tagName} available (${info.deltaBytes / 1024} KiB); verification required" else "Update blocked: no compatible verified delta; full APK download disabled"
+                            if (ready) "Signed ${info.tagName} available; checksum and signer verification required" else "Update blocked: missing verified APK metadata"
                         } else {
                             "Already up to date (${BuildConfig.VERSION_NAME})"
                         }

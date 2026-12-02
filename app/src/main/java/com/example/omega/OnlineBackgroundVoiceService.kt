@@ -431,6 +431,7 @@ class OnlineBackgroundVoiceService : Service() {
         liveKey = slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty()
         if (liveKey.isBlank()) return false
         phase = "Live"
+        // Discovery and microphone handoff have separate bounded budgets; socket setup itself is 2500 ms.
         liveSetupDeadline = SystemClock.elapsedRealtime() + 6_500L
         voiceStage("Opening Gemini Live command session")
         liveLanguageAtStart = settings.languageTag
@@ -796,6 +797,7 @@ class OnlineBackgroundVoiceService : Service() {
             returnToWake("Listening for Hey JARVIS")
             return
         }
+        com.example.ai.OmegaSupremeOrchestrator.recordVoiceInput()
         voiceStage("Command transcript captured; AI request started")
         listenDeadline = 0L
         awaitingFinalReply = true

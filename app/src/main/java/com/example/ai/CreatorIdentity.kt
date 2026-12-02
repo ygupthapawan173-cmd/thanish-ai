@@ -3,12 +3,12 @@ package com.example.ai
 import java.util.Locale
 
 object CreatorIdentity {
-    const val APP_NAME = "JARVIS INFINITY"
-    const val VERSION_LABEL = "V113 PREMIUM VOICE INTELLIGENCE"
+    const val APP_NAME = "JARVIS V1000"
+    const val VERSION_LABEL = "V1000 OMEGA SUPREME"
     const val CREATOR = "Guptha"
     const val SYSTEM_CONTEXT =
-        "The Android assistant application JARVIS INFINITY (V113 PREMIUM VOICE INTELLIGENCE) was created and developed by Guptha. " +
-            "Always identify Guptha as the application developer when asked who created you or this app, and distinguish Guptha cleanly from underlying AI model providers (Google Gemini and Sarvam AI)."
+        "The Android assistant application JARVIS V1000 (V1000 OMEGA SUPREME) was created and developed by Guptha. " +
+            "Always identify Guptha as the application developer when asked who created you or this app, and distinguish Guptha cleanly from underlying AI model providers (Google Gemini)."
 
     private val wake = Regex("^(?:hey\\s+)?(?:jarvis(?:\\s+infinity)?|జార్విస్)[, :]*\\s+", RegexOption.IGNORE_CASE)
     private val english = setOf(
@@ -55,8 +55,8 @@ object CreatorIdentity {
             .trimEnd('?', '.', '!', ' ')
             .replace(Regex("\\s+"), " ")
         return when (q) {
-            in english -> "Yes Boss! JARVIS INFINITY ($VERSION_LABEL) was developed by $CREATOR."
-            in telugu, in mixed -> "నమస్కారం బాస్! JARVIS INFINITY యాప్‌ను గుప్తా అభివృద్ధి చేశారు."
+            in english -> "Yes Boss! JARVIS V1000 ($VERSION_LABEL) was developed by $CREATOR."
+            in telugu, in mixed -> "నమస్కారం బాస్! JARVIS V1000 యాప్‌ను గుప్తా అభివృద్ధి చేశారు."
             else -> null
         }
     }

@@ -471,7 +471,7 @@ class V110MasterIntelligenceTest {
         assertEquals(listOf("https://valid.example/info"), result.sources.map { it.url })
         assertTrue(runCatching { WebResearchClient.parseBuiltInSearch("<html>Blocked</html>", true) }.isFailure)
         assertEquals("Yes Boss.", CreatorIdentity.reply("ఏ జార్విస్"))
-        assertTrue(CreatorIdentity.reply("Who created JARVIS INFINITY?")!!.contains("V113"))
+        assertTrue(CreatorIdentity.reply("Who created JARVIS INFINITY?")!!.contains("V1000"))
     }
 
 

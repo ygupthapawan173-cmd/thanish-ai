@@ -13,6 +13,11 @@ class V113UpdateLifecycleTest {
         assertFalse(policy.newerBuild("v113-build-130",name,131L))
         assertFalse(policy.newerBuild("v113-build-2100000001",name,121L))
         assertTrue(policy.newerBuild("v114",name,130L))
+        assertTrue(policy.newerBuild("v1000-build-1322", "V1000.321", 1321L))
+        assertTrue(policy.newerBuild("v1000-build-1322", name, 441L))
+        assertFalse(policy.newerBuild("v1000-build-1321", "V1000.321", 1321L))
+        assertFalse(policy.newerBuild("v113-build-9999", "V1000.321", 1321L))
+        assertFalse(policy.newerBuild("v1000-build-2100000001", "V1000.321", 1321L))
     }
     @Test fun onlyOldOwnedUpdateFilesAreEligibleForCleanup() {
         val now = 10L * 24L * 60L * 60L * 1000L

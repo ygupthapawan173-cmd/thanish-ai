@@ -318,7 +318,7 @@ private fun LiveDiagnosticXRay(uiState: PanduUiState, viewModel: PanduViewModel)
             Text(provider + ": " + (httpStatuses[provider]?.let { "HTTP " + it } ?: "No HTTP response recorded"), color = OmegaColors.MutedSlate, fontSize = 12.sp)
         }
         val live = uiState.liveDuplexState
-        Text("Gemini Live: " + DiagnosticRedaction.clean(live.statusText + " · model: " + live.activeModel.ifBlank { "none" } + (live.error?.let { " · $it" } ?: "")), color = OmegaColors.IceWhite, fontSize = 12.sp)
+        Text("Gemini Live: " + DiagnosticRedaction.clean(live.statusText + " · model: " + live.diagnosticModel + (live.error?.let { " · $it" } ?: "")), color = OmegaColors.IceWhite, fontSize = 12.sp)
         Text("STT: " + DiagnosticRedaction.clean(uiState.voiceDiagNote), color = OmegaColors.IceWhite, fontSize = 12.sp)
         Text("TTS: " + DiagnosticRedaction.clean(uiState.ttsStatusNote), color = OmegaColors.IceWhite, fontSize = 12.sp)
         Text("Local wake consent: " + yes(s.onlineWakePriority) + " · Cloud command consent: " + yes(s.cloudAudioConsentGranted), color = OmegaColors.MutedSlate, fontSize = 12.sp)
@@ -371,7 +371,7 @@ private fun LiveDiagnosticXRay(uiState: PanduUiState, viewModel: PanduViewModel)
                 val report = buildString {
                     append("JARVIS " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")\n")
                     append("Wake: " + uiState.bgServiceStatus + "\nSTT: " + uiState.voiceDiagNote + "\nTTS: " + uiState.ttsStatusNote + "\n")
-                    append("Gemini Live: " + live.statusText + " · model: " + live.activeModel + " · connected: " + live.isConnected + " · connecting: " + live.isConnecting + " · error: " + live.error.orEmpty() + "\n")
+                    append("Gemini Live: " + live.statusText + " · model: " + live.diagnosticModel + " · connected: " + live.isConnected + " · connecting: " + live.isConnecting + " · error: " + live.error.orEmpty() + "\n")
                     val wakeMetrics = com.example.omega.OfflineWakeSession.metrics.value
                     append("Vosk final confidence: " + wakeMetrics.score + " · peak: " + wakeMetrics.peak + "\n")
                     append("PCM RMS: " + wakeMetrics.rms + " · inference ms: " + wakeMetrics.inferenceMs + " · hits: " + wakeMetrics.hits + " · model loads: " + wakeMetrics.loads + "\n")
@@ -624,7 +624,11 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
         Column(Modifier.fillMaxWidth().omegaGlassCard(22.dp).padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Installed version", color = OmegaColors.MutedSlate, fontSize = 12.sp)
             Text("JARVIS " + BuildConfig.VERSION_NAME.substringBefore(' '), color = OmegaColors.IceWhite, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Text("Build " + BuildConfig.VERSION_CODE, color = OmegaColors.MutedSlate, fontSize = 12.sp)
+            Text("Version code " + BuildConfig.VERSION_CODE, color = OmegaColors.MutedSlate, fontSize = 12.sp)
+            uiState.updateBuildSummary?.let { Text(it, color = OmegaColors.NeonCyan, fontSize = 12.sp) }
+            uiState.availableRelease?.let { release ->
+                Text("Available: " + release.tagName + " • signed release", color = OmegaColors.AmberWarn, fontSize = 12.sp)
+            }
             Text(uiState.updateStatusMessage?.let(DiagnosticRedaction::clean) ?: "Check for latest verified APK",
                 color = OmegaColors.MutedSlate, fontSize = 12.sp)
         }
@@ -637,6 +641,13 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
             Text("${capabilities.size} tracked • $implemented implemented • $conditional conditional • $planned planned",
                 color = OmegaColors.IceWhite, fontSize = 13.sp)
             Text("CORE INTEGRITY • Signed release verification", color = OmegaColors.NeonCyan, fontSize = 12.sp)
+            OutlinedTextField(value = uiState.settings.releaseAuthToken,
+                onValueChange = { value -> viewModel.updateSettings { it.copy(releaseAuthToken = value.take(256)) } },
+                label = { Text("Optional read-only GitHub token") }, singleLine = true,
+                visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
+                colors = omegaTextFieldColors())
+            Text("Stored encrypted • used only for GitHub update metadata; public releases need no token.",
+                color = OmegaColors.MutedSlate, fontSize = 11.sp)
             Text("CLOUD FACTORY: Not connected. Cloud coding and build stages are unavailable.",
                 color = OmegaColors.MutedSlate, fontSize = 12.sp)
             if (uiState.isCheckingUpdate) {

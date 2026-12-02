@@ -59,7 +59,17 @@ data class LiveDuplexState(
     val statusText: String = "Live Voice Idle",
     val error: String? = null,
     val recaptureAllowed: Boolean = true
-)
+) {
+    /** Never confuse an idle session with a selected/connected model. */
+    val diagnosticModel: String get() =
+        activeModel.takeIf { it.isNotBlank() }?.let { if (isConnected || isConnecting) it else "$it (last attempted)" }
+            ?: LiveModelDiagnostics.lastSelected.takeIf { it.isNotBlank() }?.let { "$it (last attempted)" }
+            ?: "none selected"
+}
+
+private object LiveModelDiagnostics {
+    @Volatile var lastSelected: String = ""
+}
 
 /** JSON protocol shared by Live foreground/background sessions and JVM regression tests. */
 internal object LiveSearchProtocol {
@@ -333,6 +343,8 @@ class GeminiLiveDuplexEngine(
     private var wakeCommandConfirmed = false
     private var wakeOutputSuppressed = false
     private var nativePlaybackSeen = false
+    @Volatile private var wakeNearFieldSeen = false
+    private var firstAudioTimeout: Job? = null
     private val outputTranscript = StringBuilder()
 
     private fun addTranscript(target: StringBuilder, text: String) {
@@ -347,6 +359,8 @@ class GeminiLiveDuplexEngine(
         }
         inputTranscript.clear()
         outputTranscript.clear()
+        firstAudioTimeout?.cancel(); firstAudioTimeout = null
+        wakeNearFieldSeen = false
         turnHasNativeAudio = false
         wakeCommandConfirmed = false
         wakeOutputSuppressed = false
@@ -491,6 +505,7 @@ class GeminiLiveDuplexEngine(
             _state.value = LiveDuplexState(error = "Live models unavailable or cooling down")
             return
         }
+        LiveModelDiagnostics.lastSelected = rawModel
         AgentHudBus.setMainMicBusy(true, this)
         if (!VoiceMic.lease.acquire(this)) {
             if (micHandoffAttempts < 10) {
@@ -675,10 +690,12 @@ class GeminiLiveDuplexEngine(
                     val merged = StringBuilder(inputTranscript.toString())
                     addTranscript(merged, com.example.voice.VoiceSessionDeadlinePolicy.transcriptionText(event))
                     if (!LiveSearchProtocol.inputComplete(sc, event)) {
+
                         inputTranscript.clear()
                         inputTranscript.append(merged)
                         wakeOutputSuppressed = wakeOutputSuppressed || calls.isNotEmpty() ||
-                            sc?.has("modelTurn") == true || sc?.has("outputTranscription") == true
+                            sc?.has("modelTurn") == true || sc?.has("model_turn") == true ||
+                            sc?.has("outputTranscription") == true || sc?.has("output_transcription") == true
                         for (call in calls) {
                             if (!ws.send(LiveSearchProtocol.deviceResponse(call, null,
                                     "Wait for a confirmed user command").toString())) {
@@ -689,9 +706,11 @@ class GeminiLiveDuplexEngine(
                         return
                     }
                     val command = com.example.voice.HandsFreeWakePolicy.commandAfterWake(merged.toString())
+                    inputTranscript.clear()
+                    inputTranscript.append(merged)
                     val explicit = DirectDeviceCommand.parsePlan(command) != null ||
                         JarvisCapabilityManifest.isRequest(command) || VoiceExpenseLedger.isRequest(command)
-                    if (!com.example.voice.AntiGhostWakePolicy.acceptsCommand(command, explicit)) {
+                    if (!com.example.voice.AntiGhostWakePolicy.acceptsCapturedCommand(command, explicit, wakeNearFieldSeen)) {
                         disconnect()
                         val rejectedGeneration = connectionGeneration
                         main.post {
@@ -708,6 +727,7 @@ class GeminiLiveDuplexEngine(
                         return
                     }
                     wakeCommandConfirmed = true
+                    OmegaSupremeOrchestrator.recordVoiceInput()
                 }
                 // Ordinary speech packets need only the single handler below.
                 // Combined transcript/tool packets must still route the confirmed
@@ -948,7 +968,10 @@ class GeminiLiveDuplexEngine(
         if (authCode != null && rejectedKey.isNotBlank()) main.post { onAuthRejected(rejectedKey, authCode) }
         val failedModel = _state.value.activeModel
         val attemptedTool = turnDeviceAttempted || liveToolCallsThisTurn > 0 || turnUsedSearch
-        val recaptureAllowed = !singleTurnComplete && !attemptedTool && !turnHasNativeAudio
+        val emptyWakeTurn = backgroundOwned && requireConfirmedWakeCommand() &&
+            message in setOf("Live turn completed without audio", "Live first audio deadline exceeded") &&
+            confirmedDeviceInput.isBlank()
+        val recaptureAllowed = !singleTurnComplete && !attemptedTool && !turnHasNativeAudio && !emptyWakeTurn
         val recoveredCommand = confirmedDeviceInput.trim().takeIf {
             authCode == null && isAllowed() && LiveSearchProtocol.canRecoverUnansweredInput(
                 it, wakeGreetingPending, singleTurnComplete, searchPending || turnDeviceClaimed, attemptedTool, turnHasNativeAudio)
@@ -982,7 +1005,7 @@ class GeminiLiveDuplexEngine(
             authCode == null && (quota || unavailable) && retryCount == 0 &&
             SystemClock.elapsedRealtime() - wakeStartedAtMs in 0L..18_000L
         val completed = !recaptureAllowed || searchPending || (wakeGreetingPending && !retryGreeting) ||
-            message in setOf("Live setup timeout", "Live turn completed without audio", "Live command listening timed out") ||
+            message in setOf("Live setup timeout", "Live turn completed without audio", "Live first audio deadline exceeded", "Live command listening timed out") ||
             (backgroundOwned && inputTranscript.isNotBlank())
         ++session
         closeSession()
@@ -1009,7 +1032,7 @@ class GeminiLiveDuplexEngine(
             wanted = false
             val safeMessage = com.example.security.DiagnosticRedaction.clean(message)
                 .let { if (catalogKey.isNotBlank()) it.replace(catalogKey, "[REDACTED]") else it }
-            _state.value = LiveDuplexState(error = safeMessage, statusText = "Live Disconnected", recaptureAllowed = recaptureAllowed)
+            _state.value = LiveDuplexState(activeModel = failedModel, error = safeMessage, statusText = "Live Disconnected", recaptureAllowed = recaptureAllowed)
         }
     }
 
@@ -1040,6 +1063,24 @@ class GeminiLiveDuplexEngine(
         }
     }
 
+    /** One bounded response-start deadline per confirmed utterance; tool calls own their own budgets. */
+    private fun armFirstAudioDeadline() {
+        if (firstAudioTimeout != null || !com.example.voice.AntiGhostWakePolicy.awaitingFirstAudio(
+                confirmedDeviceInput, searchPending, turnDeviceAttempted || liveToolCallsThisTurn > 0 || turnUsedSearch,
+                turnHasNativeAudio, singleTurnComplete)) return
+        val token = session
+        firstAudioTimeout = scope.launch {
+            delay(com.example.voice.AntiGhostWakePolicy.FIRST_AUDIO_DEADLINE_MS)
+            synchronized(this@GeminiLiveDuplexEngine) {
+                if (token == session && wanted && isAllowed() &&
+                    com.example.voice.AntiGhostWakePolicy.awaitingFirstAudio(confirmedDeviceInput, searchPending,
+                        turnDeviceAttempted || liveToolCallsThisTurn > 0 || turnUsedSearch, turnHasNativeAudio, singleTurnComplete)) {
+                    fail(token, "Live first audio deadline exceeded")
+                }
+            }
+        }
+    }
+
     private fun handleMessage(message: JSONObject) {
         try {
             val sc = message.optJSONObject("serverContent") ?: message.optJSONObject("server_content") ?: return
@@ -1049,12 +1090,17 @@ class GeminiLiveDuplexEngine(
             val confirmed = LiveSearchProtocol.inputComplete(sc, inputEvent)
             val command = inputTranscript.toString().trim()
             if (confirmed && !sc.optBoolean("interrupted", false)) confirmedDeviceInput = command.takeIf { it.length <= 400 }.orEmpty()
-            if (confirmed && command.isNotBlank()) com.example.voice.AutoLanguageSession.recordRecognizedText(command)
-            val hasOutput = (sc.optJSONObject("modelTurn")?.optJSONArray("parts")?.length() ?: 0) > 0
+            if (confirmed && command.isNotBlank()) {
+                com.example.voice.AutoLanguageSession.recordRecognizedText(command)
+                if (!backgroundOwned) OmegaSupremeOrchestrator.recordVoiceInput()
+            }
+            val modelTurn = sc.optJSONObject("modelTurn") ?: sc.optJSONObject("model_turn")
+            val hasOutput = (modelTurn?.optJSONArray("parts")?.length() ?: 0) > 0
             val inputConfirmed = confirmed ||
                 (confirmedDeviceInput.isNotBlank() && confirmedDeviceInput == command && hasOutput)
             if (handoffConfirmedInput(command, inputConfirmed, sc.optBoolean("interrupted", false))) return
-            addTranscript(outputTranscript, com.example.voice.VoiceSessionDeadlinePolicy.transcriptionText(sc.optJSONObject("outputTranscription")))
+            addTranscript(outputTranscript, com.example.voice.VoiceSessionDeadlinePolicy.transcriptionText(
+                sc.optJSONObject("outputTranscription") ?: sc.optJSONObject("output_transcription")))
             if (sc.optBoolean("interrupted", false)) {
                 cancelAllSearchCalls()
                 turnUsedSearch = false
@@ -1066,6 +1112,8 @@ class GeminiLiveDuplexEngine(
                 turnDeviceAttempted = false
                 inputTranscript.clear()
                 outputTranscript.clear()
+                firstAudioTimeout?.cancel(); firstAudioTimeout = null
+                wakeNearFieldSeen = false
                 turnHasNativeAudio = false
                 wakeCommandConfirmed = false
                 wakeOutputSuppressed = false
@@ -1073,17 +1121,20 @@ class GeminiLiveDuplexEngine(
                 _state.value = _state.value.copy(isAiSpeaking = false, statusText = "Listening...")
                 return
             }
-            val parts = sc.optJSONObject("modelTurn")?.optJSONArray("parts")
+            if (confirmed && !wakeGreetingPending) armFirstAudioDeadline()
+            val parts = modelTurn?.optJSONArray("parts")
             if (turnDeviceClaimed && searchPending && parts != null) return
             if (parts != null) {
                 for (i in 0 until parts.length()) {
-                    val inline = parts.getJSONObject(i).optJSONObject("inlineData") ?: continue
-                    if (inline.optString("mimeType", "").startsWith("audio/pcm")) {
-                        val mime = inline.optString("mimeType")
+                    val part = parts.optJSONObject(i) ?: continue
+                    val inline = part.optJSONObject("inlineData") ?: part.optJSONObject("inline_data") ?: continue
+                    val mime = inline.optString("mimeType").ifBlank { inline.optString("mime_type") }
+                    if (mime.startsWith("audio/pcm")) {
                         val rate = Regex("rate=(\\d+)").find(mime)?.groupValues?.get(1)?.toIntOrNull() ?: 24000
                         check(rate == 24000) { "Unexpected Gemini PCM output rate: $rate" }
                         val pcm = Base64.decode(inline.optString("data"), Base64.DEFAULT)
                         check(pcm.isNotEmpty() && pcm.size % 2 == 0) { "Invalid Gemini PCM16 frame" }
+                        firstAudioTimeout?.cancel(); firstAudioTimeout = null
                         turnHasNativeAudio = true
                         nativePlaybackSeen = true
                         _state.value = _state.value.copy(isAiSpeaking = true, statusText = "Speaking...")
@@ -1413,8 +1464,12 @@ class GeminiLiveDuplexEngine(
                                 preconnect.clear()
                                 deferredToolAudio.offer(buf, read, rms, sampleNow, playbackEpoch)
                                 true
-                            } else deferredToolAudio.drain(sampleNow, playbackEpoch, ::sendPcm) &&
-                                preconnect.drain(::sendPcm) && sendPcm(buf.copyOf(read))
+                            } else {
+                                if (!wakeGreetingPending && rms >= com.example.voice.AntiGhostWakePolicy.MIN_WAKE_RMS)
+                                    wakeNearFieldSeen = true
+                                deferredToolAudio.drain(sampleNow, playbackEpoch, ::sendPcm) &&
+                                    preconnect.drain(::sendPcm) && sendPcm(buf.copyOf(read))
+                            }
                         }
                         if (!forwarded) {
                             if (token == session && !singleTurnComplete) fail(token, "Live audio stopped")
@@ -1481,6 +1536,8 @@ class GeminiLiveDuplexEngine(
         micRecoveryRequested = false
         renewAfterDrain = false
         serverRenewRequested = false
+        firstAudioTimeout?.cancel(); firstAudioTimeout = null
+        wakeNearFieldSeen = false
         turnHasNativeAudio = false
         wakeCommandConfirmed = false
         wakeOutputSuppressed = false

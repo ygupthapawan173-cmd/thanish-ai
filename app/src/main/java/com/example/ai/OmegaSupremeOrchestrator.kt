@@ -36,6 +36,8 @@ internal object OmegaSupremeOrchestrator {
         else -> Pillar.COGNITIVE
     }
 
+    fun recordVoiceInput() = publish(Pillar.SENSORY, "Confirmed voice input")
+    fun recordTextInput() = publish(Pillar.COGNITIVE, "Text request received")
     fun recordPlan(plan: BrainTaskPlan) = publish(pillarForPlan(plan), "Classified")
 
     fun recordRoute(plan: BrainTaskPlan, route: SmartRouteResult) {
