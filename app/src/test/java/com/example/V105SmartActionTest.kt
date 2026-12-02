@@ -19,6 +19,16 @@ class V105SmartActionTest {
         assertNull(router.explicitPublicSearchQuery("send WhatsApp message to Ravi: Hello"))
     }
 
+    @Test fun extendedTeluguNavigationCommands() {
+        val p = com.example.ai.DirectDeviceCommand
+        assertEquals(p.parse("open camera"), p.parse("camera open chey"))
+        assertEquals(p.parse("open gallery"), p.parse("గ్యాలరీ తెరువు"))
+        assertEquals(p.parse("scroll up"), p.parse("పైకి స్క్రోల్ చేయి"))
+        assertEquals(p.parse("scroll down"), p.parse("కిందికి స్క్రోల్ చేయి"))
+        assertEquals(p.parse("go back"), p.parse("back ki vellu"))
+        assertNull(p.parse("కెమెరా ఓపెన్ చేయకు"))
+    }
+
     @Test fun hardwareOutcomesAndExplicitChains() {
         val policy = com.example.ai.AgentExecutionPolicy
         assertEquals("verified", policy.resultStatus("toggle_flashlight", "Flashlight turned OFF."))

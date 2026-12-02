@@ -78,10 +78,33 @@ internal object DirectDeviceCommand {
             Regex("^(?:expand|maximi[sz]e) (?:the )?(?:video|screen|player)$").matches(q) ||
             q in setOf("youtube fullscreen","youtube full screen","ఫుల్ స్క్రీన్ చేయి")) return Action("youtube_fullscreen")
         if (q in setOf("go to background","go background","go in background","go in the background","minimize","minimize jarvis","hide jarvis","go to home screen","background me jao","background mein jao","background ki vellu","background po","background ch jao","background la ja","background e jao","send to background","go to sleep","sleep jarvis","enter standby","standby mode","so jao","paduko","sleep","బ్యాక్ గ్రౌండ్ లోకి వెళ్ళు")) return Action("go_background")
+        if (q in setOf("open camera app", "launch camera app",
+            "camera open chey", "camera open cheyyi",
+            "కెమెరా తెరువు", "కెమెరా ఓపెన్ చేయి",
+            "ఫోటో తీయాలి"))
+            return Action("open_app", "camera")
+
+        if (q in setOf("open gallery app", "gallery open chey",
+            "gallery open cheyyi", "గ్యాలరీ తెరువు",
+            "గ్యాలరీ ఓపెన్ చేయి"))
+            return Action("open_app", "gallery")
+
+        val direction = when(q) {
+            "scroll paiki", "పైకి స్క్రోల్ చేయి",
+            "పైకి స్క్రోల్ చెయ్" -> "up"
+            "scroll kindaki", "కిందకి స్క్రోల్ చేయి",
+            "కిందికి స్క్రోల్ చేయి" -> "down"
+            "ఎడమకు స్క్రోల్ చేయి", "scroll edamaki" -> "left"
+            "కుడికి స్క్రోల్ చేయి", "scroll kudiki" -> "right"
+            else -> null
+        }
+        if (direction != null)
+            return Action("scroll_screen", direction)
+
         val nav = when(q) {
-            "go home","home screen","press home" -> "home"
-            "go back","press back","back" -> "back"
-            "open recent apps","recent apps","recents" -> "recents"
+            "go home","home screen","press home","home ki vellu","హోమ్‌కి వెళ్ళు" -> "home"
+            "go back","press back","back","back ki vellu","వెనక్కి వెళ్ళు" -> "back"
+            "open recent apps","recent apps","recents","రీసెంట్ యాప్స్ తెరువు" -> "recents"
             "open notifications","show notifications" -> "notifications"
             else -> null
         }

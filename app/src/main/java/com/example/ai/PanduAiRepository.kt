@@ -278,6 +278,8 @@ class PanduAiRepository(
             webSearchEnabled = s.webSearchGrounding, deepResearchEnabled = s.deepResearchEnabled)
         if (localRouter.handlesFollowUp(prompt) ||
             DirectDeviceCommand.parsePlan(prompt) != null || OfflineUnitConverter.answer(prompt) != null || plan.releaseAction != null) return true
+        if (s.webSearchGrounding &&
+            SmartAiTaskRouter.explicitPublicSearchQuery(prompt) != null) return true
         if (preferNativeSearch && !s.zeroQuotaWebSearch && s.webSearchGrounding && plan.requiresWebSearch && !plan.prefersDeepResearch) return false
         return plan.requiresWebSearch || plan.prefersDeepResearch || plan.intelligenceMode == IntelligenceMode.DEEP
     }

@@ -20,11 +20,35 @@ class LocalCommandRouter(
         if (awaitingConfirmation() && DirectDeviceCommand.confirmation(raw) != null) return true
         val pending = pendingContact.get() ?: return false
         return android.os.SystemClock.elapsedRealtime() < pending.expiresAt &&
-            (DirectDeviceCommand.confirmation(raw) == false || selectContact(raw,pending.choices) != null)
+            (DirectDeviceCommand.confirmation(raw) != null ||
+                selectContact(raw,pending.choices) != null ||
+                isContactChoiceReply(raw) ||
+                pending.choices.any {
+                    it.displayName.equals(raw.trim(), true)
+                })
+    }
+
+    private fun normalizeChoice(raw: String): String =
+        raw.trim().trimEnd('.', '!', '?')
+            .lowercase(java.util.Locale.ROOT)
+            .map { ch ->
+                if (ch in '౦'..'౯')
+                    ('0'.code + ch.code - '౦'.code).toChar()
+                else ch
+            }.joinToString("")
+
+    private fun isContactChoiceReply(raw: String): Boolean {
+        val text = normalizeChoice(raw)
+        return text.matches(Regex("[0-9]{1,2}")) ||
+            text.startsWith("option ") ||
+            text.startsWith("number ") ||
+            text in setOf("first", "second", "third",
+                "one", "two", "three", "మొదటిది",
+                "రెండవది", "మూడవది")
     }
 
     private fun selectContact(raw: String, choices: List<com.example.control.ContactMatch>): com.example.control.ContactMatch? {
-        val text = raw.trim().trimEnd('.', '!', '?').lowercase(java.util.Locale.ROOT)
+        val text = normalizeChoice(raw)
         val index = when (text.removePrefix("number ").removePrefix("option ")) {
             "1","one","first","మొదటిది" -> 0
             "2","two","second","రెండవది" -> 1
@@ -100,8 +124,9 @@ class LocalCommandRouter(
             val recipient = selectContact(rawPrompt,contact.choices)
             if (recipient != null) return routeContact(contact.action,recipient,allowed,
                 ambiguousLabel=contact.choices.count { it.displayName.equals(recipient.displayName,true) } > 1)
-            val choiceText = rawPrompt.trim().lowercase(java.util.Locale.ROOT)
-            if (choiceText in setOf("yes","no","first","second","third","1","2","3","one","two","three") ||
+            val choiceText = normalizeChoice(rawPrompt)
+            if (DirectDeviceCommand.confirmation(rawPrompt) != null ||
+                isContactChoiceReply(rawPrompt) ||
                 choiceText.startsWith("option ") || choiceText.startsWith("number ") ||
                 contact.choices.any { it.displayName.equals(choiceText,true) }) {
                 pendingContact.set(contact)
