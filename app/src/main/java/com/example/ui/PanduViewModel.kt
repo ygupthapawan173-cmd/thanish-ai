@@ -1264,9 +1264,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     fun confirmPendingNotifReply(activityContext: android.content.Context) {
         val pending = _uiState.value.pendingNotifReply ?: return
         val runAction = {
-            val msg = if (NotificationInbox.pendingReply.value == pending && pending.notificationKey.isNotBlank())
-                NotificationInbox.sendDirectReply(appContext, pending.senderOrApp, pending.replyText, pending.notificationKey)
-            else "Reply approval expired; request confirmation again."
+            val msg = NotificationInbox.sendApprovedReply(appContext, pending)
             _uiState.update { it.copy(statusBanner = msg) }
         }
         if (preferences.settings.value.biometricSafetyLock) {

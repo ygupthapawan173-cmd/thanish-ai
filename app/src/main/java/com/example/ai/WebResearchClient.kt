@@ -263,7 +263,7 @@ internal class WebResearchClient(private val context: Context? = null) {
     private val searchBlockedUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     private data class CachedSearch(val expiresAt: Long, val value: WebResearchResult)
-    private val keylessCache = LinkedHashMap<String, CachedSearch>()
+    private val keylessCache = LinkedHashMap<String, CachedSearch>(24, 0.75f, true)
     private val searchAgent = "JARVIS-INFINITY/113 (https://github.com/ygupthapawan173-cmd/thanish-ai)"
 
     private suspend fun fetchPublic(provider: String, url: okhttp3.HttpUrl, accept: String): String {
@@ -533,13 +533,13 @@ internal class WebResearchClient(private val context: Context? = null) {
         }, selected.map { it.first }, engine)
     }
 
-    suspend fun searchKeyless(query: String, allowUnlinkedSnippets: Boolean = false, originalQuery: String = query): Result<WebResearchResult> = withContext(Dispatchers.IO) {
+    suspend fun searchKeyless(query: String, allowUnlinkedSnippets: Boolean = false, originalQuery: String = query, multiSource: Boolean = false): Result<WebResearchResult> = withContext(Dispatchers.IO) {
         val cleanQuery = com.example.security.DiagnosticRedaction.clean(query.trim().take(400))
         if (cleanQuery.isBlank() || cleanQuery.contains("[REDACTED]")) return@withContext Result.failure(IOException("Empty or private search query"))
         val original = com.example.security.DiagnosticRedaction.clean(originalQuery.trim().take(400))
             .takeUnless { it.contains("[REDACTED]") }.orEmpty()
         val key = java.security.MessageDigest.getInstance("SHA-256")
-            .digest((cleanQuery + "|" + original + "|" + allowUnlinkedSnippets).toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+            .digest((cleanQuery + "|" + original + "|" + allowUnlinkedSnippets + "|" + multiSource).toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
         val now = android.os.SystemClock.elapsedRealtime()
         synchronized(keylessCache) {
             keylessCache.entries.removeAll { it.value.expiresAt <= now }
@@ -548,7 +548,7 @@ internal class WebResearchClient(private val context: Context? = null) {
         val order = searchEngineOrder(cleanQuery)
         val gathered = mutableListOf<WebResearchResult>()
         var last: Throwable = IOException("Search returned no grounding sources")
-        val result = withTimeoutOrNull(23_000L) {
+        val result = withTimeoutOrNull(if (multiSource) 23_000L else 17_000L) {
             for (group in order.chunked(3)) {
                 coroutineScope {
                     val results = Channel<Pair<String, Result<WebResearchResult>>>(group.size)
@@ -576,22 +576,25 @@ internal class WebResearchClient(private val context: Context? = null) {
                     }
                     try {
                         for (i in group.indices) {
-                            val pair = if (gathered.isEmpty()) results.receive()
-                                else withTimeoutOrNull(1500L) { results.receive() } ?: break
+                            val pair = if (multiSource || !hasLinkedEvidence(gathered) ||
+                                (weatherCity(cleanQuery) != null && gathered.none { it.engineUsed == "Open-Meteo" }))
+                                results.receive()
+                            else withTimeoutOrNull(900L) { results.receive() } ?: break
                             val (engine, outcome) = pair
                             outcome.onSuccess { gathered.add(it) }
                             outcome.exceptionOrNull()?.let { error ->
                                 last = error
                                 com.example.security.CrashRecoveryHandler.recordProviderFailure("keyless-search", engine, searchFailureDetail(error))
                             }
-                            if (independentHostCount(gathered.flatMap { it.sources }) >= 2) break
+                            if (searchEvidenceSufficient(cleanQuery, gathered, multiSource)) break
                         }
                     } finally {
                         jobs.forEach { it.cancel() }
                         results.cancel()
                     }
                 }
-                if (gathered.isNotEmpty()) break
+                if (searchEvidenceSufficient(cleanQuery, gathered, multiSource) ||
+                    (!multiSource && hasLinkedEvidence(gathered))) break
             }
             true
         }
@@ -604,17 +607,24 @@ internal class WebResearchClient(private val context: Context? = null) {
         val hostCount = independentHostCount(sources)
         val note = "Public excerpts from $hostCount distinct registrable source domains; ownership, independence and factual agreement are not verified."
         val direct = structuredWeatherAnswer(cleanQuery, original.ifBlank { cleanQuery }, sources)
+        val insufficient = multiSource && !searchEvidenceSufficient(cleanQuery, chosen, true)
         val combined = WebResearchResult(
-            (if (direct != null) direct else note + "\n" + (if (isPreciousMetalQuery(cleanQuery))
+            ((if (insufficient) "Multiple-source evidence is incomplete; verification not established.\n" else "") +
+                (if (direct != null && !multiSource) direct else note + "\n" + (if (isPreciousMetalQuery(cleanQuery))
                 "Market excerpts are not verified live quotes. Confirm date, city, purity and unit.\n" +
                     sources.joinToString("\n") { it.excerpt + " [" + it.url + "]" }
-                else chosen.joinToString("\n\n") { it.engineUsed + ":\n" + it.answerText })).take(4800),
+                else chosen.joinToString("\n\n") { it.engineUsed + ":\n" + it.answerText }))).take(4800),
             sources, chosen.joinToString(" + ") { it.engineUsed }
         )
-        if (sources.isNotEmpty()) synchronized(keylessCache) {
+        if (sources.isNotEmpty() && !insufficient) synchronized(keylessCache) {
             val ttl = searchCacheTtlMs(cleanQuery, sources)
             keylessCache[key] = CachedSearch(android.os.SystemClock.elapsedRealtime() + ttl, combined)
-            while (keylessCache.size > 24) keylessCache.remove(keylessCache.keys.first())
+            val limit = if (MasterIntelligenceCore.currentResources().lowMemory) 4 else 24
+            while (keylessCache.size > limit || keylessCache.values.sumOf {
+                    it.value.answerText.length.toLong() + it.value.sources.sumOf { src ->
+                        (src.title.length + src.url.length + src.excerpt.length).toLong()
+                    }
+                } > 196_608L) keylessCache.remove(keylessCache.keys.first())
         }
         Result.success(combined)
     }
@@ -789,6 +799,17 @@ internal class WebResearchClient(private val context: Context? = null) {
                 !Regex("""(?i)\b(?:latest|current|today|price|rate|news|weather|score|now|live|stock|president|minister|ceo|population|age|version|release)\b""").containsMatchIn(query) &&
                 sources.isNotEmpty() && sources.all { it.provider in setOf("Wikipedia", "Wikidata") }
             return if (stable) 900_000L else 60_000L
+        }
+
+        internal fun hasLinkedEvidence(results: List<WebResearchResult>): Boolean =
+            results.any { it.sources.isNotEmpty() }
+
+        internal fun searchEvidenceSufficient(query: String, results: List<WebResearchResult>, multiSource: Boolean): Boolean {
+            val linked = results.filter { it.sources.isNotEmpty() }
+            if (multiSource) return linked.map { it.engineUsed }.distinct().size >= 2 &&
+                independentHostCount(linked.flatMap { it.sources }) >= 2
+            if (weatherCity(query) != null) return linked.any { it.engineUsed == "Open-Meteo" }
+            return independentHostCount(linked.flatMap { it.sources }) >= 2
         }
 
         internal fun searchEngineOrder(query: String): List<String> {

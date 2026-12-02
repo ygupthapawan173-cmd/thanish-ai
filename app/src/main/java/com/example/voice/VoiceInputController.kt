@@ -155,6 +155,7 @@ class VoiceInputController(
             excludedModels = excludedSttModels.toSet(), onFinal = finalTranscript)
         cloudClient = client
         val states = client.state
+        var connectionSampleRecorded = false
         cloudCollectorJob = scope.launch {
             states.collect { st ->
                 if (token != generation || released) return@collect
@@ -179,7 +180,10 @@ class VoiceInputController(
                     else if (st.error.contains("timed out", ignoreCase = true)) finishError(6, st.error)
                     else tryNextCloudEngine()
                 } else {
-                    if (st.measuredConnectLatencyMs > 0L) VoiceEngineSelector.recordLatency(engine, st.measuredConnectLatencyMs)
+                    if (!connectionSampleRecorded && st.measuredConnectLatencyMs > 0L) {
+                        connectionSampleRecorded = true
+                        VoiceEngineSelector.recordLatency(engine, st.measuredConnectLatencyMs)
+                    }
                     _state.value = VoiceInputState(isListening = st.isListening, partialTranscript = st.partialTranscript,
                         audioAmplitude = st.amplitude, activeLocale = lastLocale, activeEngine = engine.label, diagnosticsNote = st.diagnosticsNote)
                 }

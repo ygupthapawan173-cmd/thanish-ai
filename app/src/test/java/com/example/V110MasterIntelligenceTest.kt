@@ -442,6 +442,33 @@ class V110MasterIntelligenceTest {
         assertTrue(runCatching { WebResearchClient.parseNewsRss("<!DOCTYPE rss><rss/>") }.isFailure)
     }
 
+    @Test fun researchWaitsForMultipleProvidersAndDistinctDomains() {
+        val a = com.example.ai.WebResearchResult("a", listOf(
+            com.example.ai.WebSourceReference("A", "https://example.com/a", "Google"),
+            com.example.ai.WebSourceReference("B", "https://example.org/b", "Google")), "Google WebView Search")
+        val b = com.example.ai.WebResearchResult("b", listOf(
+            com.example.ai.WebSourceReference("C", "https://example.net/c", "Wikipedia")), "Wikipedia")
+        assertTrue(WebResearchClient.searchEvidenceSufficient("current facts", listOf(a), false))
+        assertFalse(WebResearchClient.searchEvidenceSufficient("current facts", listOf(a), true))
+        assertTrue(WebResearchClient.searchEvidenceSufficient("current facts", listOf(a,b), true))
+        assertFalse(WebResearchClient.searchEvidenceSufficient("weather in Vijayawada", listOf(a), false))
+        assertFalse(WebResearchClient.hasLinkedEvidence(listOf(a.copy(sources = emptyList()))))
+    }
+
+    @Test fun saturatedQuotaHasStrongerRankingPenalty() {
+        val policy = com.example.ai.GeminiModelSelectionPolicy
+        assertEquals(0.0, policy.quotaRankingPenalty(0.0), 0.0)
+        assertTrue(policy.quotaRankingPenalty(1.0) > policy.quotaRankingPenalty(0.8))
+        assertEquals(policy.quotaRankingPenalty(1.0), policy.quotaRankingPenalty(Double.NaN), 0.0)
+    }
+
+    @Test fun privateCodeAndPaymentNotificationsStayPrivate() {
+        assertEquals(com.example.control.PrivatePriorityAlert.VERIFICATION,
+            com.example.control.PrivatePriorityAlert.classify("Security code", "Use 123456 to sign in"))
+        assertEquals(com.example.control.PrivatePriorityAlert.FINANCIAL,
+            com.example.control.PrivatePriorityAlert.classify("Payment successful", "Your receipt is ready"))
+    }
+
     @Test fun structuredDirectAnswerRequiresKnownWeatherSource() {
         val source = com.example.ai.WebSourceReference(
             "Vijayawada weather (Open-Meteo)",

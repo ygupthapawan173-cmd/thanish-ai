@@ -114,8 +114,19 @@ class PanduAccessibilityService : AccessibilityService() {
                 ?: return@withContext "No focused editable text field found."
             if (focused.isPassword || !focused.isEditable || !focused.isEnabled || !focused.isVisibleToUser)
                 return@withContext "Protected or non-editable field."
+            val hint = if (Build.VERSION.SDK_INT >= 26) focused.hintText?.toString().orEmpty() else ""
+            val desc = focused.contentDescription?.toString().orEmpty()
+            val protectedLabel = Regex("""(?i)\b(?:password|passcode|pin|otp|cvv|card|upi|verification|security code|payment|amount|bank|account|transfer|beneficiary|recipient)\b|పాస్‌వర్డ్|ఓటీపీ|పిన్|డబ్బు|చెల్లింపు""")
+            if (protectedLabel.containsMatchIn("$hint $desc") || com.example.security.DiagnosticRedaction.clean(text) != text)
+                return@withContext "Protected field or input; enter manually."
+            val targetPackage = root.packageName?.toString() ?: return@withContext "No active app."
+            if (!available() || rootInActiveWindow?.packageName?.toString() != targetPackage)
+                return@withContext "Active app changed; action blocked."
             val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
-            if (focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) "Typed text." else "Unable to type."
+            if (!focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) "Unable to type."
+            else if (focused.refresh() && focused.text?.toString() == text &&
+                rootInActiveWindow?.packageName?.toString() == targetPackage) "Typed text; field value verified."
+            else "Typed text; outcome unverified."
         }.getOrElse { "Accessibility window busy: ${it.message ?: "retry"}" }
     }
 

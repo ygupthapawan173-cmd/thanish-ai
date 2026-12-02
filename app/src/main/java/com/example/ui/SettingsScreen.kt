@@ -457,10 +457,10 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
         }
         Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Built-in Web Search", color = OmegaColors.NeonCyan, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Text("Six keyless public sources · No separate search API key",
+            Text("Eight public search sources · No separate search API key",
                 color = OmegaColors.MutedSlate, fontSize = 12.sp)
             Text(if (s.webSearchGrounding) "Search enabled" else "Search disabled", color = OmegaColors.MutedSlate, fontSize = 12.sp)
-            Text("Search sends the query to public search providers. Availability and snippet accuracy depend on the provider.",
+            Text("Search sends the query to Google WebView and other public providers as needed. Availability and snippet accuracy vary; blocked Google requests fall back.",
                 color = OmegaColors.MutedSlate, fontSize = 11.sp)
         }
         uiState.diagnosticResult?.let { diag ->

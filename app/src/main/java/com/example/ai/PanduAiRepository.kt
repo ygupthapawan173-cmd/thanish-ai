@@ -301,9 +301,11 @@ class PanduAiRepository(
         }
         val normalized = if (current.zeroQuotaWebSearch) SmartAiTaskRouter.cleanPublicSearchQuery(query)
             else normalizePublicSearchQuery(query, slotManager.getOrderedChatSlots(), current)
+        val started = System.nanoTime()
         val result = webResearch.searchKeyless(normalized, allowUnlinkedSnippets = false, originalQuery = query)
-        if (result.isSuccess) MasterIntelligenceCore.recordSuccess(EngineId.INTERNET_SEARCH, 0L, "Search excerpts retrieved; factual agreement unverified")
-        else MasterIntelligenceCore.recordFailure(EngineId.INTERNET_SEARCH, WebResearchClient.searchFailureDetail(result.exceptionOrNull()))
+        val elapsed = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L)
+        if (result.isSuccess) MasterIntelligenceCore.recordSuccess(EngineId.INTERNET_SEARCH, elapsed, "Search excerpts retrieved; factual agreement unverified")
+        else MasterIntelligenceCore.recordFailure(EngineId.INTERNET_SEARCH, WebResearchClient.searchFailureDetail(result.exceptionOrNull()), elapsed)
         return result
     }
 
@@ -768,10 +770,14 @@ class PanduAiRepository(
         onActivityChange(AiActivityState.SEARCHING, "Searching the web with built-in search...")
         val normalized = if (s.zeroQuotaWebSearch) SmartAiTaskRouter.cleanPublicSearchQuery(query)
             else normalizePublicSearchQuery(query, orderedSlots, s)
-        val builtIn = webResearch.searchKeyless(normalized, originalQuery = query)
+        val multiSource = plan.prefersDeepResearch || plan.domain in setOf(
+            KnowledgeDomain.FACT_VERIFICATION, KnowledgeDomain.MULTI_SOURCE_ANALYSIS)
+        val searchStarted = System.nanoTime()
+        val builtIn = webResearch.searchKeyless(normalized, originalQuery = query, multiSource = multiSource)
+        val searchElapsed = ((System.nanoTime() - searchStarted) / 1_000_000L).coerceAtLeast(1L)
         val evidence = builtIn.getOrNull()
         if (evidence != null) {
-            MasterIntelligenceCore.recordSuccess(EngineId.INTERNET_SEARCH, 0L, "Keyless excerpts retrieved; factual agreement unverified")
+            MasterIntelligenceCore.recordSuccess(EngineId.INTERNET_SEARCH, searchElapsed, "Keyless excerpts retrieved; factual agreement unverified")
             if (s.zeroQuotaWebSearch) return Result.success(evidence)
             // Synthesis is text-only: untrusted snippets cannot invoke device tools.
             val payload = JSONObject()
@@ -794,7 +800,7 @@ class PanduAiRepository(
                     val (json, model) = postGeminiWithFallback(slot, GeminiModelSelectionPolicy.rankForTask(plan, available),
                         payload, s.freeModelPriority, taskPlan = plan)
                     val answer = extractGeminiText(json).ifBlank { throw IOException("Empty search synthesis") }
-                    val crossDomain = plan.domain == KnowledgeDomain.FACT_VERIFICATION || plan.domain == KnowledgeDomain.MULTI_SOURCE_ANALYSIS
+                    val crossDomain = multiSource
                     val checked = WebResearchClient.validateCitedClaims(answer, evidence.sources, crossDomain)
                         ?: return Result.success(if (crossDomain) evidence.copy(answerText =
                             "Cross-domain evidence insufficient for all claims; verification not established.\n" + evidence.answerText) else evidence)
@@ -812,7 +818,7 @@ class PanduAiRepository(
         }
         val failure = builtIn.exceptionOrNull() ?: IOException("No eligible keyless search source")
         val detail = WebResearchClient.searchFailureDetail(failure)
-        MasterIntelligenceCore.recordFailure(EngineId.INTERNET_SEARCH, detail)
+        MasterIntelligenceCore.recordFailure(EngineId.INTERNET_SEARCH, detail, searchElapsed)
         return Result.failure(failure)
     }
 

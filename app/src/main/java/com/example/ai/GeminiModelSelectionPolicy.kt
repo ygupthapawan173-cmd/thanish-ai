@@ -137,6 +137,11 @@ internal object GeminiModelSelectionPolicy {
         return (4.0 - 12.0 * failures / samples - (latencyMs / 2000.0).coerceAtMost(8.0)).coerceIn(-12.0, 4.0)
     }
 
+    internal fun quotaRankingPenalty(pressure: Double): Double {
+        val bounded = if (pressure.isFinite()) pressure.coerceIn(0.0, 1.0) else 1.0
+        return 16.0 * bounded + if (bounded >= 0.9) 24.0 * bounded else 0.0
+    }
+
     @Synchronized
     fun rankForTask(plan: BrainTaskPlan, discovered: List<String>, publish: Boolean = true, allowExploration: Boolean = false): List<String> {
         val candidates = runtimeTextQueue(discovered)
@@ -155,7 +160,9 @@ internal object GeminiModelSelectionPolicy {
             val base = 100.0 - order.indexOf(canonicalId).coerceAtLeast(0) * 4.0
             val adjustment = o?.let { learningAdjustment(it.samples, it.failures, it.latencyMs) } ?: 0.0
             val pressure = requestBudget.quotaPressure(id)
-            Triple(id, base + adjustment - 16.0 * pressure, o)
+            // Quota saturation is a stronger signal than a static model preference.
+            // Reservation/actual provider checks still happen at execution.
+            Triple(id, base + adjustment - quotaRankingPenalty(pressure), o)
         }.sortedByDescending { it.second }
         // At most one in twenty ordinary text turns explores a nearby compatible candidate.
         // No additional request, no exploration for deep reasoning, vision, tools or speech.

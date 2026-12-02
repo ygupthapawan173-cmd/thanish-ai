@@ -32,7 +32,8 @@ data class PendingNotificationReply(
     val resolvedTitle: String,
     val appName: String,
     val replyText: String,
-    val notificationKey: String = ""
+    val notificationKey: String = "",
+    val approvalId: String = java.util.UUID.randomUUID().toString()
 )
 
 internal enum class PrivatePriorityAlert {
@@ -46,8 +47,8 @@ internal enum class PrivatePriorityAlert {
         fun classify(title: String, body: String): PrivatePriorityAlert? {
             val text = "$title $body".lowercase(java.util.Locale.ROOT)
             return when {
-                Regex("\\b(?:otp|one[- ]time (?:password|code)|verification code|passcode|pin)\\b|ఓటీపీ|ఓటిపి|పాస్‌వర్డ్").containsMatchIn(text) -> VERIFICATION
-                Regex("\\b(?:debited|credited|upi|transaction|bank|account balance)\\b|బ్యాంక్|బ్యాంకు|డెబిట్|క్రెడిట్").containsMatchIn(text) -> FINANCIAL
+                Regex("\\b(?:otp|one[- ]time (?:password|code)|verification code|security code|authentication code|login code|sign.in code|passcode|pin)\\b|ఓటీపీ|ఓటిపి|పాస్‌వర్డ్").containsMatchIn(text) -> VERIFICATION
+                Regex("\\b(?:debited|credited|upi|transaction|bank|account balance|payment received|payment successful|card ending)\\b|బ్యాంక్|బ్యాంకు|డెబిట్|క్రెడిట్").containsMatchIn(text) -> FINANCIAL
                 Regex("\\b(?:urgent|emergency|meeting|flight|delivery)\\b|అర్జెంట్|అత్యవసరం").containsMatchIn(text) -> URGENT
                 else -> null
             }
@@ -76,18 +77,22 @@ object NotificationInbox {
 
     @Synchronized
     fun add(item: CapturedNotification, replyHandle: ReplyActionHandle? = null) {
+        // A replaced notification requires a new approval, even if Android reuses its key.
+        if (_pendingReply.value?.notificationKey == item.key) _pendingReply.value = null
         val current = _items.value.filterNot { it.key == item.key }
         _items.value = (listOf(item) + current).take(25)
         if (replyHandle != null) replyHandles[item.key] = replyHandle
         else replyHandles.remove(item.key)
         val retained = _items.value.map { it.key }.toSet()
         replyHandles.keys.retainAll(retained)
+        if (_pendingReply.value?.notificationKey?.let { it !in retained } == true) _pendingReply.value = null
     }
 
     @Synchronized
     fun removeByKey(key: String) {
         _items.value = _items.value.filterNot { it.key == key }
         replyHandles.remove(key)
+        if (_pendingReply.value?.notificationKey == key) _pendingReply.value = null
     }
 
     fun formatForAgent(limit: Int = 6): String {
@@ -119,8 +124,17 @@ object NotificationInbox {
         return "Reply drafted for ${target.title} (${target.appName}): \"$replyText\". Waiting for your confirmation tap."
     }
 
+    @Synchronized
     fun clearPendingReply() {
         _pendingReply.value = null
+    }
+
+    @Synchronized
+    fun sendApprovedReply(context: Context, pending: PendingNotificationReply): String {
+        if (_pendingReply.value != pending || pending.notificationKey.isBlank() || !AgentHudBus.isAppInForeground.value)
+            return "Reply approval expired; request confirmation again."
+        _pendingReply.value = null
+        return sendDirectReply(context, pending.senderOrApp, pending.replyText, pending.notificationKey)
     }
 
     @Synchronized
@@ -167,7 +181,8 @@ class AssistantNotificationListener : NotificationListenerService() {
         }.getOrDefault(sbn.packageName)
 
         val priority = PrivatePriorityAlert.classify(title, text)
-        val sensitive = priority == PrivatePriorityAlert.VERIFICATION || priority == PrivatePriorityAlert.FINANCIAL
+        val sensitive = priority == PrivatePriorityAlert.VERIFICATION || priority == PrivatePriorityAlert.FINANCIAL ||
+            sbn.notification.visibility == Notification.VISIBILITY_SECRET
         val handle = if (sensitive) null else extractReplyAction(sbn.notification)
         NotificationInbox.add(
             CapturedNotification(
