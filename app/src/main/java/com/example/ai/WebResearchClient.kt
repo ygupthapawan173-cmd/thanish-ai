@@ -302,12 +302,13 @@ internal class WebResearchClient(private val context: Context? = null) {
             throw IOException("Google WebView cooling down")
         if (!googleGate.tryLock()) throw IOException("Google WebView busy")
         try {
-            val html = withTimeoutOrNull(7_000L) {
+            return withTimeoutOrNull(7_000L) {
                 withContext(Dispatchers.Main.immediate) {
-                    val result = CompletableDeferred<String>()
+                    val result = CompletableDeferred<WebResearchResult>()
                     val view = WebView(appContext)
                     var rendererGone = false
                     var extractionStarted = false
+                    var extractionJob: kotlinx.coroutines.Job? = null
                     fun fail(message: String, blocked: Boolean = false) {
                         if (blocked) googleBlockedUntil.set(android.os.SystemClock.elapsedRealtime() + 3_600_000L)
                         result.completeExceptionally(IOException(message))
@@ -359,36 +360,40 @@ internal class WebResearchClient(private val context: Context? = null) {
                                     return
                                 }
                                 extractionStarted = true
-                                // Read ordinary result markup only. Do not read special answer cards separately.
-                                v.evaluateJavascript("""(function(){
-                                    if(document.querySelector('form#captcha-form, input[name="captcha"], iframe[src*="recaptcha"]')) return '__JARVIS_BLOCKED__';
-                                    var root=document.getElementById('search') || document.getElementById('rso');
-                                    if (!root) return '';
-                                    var rows=[];
-                                    Array.from(root.querySelectorAll('h3')).slice(0,30).forEach(function(h){
-                                        if(rows.length>=8) return;
-                                        var a=h.closest('a[href]');
-                                        if(!a) return;
-                                        var card=a.parentElement;
-                                        for(var i=0;card && card!==root && i<7;i++,card=card.parentElement){
-                                            if(card.querySelectorAll('h3').length!==1) break;
-                                            var snippet=card.querySelector('.VwiC3b, .IsZvec, .s3v9rd, [data-sncf]');
-                                            if(!snippet) continue;
-                                            var excerpt=(snippet.innerText||'').trim();
-                                            if(excerpt.length<=20) continue;
-                                            rows.push({title:(h.innerText||'').trim().slice(0,180),
-                                                url:a.href.slice(0,2048),excerpt:excerpt.slice(0,700)});
-                                            break;
+                                // Recheck the same page for delayed DOM results, without issuing
+                                // extra HTTP searches or navigating around verification pages.
+                                extractionJob = launch {
+                                    repeat(12) {
+                                        if (result.isCompleted || rendererGone) return@launch
+                                        val snapshot = CompletableDeferred<String?>()
+                                        try {
+                                            v.evaluateJavascript(GOOGLE_RESULT_SCRIPT) { raw ->
+                                                snapshot.complete(runCatching {
+                                                    JSONTokener(raw ?: "null").nextValue() as? String
+                                                }.getOrNull())
+                                            }
+                                            val value = withTimeoutOrNull(500L) { snapshot.await() }
+                                            if (value == "__JARVIS_BLOCKED__") {
+                                                fail("Google Search verification required", true)
+                                                return@launch
+                                            }
+                                            val parsed = withContext(Dispatchers.Default) {
+                                                parseGoogleSnapshot(value)
+                                            }
+                                            if (parsed != null) {
+                                                result.complete(parsed)
+                                                return@launch
+                                            }
+                                        } catch (e: CancellationException) { throw e }
+                                        catch (_: Exception) {
+                                            fail("Google WebView extraction failed")
+                                            return@launch
+                                        } finally {
+                                            snapshot.cancel()
                                         }
-                                    });
-                                    return JSON.stringify({rows:rows,html:root.outerHTML.slice(0,524288)});
-                                })()""".trimIndent()) { raw ->
-                                    if (!result.isCompleted) {
-                                        val value = runCatching { JSONTokener(raw ?: "null").nextValue() as? String }.getOrNull()
-                                        if (value == "__JARVIS_BLOCKED__") fail("Google Search verification required", true)
-                                        else if (value.isNullOrBlank()) fail("Search returned no grounding sources")
-                                        else result.complete(value)
+                                        delay(250L)
                                     }
+                                    fail("Google WebView returned no paired grounding sources after DOM checks")
                                 }
                             }
                         }
@@ -396,6 +401,7 @@ internal class WebResearchClient(private val context: Context? = null) {
                             "hl" to if (query.any { it in '\u0C00'..'\u0C7F' }) "te" else "en").toString())
                         result.await()
                     } finally {
+                        extractionJob?.cancel()
                         result.cancel()
                         if (!rendererGone) {
                             runCatching { view.stopLoading() }
@@ -404,12 +410,6 @@ internal class WebResearchClient(private val context: Context? = null) {
                     }
                 }
             } ?: throw IOException("Google WebView search timed out")
-            val structured = runCatching { JSONObject(html) }.getOrNull()
-            val parsed = if (structured != null) {
-                parseGoogleDomResults(structured.optJSONArray("rows"))
-                    ?: parseBuiltInSearch(structured.optString("html"), true)
-            } else parseBuiltInSearch(html, true)
-            return parsed.copy(engineUsed = "Google WebView Search")
         } finally {
             googleGate.unlock()
         }
@@ -935,6 +935,44 @@ internal class WebResearchClient(private val context: Context? = null) {
             return destination
         }
 
+        // Only ordinary organic result containers with a paired title, link and excerpt.
+        // No CAPTCHA or consent bypass; no extraction of unsupported answer cards.
+        internal val GOOGLE_RESULT_SCRIPT = """(function(){
+            if(document.querySelector('form#captcha-form, input[name="captcha"], iframe[src*="recaptcha"]')) return '__JARVIS_BLOCKED__';
+            var root=document.getElementById('search') || document.getElementById('rso') || document.getElementById('main') || document.querySelector('main,[role="main"]');
+            if(!root) return '';
+            var rows=[];
+            Array.from(root.querySelectorAll('h3')).slice(0,30).forEach(function(h){
+                if(rows.length>=8) return;
+                var a=h.closest('a[href]') || h.querySelector('a[href]');
+                if(!a || !root.contains(a)) return;
+                var card=a.parentElement;
+                for(var i=0;card && card!==root && i<7;i++,card=card.parentElement){
+                    if(card.querySelectorAll('h3').length!==1) break;
+                    var snippets=card.querySelectorAll('.VwiC3b,.IsZvec,.s3v9rd,[data-sncf]');
+                    for(var j=0;j<snippets.length;j++){
+                        var excerpt=(snippets[j].innerText||snippets[j].textContent||'').trim();
+                        if(excerpt.length<=20) continue;
+                        rows.push({title:(h.innerText||h.textContent||'').trim().slice(0,180),
+                            url:a.href.slice(0,2048),excerpt:excerpt.slice(0,700)});
+                        return;
+                    }
+                }
+            });
+            return JSON.stringify({rows:rows,html:root.outerHTML.slice(0,524288)});
+        })()""".trimIndent()
+
+        /** An empty or incomplete snapshot is retryable; no uncited answer is returned. */
+        internal fun parseGoogleSnapshot(snapshot: String?): WebResearchResult? {
+            if (snapshot.isNullOrBlank() || snapshot == "__JARVIS_BLOCKED__") return null
+            val structured = runCatching { JSONObject(snapshot) }.getOrNull()
+            val result = if (structured != null) {
+                parseGoogleDomResults(structured.optJSONArray("rows"))
+                    ?: runCatching { parseBuiltInSearch(structured.optString("html"), true) }.getOrNull()
+            } else runCatching { parseBuiltInSearch(snapshot, true) }.getOrNull()
+            return result?.takeIf { it.sources.isNotEmpty() }?.copy(engineUsed = "Google WebView Search")
+        }
+
         /** Ordinary DOM results only: each excerpt must have its own eligible HTTPS link. */
         internal fun parseGoogleDomResults(rows: JSONArray?): WebResearchResult? {
             if (rows == null) return null
@@ -965,7 +1003,7 @@ internal class WebResearchClient(private val context: Context? = null) {
             val sources = LinkedHashMap<String, WebSourceReference>()
             val snippets = mutableListOf<String>()
             // Match the provider-specific snippet directly, so outer wrapper tags do not consume it.
-            val snippetClass = if (google) "VwiC3b" else "result__snippet"
+            val snippetClass = if (google) "(?:VwiC3b|IsZvec|s3v9rd)" else "result__snippet"
             val snippetPattern = Regex("""(?is)<(?:a|div|span)\b[^>]{0,4096}\bclass\s*=\s*["'][^"']*""" +
                 snippetClass + """[^"']*["'][^>]{0,4096}>(.{0,5000}?)</(?:a|div|span)>""")
             for ((index, anchor) in titles.withIndex()) {
@@ -1017,6 +1055,10 @@ internal class WebResearchClient(private val context: Context? = null) {
                 code == "404" -> "HTTP 404: Search model or endpoint unavailable"
                 code == "400" -> "HTTP 400: Search request or model unsupported"
                 code != null -> "HTTP $code: Search provider failed"
+                message.contains("Google WebView returned no paired grounding sources", true) -> "Google WebView: no paired results after DOM checks"
+                message.contains("Google Search verification required", true) || message.contains("Google Search navigation or verification required", true) -> "Google Search requires browser verification"
+                message.contains("Google WebView search timed out", true) -> "Google WebView load or extraction timed out"
+                message.contains("Google WebView cooling down", true) -> "Google WebView cooling down after provider restriction"
                 message.contains("grounding sources", true) || message.contains("citation annotations", true) -> "Provider returned no search citations"
                 message.contains("token limit", true) -> "Search output token limit reached"
                 message.contains("No eligible", true) -> "No eligible search model or authorized provider"

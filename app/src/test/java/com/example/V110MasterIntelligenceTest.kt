@@ -292,6 +292,24 @@ class V110MasterIntelligenceTest {
     }
 
     @Test
+    fun googleSnapshotRetriesEmptyEvidenceAndSupportsAlternateSnippetMarkup() {
+        val empty = JSONObject().put("rows", JSONArray()).put("html", "<main></main>").toString()
+        assertNull(WebResearchClient.parseGoogleSnapshot(empty))
+        assertNull(WebResearchClient.parseGoogleSnapshot("__JARVIS_BLOCKED__"))
+        val html = """<main><a href="https://example.com/report"><h3>Report</h3></a>
+            <div class="other IsZvec">A public report with sufficient characters for linked evidence.</div></main>"""
+        val populated = JSONObject().put("rows", JSONArray()).put("html", html).toString()
+        val result = WebResearchClient.parseGoogleSnapshot(populated)
+        assertEquals("Google WebView Search", result?.engineUsed)
+        assertEquals(listOf("https://example.com/report"), result?.sources?.map { it.url })
+        val rows = JSONArray().put(JSONObject().put("title", "Evidence")
+            .put("url", "https://example.org/source").put("excerpt", "A valid public source excerpt with sufficient evidence text."))
+        val structured = JSONObject().put("rows", rows).put("html", "").toString()
+        assertEquals(listOf("https://example.org/source"), WebResearchClient.parseGoogleSnapshot(structured)?.sources?.map { it.url })
+        assertTrue(WebResearchClient.searchFailureDetail(java.io.IOException("Google WebView returned no paired grounding sources after DOM checks")).contains("DOM checks"))
+    }
+
+    @Test
     fun webReplyFormattingDoesNotForceOfflineVoiceForSearchResults() {
         val reply = com.example.ai.AgentReplyResult("Search result", nativeWebReply = true, offlineSpeechOnly = false)
         assertTrue(reply.nativeWebReply)
