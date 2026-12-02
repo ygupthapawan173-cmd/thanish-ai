@@ -44,25 +44,28 @@ object BiometricSafetyGate {
             return
         }
         val executor = ContextCompat.getMainExecutor(context)
+        val delivered = java.util.concurrent.atomic.AtomicBoolean(false)
+        fun successOnce() { if (delivered.compareAndSet(false, true)) onSuccess() }
+        fun errorOnce(message: String) { if (delivered.compareAndSet(false, true)) onError(message) }
         try {
             val prompt = BiometricPrompt.Builder(context)
                 .setTitle(title)
                 .setSubtitle(subtitle)
-                .setNegativeButton("Cancel", executor) { _, _ -> onError("Cancelled by user.") }
+                .setNegativeButton("Cancel", executor) { _, _ -> errorOnce("Cancelled by user.") }
                 .build()
 
             prompt.authenticate(
                 signal,
                 executor,
                 object : BiometricPrompt.AuthenticationCallback() {
-                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) = onSuccess()
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) = successOnce()
                     override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
-                        onError(errString?.toString() ?: "Biometric verification failed.")
+                        errorOnce(errString?.toString() ?: "Biometric verification failed.")
                     }
                 }
             )
         } catch (e: Exception) {
-            onError(e.message ?: "Biometric hardware unavailable.")
+            errorOnce(e.message ?: "Biometric hardware unavailable.")
         }
     }
 }

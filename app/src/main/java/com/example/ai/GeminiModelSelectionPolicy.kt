@@ -137,6 +137,28 @@ internal object GeminiModelSelectionPolicy {
         return (4.0 - 12.0 * failures / samples - (latencyMs / 2000.0).coerceAtMost(8.0)).coerceIn(-12.0, 4.0)
     }
 
+    internal fun deepReviewEligible(plan: BrainTaskPlan, question: String, draft: String): Boolean =
+        plan.intelligenceMode == com.example.data.IntelligenceMode.DEEP &&
+            !plan.requiresWebSearch && plan.extractedUrl == null && plan.releaseAction == null &&
+            plan.domain in setOf(KnowledgeDomain.MATHEMATICS, KnowledgeDomain.LOGICAL_THINKING,
+                KnowledgeDomain.PROGRAMMING, KnowledgeDomain.SCIENTIFIC, KnowledgeDomain.PROBLEM_SOLVING) &&
+            question.length in 3..2000 && draft.length in 3..4000 &&
+            com.example.security.DiagnosticRedaction.clean(question) == question &&
+            com.example.security.DiagnosticRedaction.clean(draft) == draft
+
+    internal fun parseDeepReview(raw: String, original: String): String? {
+        if (raw.length > 6000) return null
+        return runCatching {
+            val json = JSONObject(raw)
+            when (json.optString("verdict")) {
+                "agree" -> original
+                "revise" -> json.optString("answer").trim().takeIf { it.length in 3..4000 &&
+                    !it.contains("ACTION_V1|") && com.example.security.DiagnosticRedaction.clean(it) == it }
+                else -> null
+            }
+        }.getOrNull()
+    }
+
     internal fun quotaRankingPenalty(pressure: Double): Double {
         val bounded = if (pressure.isFinite()) pressure.coerceIn(0.0, 1.0) else 1.0
         return 16.0 * bounded + if (bounded >= 0.9) 24.0 * bounded else 0.0

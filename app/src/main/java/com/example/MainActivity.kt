@@ -180,6 +180,15 @@ class MainActivity : ComponentActivity() {
                 } == true
             }
 
+        internal suspend fun confirmDeviceActionBiometric(actionName: String): Boolean =
+            withContext(Dispatchers.Main.immediate) {
+                val host = activeHost?.get() ?: return@withContext false
+                if (!host.approvalAvailable()) return@withContext false
+                com.example.control.BiometricSafetyGate.authenticateAwait(
+                    host, "JARVIS Action Authorization", "Verify identity for " + actionName.take(100)
+                ) && host.approvalAvailable()
+            }
+
         internal suspend fun confirmRoutineBiometric(routineName: String): Boolean =
             withContext(Dispatchers.Main.immediate) {
                 val host = activeHost?.get() ?: return@withContext false

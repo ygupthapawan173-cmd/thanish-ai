@@ -312,6 +312,9 @@ object PreloadedAckPlayer {
         val play = Runnable {
             lastMeasuredAckMs = 0L
             lastUsedPremiumAck = false
+            // Try the already decoded clip before doing any disk-backed preload work.
+            // The service and configure() normally warm this before wake.
+            if (playPreloaded(context, wakeDetectedAtElapsedMs, onDone)) return@Runnable
             selectVoice(context, selectedVoice)
             preparePredictiveReadiness(context)
             usingCachedLocalAudio = predictiveReady

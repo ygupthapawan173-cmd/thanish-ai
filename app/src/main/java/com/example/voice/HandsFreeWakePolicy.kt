@@ -122,7 +122,8 @@ internal object HandsFreeWakePolicy {
         else -> null
     }
 
-    fun retryDelay(failures: Int): Long = (1000L * failures.coerceIn(1, 10)).coerceAtMost(10000L)
+    fun retryDelay(failures: Int): Long = if (failures <= 1) 500L
+        else (1000L * failures.coerceIn(2, 10)).coerceAtMost(10000L)
 
     fun reconnectDelay(error: String, failures: Int, renewal: Boolean): Long = when {
         renewal -> 150L

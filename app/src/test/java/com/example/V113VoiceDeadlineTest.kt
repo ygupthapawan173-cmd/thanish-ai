@@ -5,6 +5,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class V113VoiceDeadlineTest {
+    @Test fun setupFallbackCannotReplayCapturedSpeechOrQuotaFailure() {
+        assertTrue(P.setupFallbackAllowed("Transcription setup timed out", 0L, "", "model-a", 13000L, false))
+        assertTrue(P.setupFallbackAllowed("Transcription connection failed HTTP 503", 0L, "", "model-a", 13000L, false))
+        assertFalse(P.setupFallbackAllowed("Transcription setup timed out", 100L, "", "model-a", 13000L, false))
+        assertFalse(P.setupFallbackAllowed("Transcription setup timed out", 0L, "partial", "model-a", 13000L, false))
+        assertFalse(P.setupFallbackAllowed("Transcription connection failed HTTP 429", 0L, "", "model-a", 13000L, false))
+        assertFalse(P.setupFallbackAllowed("Transcription setup timed out", 0L, "", "model-a", 12000L, false))
+        assertFalse(P.setupFallbackAllowed("Transcription setup timed out", 0L, "", "model-a", 13000L, true))
+    }
     @Test fun setupClockDoesNotDoubleChargeDiscovery() {
         assertFalse(P.cloudPhaseExpired(8000L, 1000L, 15000L, false))
         assertTrue(P.cloudPhaseExpired(14000L, 8000L, 15000L, false))

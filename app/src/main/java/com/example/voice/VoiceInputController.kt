@@ -167,9 +167,8 @@ class VoiceInputController(
                     val blocked = cloudBlockReason()
                     if (blocked != null || st.error.startsWith("Cloud audio stopped") || st.error.startsWith("Cloud audio not permitted")) finishError(8, blocked ?: st.error)
                     else if (st.error.startsWith("No speech detected") || st.error.contains("microphone capture silenced")) finishError(7, st.error)
-                    else if (!setupRetryUsed && st.error == "Transcription setup timed out" &&
-                        st.measuredConnectLatencyMs == 0L && st.partialTranscript.isBlank() &&
-                        client.attemptedModel.isNotBlank() && remainingSessionMs() > 12_000L) {
+                    else if (VoiceSessionDeadlinePolicy.setupFallbackAllowed(st.error, st.measuredConnectLatencyMs,
+                        st.partialTranscript, client.attemptedModel, remainingSessionMs(), setupRetryUsed)) {
                         // At most one different discovered model; no quota retry or deadline extension.
                         setupRetryUsed = true
                         excludedSttModels.add(client.attemptedModel)

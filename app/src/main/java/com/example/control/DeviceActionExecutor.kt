@@ -52,8 +52,6 @@ class DeviceActionExecutor(
             return blocked("Action blocked: no eligible unlocked foreground request.")
         if (name == "live_web_search" && !preferences.settings.value.webSearchGrounding)
             return blocked("Web search is disabled.")
-        if (name != "live_web_search" && name != "run_routine" && preferences.settings.value.biometricSafetyLock)
-            return blocked("Biometric protection enabled; use the matching foreground control for approval.")
         val chain = if (name == "execute_approved_chain") {
             AgentExecutionPolicy.parseApprovedChain(args.optString("steps_json"))
                 ?: return blocked("Invalid or unsupported chain. No actions dispatched.")
@@ -66,10 +64,19 @@ class DeviceActionExecutor(
         if (!com.example.MainActivity.confirmModelAction(name, proposedArguments, userRequest))
             return blocked("Action not approved by user.")
         coroutineContext.ensureActive()
-        if (!foregroundActionAllowed() || (name != "live_web_search" && name != "run_routine" && preferences.settings.value.biometricSafetyLock) ||
+        if (!foregroundActionAllowed() ||
             (name == "live_web_search" && !preferences.settings.value.webSearchGrounding))
             return blocked("Action authorization expired or settings changed.")
-        if (chain != null) return executeApprovedChain(chain)
+        val biometricRequired = name != "live_web_search" && name != "run_routine" &&
+            preferences.settings.value.biometricSafetyLock
+        if (biometricRequired && !com.example.MainActivity.confirmDeviceActionBiometric(name))
+            return blocked("Action cancelled: biometric approval unavailable.")
+        coroutineContext.ensureActive()
+        if (!foregroundActionAllowed() ||
+            (name != "live_web_search" && name != "run_routine" &&
+                preferences.settings.value.biometricSafetyLock && !biometricRequired))
+            return blocked("Action authorization expired or settings changed.")
+        if (chain != null) return executeApprovedChain(chain, biometricRequired)
         if (routine != null) {
             val expiry = if (preferences.settings.value.biometricSafetyLock) {
                 if (!com.example.MainActivity.confirmRoutineBiometric(routine.name))
@@ -84,9 +91,9 @@ class DeviceActionExecutor(
         return executeToolInternal(name, args, webSearchRunner = webSearchRunner, forceConfirmation = true)
     }
 
-    private suspend fun executeApprovedChain(steps: List<AgentExecutionPolicy.ChainStep>): ToolExecutionOutput {
+    private suspend fun executeApprovedChain(steps: List<AgentExecutionPolicy.ChainStep>, biometricApproved: Boolean): ToolExecutionOutput {
         val svc = PanduAccessibilityService.instance ?: return blocked("Enable Accessibility before approving an app chain.")
-        if (!foregroundActionAllowed() || preferences.settings.value.biometricSafetyLock)
+        if (!foregroundActionAllowed() || (preferences.settings.value.biometricSafetyLock && !biometricApproved))
             return blocked("Chain authorization unavailable.")
         val installed = withContext(Dispatchers.Main) { phoneControl.getInstalledLauncherApps().map { it.packageId }.toSet() }
         if (steps.any { it.tool == "open_app" && it.args.optString("app_name") !in installed })
@@ -94,7 +101,7 @@ class DeviceActionExecutor(
         val deadline = android.os.SystemClock.elapsedRealtime() + 20_000L
         var activePackage = ""
         var completed = 0
-        fun active(): Boolean = deviceUnlocked() && !preferences.settings.value.biometricSafetyLock &&
+        fun active(): Boolean = deviceUnlocked() && (!preferences.settings.value.biometricSafetyLock || biometricApproved) &&
             android.os.SystemClock.elapsedRealtime() < deadline && PanduAccessibilityService.instance === svc &&
             runCatching { appContext.getSystemService(android.os.PowerManager::class.java)?.isInteractive == true }.getOrDefault(false)
         for (step in steps) {
@@ -116,6 +123,20 @@ class DeviceActionExecutor(
         }
         return ToolExecutionOutput(JSONObject().put("result", "Approved chain completed: $completed verified steps.")
             .put("verified", true).put("status", "verified"))
+    }
+
+    /** Local parsed command: preserve background hardware access only when biometric lock is off. */
+    internal suspend fun executeExplicitTool(name: String, args: JSONObject, allowed: () -> Boolean): ToolExecutionOutput {
+        if (!allowed() || !deviceUnlocked()) return blocked("Device action no longer authorized.")
+        val needsBiometric = preferences.settings.value.biometricSafetyLock
+        if (needsBiometric && (!foregroundActionAllowed() ||
+                !com.example.MainActivity.confirmDeviceActionBiometric(name)))
+            return blocked("Unlock and open JARVIS for biometric approval.")
+        coroutineContext.ensureActive()
+        if (!allowed() || !deviceUnlocked() ||
+            (preferences.settings.value.biometricSafetyLock && (!needsBiometric || !foregroundActionAllowed())))
+            return blocked("Device action authorization expired.")
+        return executeToolInternal(name, args, forceConfirmation = true)
     }
 
     suspend fun executeTool(

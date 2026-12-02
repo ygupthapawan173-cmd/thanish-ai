@@ -29,7 +29,7 @@ class LocalCommandRouter(
                 "set_timer" -> args.put("seconds", action.argument as Int)
                 "open_app" -> args.put("app_name", action.argument as String)
             }
-            val out = executor.executeTool(action.tool, args)
+            val out = executor.executeExplicitTool(action.tool, args, allowed)
             status = out.responseJson.optString("status", "unverified")
             executed.add(action.tool)
             messages.add(out.responseJson.optString("result"))

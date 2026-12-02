@@ -143,7 +143,15 @@ internal class CloudTranscribeClient(
                     if (HandsFreeWakePolicy.transcriptStalled(speechWithoutTranscriptAt, lastTranscriptAt, now)) {
                         fail("Online wake transcription stalled"); break
                     }
-                } else if (VoiceSessionDeadlinePolicy.cloudPhaseExpired(elapsed, SystemClock.elapsedRealtime() - setupStartedMs, captureBudget, captureStarted)) { fail(if (captureStarted) "Transcription final result timed out" else "Transcription setup timed out"); break }
+                } else {
+                    val now = SystemClock.elapsedRealtime()
+                    if (micRecording && lastFrameAt > 0L && now - lastFrameAt > 3_500L) {
+                        fail("Microphone PCM capture stalled"); break
+                    }
+                    if (VoiceSessionDeadlinePolicy.cloudPhaseExpired(elapsed, now - setupStartedMs, captureBudget, captureStarted)) {
+                        fail(if (captureStarted) "Transcription final result timed out" else "Transcription setup timed out"); break
+                    }
+                }
             }
         }
     }
@@ -322,8 +330,11 @@ internal class CloudTranscribeClient(
     }
     @Synchronized private fun fail(message: String) {
         if (finished) return
+        val previous = _state.value
         release()
-        _state.value = StreamSttState(engineName = engine.label, error = message, diagnosticsNote = message)
+        // Preserve handshake and partial evidence: never treat an interrupted utterance as an unused setup.
+        _state.value = previous.copy(isListening = false, amplitude = 0f,
+            error = message, diagnosticsNote = message)
     }
     private fun releaseRecorder() {
         micRecording = false

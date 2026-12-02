@@ -37,6 +37,10 @@ object OfflineHdVoicePacks {
                             ?: throw IOException("No identified offline male ${locale.displayLanguage} voice. Install a supported male voice in Android voice settings.")
                         check(tts.setVoice(voice) == TextToSpeech.SUCCESS) { "Android offline voice unavailable" }
                         check(tts.setPitch(1.0f) == TextToSpeech.SUCCESS) { "Android voice pitch unavailable" }
+                        // Keep Telugu at a relaxed pace without altering the selected male voice.
+                        check(tts.setSpeechRate(if (locale.language == "te") 0.95f else 1.0f) == TextToSpeech.SUCCESS) {
+                            "Android voice rate unavailable"
+                        }
                         val done = CompletableDeferred<Boolean>()
                         val id = UUID.randomUUID().toString()
                         check(tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {

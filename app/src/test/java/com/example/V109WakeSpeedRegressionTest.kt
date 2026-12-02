@@ -65,6 +65,9 @@ class V109WakeSpeedRegressionTest {
 
     @Test
     fun backgroundWakeRecoveryRespectsQuotaAndDetectsSilentStalls() {
+        assertEquals(500L, HandsFreeWakePolicy.retryDelay(1))
+        assertEquals(2000L, HandsFreeWakePolicy.retryDelay(2))
+        assertEquals(10000L, HandsFreeWakePolicy.retryDelay(100))
         assertEquals(150L, HandsFreeWakePolicy.reconnectDelay("Online wake session renewal", 0, true))
         assertEquals(500L, HandsFreeWakePolicy.reconnectDelay("Microphone busy", 1, false))
         assertEquals(60_000L, HandsFreeWakePolicy.reconnectDelay("HTTP 429", 1, false))

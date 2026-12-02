@@ -96,6 +96,13 @@ class V113MasterCoreConcurrencyTest {
         } finally { MasterIntelligenceCore.resetCircuit(engine) }
     }
 
+    @Test fun transientSlowSamplesDoNotImmediatelyRedefineBaseline() {
+        val sample = com.example.ai.EngineTelemetry(engine = com.example.ai.EngineId.INTERNET_SEARCH,
+            emaLatencyMs = 300L, latencySamples = 8, consecutiveSlowSamples = 1)
+        assertEquals(300L, MasterIntelligenceCore.latencyBaseline(sample, 800L))
+        assertTrue(MasterIntelligenceCore.latencyBaseline(sample.copy(consecutiveSlowSamples = 3), 800L) > 300L)
+    }
+
     @Test fun latencyWatchRequiresMeasuredBaseline() {
         val sample = EngineTelemetry(EngineId.VOICE, emaLatencyMs = 300L, latencySamples = 4)
         assertTrue(MasterIntelligenceCore.slowSample(sample, 650L))

@@ -5,6 +5,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VoiceSpeechPolicyTest {
+    @Test fun spokenCurrencyAndTemperaturePreserveNumbers() {
+        val text = VoiceSpeechPolicy.normalizeForSpeech("₹7500, 28°C", true)
+        assertTrue(text.contains("7500"))
+        assertTrue(text.contains("రూపాయలు"))
+        assertTrue(text.contains("28"))
+        assertTrue(text.contains("డిగ్రీల సెల్సియస్"))
+    }
+
     @Test fun optionalRoboticEffectPreservesWaveContainer() {
         val original = com.example.voice.GeminiSpeechOutput.wav(ByteArray(4800) { if (it % 2 == 0) 100.toByte() else 10.toByte() }, 24000)
         val changed = VoiceSpeechPolicy.roboticWav(original)

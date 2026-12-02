@@ -543,6 +543,9 @@ internal class WebResearchClient(private val context: Context? = null) {
         val now = android.os.SystemClock.elapsedRealtime()
         synchronized(keylessCache) {
             keylessCache.entries.removeAll { it.value.expiresAt <= now }
+            if (MasterIntelligenceCore.currentResources().lowMemory) {
+                while (keylessCache.size > 4) keylessCache.remove(keylessCache.keys.first())
+            }
             keylessCache[key]?.let { return@withContext Result.success(it.value) }
         }
         val order = searchEngineOrder(cleanQuery)
@@ -602,8 +605,12 @@ internal class WebResearchClient(private val context: Context? = null) {
         val chosen = linked.ifEmpty { gathered.take(1) }
         if (chosen.isEmpty()) return@withContext Result.failure(if (result == null) IOException("Search connection timed out") else last)
         val ranked = rankAndVerifySources(chosen.flatMap { it.sources })
+        val marketDate = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).apply {
+            timeZone = java.util.TimeZone.getTimeZone("Asia/Kolkata")
+        }.format(java.util.Date())
         val sources = diverseSources(if (isPreciousMetalQuery(cleanQuery))
-            ranked.sortedByDescending { marketExcerptScore(cleanQuery, it.excerpt) } else ranked, 6)
+            ranked.sortedByDescending { marketExcerptScore(cleanQuery, it.excerpt) +
+                if (marketExcerptHasScope(cleanQuery, it.excerpt, marketDate)) 10 else 0 } else ranked, 6)
         val hostCount = independentHostCount(sources)
         val note = "Public excerpts from $hostCount distinct registrable source domains; ownership, independence and factual agreement are not verified."
         val direct = structuredWeatherAnswer(cleanQuery, original.ifBlank { cleanQuery }, sources)
@@ -611,7 +618,9 @@ internal class WebResearchClient(private val context: Context? = null) {
         val combined = WebResearchResult(
             ((if (insufficient) "Multiple-source evidence is incomplete; verification not established.\n" else "") +
                 (if (direct != null && !multiSource) direct else note + "\n" + (if (isPreciousMetalQuery(cleanQuery))
-                "Market excerpts are not verified live quotes. Confirm date, city, purity and unit.\n" +
+                (if (sources.any { marketExcerptHasScope(cleanQuery, it.excerpt, marketDate) })
+                    "Some excerpts match the requested location and today's date. They are not independently verified market quotes.\n"
+                else "No excerpt passed the strict date/location/purity/unit scope check. Do not treat these as verified live quotes.\n") +
                     sources.joinToString("\n") { it.excerpt + " [" + it.url + "]" }
                 else chosen.joinToString("\n\n") { it.engineUsed + ":\n" + it.answerText }))).take(4800),
             sources, chosen.joinToString(" + ") { it.engineUsed }
@@ -757,6 +766,8 @@ internal class WebResearchClient(private val context: Context? = null) {
 
         internal fun weatherCity(query: String): String? {
             val clean = query.trim().trimEnd('?', '.', '!').trim()
+            val telugu = Regex("""^([\p{L}\p{M} .'-]{2,60}?)లో\s+(?:ఈరోజు\s+|ఇప్పుడు\s+)?(?:వాతావరణం|ఉష్ణోగ్రత)(?:\s+(?:ఎలా ఉంది|ఎంత ఉంది|ఎంత|చెప్పు))?$""").matchEntire(clean)
+            if (telugu != null) return telugu.groupValues[1].trim().takeIf { it.isNotBlank() }
             val match = Regex("(?i)^(?:(?:what is|tell me) )?(?:the )?(?:current )?(?:weather|temperature)(?: today)? (?:in|at|for) ([\\p{L}][\\p{L} .'-]{1,59})(?: today| now)?$").matchEntire(clean)
                 ?: return null
             val name = match.groupValues[1].replace(Regex("(?i) (?:today|now)$"), "").trim()
@@ -783,6 +794,27 @@ internal class WebResearchClient(private val context: Context? = null) {
         internal fun isPreciousMetalQuery(query: String): Boolean =
             Regex("""(?i)\b(?:gold|silver)\b|బంగారం|వెండి""").containsMatchIn(query) &&
                 Regex("""(?i)\b(?:price|prices|rate|rates|today|current|22k|24k|18k)\b|ధర|రేటు|ఈరోజు|నేడు""").containsMatchIn(query)
+
+        /** Conservative scope/freshness check. It ranks excerpts, never certifies a market quote. */
+        internal fun marketExcerptHasScope(query: String, excerpt: String, dateIso: String): Boolean {
+            if (!isPreciousMetalQuery(query) || !Regex("""\d{4}-\d{2}-\d{2}""").matches(dateIso)) return false
+            val city = Regex("""(?i)\b(?:in|at)\s+([\p{L}][\p{L} .'-]{1,59}?)(?:\s+(?:today|now|22k|24k|18k))?$""")
+                .find(query.trim().trimEnd('?', '.', '!'))?.groupValues?.get(1)?.trim() ?: return false
+            if (!excerpt.contains(city, ignoreCase = true) || !excerpt.contains(dateIso)) return false
+            val q = query.lowercase(java.util.Locale.ROOT)
+            val e = excerpt.lowercase(java.util.Locale.ROOT)
+            val metal = when {
+                "gold" in q && "silver" !in q -> "gold"
+                "silver" in q && "gold" !in q -> "silver"
+                else -> return false
+            }
+            if (metal !in e) return false
+            val purity = Regex("""\b(?:18|22|24)\s*k(?:t)?\b""").find(q)?.value?.replace(" ", "")?.removeSuffix("t")
+            if (metal == "gold" && (purity == null || !e.replace(" ", "").contains(purity))) return false
+            if (!Regex("""\b(?:per gram|per 10 grams?|per kg|per kilogram)\b""").containsMatchIn(e)) return false
+            return Regex("""(?i)(?:₹|INR\b|Rs\.?)\s*\d[\d,]*(?:\.\d{1,2})?""").findAll(excerpt)
+                .map { it.value }.distinct().take(2).count() == 1
+        }
 
         internal fun marketExcerptScore(query: String, excerpt: String): Int {
             if (!isPreciousMetalQuery(query)) return 0

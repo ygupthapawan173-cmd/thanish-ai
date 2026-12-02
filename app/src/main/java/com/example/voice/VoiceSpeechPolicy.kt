@@ -58,6 +58,7 @@ internal object VoiceSpeechPolicy {
             .replace("#", "")
             .replace("`", "")
             .replace("•", ", ")
+            .replace("₹", if (isTelugu) " రూపాయలు " else " rupees ")
             .replace("°C", if (isTelugu) " డిగ్రీల సెల్సియస్" else " degrees Celsius")
             .replace("%", if (isTelugu) " శాతం" else " percent")
             .replace("&", if (isTelugu) " మరియు " else " and ")
@@ -93,7 +94,7 @@ internal object VoiceSpeechPolicy {
             return "Speak exactly: Yes Boss. Use a warm, natural, crisp assistant voice, normal pace, no leading or trailing long silence, no extra words. Keep the phrase under two seconds."
         }
         val style = if (language == "te-IN")
-            "Speak naturally in conversational Andhra Telugu, with relaxed normal speaking pace and brief natural pauses. Pronounce Telugu words clearly and preserve English words with natural English pronunciation. Avoid rushed or robotic syllable timing. Use natural phrase boundaries and pronounce numbers and units clearly without changing the text."
+            "Speak naturally in conversational Andhra Telugu, with relaxed normal speaking pace and brief natural pauses. Pronounce Telugu words clearly and preserve English words with natural English pronunciation. Avoid rushed or robotic syllable timing. Use natural phrase boundaries and pronounce numbers and units clearly without changing the text. Use gentle intonation at commas and sentence endings, and do not read formatting symbols or add filler words."
         else "Speak in natural conversational Indian English, with clear pronunciation and relaxed pacing."
         return "$style Read only the following text aloud, without adding commentary:\n\n" + text.take(1500)
     }

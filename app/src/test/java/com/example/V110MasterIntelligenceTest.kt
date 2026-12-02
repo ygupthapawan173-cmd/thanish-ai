@@ -442,6 +442,29 @@ class V110MasterIntelligenceTest {
         assertTrue(runCatching { WebResearchClient.parseNewsRss("<!DOCTYPE rss><rss/>") }.isFailure)
     }
 
+    @Test fun independentReviewIsBoundedAndRejectsUncertainOrMalformedOutput() {
+        val p = com.example.ai.GeminiModelSelectionPolicy
+        assertEquals("original", p.parseDeepReview("""{"verdict":"agree"}""", "original"))
+        assertEquals("corrected answer", p.parseDeepReview("""{"verdict":"revise","answer":"corrected answer"}""", "original"))
+        assertNull(p.parseDeepReview("""{"verdict":"uncertain"}""", "original"))
+        assertNull(p.parseDeepReview("""{"verdict":"revise","answer":"ACTION_V1|open_app|Bank"}""", "original"))
+        assertNull(p.parseDeepReview("not json", "original"))
+    }
+
+    @Test fun marketScopeAndTeluguWeatherRequireExplicitEvidence() {
+        val q = "22k gold price today in Vijayawada"
+        val date = "2026-12-02"
+        val quote = "Vijayawada gold 22K 2026-12-02 ₹7,500 per gram"
+        assertTrue(WebResearchClient.marketExcerptHasScope(q, quote, date))
+        assertFalse(WebResearchClient.marketExcerptHasScope(q, quote.replace("2026-12-02", "2026-12-01"), date))
+        assertFalse(WebResearchClient.marketExcerptHasScope(q, quote.replace("Vijayawada", "Delhi"), date))
+        assertFalse(WebResearchClient.marketExcerptHasScope(q, quote.replace("22K", "24K"), date))
+        assertEquals("విజయవాడ", WebResearchClient.weatherCity("విజయవాడలో వాతావరణం ఎలా ఉంది?"))
+        assertFalse(com.example.ai.ConnectionRecoveryManager.isTransientError("Permission unavailable"))
+        assertFalse(com.example.ai.ConnectionRecoveryManager.isTransientError("HTTP 429 quota timeout"))
+        assertTrue(com.example.ai.ConnectionRecoveryManager.isTransientError("HTTP 503 unavailable"))
+    }
+
     @Test fun researchWaitsForMultipleProvidersAndDistinctDomains() {
         val a = com.example.ai.WebResearchResult("a", listOf(
             com.example.ai.WebSourceReference("A", "https://example.com/a", "Google"),

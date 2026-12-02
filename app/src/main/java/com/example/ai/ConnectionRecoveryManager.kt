@@ -103,7 +103,10 @@ object ConnectionRecoveryManager {
         BACKOFF_MS[attempt.coerceIn(0, BACKOFF_MS.lastIndex)]
 
     fun isTransientError(message: String?): Boolean {
-        val m = message?.lowercase().orEmpty()
+        val m = message?.lowercase(java.util.Locale.ROOT).orEmpty()
+        if (isQuotaError(m) || listOf("http 400", "http 401", "http 403", "permission",
+                "consent", "privacy", "already started", "replay disabled", "cancelled",
+                "disabled", "device locked", "no discovered", "no eligible").any { it in m }) return false
         return "timeout" in m || "timed out" in m || "500" in m || "502" in m || "503" in m || "504" in m ||
             "connect" in m || "reset" in m || "unavailable" in m
     }

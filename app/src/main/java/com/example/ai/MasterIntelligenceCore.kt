@@ -203,6 +203,14 @@ object MasterIntelligenceCore {
         previous.latencySamples >= 4 && latencyMs > 0 &&
             latencyMs >= maxOf(previous.emaLatencyMs.coerceIn(1L, MAX_OBSERVED_LATENCY_MS) * 2L, 500L)
 
+    internal fun latencyBaseline(previous: EngineTelemetry, latencyMs: Long): Long = when {
+        latencyMs <= 0L -> previous.emaLatencyMs
+        previous.emaLatencyMs <= 0L -> latencyMs.coerceAtMost(MAX_OBSERVED_LATENCY_MS)
+        // A brief slow streak must not immediately redefine the healthy baseline.
+        slowSample(previous, latencyMs) && previous.consecutiveSlowSamples < 3 -> previous.emaLatencyMs
+        else -> (previous.emaLatencyMs * 3L + latencyMs.coerceAtMost(MAX_OBSERVED_LATENCY_MS)) / 4L
+    }
+
     private val telemetryMap = ConcurrentHashMap<EngineId, EngineTelemetry>().apply {
         EngineId.entries.forEach { put(it, EngineTelemetry(engine = it)) }
     }
@@ -288,11 +296,7 @@ object MasterIntelligenceCore {
         val safeLatency = latencyMs.coerceIn(0L, MAX_OBSERVED_LATENCY_MS)
         telemetryMap.compute(engine) { _, prev ->
             val base = prev ?: EngineTelemetry(engine = engine)
-            val nextEma = when {
-                safeLatency == 0L -> base.emaLatencyMs
-                base.emaLatencyMs == 0L -> safeLatency
-                else -> (base.emaLatencyMs * 3L + safeLatency) / 4L
-            }
+            val nextEma = latencyBaseline(base, safeLatency)
             val slow = when {
                 safeLatency == 0L -> base.consecutiveSlowSamples
                 slowSample(base, safeLatency) -> (base.consecutiveSlowSamples + 1).coerceAtMost(32)

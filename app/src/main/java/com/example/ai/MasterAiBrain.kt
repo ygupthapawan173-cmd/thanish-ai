@@ -138,7 +138,9 @@ object MasterAiBrain {
         val domain = when {
             hasImage -> KnowledgeDomain.IMAGE_UNDERSTANDING
             urlMatch != null -> KnowledgeDomain.WEBSITE_UNDERSTANDING
-            DEEP_RESEARCH_WORDS.containsMatchIn(q) -> KnowledgeDomain.DEEP_RESEARCH
+            listOf("నిజమా", "నిజానిజాలు", "ధృవీకరించు", "వాస్తవాలు చెక్").any { it in q } -> KnowledgeDomain.FACT_VERIFICATION
+            listOf("బహుళ ఆధారాలు", "పలు మూలాలు", "వివిధ ఆధారాలు").any { it in q } -> KnowledgeDomain.MULTI_SOURCE_ANALYSIS
+            DEEP_RESEARCH_WORDS.containsMatchIn(q) || listOf("లోతైన పరిశోధన", "సమగ్ర పరిశోధన").any { it in q } -> KnowledgeDomain.DEEP_RESEARCH
             LIVE_NEWS_OR_WEB.containsMatchIn(q) && q.contains("news", true) -> KnowledgeDomain.LIVE_NEWS_ANALYSIS
             q.contains("fact check", true) || q.contains("verify", true) -> KnowledgeDomain.FACT_VERIFICATION
             q.contains("compare", true) && q.contains("source", true) -> KnowledgeDomain.MULTI_SOURCE_ANALYSIS
@@ -189,7 +191,7 @@ object MasterAiBrain {
                 needsCurrentFacts(q)
             )
 
-        val wantsDeep = deepResearchEnabled &&
+        val wantsDeep = webSearchEnabled && deepResearchEnabled &&
             (domain == KnowledgeDomain.DEEP_RESEARCH || (effectiveMode == IntelligenceMode.DEEP && needsSearch && q.length > 90))
 
         val instruction = buildWorkflowInstruction(domain, effectiveMode, lang)
