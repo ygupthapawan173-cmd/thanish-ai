@@ -63,6 +63,14 @@ object AgentExecutionPolicy {
     internal fun modelProposalAllowed(request: String, tool: String): Boolean =
         tool in modelTools && SmartActionPolicy.permits(request)
 
+    internal fun exactSavedRoutineRequest(request: String, name: String, trigger: String): Boolean {
+        if (!SmartActionPolicy.permits(request)) return false
+        val action = DirectDeviceCommand.parsePlan(request)?.singleOrNull()
+        val requested = if (action?.tool == "run_routine") action.argument as? String ?: return false
+            else if (action == null) request.trim().trimEnd('.', '!', ':').trim() else return false
+        return listOf(name, trigger).any { it.isNotBlank() && it.trim().equals(requested, ignoreCase = true) }
+    }
+
     fun resultStatus(tool: String, message: String): String {
         val effective = when (tool) {
             "send_whatsapp_message" -> "whatsapp_draft"
@@ -117,7 +125,13 @@ object AgentExecutionPolicy {
                 "media stop verified.", "media next verified.", "media previous verified."))
                 "verified" else "dispatched_unverified"
             "click_ui_element", "press_key", "youtube_accessibility_action" -> "dispatched_unverified"
-            "dial_contact", "make_phone_call", "reply_notification", "set_timer", "set_alarm", "create_calendar_event" -> "pending_confirmation"
+            "dial_contact", "make_phone_call" -> if (m.startsWith("calling ")) "dispatched_unverified" else "pending_confirmation"
+            "reply_notification" -> when {
+                m.startsWith("sent reply to ") -> "dispatched_unverified"
+                m.startsWith("reply drafted for ") -> "pending_confirmation"
+                else -> "failed"
+            }
+            "set_timer", "set_alarm", "create_calendar_event" -> "pending_confirmation"
             else -> "dispatched_unverified"
         }
     }

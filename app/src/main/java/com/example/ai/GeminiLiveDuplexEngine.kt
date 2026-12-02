@@ -731,13 +731,13 @@ class GeminiLiveDuplexEngine(
         turnDeviceClaimed = true
         searchPending = true
         lastVoiceAt = SystemClock.elapsedRealtime()
-        _state.value = _state.value.copy(statusText = "Confirming device command...")
+        _state.value = _state.value.copy(statusText = "Processing voice command...")
         fun allowed(): Boolean = synchronized(this@GeminiLiveDuplexEngine) {
             token == session && webSocket === ws && deviceAllowed() && liveSearchJobs.containsKey(call.id) && !turnUsedSearch
         }
         val job = scope.launch(start = CoroutineStart.LAZY) {
             var result: LocalRouteResult? = null
-            var error = "No completed matching voice command received; action not executed"
+            var error = "Voice command incomplete or unmatched; repeat the full command."
             try {
                 val command = withTimeoutOrNull(5_000L) {
                     var confirmed = ""

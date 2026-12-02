@@ -135,7 +135,7 @@ class OmegaPreferences(context: Context) {
             cloudAudioConsentGranted = prefs.getBoolean(KEY_CLOUD_CONSENT, false),
             useLiveSessionAudio = prefs.getBoolean(KEY_LIVE_AUDIO, true),
             micPrivacyMuted = prefs.getBoolean(KEY_MIC_MUTED, false),
-            confirmSensitiveActions = prefs.getBoolean(KEY_CONFIRM_SENSITIVE, true),
+            confirmSensitiveActions = true, // Legacy compatibility only; explicit routes own execution.
             biometricSafetyLock = prefs.getBoolean(KEY_BIOMETRIC_LOCK, false),
             autoCheckVerifiedUpdates = prefs.getBoolean("v113_auto_check_verified_updates", false),
             releaseRepoSlug = prefs.getString(KEY_RELEASE_REPO, "ygupthapawan173-cmd/thanish-ai") ?: "ygupthapawan173-cmd/thanish-ai",
@@ -208,7 +208,7 @@ class OmegaPreferences(context: Context) {
             .putBoolean(KEY_CLOUD_CONSENT, u.cloudAudioConsentGranted)
             .putBoolean(KEY_LIVE_AUDIO, u.useLiveSessionAudio)
             .putBoolean(KEY_MIC_MUTED, u.micPrivacyMuted)
-            .putBoolean(KEY_CONFIRM_SENSITIVE, u.confirmSensitiveActions)
+            .remove(KEY_CONFIRM_SENSITIVE)
             .putBoolean(KEY_BIOMETRIC_LOCK, u.biometricSafetyLock)
             .putBoolean("v113_auto_check_verified_updates", u.autoCheckVerifiedUpdates)
             .putString(KEY_RELEASE_REPO, u.releaseRepoSlug.trim().ifEmpty { "ygupthapawan173-cmd/thanish-ai" })

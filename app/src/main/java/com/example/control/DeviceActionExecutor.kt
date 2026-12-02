@@ -103,7 +103,13 @@ class DeviceActionExecutor(
             withContext(Dispatchers.IO) { database.findRoutineByNameOrTrigger(args.optString("routine_name")) }
                 ?: return blocked("Routine missing or ambiguous.")
         } else null
-        val proposedArguments = if (routine != null) args.toString() + "\nStored steps: " + routine.stepsJson else args.toString()
+        if (routine != null) {
+            // A stored routine can run directly only when the current user command names it.
+            if (!AgentExecutionPolicy.exactSavedRoutineRequest(userRequest, routine.name, routine.triggerPhrase))
+                return blocked("Say the exact saved routine name or trigger.")
+            return executeNamedRoutine(routine, ::foregroundActionAllowed)
+        }
+        val proposedArguments = args.toString()
         if (!com.example.MainActivity.confirmModelAction(name, proposedArguments, userRequest))
             return blocked("Action not approved by user.")
         coroutineContext.ensureActive()
@@ -120,17 +126,6 @@ class DeviceActionExecutor(
                 preferences.settings.value.biometricSafetyLock && !biometricRequired))
             return blocked("Action authorization expired or settings changed.")
         if (chain != null) return executeApprovedChain(chain, biometricRequired)
-        if (routine != null) {
-            val expiry = if (preferences.settings.value.biometricSafetyLock) {
-                if (!com.example.MainActivity.confirmRoutineBiometric(routine.name))
-                    return blocked("Routine cancelled: biometric approval unavailable.")
-                android.os.SystemClock.elapsedRealtime() + 30_000L
-            } else 0L
-            val message = executeRoutineByName(routine.name, approvedRoutine = routine, biometricExpiresAt = expiry)
-            val verified = message.startsWith("Automation '${routine.name}' completed:")
-            return ToolExecutionOutput(JSONObject().put("result", message).put("verified", verified)
-                .put("status", if (verified) "verified" else "unverified"))
-        }
         return executeToolInternal(toolName, toolArgs, webSearchRunner = webSearchRunner, forceConfirmation = true,
             confirmedWhatsAppDraft = toolName == "whatsapp_draft")
     }
@@ -193,6 +188,21 @@ class DeviceActionExecutor(
             .put("verified", true).put("status", "verified"))
     }
 
+    private suspend fun executeNamedRoutine(routine: VoiceRoutine, allowed: () -> Boolean): ToolExecutionOutput {
+        if (!allowed() || !foregroundActionAllowed()) return blocked("Open JARVIS to run this routine.")
+        val expiry = if (preferences.settings.value.biometricSafetyLock) {
+            if (!com.example.MainActivity.confirmRoutineBiometric(routine.name))
+                return blocked("Routine cancelled: biometric approval unavailable.")
+            android.os.SystemClock.elapsedRealtime() + 30_000L
+        } else 0L
+        coroutineContext.ensureActive()
+        if (!allowed() || !foregroundActionAllowed()) return blocked("Routine no longer available.")
+        val message = executeRoutineByName(routine.name, approvedRoutine = routine, biometricExpiresAt = expiry)
+        val verified = message.startsWith("Automation '${routine.name}' completed:")
+        return ToolExecutionOutput(JSONObject().put("result", message).put("verified", verified)
+            .put("status", if (verified) "verified" else "unverified"))
+    }
+
     /** Local parsed command: preserve background hardware access only when biometric lock is off. */
     internal suspend fun executeExplicitTool(name: String, args: JSONObject, allowed: () -> Boolean, approvedDraft: Boolean = false, draftOnly: Boolean = false): ToolExecutionOutput {
         if (!allowed() || !deviceUnlocked()) return blocked("Device action no longer authorized.")
@@ -205,6 +215,12 @@ class DeviceActionExecutor(
         if ((tool in com.example.ai.DirectDeviceCommand.sensitiveTools ||
                 tool in com.example.ai.DirectDeviceCommand.foregroundScreenTools) && !foregroundActionAllowed())
             return blocked("Unlock and open JARVIS for this action.")
+        if (tool == "run_routine") {
+            val routine = withContext(Dispatchers.IO) {
+                database.findRoutineByNameOrTrigger(toolArgs.optString("routine_name"))
+            } ?: return blocked("No unique saved routine matched.")
+            return executeNamedRoutine(routine, allowed)
+        }
         val needsBiometric = !directHardware && !(tool == "whatsapp_draft" && draftOnly && approvedDraft) && preferences.settings.value.biometricSafetyLock
         if (needsBiometric && (!foregroundActionAllowed() ||
                 !com.example.MainActivity.confirmDeviceActionBiometric(tool)))
@@ -216,7 +232,8 @@ class DeviceActionExecutor(
         // ELITE CAM-style exact local call commands are already explicit requests.
         // The separate model/routine path still requires authorization.
         return executeToolInternal(tool, toolArgs, explicitCall = tool in setOf("dial_contact","whatsapp_call"),
-            confirmedWhatsAppDraft = approvedDraft, draftOnly = draftOnly)
+            confirmedWhatsAppDraft = approvedDraft, draftOnly = draftOnly,
+            explicitNotificationReply = tool == "reply_notification")
     }
 
     suspend fun executeTool(
@@ -234,7 +251,8 @@ class DeviceActionExecutor(
         forceConfirmation: Boolean = false,
         explicitCall: Boolean = false,
         confirmedWhatsAppDraft: Boolean = false,
-        draftOnly: Boolean = false
+        draftOnly: Boolean = false,
+        explicitNotificationReply: Boolean = false
     ): ToolExecutionOutput {
         coroutineContext.ensureActive()
         if (name != "live_web_search" && !deviceUnlocked())
@@ -279,7 +297,6 @@ class DeviceActionExecutor(
         val startedNs = System.nanoTime()
         coroutineContext.ensureActive()
         var screenshotBase64: String? = null
-        val confirmSensitive = forceConfirmation || preferences.settings.value.confirmSensitiveActions
         val message = try {
             when (name) {
                 "live_web_search" -> webSearchRunner(args.optString("query"))
@@ -333,7 +350,7 @@ class DeviceActionExecutor(
                     appNumber=if (args.has("app_number")) args.optInt("app_number") else null)
                 "dial_contact", "make_phone_call" -> {
                     val target = args.optString("contact_or_number").ifBlank { args.optString("phone_number") }
-                    if (confirmSensitive && !explicitCall) phoneControl.dialForConfirmation(target)
+                    if (forceConfirmation || !explicitCall) phoneControl.dialForConfirmation(target)
                     else phoneControl.callContactOrNumber(target)
                 }
                 "get_battery_status" -> phoneControl.getBatterySummary()
@@ -347,10 +364,10 @@ class DeviceActionExecutor(
                 "reply_notification" -> {
                     val sender = args.optString("sender_or_app")
                     val text = args.optString("reply_text")
-                    if (confirmSensitive) {
-                        NotificationInbox.queueReplyForConfirmation(sender, text)
+                    if (explicitNotificationReply && !forceConfirmation && foregroundActionAllowed()) {
+                        NotificationInbox.sendExactDirectReply(appContext, sender, text)
                     } else {
-                        NotificationInbox.sendDirectReply(appContext, sender, text)
+                        NotificationInbox.queueReplyForConfirmation(sender, text)
                     }
                 }
                 "run_routine" -> executeRoutineByName(args.optString("routine_name"), onActionLog)
@@ -449,7 +466,7 @@ class DeviceActionExecutor(
         if (!foregroundActionAllowed()) return "Routine blocked: unlock and open JARVIS."
         val routine = withContext(Dispatchers.IO) { database.findRoutineByNameOrTrigger(query) }
             ?: return "No unique scheduled automation found matching '$query'."
-        if (approvedRoutine != null && approvedRoutine != routine) return "Routine changed; approve again."
+        if (approvedRoutine != null && approvedRoutine != routine) return "Routine changed; request it again."
         fun authorized(): Boolean = foregroundActionAllowed() &&
             (!preferences.settings.value.biometricSafetyLock ||
                 (approvedRoutine == routine && android.os.SystemClock.elapsedRealtime() < biometricExpiresAt))
@@ -468,7 +485,7 @@ class DeviceActionExecutor(
             coroutineContext.ensureActive()
             if (!authorized()) return "Routine paused: authorization expired."
             val unchanged = withContext(Dispatchers.IO) { database.findRoutineByNameOrTrigger(query) == routine }
-            if (!unchanged || !authorized()) return "Routine changed or authorization expired; approve again."
+            if (!unchanged || !authorized()) return "Routine changed or authorization expired; request it again."
             if (tool.isNotBlank() && tool != "run_routine") {
                 val out = executeToolInternal(tool, args, onActionLog = onActionLog, forceConfirmation = true)
                 results.add(out.responseJson.optString("result"))

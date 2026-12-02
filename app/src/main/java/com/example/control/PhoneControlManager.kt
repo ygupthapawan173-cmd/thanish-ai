@@ -605,10 +605,10 @@ class PhoneControlManager(private val context: Context) {
         val pkg = if (startNative(Intent(Intent.ACTION_VIEW,uri).setPackage(selected))) selected
             else return "Could not open WhatsApp."
         if (!sendApproved) return "WhatsApp draft requested; message not sent. Check the chat."
-        val svc = PanduAccessibilityService.instance ?: return "WhatsApp draft opened. Confirm Send in WhatsApp."
+        val svc = PanduAccessibilityService.instance ?: return "WhatsApp draft opened. Automatic sending unavailable; tap Send in WhatsApp."
         return if (svc.sendApprovedWhatsAppDraft(pkg,recipientLabel,number,message))
             "WhatsApp send requested; delivery not verified."
-        else "WhatsApp draft opened. Confirm Send in WhatsApp."
+        else "WhatsApp draft opened. Automatic sending unavailable; tap Send in WhatsApp."
     }
     suspend fun openWhatsAppCall(target: String,video: Boolean,allowDirect: Boolean,recipientLabel: String = "",appNumber: Int? = null): String {
         val recipient = resolveExplicitRecipient(target) ?: return "Contact missing or ambiguous."

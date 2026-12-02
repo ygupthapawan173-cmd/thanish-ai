@@ -212,12 +212,13 @@ internal object DirectDeviceCommand {
         "scroll_screen", "open_app_instance", "youtube_subscribe", "youtube_first_result", "youtube_like",
         "youtube_skip_ad", "youtube_open_channel", "inspect_screen", "press_key")
     val ordinaryTools = liveHardwareTools + liveForegroundTools
-    val sensitiveTools = setOf("dial_contact", "whatsapp_draft", "whatsapp_call", "whatsapp_delete")
+    val sensitiveTools = setOf("dial_contact", "whatsapp_draft", "whatsapp_call", "whatsapp_delete", "reply_notification", "run_routine")
     val foregroundScreenTools = setOf("click_ui_element", "type_text", "task_completed", "youtube_accessibility_action")
     val explicitAllowedTools = ordinaryTools + sensitiveTools + foregroundScreenTools
     data class AppInstance(val label: String, val number: Int)
     data class DeleteMessage(val target: String, val everyone: Boolean)
     data class Draft(val target: String, val message: String, val typingOnly: Boolean = false, val explicitSend: Boolean = false)
+    data class NotificationReply(val sender: String, val message: String)
     data class WhatsAppCall(val target: String, val video: Boolean, val appNumber: Int? = null)
     fun confirmation(raw: String): Boolean? = when (raw.trim().lowercase(java.util.Locale.ROOT).trimEnd('.', '!', '?').trim()) {
         "yes", "yeah", "yup", "send", "send it", "confirm", "do it", "sure", "okay", "go ahead", "please send",
@@ -455,6 +456,9 @@ internal object DirectDeviceCommand {
                 first.equals("video", true),
                 dualCall.groupValues[3].toInt()))
         }
+        val teluguCall = Regex("""^([\p{L}\p{M}\p{N}+ .()_-]{1,80}?)\s*(?:కి|కు| ki)\s+(?:కాల్|ఫోన్|call|phone)\s+(?:చేయి|చెయ్|చెయ్యి|చేయండి|చేసేయ్|chey|cheyyi|cheyandi)$""",
+            RegexOption.IGNORE_CASE).matchEntire(original)
+        if (teluguCall != null) return Action("dial_contact", teluguCall.groupValues[1].trim())
         val call = Regex("^(?:make (?:a )?(?:phone )?call to|phone call to|call(?: to)?|dial|phone) ([\\p{L}\\p{M}\\p{N}+ .()_-]{1,80})$",RegexOption.IGNORE_CASE).matchEntire(original)
             ?: Regex("^([\\p{L}\\p{M}\\p{N}+ .()_-]{1,80}) (?:ki call chey|call chey|కి కాల్ చేయి|కి ఫోన్ చేయి|ko call karo|ko call lagao|ko phone karo|ko phone lagao)$",RegexOption.IGNORE_CASE).matchEntire(original)
         if (call != null) {
@@ -504,6 +508,18 @@ internal object DirectDeviceCommand {
             .replace(Regex("^(?:(?:can|could|would) you |please |just )+"), "")
             .removeSuffix(" please").trim()
         if (!SmartActionPolicy.permits(core)) return null
+        // Explicit notification replies bind both the recipient and the body to this utterance.
+        val reply = Regex("""^(?:reply to notification from|reply to notification by|notification reply to) (.{1,80}?):\s*(.{1,300})$""",
+            RegexOption.IGNORE_CASE).matchEntire(original)
+            ?: Regex("""^(.{1,80}?)\s*(?:కి|కు| ki)\s+(?:నోటిఫికేషన్|notification)\s+(?:రిప్లై చేయి|రిప్లై చెయ్|reply chey|reply cheyyi)\s*:\s*(.{1,300})$""",
+                RegexOption.IGNORE_CASE).matchEntire(original)
+        if (reply != null) return Action("reply_notification",
+            NotificationReply(reply.groupValues[1].trim(), reply.groupValues[2].trim()))
+        val routine = Regex("""^(?:run|start|execute) (?:routine|automation) ([\p{L}\p{M}\p{N} ._-]{1,80})$""",
+            RegexOption.IGNORE_CASE).matchEntire(original)
+            ?: Regex("""^([\p{L}\p{M}\p{N} ._-]{1,80}) (?:రొటీన్|రూటీన్|routine) (?:రన్ చేయి|రన్ చెయ్|స్టార్ట్ చేయి|run chey|start chey)$""",
+                RegexOption.IGNORE_CASE).matchEntire(original)
+        if (routine != null) return Action("run_routine", routine.groupValues[1].trim())
         val extra = parseEliteCommand(core.trimEnd('?').trim(), original)
         if (extra != null) return extra
         val torch = "(?:flash[ -]?(?:light|lite)|flash|torch|light|batti|టార్చ్|ఫ్లాష్[‌ -]?లైట్|ఫ్లాష్[‌ -]?లైటు)"

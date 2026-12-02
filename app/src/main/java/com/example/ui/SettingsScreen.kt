@@ -86,7 +86,7 @@ private val SETTINGS_SECTIONS = listOf(
     SettingsSectionMeta(2, "AI Model Management", "Free-only catalog discovery", "models discover health free paid"),
     SettingsSectionMeta(3, "Background Service", "Foreground microphone service & battery optimization", "battery background service ram"),
     SettingsSectionMeta(4, "System Permissions", "Microphone, Notifications, Camera, Contacts, Accessibility", "permissions mic notification camera accessibility"),
-    SettingsSectionMeta(5, "Privacy & Data Shield", "Confirm actions, biometric gate, keystore & lock-screen guard", "privacy security biometric keystore"),
+    SettingsSectionMeta(5, "Privacy & Data Shield", "Privacy, optional biometric lock & secure storage", "privacy security biometric keystore"),
     SettingsSectionMeta(6, "App Update", "Verified APK", "update release sha256 apk"),
     SettingsSectionMeta(7, "About", "Version · Developer · Licenses", "about guptha version developer license"),
     SettingsSectionMeta(8, "Hey JARVIS & Background", "Offline Hey JARVIS · Gemini Live Telugu · screen lock", "wake yes boss listening online background telugu model"),

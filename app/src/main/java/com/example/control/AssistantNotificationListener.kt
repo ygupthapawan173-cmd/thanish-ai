@@ -137,6 +137,20 @@ object NotificationInbox {
         return sendDirectReply(context, pending.senderOrApp, pending.replyText, pending.notificationKey)
     }
 
+    /** Direct voice replies require an exact unique sender title, not a fuzzy app match. */
+    @Synchronized
+    internal fun sendExactDirectReply(context: Context, sender: String, replyText: String): String {
+        val q = sender.trim()
+        if (q.isBlank() || replyText.isBlank() || replyText.length > 4000 || !AgentHudBus.isAppInForeground.value)
+            return "Invalid reply or recipient."
+        val matches = _items.value.filter { it.canDirectReply && it.title.equals(q, ignoreCase = true) }
+        val target = matches.singleOrNull() ?: return if (matches.isEmpty())
+            "No replyable notification found for the exact sender." else "Multiple matching notifications; specify a unique recipient."
+        if (PrivatePriorityAlert.classify(target.title, target.body) in setOf(PrivatePriorityAlert.VERIFICATION, PrivatePriorityAlert.FINANCIAL))
+            return "Open the original app to reply to this private notification."
+        return sendDirectReply(context, q, replyText, target.key)
+    }
+
     @Synchronized
     fun sendDirectReply(context: Context, senderOrAppQuery: String, replyText: String, expectedKey: String? = null): String {
         val q = senderOrAppQuery.trim().lowercase()

@@ -109,6 +109,10 @@ class LocalCommandRouter(
                 "open_website" -> put("urls", org.json.JSONArray(action.argument as List<*>))
                 "browser_search", "youtube_search", "youtube_play" -> put("query", action.argument as String)
                 "dial_contact" -> put("contact_or_number", action.argument as String)
+                "run_routine" -> put("routine_name", action.argument as String)
+                "reply_notification" -> (action.argument as DirectDeviceCommand.NotificationReply).let {
+                    put("sender_or_app", it.sender); put("reply_text", it.message)
+                }
                 "whatsapp_draft" -> (action.argument as DirectDeviceCommand.Draft).let {
                     put("target",it.target); put("message",it.message)
                 }

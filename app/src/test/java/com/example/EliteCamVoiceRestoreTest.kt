@@ -256,6 +256,25 @@ class EliteCamVoiceRestoreTest {
         assertNull(parser.parse("రమేష్ కి వాట్సాప్ మెసేజ్ పంపు వద్దు"))
     }
 
+    @Test fun exactNotificationRepliesAndSavedRoutinesUseLocalCommands() {
+        val p = com.example.ai.DirectDeviceCommand
+        val reply = com.example.ai.DirectDeviceCommand.Action("reply_notification",
+            com.example.ai.DirectDeviceCommand.NotificationReply("Ravi", "Hello"))
+        assertEquals(reply, p.parse("reply to notification from Ravi: Hello"))
+        assertEquals(reply, p.parse("Ravi ki notification reply chey: Hello"))
+        assertNull(p.parse("do not reply to notification from Ravi: Hello"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("run_routine", "Focus mode"),
+            p.parse("run routine Focus mode"))
+        val policy = com.example.ai.AgentExecutionPolicy
+        assertTrue(policy.exactSavedRoutineRequest("run routine Focus mode", "Focus mode", "study mode"))
+        assertTrue(policy.exactSavedRoutineRequest("study mode", "Focus mode", "study mode"))
+        assertFalse(policy.exactSavedRoutineRequest("run routine Other", "Focus mode", "study mode"))
+        assertFalse(policy.exactSavedRoutineRequest("do not run routine Focus mode", "Focus mode", "study mode"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("dial_contact", "రవి"), p.parse("రవికి కాల్ చేయి"))
+        assertEquals("dispatched_unverified", policy.resultStatus("reply_notification", "Sent reply to Ravi on WhatsApp: Hello"))
+        assertEquals("dispatched_unverified", policy.resultStatus("dial_contact", "Calling Ravi."))
+    }
+
     @Test fun localBrightnessKeepsItsPercentContract() {
         val command = requireNotNull(com.example.ai.DirectDeviceCommand.parse("brightness half"))
         assertEquals(com.example.ai.DirectDeviceCommand.Action("set_brightness", 50), command)
