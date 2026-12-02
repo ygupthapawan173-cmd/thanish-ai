@@ -65,6 +65,11 @@ class TeluguTtsController(
     var lastSpeechSucceeded: Boolean = false
         private set
 
+    // Tracks the whole reply, including earlier chunks of a sentence stream.
+    @Volatile
+    var hasSpeechPlaybackStarted: Boolean = false
+        private set
+
     private var onSpeechFinishedCallback: (() -> Unit)? = null
 
     // Main-thread owned sentence queue. A new query or stop invalidates the entire stream.
@@ -82,6 +87,7 @@ class TeluguTtsController(
     fun beginSentenceStream() {
         stop()
         streamActive = true
+        hasSpeechPlaybackStarted = false
         lastSpeechSucceeded = false
     }
 
@@ -205,6 +211,7 @@ class TeluguTtsController(
 
     fun speak(rawText: String, offlinePreview: Boolean = false, previewLanguage: String? = null, cloudPreview: Boolean = false) {
         stop()
+        hasSpeechPlaybackStarted = false
         speakChunk(rawText, offlinePreview, previewLanguage, cloudPreview)
     }
 
@@ -381,6 +388,7 @@ class TeluguTtsController(
                         if (speed != 1f) runCatching { player.playbackParams = player.playbackParams.setSpeed(speed) }
                             .onFailure { com.example.security.CrashRecoveryHandler.reportEngineFailure("Voice playback speed", it) }
                         player.start()
+                        hasSpeechPlaybackStarted = true
                         prepareNextSentence()
                         spectrumTap = runCatching {
                             val effect = Visualizer(player.audioSessionId)

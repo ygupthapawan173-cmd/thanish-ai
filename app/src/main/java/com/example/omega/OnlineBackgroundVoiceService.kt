@@ -131,6 +131,18 @@ class OnlineBackgroundVoiceService : Service() {
     @Volatile private var phase = "Idle"
     private var responseJob: Job? = null
     private var responseGeneration = 0L
+    private var awaitingFinalReply = false
+    private var liveSetupDeadline = 0L
+    private var voiceDiagnosticChain = ""
+
+    private fun voiceStage(stage: String) {
+        com.example.security.CrashRecoveryHandler.recordRecoverable(this, "Voice session", stage)
+    }
+
+    private fun voiceFailure(stage: String) {
+        com.example.security.CrashRecoveryHandler.recordProviderFailure(
+            voiceDiagnosticChain.ifBlank { "voice-session" }, "Voice session", stage)
+    }
 
     private fun foregroundBusy(): Boolean = HandsFreeWakePolicy.foregroundBusy(
         AgentHudBus.isAppInForeground.value,
@@ -258,6 +270,8 @@ class OnlineBackgroundVoiceService : Service() {
         ackDeadline = 0L
         listenDeadline = 0L
         replyDeadline = 0L
+        liveSetupDeadline = 0L
+        awaitingFinalReply = false
         ++responseGeneration
         responseJob?.cancel()
         responseJob = null
@@ -366,6 +380,8 @@ class OnlineBackgroundVoiceService : Service() {
     }
 
     private fun handleWakeTriggered(wakeDetectedAtMs: Long, inlineCommand: String) {
+        voiceDiagnosticChain = java.util.UUID.randomUUID().toString()
+        voiceStage("Wake detected; starting acknowledgement")
         val settings = prefs.settings.value
         val locked = !screenReady()
         lockedVoiceSession = locked && lockedConversationAllowed()
@@ -384,6 +400,7 @@ class OnlineBackgroundVoiceService : Service() {
                 if (closed || !started || token != wakeGeneration) return@post
                 ackPlaying = false
                 ackDeadline = 0L
+                voiceStage("Acknowledgement completed")
                 _wakeAckResult.value = PreloadedAckPlayer.lastMeasuredAckMs to
                     (PreloadedAckPlayer.usingCachedLocalAudio && PreloadedAckPlayer.lastMeasuredAckMs > 0L)
                 when (phase) {
@@ -412,6 +429,8 @@ class OnlineBackgroundVoiceService : Service() {
         liveKey = slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty()
         if (liveKey.isBlank()) return false
         phase = "Live"
+        liveSetupDeadline = SystemClock.elapsedRealtime() + 20_000L
+        voiceStage("Opening Gemini Live command session")
         liveLanguageAtStart = settings.languageTag
         liveVoiceAtStart = settings.geminiTtsVoice
         listenDeadline = 0L
@@ -463,8 +482,14 @@ class OnlineBackgroundVoiceService : Service() {
             backgroundCloudAllowed = { (phase == "Speaking" || phase == "Acknowledging") && allowedOnlineAction() }
         )
         tts.setOnSpeechFinished {
-            if (phase == "Speaking" || phase == "Acknowledging") {
-                returnToWake("Listening for Hey JARVIS")
+            if (phase == "Speaking") {
+                if (tts.lastSpeechSucceeded) voiceStage("Voice playback completed")
+                else voiceFailure("Voice playback failed — " + tts.ttsStatus.value)
+                // An early streaming speech failure must not cancel the AI request.
+                if (awaitingFinalReply && !tts.lastSpeechSucceeded) {
+                    phase = "Thinking"
+                    publish("Voice stream interrupted — waiting for final reply")
+                } else returnToWake(if (tts.lastSpeechSucceeded) "Listening for Hey JARVIS" else "Voice reply unavailable — wake rearmed")
             }
         }
 
@@ -480,7 +505,12 @@ class OnlineBackgroundVoiceService : Service() {
             voiceNameProvider = { prefs.settings.value.geminiTtsVoice },
             languageProvider = { prefs.settings.value.languageTag },
             singleTurn = true,
-            onTurnFinished = { if (phase == "Live") returnToWake("Listening for Hey JARVIS") },
+            onTurnFinished = {
+                if (phase == "Live") {
+                    voiceStage("Gemini Live turn finished")
+                    returnToWake("Listening for Hey JARVIS")
+                }
+            },
             shouldRouteConfirmedInput = { repository.requiresCommandRouting(it) },
             shouldRouteWithNativeSearch = { repository.requiresCommandRouting(it, preferNativeSearch = true) },
             searchEnabledProvider = { prefs.settings.value.webSearchGrounding && !prefs.settings.value.zeroQuotaWebSearch },
@@ -494,6 +524,8 @@ class OnlineBackgroundVoiceService : Service() {
             liveTool = { name, args, allowed -> repository.executeLiveTool(name, args, allowed) },
             onRoutedInput = { command ->
                 if (phase == "Live" && allowedOnlineAction()) {
+                    voiceStage("Confirmed Live transcript routed to command pipeline")
+                    liveSetupDeadline = 0L
                     phase = "Listening"
                     _serviceLiveState.value = null
                     liveKey = ""
@@ -509,17 +541,16 @@ class OnlineBackgroundVoiceService : Service() {
             live.state.collect { state ->
                 if (started && phase == "Live") {
                     if (state.error != null) {
-                        if (!allowedOnlineAction()) returnToWake("Live session paused — wake rearmed")
-                        else {
-                            forceTranscriptionAfterAck = true
-                            phase = "Acknowledging"
-                            live.disconnect()
-                            _serviceLiveState.value = null
-                            liveKey = ""
-                            if (!ackPlaying) listen(forceTranscription = true)
-                        }
+                        voiceFailure("Live session interrupted — " + state.error)
+                        if (!allowedOnlineAction() || !state.recaptureAllowed) {
+                            returnToWake("Live reply interrupted — wake rearmed")
+                        } else recoverLiveCapture()
                     }
                     else {
+                        if (state.isConnected && liveSetupDeadline != 0L) {
+                            liveSetupDeadline = 0L
+                            voiceStage("Gemini Live connected")
+                        }
                         _serviceLiveState.value = state
                         publish(state.statusText)
                     }
@@ -533,6 +564,7 @@ class OnlineBackgroundVoiceService : Service() {
         scope.launch {
             input.state.collect { st ->
                 if (started && phase == "Listening" && st.errorMessage != null) {
+                    voiceFailure("Command transcription failed — " + st.errorMessage)
                     returnToWake("Ready — ${st.errorMessage}")
                 }
             }
@@ -612,14 +644,30 @@ class OnlineBackgroundVoiceService : Service() {
                 if (wakeMode && (screenReady() || prefs.settings.value.screenLockWakeEnabled) &&
                     (listeningWakeLock?.isHeld != true || now >= powerRenewAt || now >= wifiCheckAt)) holdWakeCpu()
                 if (ackPlaying && ackDeadline != 0L && now >= ackDeadline) {
-                    returnToWake("Acknowledgement timed out — rearming wake")
+                    voiceFailure("Acknowledgement completion callback timed out")
+                    // Recover a missing callback only once playback is actually idle.
+                    if (!AgentHudBus.isTtsBusy.value && allowedOnlineAction() && phase in setOf("Live", "Acknowledging")) {
+                        ackPlaying = false
+                        ackDeadline = 0L
+                        if (phase == "Acknowledging") listen(forceTranscription = true)
+                    } else returnToWake("Acknowledgement timed out — rearming wake")
                 }
-                if (phase == "Listening" && listenDeadline != 0L && now >= listenDeadline) returnToWake("Command timed out — rearming wake")
+                if (phase == "Live" && liveSetupDeadline != 0L && now >= liveSetupDeadline) {
+                    voiceFailure("Gemini Live connection setup exceeded wake budget")
+                    recoverLiveCapture()
+                }
+                if (phase == "Listening" && listenDeadline != 0L && now >= listenDeadline) {
+                    voiceFailure("Command capture deadline exceeded")
+                    returnToWake("Command timed out — rearming wake")
+                }
                 if (phase == "Live" && (!allowedOnlineAction() || !prefs.settings.value.useLiveSessionAudio || !prefs.settings.value.autoSpeak ||
                     prefs.settings.value.languageTag != liveLanguageAtStart || prefs.settings.value.geminiTtsVoice != liveVoiceAtStart ||
                     (replyDeadline == 0L && !prefs.settings.value.continuousConversation))) returnToWake("Live audio paused")
                 if (!prefs.settings.value.geminiEnabled && phase in listOf("Listening", "Thinking", "Speaking", "Live")) returnToWake("Gemini disabled — offline wake standby")
-                if (phase in listOf("Thinking", "Speaking", "Live") && replyDeadline != 0L && now >= replyDeadline) returnToWake("Reply timed out — rearming wake")
+                if (phase in listOf("Thinking", "Speaking", "Live") && replyDeadline != 0L && now >= replyDeadline) {
+                    voiceFailure("Reply deadline exceeded during " + phase)
+                    returnToWake("Reply timed out — rearming wake")
+                }
                 if (wakeMode) {
                     if (phase == "Wake idle") {
                         val budget = com.example.ai.MasterIntelligenceCore.currentBudget()
@@ -700,6 +748,21 @@ class OnlineBackgroundVoiceService : Service() {
         }
     }
 
+    private fun recoverLiveCapture() {
+        if (phase != "Live" || !allowedOnlineAction()) returnToWake("Live session paused — wake rearmed")
+        else {
+            forceTranscriptionAfterAck = true
+            phase = "Acknowledging"
+            liveSetupDeadline = 0L
+            replyDeadline = 0L
+            live.disconnect()
+            _serviceLiveState.value = null
+            liveKey = ""
+            voiceStage("Live recovery: switching to command transcription")
+            if (!ackPlaying) listen(forceTranscription = true)
+        }
+    }
+
     private fun listen(forceTranscription: Boolean = false) {
         if (!allowedOnlineAction()) {
             returnToWake("Online command requires internet and permitted voice consent")
@@ -708,6 +771,7 @@ class OnlineBackgroundVoiceService : Service() {
         releaseWake(keepCpuAwake = true)
         if (!forceTranscription && startNativeLiveIfAllowed()) return
         phase = "Listening"
+        voiceStage("Starting command transcription")
         listenDeadline = SystemClock.elapsedRealtime() + HandsFreeWakePolicy.BACKGROUND_COMMAND_DEADLINE_MS
         publish("Listening for command...")
         input.startListening(prefs.settings.value.languageTag, preferOffline = false, timeoutMs = HandsFreeWakePolicy.BACKGROUND_COMMAND_CAPTURE_MS)
@@ -720,8 +784,14 @@ class OnlineBackgroundVoiceService : Service() {
         }
         if (phase != "Listening" && phase != "Acknowledging") return
         val command = HandsFreeWakePolicy.commandAfterWake(text)
-        if (command.isBlank()) { returnToWake("Wake-only transcript — ready for Hey JARVIS"); return }
+        if (command.isBlank()) {
+            voiceFailure("Wake-only transcript; no command captured")
+            returnToWake("Wake-only transcript — ready for Hey JARVIS")
+            return
+        }
+        voiceStage("Command transcript captured; AI request started")
         listenDeadline = 0L
+        awaitingFinalReply = true
         phase = "Thinking"
         replyDeadline = SystemClock.elapsedRealtime() + HandsFreeWakePolicy.REPLY_DEADLINE_MS
         publish("Thinking...")
@@ -748,11 +818,13 @@ class OnlineBackgroundVoiceService : Service() {
             }
             streamFinalized = true
             coroutineContext.ensureActive()
+            awaitingFinalReply = false
             if (!allowedOnlineAction()) {
                 returnToWake("Session paused")
                 return@launch
             }
             if (reply == null || reply.text.isBlank()) {
+                voiceFailure("AI returned no reply before deadline")
                 returnToWake("No AI reply — rearming wake")
                 return@launch
             }
@@ -760,8 +832,11 @@ class OnlineBackgroundVoiceService : Service() {
                 returnToWake("Completed")
                 return@launch
             }
+            voiceStage("AI reply received; starting voice output")
             val s = prefs.settings.value
             phase = "Speaking"
+            // Give synthesis and playback their own bounded budget.
+            replyDeadline = SystemClock.elapsedRealtime() + HandsFreeWakePolicy.REPLY_DEADLINE_MS
             publish("Speaking Telugu/English reply")
             tts.configure(TeluguVoiceReplies.effectiveLocale(s.languageTag, utterance = reply.text))
             if (reply.nativeWebReply) {
@@ -770,7 +845,13 @@ class OnlineBackgroundVoiceService : Service() {
                 tts.speak(com.example.ai.formatForSpeech(reply.text), offlinePreview = reply.offlineSpeechOnly)
             } else if (streamStarted) {
                 if (tts.isSentenceStreamActive) tts.offerSentenceStream(reply.text, final = true)
-                else returnToWake("Voice stream unavailable — rearming wake")
+                else if (!tts.hasSpeechPlaybackStarted) {
+                    voiceStage("Voice stream failed before playback; speaking final reply once")
+                    tts.speak(com.example.ai.formatForSpeech(reply.text).take(1_500))
+                } else {
+                    voiceFailure("Voice stream interrupted after playback started; no duplicate playback")
+                    returnToWake("Voice reply interrupted — wake rearmed")
+                }
             } else tts.speak(reply.text.take(1_500))
         }
     }

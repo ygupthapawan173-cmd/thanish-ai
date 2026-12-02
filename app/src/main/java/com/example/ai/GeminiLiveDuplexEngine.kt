@@ -57,7 +57,8 @@ data class LiveDuplexState(
     val activeModel: String = "",
     val amplitude: Float = 0f,
     val statusText: String = "Live Voice Idle",
-    val error: String? = null
+    val error: String? = null,
+    val recaptureAllowed: Boolean = true
 )
 
 /** JSON protocol shared by Live foreground/background sessions and JVM regression tests. */
@@ -73,6 +74,12 @@ internal object LiveSearchProtocol {
         turnComplete: Boolean, toolPending: Boolean, toolAttempted: Boolean
     ): Boolean = command.isNotBlank() && confirmed && !interrupted && !greetingPending &&
         !turnComplete && !toolPending && !toolAttempted
+
+    /** Never replay a tool or an already started spoken reply on transport failure. */
+    internal fun canRecoverUnansweredInput(command: String, greetingPending: Boolean,
+        turnComplete: Boolean, toolPending: Boolean, toolAttempted: Boolean, audioStarted: Boolean): Boolean =
+        command.isNotBlank() && !com.example.voice.HandsFreeWakePolicy.isWakeOnly(command) &&
+            !greetingPending && !turnComplete && !toolPending && !toolAttempted && !audioStarted
 
     // A pending model device call may be abandoned before dispatch; an executed
     // action must never be replayed through the local command route.
@@ -526,10 +533,10 @@ class GeminiLiveDuplexEngine(
                     override fun onMessage(webSocket: WebSocket, text: String) = receive(token, webSocket, text)
                     override fun onMessage(webSocket: WebSocket, bytes: ByteString) = receive(token, webSocket, bytes.utf8())
                     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                        fail(token, "Live connection error${response?.let { " (HTTP ${it.code})" }.orEmpty()}: ${t.javaClass.simpleName}: ${t.message.orEmpty()}", t, response?.code)
+                        socketEnded(token, "Live connection error${response?.let { " (HTTP ${it.code})" }.orEmpty()}: ${t.javaClass.simpleName}: ${t.message.orEmpty()}", t, response?.code)
                     }
-                    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = fail(token, "Live session closed ($code)")
-                    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) = fail(token, "Live server closing ($code)")
+                    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = socketEnded(token, "Live session closed ($code)")
+                    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) = socketEnded(token, "Live server closing ($code)")
                 }
             )
             val captureSocket = checkNotNull(webSocket)
@@ -827,6 +834,15 @@ class GeminiLiveDuplexEngine(
     }
 
     @Synchronized
+    private fun socketEnded(token: Long, message: String, cause: Throwable? = null, httpCode: Int? = null) {
+        if (token != session) return
+        // A completed turn already owns its local playback queue. Let it drain;
+        // the completion callback releases the session even if the server closed.
+        if (singleTurnComplete && isAllowed()) return
+        fail(token, message, cause, httpCode)
+    }
+
+    @Synchronized
     private fun fail(token: Long, message: String, cause: Throwable? = null, httpCode: Int? = null) {
         if (token != session) return
         if (httpCode == null && cause == null && !isAllowed() &&
@@ -844,6 +860,12 @@ class GeminiLiveDuplexEngine(
         val authCode = listOf(401, 403).firstOrNull { httpCode == it || message.contains("HTTP $it", true) }
         if (authCode != null && rejectedKey.isNotBlank()) main.post { onAuthRejected(rejectedKey, authCode) }
         val failedModel = _state.value.activeModel
+        val attemptedTool = turnDeviceAttempted || liveToolCallsThisTurn > 0 || turnUsedSearch
+        val recaptureAllowed = !singleTurnComplete && !attemptedTool && !turnHasNativeAudio
+        val recoveredCommand = confirmedDeviceInput.trim().takeIf {
+            backgroundOwned && authCode == null && isAllowed() && LiveSearchProtocol.canRecoverUnansweredInput(
+                it, wakeGreetingPending, singleTurnComplete, searchPending || turnDeviceClaimed, attemptedTool, turnHasNativeAudio)
+        }
         val quota = GeminiModelSelectionPolicy.isQuota(message) || httpCode == 429
         val unavailable = httpCode in listOf(404, 500, 502, 503, 504) ||
             listOf("HTTP 404", "HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504").any { message.contains(it, true) }
@@ -860,13 +882,21 @@ class GeminiLiveDuplexEngine(
         if (!quota && !unavailable && failedModel.isNotBlank() && retryCount >= 1 && LiveRetryPolicy.mayRetry(message, 0, failedModel, failedModel)) {
             liveCooldown.mark(liveScope, GeminiModelSelectionPolicy.canonical(failedModel), System.currentTimeMillis(), 60_000L)
         }
+        if (recoveredCommand != null) {
+            // Only a confirmed current command with no tool dispatch or spoken output.
+            // Route through the same privacy-checked command pipeline, never replay a tool.
+            CrashRecoveryHandler.recordRecoverable(appContext, "Gemini Live recovery", "Confirmed command handed to command pipeline")
+            dispatchConfirmedInput(recoveredCommand)
+            return
+        }
         // Retry a different eligible Live model only before the synthetic greeting has been sent.
         // Once any greeting was sent, local acknowledgement/transcription recovery remains authoritative.
         val retryGreeting = wakeGreetingPending && !wakeGreetingSent && !wakeGreetingAudioStarted &&
             authCode == null && (quota || unavailable) && retryCount == 0 &&
             SystemClock.elapsedRealtime() - wakeStartedAtMs in 0L..18_000L
-        val completed = singleTurnComplete || turnDeviceAttempted || liveToolCallsThisTurn > 0 ||
-            (wakeGreetingPending && !retryGreeting)
+        val completed = !recaptureAllowed || searchPending || (wakeGreetingPending && !retryGreeting) ||
+            (backgroundOwned && (inputTranscript.isNotBlank() || message == "Live turn completed without audio" ||
+                message == "Live command listening timed out"))
         ++session
         closeSession()
         inputTranscript.clear()
@@ -892,7 +922,7 @@ class GeminiLiveDuplexEngine(
             wanted = false
             val safeMessage = com.example.security.DiagnosticRedaction.clean(message)
                 .let { if (catalogKey.isNotBlank()) it.replace(catalogKey, "[REDACTED]") else it }
-            _state.value = LiveDuplexState(error = safeMessage, statusText = "Live Disconnected")
+            _state.value = LiveDuplexState(error = safeMessage, statusText = "Live Disconnected", recaptureAllowed = recaptureAllowed)
         }
     }
 
@@ -907,6 +937,11 @@ class GeminiLiveDuplexEngine(
         val route = if (searchAllowed()) (shouldRouteWithNativeSearch ?: shouldRouteConfirmedInput)
             else shouldRouteConfirmedInput
         if (!route(command)) return false
+        dispatchConfirmedInput(command)
+        return true
+    }
+
+    private fun dispatchConfirmedInput(command: String) {
         com.example.voice.AutoLanguageSession.recordRecognizedText(command)
         disconnect()
         val routedGeneration = connectionGeneration
@@ -915,7 +950,6 @@ class GeminiLiveDuplexEngine(
                 if (connectionGeneration == routedGeneration && isAllowed()) onRoutedInput(command)
             }
         }
-        return true
     }
 
     private fun handleMessage(raw: String) {
@@ -980,6 +1014,12 @@ class GeminiLiveDuplexEngine(
                     turnHasNativeAudio = false
                     _state.value = _state.value.copy(statusText = "Finishing wake greeting")
                     if (playbackQueue?.trySend(playbackEpoch to ByteArray(0))?.isSuccess != true) fail(session, "Wake greeting drain unavailable")
+                    return
+                }
+                val silentToolTurn = (turnDeviceAttempted || liveToolCallsThisTurn > 0) &&
+                    runCatching { silentExecutionProvider() }.getOrDefault(false)
+                if (!turnHasNativeAudio && !silentToolTurn) {
+                    fail(session, "Live turn completed without audio")
                     return
                 }
                 rememberCompletedTurn()
@@ -1187,6 +1227,7 @@ class GeminiLiveDuplexEngine(
     private fun startMicStream(ws: WebSocket, token: Long) {
         val rate = 16000
         var rec = createMicRecorder()
+        CrashRecoveryHandler.recordRecoverable(appContext, "Gemini Live capture", "Command microphone ready")
         micRecoveryRequested = false
         val now = SystemClock.elapsedRealtime()
         lastFrameAt = now
@@ -1208,8 +1249,7 @@ class GeminiLiveDuplexEngine(
                     main.post {
                         synchronized(this@GeminiLiveDuplexEngine) {
                             if (token == session && wanted && !singleTurnComplete) {
-                                disconnect()
-                                onTurnFinished()
+                                fail(token, "Live command listening timed out")
                             }
                         }
                     }

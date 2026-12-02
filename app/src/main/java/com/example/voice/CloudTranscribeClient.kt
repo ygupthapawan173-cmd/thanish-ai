@@ -176,9 +176,10 @@ internal class CloudTranscribeClient(
             return
         }
         if (gemini) {
-            val content = j.optJSONObject("serverContent") ?: return
-            val interim = content.optJSONObject("interimInputTranscription")?.optString("text").orEmpty()
-            val final = VoiceSessionDeadlinePolicy.transcriptionText(content.optJSONObject("inputTranscription"))
+            val content = j.optJSONObject("serverContent") ?: j.optJSONObject("server_content") ?: return
+            val interim = (content.optJSONObject("interimInputTranscription") ?: content.optJSONObject("interim_input_transcription"))?.optString("text").orEmpty()
+            val inputEvent = content.optJSONObject("inputTranscription") ?: content.optJSONObject("input_transcription")
+            val final = VoiceSessionDeadlinePolicy.transcriptionText(inputEvent)
             if (continuousWake) {
                 if (interim.isNotBlank() || final.isNotBlank()) {
                     lastTranscriptAt = SystemClock.elapsedRealtime()
@@ -206,7 +207,11 @@ internal class CloudTranscribeClient(
                     }
                 }
             } else {
-                val input = content.optJSONObject("inputTranscription")
+                if (content.optBoolean("interrupted", false)) {
+                    transcriptBuffer.clear()
+                    _state.value = _state.value.copy(partialTranscript = "")
+                    return
+                }
                 if (final.isNotBlank()) {
                     VoiceSessionDeadlinePolicy.mergeTranscript(transcriptBuffer, final)
                 }
@@ -215,7 +220,7 @@ internal class CloudTranscribeClient(
                     _state.value = _state.value.copy(partialTranscript = textSoFar.ifBlank { interim })
                 }
                 // Wait for a completed utterance before routing a device command.
-                if ((input?.optBoolean("finished", false) == true || content.optBoolean("turnComplete", false)) && textSoFar.isNotBlank()) {
+                if (com.example.ai.LiveSearchProtocol.inputComplete(content, inputEvent) && textSoFar.isNotBlank()) {
                     complete(textSoFar)
                 }
             }

@@ -292,6 +292,22 @@ class V110MasterIntelligenceTest {
     }
 
     @Test
+    fun confirmedLiveRecoveryNeverReplaysToolsOrPartialAudio() {
+        val p = com.example.ai.LiveSearchProtocol
+        assertTrue(p.canRecoverUnansweredInput("విజయవాడ వాతావరణం", false, false, false, false, false))
+        assertFalse(p.canRecoverUnansweredInput("Hey JARVIS", false, false, false, false, false))
+        assertFalse(p.canRecoverUnansweredInput("", false, false, false, false, false))
+        assertFalse(p.canRecoverUnansweredInput("call Ravi", false, false, true, false, false))
+        assertFalse(p.canRecoverUnansweredInput("call Ravi", false, false, false, true, false))
+        assertFalse(p.canRecoverUnansweredInput("weather", false, false, false, false, true))
+        assertFalse(p.canRecoverUnansweredInput("weather", true, false, false, false, false))
+        assertFalse(p.canRecoverUnansweredInput("weather", false, true, false, false, false))
+        assertTrue(p.inputComplete(JSONObject().put("turn_complete", true), null))
+        assertTrue(p.inputComplete(null, JSONObject().put("finished", true)))
+        assertFalse(p.inputComplete(JSONObject(), JSONObject().put("finished", false)))
+    }
+
+    @Test
     fun googleSnapshotRetriesEmptyEvidenceAndSupportsAlternateSnippetMarkup() {
         val empty = JSONObject().put("rows", JSONArray()).put("html", "<main></main>").toString()
         assertNull(WebResearchClient.parseGoogleSnapshot(empty))
