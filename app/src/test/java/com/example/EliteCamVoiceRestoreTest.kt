@@ -191,4 +191,31 @@ class EliteCamVoiceRestoreTest {
         assertEquals("set_volume", call.name)
         assertEquals("increase", call.args.getString("action"))
     }
+
+    @Test fun confirmedVoiceHandoffDoesNotDependOnModelAudioOrToolAvailability() {
+        fun can(command: String = "ఫ్లాష్‌లైట్ ఆన్ చేయి", confirmed: Boolean = true,
+                interrupted: Boolean = false, greeting: Boolean = false,
+                completed: Boolean = false, pending: Boolean = false, attempted: Boolean = false) =
+            com.example.ai.LiveSearchProtocol.canHandoffConfirmedInput(
+                command, confirmed, interrupted, greeting, completed, pending, attempted)
+        assertTrue(can())
+        assertTrue(can(command = "ఈరోజు విజయవాడలో బంగారం ధర ఎంత"))
+        assertFalse(can(command = ""))
+        assertFalse(can(confirmed = false))
+        assertFalse(can(interrupted = true))
+        assertFalse(can(greeting = true))
+        assertFalse(can(completed = true))
+        assertFalse(can(pending = true))
+        assertFalse(can(attempted = true))
+    }
+
+    @Test fun spokenFlashlightCommandsResolveToVerifiedHardwareRoute() {
+        val p = com.example.ai.DirectDeviceCommand
+        for (command in listOf("flashlight on", "turn on the flashlight", "ఫ్లాష్‌లైట్ ఆన్ చేయి", "flash light on chey")) {
+            assertEquals(p.Action("toggle_flashlight", true), p.parse(command))
+            assertTrue(com.example.ai.LiveSearchProtocol.safeDevicePlan(command, command))
+        }
+        assertEquals(p.Action("toggle_flashlight", false), p.parse("ఫ్లాష్‌లైట్ ఆఫ్ చేయి"))
+        assertNull(p.parse("ఫ్లాష్‌లైట్ ఆన్ చేయకు"))
+    }
 }
