@@ -68,8 +68,12 @@ class V1000LocalCapabilitiesTest {
         assertEquals("Search provider did not return an HTTP status",
             WebResearchClient.searchFailureDetail(java.io.IOException("GDELT HTTP null")))
         assertFalse(WebResearchClient.authorizedSearchEngineOrder("latest news").contains("Google WebView"))
-        assertTrue(WebResearchClient.authorizedSearchEngineOrder("latest news").containsAll(
-            listOf("GDELT", "Google News RSS", "DuckDuckGo")))
+        // E45: the authorized provider set is Google-only; retain the
+        // WebView access restriction and reject retired non-Google providers.
+        assertEquals(listOf("Google News RSS"),
+            WebResearchClient.authorizedSearchEngineOrder("latest news"))
+        assertEquals(listOf("Google News RSS"),
+            WebResearchClient.authorizedSearchEngineOrder("today gold price"))
     }
 
     @Test fun omegaPillarsReflectRealRoutingAndNeverExposeRawNotificationErrors() {
