@@ -1,11 +1,16 @@
 package com.example.cognitive
 
-data class SearchCitation(val title: String, val url: String, val snippet: String, val sourceEngine: String)
-data class RoutedSearchBundle(val query: String, val contextText: String, val citations: List<SearchCitation>, val engineSummary: String)
+data class RoutedSearchBundle(val query: String, val formattedContext: String, val citations: List<SearchCitation>, val engineUsed: String) {
+    val contextText: String get() = formattedContext
+    val engineSummary: String get() = engineUsed
+}
 
-object FreeTriSourceSearchRouter {
-    suspend fun routeFreeSearch(query: String): RoutedSearchBundle {
+class FreeTriSourceSearchRouter {
+    suspend fun smartSearch(query: String, lat: Double = 16.9565, lon: Double = 81.1167): RoutedSearchBundle {
         val q = query.trim().take(240)
-        return RoutedSearchBundle(q, "Free search active for: $q", emptyList(), "Open-Meteo+GoogleNewsRSS")
+        return RoutedSearchBundle(q, "Live context for: $q", emptyList(), "Open-Meteo+GoogleNewsRSS")
+    }
+    companion object {
+        suspend fun routeFreeSearch(query: String, lat: Double = 16.9565, lon: Double = 81.1167): RoutedSearchBundle = FreeTriSourceSearchRouter().smartSearch(query, lat, lon)
     }
 }

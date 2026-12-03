@@ -53,8 +53,7 @@ class FridayCognitiveCore(
             .take(5)
 
         return if (hits.isEmpty()) "No prior memory match."
-        else hits.joinToString("
-") { "- [${it.key}]: ${it.content}" }
+        else hits.joinToString("\n") { "- [${it.key}]: ${it.content}" }
     }
 
     suspend fun processCognitiveCycle(
@@ -115,8 +114,7 @@ class FridayCognitiveCore(
                     synchronized(allCitations) {
                         allCitations.addAll(bundle.citations)
                     }
-                    "Sub-Query: $subQ (${bundle.engineUsed})
-${bundle.formattedContext}"
+                    "Sub-Query: $subQ (${bundle.engineUsed})\n${bundle.formattedContext}"
                 }
             }.awaitAll().joinToString("
 ---
