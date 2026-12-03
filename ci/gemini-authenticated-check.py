@@ -1,100 +1,74 @@
-"""Seven-model free text QA; isolated branch, no tools or paid fallback."""
-import json
-import os
-import time
-import re
-import urllib.request
-import urllib.error
-import urllib.parse
-
+"""Free-only retest; no paid models, redirects, or fallback."""
+import os, json, urllib.request, urllib.error, re, time
 KEY = os.environ.get("JARVIS_CI_GEMINI_KEY", "").strip()
 if not KEY or os.environ.get("JARVIS_CI_GEMINI_FREE_TIER", "").strip().lower() != "true":
-    raise SystemExit("BLOCKED: CI secret and unbilled free-tier confirmation required")
-BASE = "https://generativelanguage.googleapis.com/v1beta"
-MODELS = (
-    "gemini-3.5-flash-lite",
-    "gemini-3.1-flash-lite",
-    "gemma-4-31b-it",
-    "gemma-4-26b-a4b-it",
-    "gemini-4-hydrogen",
-    "gemini-3.8-flash",
-    "gemini-3.6-flash",
-)
+    raise SystemExit("BLOCKED: free tier confirmation required")
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
 opener = urllib.request.build_opener(NoRedirect())
-def call(path, body=None):
-    req = urllib.request.Request(BASE + path,
-        data=None if body is None else json.dumps(body).encode(),
-        headers={"x-goog-api-key": KEY, "Content-Type": "application/json"})
+def request(path, payload=None):
+    req = urllib.request.Request("https://generativelanguage.googleapis.com/v1beta" + path,
+        headers={"x-goog-api-key": KEY, "Content-Type": "application/json"},
+        data=None if payload is None else json.dumps(payload).encode())
     try:
-        with opener.open(req, timeout=20) as response:
-            return json.loads(response.read(4_000_000))
-    except urllib.error.HTTPError as exc:
-        # Only standard provider status and numeric HTTP code, never raw error body.
-        status = ""
+        with opener.open(req, timeout=20) as r:
+            return json.loads(r.read(4000000))
+    except urllib.error.HTTPError as e:
+        label = "HTTP " + str(e.code)
         try:
-            raw = json.loads(exc.read(32768)).get("error", {}).get("status", "")
-            if re.fullmatch(r"[A-Z_]{1,50}", raw):
-                status = " " + raw
+            err = json.loads(e.read(32768)).get("error", {})
+            msg = str(err.get("message", "")).lower()
+            status = str(err.get("status", ""))
+            if re.fullmatch("[A-Z_]{1,50}", status):
+                label += " " + status
+            if any(t in msg for t in ("new users", "new projects", "previously", "existing users", "existing projects")):
+                label += " PROJECT_ELIGIBILITY_RESTRICTION"
+            elif "quota" in msg:
+                label += " QUOTA_RESTRICTION"
+            elif "billing" in msg:
+                label += " BILLING_RESTRICTION"
         except Exception:
             pass
-        raise RuntimeError("HTTP " + str(exc.code) + status) from None
+        raise RuntimeError(label) from None
     except Exception:
-        raise RuntimeError("transport or JSON error") from None
-
-catalog = {}
-page = ""
-for _ in range(10):
-    query = {"pageSize": 100}
-    if page:
-        query["pageToken"] = page
-    data = call("/models?" + urllib.parse.urlencode(query))
-    for m in data.get("models", []):
-        catalog[m.get("name", "")] = m.get("supportedGenerationMethods", [])
-    page = data.get("nextPageToken", "")
-    if not page:
-        break
-else:
-    raise SystemExit("Catalog pagination incomplete")
-print("CATALOG_COUNT " + str(len(catalog)), flush=True)
-print("CATALOG_TEXT_IDS " + json.dumps(sorted(n for n, methods in catalog.items()
-      if n.startswith(("models/gemini-", "models/gemma-")) and "generateContent" in methods)), flush=True)
-
-results = {m: [] for m in MODELS}
-for round_no, question, expected in [
-    (1, "What is 2 + 2? Reply with only the single digit.", "4"),
-    (2, "తెలుగులో ప్రశ్న: 3 + 4 ఎంత? సమాధానం ఒక్క అంకెతో మాత్రమే ఇవ్వు.", "7")
-]:
-    for model in MODELS:
-        row = {"round": round_no, "model": model}
-        if "generateContent" not in catalog.get("models/" + model, []):
-            row["status"] = "NOT_AVAILABLE"
-        elif round_no == 2 and results[model][0]["status"] != "PASS":
-            row["status"] = "SKIP_AFTER_FAILURE"
-        else:
-            start = time.monotonic()
-            try:
-                data = call("/models/" + model + ":generateContent", {
-                    "contents": [{"parts": [{"text": question}]}],
-                    "generationConfig": {"maxOutputTokens": 512, "temperature": 0}
-                })
-                text = "".join(p.get("text", "") for cand in data.get("candidates", [])
-                               for p in cand.get("content", {}).get("parts", [])
-                               if not p.get("thought", False)).strip()
-                row["status"] = "PASS" if text in (expected, "౪" if expected == "4" else "౭") else "UNEXPECTED_ANSWER"
-                row["ms"] = round((time.monotonic() - start)*1000)
-                usage = data.get("usageMetadata", {})
-                row["tokens"] = usage.get("totalTokenCount", 0)
-            except RuntimeError as exc:
-                row["status"] = str(exc)
-                row["ms"] = round((time.monotonic() - start)*1000)
-        results[model].append(row)
-        print("FREE_MODEL_RESULT " + json.dumps(row), flush=True)
-        time.sleep(1)
-passed = [m for m, rows in results.items() if len(rows) == 2 and all(r["status"] == "PASS" for r in rows)]
-print("DOUBLE_PASS_MODELS " + json.dumps(passed), flush=True)
-print("NO_SEARCH_TOOLS_NO_PAID_FALLBACK", flush=True)
-if len(passed) != len(MODELS):
-    raise SystemExit("Partial qualification: not all seven models passed both rounds")
+        raise RuntimeError("TRANSPORT_OR_RESPONSE_ERROR") from None
+def generate(model, prompt, grounded):
+    body = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"maxOutputTokens": 512}}
+    if grounded:
+        body["tools"] = [{"google_search": {}}]
+    return request("/models/" + model + ":generateContent", body)
+def verify(data):
+    for c in data.get("candidates", []):
+        md = c.get("groundingMetadata", {})
+        valid = {i for i, x in enumerate(md.get("groundingChunks", [])) if str(x.get("web", {}).get("uri", "")).startswith("https://")}
+        linked = any(any(i in valid for i in s.get("groundingChunkIndices", [])) for s in md.get("groundingSupports", []))
+        if valid and linked and md.get("webSearchQueries") and any(p.get("text") for p in c.get("content", {}).get("parts", [])):
+            return len(valid)
+    raise RuntimeError("NO_LINKED_SEARCH_EVIDENCE")
+model = "gemini-2.5-flash-lite"
+try:
+    meta = request("/models/" + model)
+    print("MODEL_DISCOVERY", meta.get("name") == "models/" + model, flush=True)
+    generate(model, "Reply only 4: 2+2", False)
+    print("TEXT_CONTROL PASS", flush=True)
+except RuntimeError as e:
+    print("TEXT_CONTROL FAIL", str(e), flush=True)
+results = []
+for i, prompt in enumerate(["Use Google Search to find a recent ISRO announcement with date and sources.",
+                           "Google Search ద్వారా తాజా ఆంధ్రప్రదేశ్ అధికారిక వార్త ఒకటి తేదీతో చెప్పు."], 1):
+    try:
+        data = generate(model, prompt, True)
+        n = verify(data)
+        print("SEARCH_ROUND", i, "PASS", n, "linked sources", flush=True)
+        results.append(True)
+    except RuntimeError as e:
+        print("SEARCH_ROUND", i, "FAIL", str(e), flush=True)
+        results.append(False)
+        # No further calls on billing, quota or permission failure.
+        if any(x in str(e) for x in ("HTTP 429", "HTTP 403", "HTTP 401", "BILLING")):
+            break
+    time.sleep(2)
+print("FREE_SEARCH_DOUBLE_PASS", results == [True, True], flush=True)
+if results != [True, True]:
+    raise SystemExit("NOT QUALIFIED")

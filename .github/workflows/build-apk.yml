@@ -1,4 +1,4 @@
-name: P15 seven free text models QA
+name: P15 free search retest
 on:
   push:
     branches:
@@ -21,7 +21,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Two independent free text generation checks (no APK or release)
+      - name: Free search eligibility and grounded evidence retest (no release)
         env:
           JARVIS_CI_GEMINI_KEY: ${{ secrets.JARVIS_CI_GEMINI_KEY }}
           JARVIS_CI_GEMINI_FREE_TIER: ${{ vars.JARVIS_CI_GEMINI_FREE_TIER }}
