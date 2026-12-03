@@ -290,6 +290,7 @@ class TeluguTtsController(
         activeJob = scope.launch {
             try {
                 val timeoutMs = 24_000L
+                val cloudTimeoutMs = if (backgroundOwned && !cloudPreview) 7_000L else timeoutMs
                 var result: Result<ByteArray> = Result.failure(java.io.IOException("No installed voice pack or configured API"))
                 if (useLocal) {
                     result = withTimeoutOrNull(timeoutMs) {
@@ -305,18 +306,21 @@ class TeluguTtsController(
                     if (result.isFailure && geminiKey.isNotBlank() && SystemClock.elapsedRealtime() >= cooldownUntil && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s)) {
                         voiceProvider = "Gemini"
                         speaker = VoiceSpeechPolicy.geminiVoice(s.geminiTtsVoice)
-                        result = if (prefetched != null) {
-                            try { prefetched.audio.await() } finally {
-                                if (preparedSentence === prefetched) clearPreparedSentence()
-                                else prefetched.audio.cancel()
-                            }
-                        } else withTimeoutOrNull(timeoutMs) { GeminiSpeechOutput.synthesize(geminiKey, clean, speaker, langCode) }
-                            ?: Result.failure(java.io.IOException("Gemini voice timed out"))
+                        result = withTimeoutOrNull(cloudTimeoutMs) {
+                            if (prefetched != null) {
+                                try { prefetched.audio.await() } finally {
+                                    if (preparedSentence === prefetched) clearPreparedSentence()
+                                    else prefetched.audio.cancel()
+                                }
+                            } else GeminiSpeechOutput.synthesize(geminiKey, clean, speaker, langCode)
+                        } ?: Result.failure(java.io.IOException("Gemini voice timed out"))
                         result.exceptionOrNull()?.let { CrashRecoveryHandler.recordProviderFailure(diagnosticChain, "Gemini TTS", it.message ?: "Gemini voice failed", it) }
                     }
                     val cloudError = result.exceptionOrNull()
                     if (cloudError is GeminiVoiceRateLimitException) {
                         cooldownUntil = SystemClock.elapsedRealtime() + cloudError.retryAfterMs
+                    } else if (cloudError?.message?.contains("timed out", ignoreCase = true) == true) {
+                        cooldownUntil = maxOf(cooldownUntil, SystemClock.elapsedRealtime() + 8_000L)
                     }
                 }
                 if (result.isFailure && !cloudPreview && !useLocal && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s, cloud = false)) {

@@ -52,6 +52,13 @@ class JarvisEndToEndDeviceVerificationTest {
     @Test fun s18WakeAckNotCommand() {
         assertTrue(HandsFreeWakePolicy.isWakeOnly("Hey JARVIS"))
         assertFalse(AntiGhostWakePolicy.acceptsCommand("Yes Boss"))
+        assertFalse(AntiGhostWakePolicy.acceptsCommand("NO_SPEECH"))
+        assertFalse(AntiGhostWakePolicy.acceptsCommand("random ambient chatter"))
+        assertTrue(AntiGhostWakePolicy.acceptsCommand("mute", true))
+        assertTrue(AntiGhostWakePolicy.acceptsCommand("నాకు ఒక పాట కావాలి"))
+        assertTrue(AntiGhostWakePolicy.acceptsCommand("volume penchu"))
+        assertEquals("unrecognized_intent", AntiGhostWakePolicy.rejectionReason("random ambient chatter"))
+        assertEquals("echo_or_filler", AntiGhostWakePolicy.rejectionReason("Yes Boss"))
         assertTrue(AntiGhostWakePolicy.acceptsCapturedCommand("torch off", true, true))
         assertTrue(source("omega/OnlineBackgroundVoiceService.kt").contains("Acknowledgement is not a completed reply"))
         assertTrue(source("ai/GeminiLiveDuplexEngine.kt").contains("Keep this microphone session alive"))
@@ -71,6 +78,13 @@ class JarvisEndToEndDeviceVerificationTest {
         assertTrue(net.shouldHandoff(6500L))
         net.clear()
         assertFalse(net.hasSpeech)
+        // Sustained stationary energy must not keep the recovery window open indefinitely.
+        for (i in 0..150) net.frame(audio, audio.size, 500f, i * 20L)
+        assertTrue(net.shouldHandoff(3000L))
+        assertNotNull(net.take())
+        assertEquals(8_000L, com.example.voice.LiveTranscriptSafetyNet.MAX_CAPTURE_MS)
+        assertTrue(source("omega/OnlineBackgroundVoiceService.kt").contains("Command rejected:"))
+        assertTrue(source("ai/GeminiLiveDuplexEngine.kt").contains("createMicRecorder(start = false)"))
         assertTrue(source("ai/GeminiLiveDuplexEngine.kt").contains("inputAudioTranscription"))
         assertTrue(source("omega/OnlineBackgroundVoiceService.kt").contains("transcribeBufferedCommand"))
     }
@@ -83,6 +97,7 @@ class JarvisEndToEndDeviceVerificationTest {
         assertTrue(src.contains("0.84f"))
         assertTrue(src.contains("!it.isNetworkConnectionRequired"))
         assertFalse(src.contains("No identified offline male"))
+        assertTrue(source("voice/TeluguTtsController.kt").contains("7_000L"))
     }
     @Test fun s20TenglishOmegaAndSourceGuards() {
         assertEquals("today gold price", SmartAiTaskRouter.englishIndexSearchQuery("ఈ రోజు gold rate ఎంత ఉంది"))

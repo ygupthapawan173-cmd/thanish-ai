@@ -531,12 +531,11 @@ class OnlineBackgroundVoiceService : Service() {
             liveTool = { name, args, allowed -> repository.executeLiveTool(name, args, allowed) },
             onRoutedInput = { command ->
                 if (phase == "Live" && allowedOnlineAction()) {
-                    voiceStage("Confirmed Live transcript routed to command pipeline")
                     liveSetupDeadline = 0L
                     phase = "Listening"
                     _serviceLiveState.value = null
                     liveKey = ""
-                    accept(command)
+                    accept(command, "Confirmed Live transcript routed to command pipeline")
                 }
             },
             onBufferedCommand = { pcm -> recoverBufferedCommand(pcm) },
@@ -781,9 +780,9 @@ class OnlineBackgroundVoiceService : Service() {
                     voiceFailure("Buffered transcription unavailable — no command executed")
                     returnToWake("Listening for Hey JARVIS")
                 } else {
-                    voiceStage("Confirmed Live transcript routed to command pipeline (buffered recovery)")
+                    voiceStage("Buffered transcription returned text; validating command")
                     phase = "Listening"
-                    accept(text)
+                    accept(text, "Confirmed Live transcript routed to command pipeline (buffered recovery)")
                 }
             } finally { pcm.fill(0) }
         }
@@ -818,20 +817,41 @@ class OnlineBackgroundVoiceService : Service() {
         input.startListening(prefs.settings.value.languageTag, preferOffline = false, timeoutMs = HandsFreeWakePolicy.BACKGROUND_COMMAND_CAPTURE_MS)
     }
 
-    private fun accept(text: String) {
+    private fun accept(text: String, validatedStage: String? = null) {
         if (!allowedOnlineAction()) {
+            voiceStage("Command rejected: session authorization expired")
             returnToWake("Screen locked")
             return
         }
-        if (phase != "Listening" && phase != "Acknowledging") return
-        val command = HandsFreeWakePolicy.commandAfterWake(text)
-        if (command.isBlank() || (wakeMode && !com.example.voice.AntiGhostWakePolicy.acceptsCommand(
-                command, com.example.ai.DirectDeviceCommand.parsePlan(command) != null ||
-                    com.example.ai.JarvisCapabilityManifest.isRequest(command) ||
-                    com.example.ai.VoiceExpenseLedger.isRequest(command)))) {
-            returnToWake("Listening for Hey JARVIS")
+        if (phase != "Listening" && phase != "Acknowledging") {
+            voiceStage("Command rejected: capture phase changed")
             return
         }
+        val command = HandsFreeWakePolicy.commandAfterWake(text)
+        val explicit = com.example.ai.DirectDeviceCommand.parsePlan(command) != null ||
+            com.example.ai.JarvisCapabilityManifest.isRequest(command) ||
+            com.example.ai.VoiceExpenseLedger.isRequest(command) ||
+            com.example.ai.SmartAiTaskRouter.isCasualConversation(command)
+        val rejection = if (command.isBlank()) "empty_or_wake_only"
+            else if (wakeMode) com.example.voice.AntiGhostWakePolicy.rejectionReason(command, explicit) else null
+        if (rejection != null) {
+            voiceStage("Command rejected: $rejection")
+            // Ambiguous recovered speech gets one brief clarification, never an inferred device action.
+            if (validatedStage != null && rejection in setOf("unrecognized_intent", "too_few_meaningful_words") &&
+                prefs.settings.value.autoSpeak) {
+                listenDeadline = 0L
+                awaitingFinalReply = false
+                phase = "Speaking"
+                replyDeadline = SystemClock.elapsedRealtime() + 20_000L
+                publish("Speaking Telugu/English reply")
+                val locale = com.example.voice.VoiceSpeechPolicy.recognizedLocale(command)
+                tts.configure(locale)
+                tts.speak(if (locale == "te-IN") "Boss, command స్పష్టంగా వినిపించలేదు. మళ్లీ చెప్పండి." else
+                    "Boss, I didn't catch that. Please say it again.")
+            } else returnToWake("Listening for Hey JARVIS")
+            return
+        }
+        validatedStage?.let(::voiceStage)
         com.example.ai.OmegaSupremeOrchestrator.recordVoiceInput()
         voiceStage("Command transcript captured; AI request started")
         listenDeadline = 0L

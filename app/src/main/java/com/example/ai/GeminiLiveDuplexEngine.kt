@@ -615,8 +615,16 @@ class GeminiLiveDuplexEngine(
                         }
                     }
                 }
+                // Prepare AudioRecord and effects while local acknowledgement plays,
+                // but never start recording until the existing acknowledgement gate opens.
+                synchronized(this@GeminiLiveDuplexEngine) {
+                    if (backgroundOwned && !wakeGreetingPending && token == session && wanted &&
+                        isAllowed() && !captureStartAllowed() && VoiceMic.lease.owns(this@GeminiLiveDuplexEngine)) {
+                        runCatching { createMicRecorder(start = false) }.onFailure { releaseMicRecorder() }
+                    }
+                }
                 while (isActive && token == session && wanted && (!captureStartAllowed() || wakeGreetingPending) &&
-                    SystemClock.elapsedRealtime() < deadline) delay(20L)
+                    SystemClock.elapsedRealtime() < deadline) delay(5L)
                 synchronized(this@GeminiLiveDuplexEngine) {
                     if (token == session && wanted && isActive) {
                         if (!isAllowed() || !captureStartAllowed() || wakeGreetingPending) {
@@ -718,7 +726,8 @@ class GeminiLiveDuplexEngine(
                     inputTranscript.clear()
                     inputTranscript.append(merged)
                     val explicit = DirectDeviceCommand.parsePlan(command) != null ||
-                        JarvisCapabilityManifest.isRequest(command) || VoiceExpenseLedger.isRequest(command)
+                        JarvisCapabilityManifest.isRequest(command) || VoiceExpenseLedger.isRequest(command) ||
+                        SmartAiTaskRouter.isCasualConversation(command)
                     if (!com.example.voice.AntiGhostWakePolicy.acceptsCapturedCommand(command, explicit, wakeNearFieldSeen)) {
                         // A silence/echo turn before a confirmed command is not a reply.
                         // Keep this microphone session alive until its own listening deadline.
@@ -1378,7 +1387,7 @@ class GeminiLiveDuplexEngine(
     }
 
     @SuppressLint("MissingPermission")
-    private fun createMicRecorder(): AudioRecord {
+    private fun createMicRecorder(start: Boolean = true): AudioRecord {
         val rate = 16000
         val minimum = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         check(minimum > 0) { "Unsupported Gemini 16 kHz mono PCM16 input: AudioRecord.getMinBufferSize=$minimum" }
@@ -1392,6 +1401,11 @@ class GeminiLiveDuplexEngine(
         ns = runCatching { if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(sid)?.apply { enabled = true } else null }.getOrNull()
         agc = runCatching { if (AutomaticGainControl.isAvailable()) AutomaticGainControl.create(sid)?.apply { enabled = true } else null }.getOrNull()
 
+        if (start) startPreparedRecorder(rec)
+        return rec
+    }
+
+    private fun startPreparedRecorder(rec: AudioRecord): AudioRecord {
         rec.startRecording()
         check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "AudioRecord failed to start" }
         return rec
@@ -1406,7 +1420,7 @@ class GeminiLiveDuplexEngine(
 
     private fun startMicStream(ws: WebSocket, token: Long) {
         val rate = 16000
-        var rec = createMicRecorder()
+        var rec = audioRecord?.let(::startPreparedRecorder) ?: createMicRecorder()
         CrashRecoveryHandler.recordRecoverable(appContext, "Gemini Live capture", "Command microphone ready")
         micRecoveryRequested = false
         val now = SystemClock.elapsedRealtime()
@@ -1512,7 +1526,7 @@ class GeminiLiveDuplexEngine(
                         if (token == session && isAllowed() && backgroundOwned && requireConfirmedWakeCommand() &&
                             !wakeGreetingPending && !wakeCommandConfirmed && captureStartAllowed()) {
                             transcriptSafetyNet.frame(buf, read, rms, sampleNow)
-                            if (rms > com.example.voice.LiveTranscriptSafetyNet.SPEECH_RMS) wakeNearFieldSeen = true
+                            if (transcriptSafetyNet.hasSpeech) wakeNearFieldSeen = true
                         }
                     }
                     if (!_state.value.isConnected) {

@@ -65,7 +65,7 @@ internal class LiveTranscriptSafetyNet {
         const val SPEECH_RMS = 360f
         const val TRANSCRIPT_MS = 2_500L
         const val SILENCE_MS = 900L
-        const val MAX_CAPTURE_MS = 15_000L
+        const val MAX_CAPTURE_MS = 8_000L
         const val MAX_BYTES = 512_000
         private const val PRE_ROLL_BYTES = 16_000
     }
@@ -75,11 +75,26 @@ internal class LiveTranscriptSafetyNet {
     private var lastSpeech = -1L
     private var lastTranscript = -1L
     private var pending = false
+    private var noiseFloor = 100f
+    private var previousRms = 0f
+    private var stableFrames = 0
+    private var lastSpeechEnd = 0
     val hasSpeech: Boolean get() = firstSpeech >= 0L
 
     fun frame(bytes: ByteArray, count: Int, rms: Float, now: Long) {
         if (count <= 0 || count > bytes.size || count % 2 != 0 || now < 0L) return
-        if (rms.isFinite() && rms > SPEECH_RMS) {
+        // A stationary loud floor is not continuous speech. Adapt slowly on
+        // quiet frames and sustained low-variation energy; do not raise the wake threshold.
+        val level = rms.takeIf { it.isFinite() && it >= 0f } ?: 0f
+        val steady = previousRms > 0f && kotlin.math.abs(level - previousRms) <= maxOf(25f, previousRms * 0.10f)
+        stableFrames = if (steady) (stableFrames + 1).coerceAtMost(100) else 0
+        val threshold = maxOf(SPEECH_RMS, noiseFloor * 1.5f)
+        val speech = level > threshold && stableFrames < 12
+        if (!speech && (level <= threshold || stableFrames >= 12)) {
+            noiseFloor = (noiseFloor * 0.88f + level * 0.12f).coerceIn(80f, 1800f)
+        }
+        previousRms = level
+        if (speech) {
             if (!hasSpeech) firstSpeech = now
             lastSpeech = now
         }
@@ -93,6 +108,7 @@ internal class LiveTranscriptSafetyNet {
             val n = minOf(count, pcm.size - size)
             bytes.copyInto(pcm, size, 0, n)
             size += n
+            if (speech) lastSpeechEnd = size
         }
     }
     fun transcript(text: String, now: Long) {
@@ -107,12 +123,13 @@ internal class LiveTranscriptSafetyNet {
             now - firstSpeech >= MAX_CAPTURE_MS || size == pcm.size
     }
     fun take(): ByteArray? {
-        val result = if (hasSpeech && size > 0) pcm.copyOf(size) else null
+        val result = if (hasSpeech && size > 0) pcm.copyOf(minOf(size, lastSpeechEnd + 8_000)) else null
         clear()
         return result
     }
     fun clear() {
         pcm.fill(0)
         size = 0; firstSpeech = -1L; lastSpeech = -1L; lastTranscript = -1L; pending = false
+        noiseFloor = 100f; previousRms = 0f; stableFrames = 0; lastSpeechEnd = 0
     }
 }

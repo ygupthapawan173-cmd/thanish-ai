@@ -1285,7 +1285,7 @@ class PanduAiRepository(
         }.array()
         try {
             val instruction = com.example.voice.VoiceSpeechPolicy.transcriptionInstruction(language) +
-                " Return only the exact spoken utterance, no answer or commentary. If no intelligible speech, return an empty response."
+                " Return only the exact spoken utterance, no answer, translation, label or commentary. For silence, noise or unintelligible speech return exactly NO_SPEECH. Never infer a command from background sounds."
             val payload = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user")
                 .put("parts", JSONArray().put(JSONObject().put("text", instruction))
                     .put(JSONObject().put("inline_data", JSONObject().put("mime_type", "audio/wav")
@@ -1304,7 +1304,7 @@ class PanduAiRepository(
                     val text = extractGeminiText(postGemini(slot.apiKey, model, payload,
                         budgetTokens = 4096)).trim()
                     if (!allowed()) throw CancellationException("Buffered speech consent revoked")
-                    if (text.isNotBlank()) return@withContext Result.success(text.take(1000))
+                    if (text.isNotBlank() && !text.equals("NO_SPEECH", ignoreCase = true)) return@withContext Result.success(text.take(1000))
                     // Empty provider output is not a command.
                     return@withContext Result.failure(IOException("Buffered transcription returned no text"))
                 } catch (e: IOException) {
