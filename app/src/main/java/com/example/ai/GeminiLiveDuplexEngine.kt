@@ -209,7 +209,7 @@ internal object LiveSearchProtocol {
     fun response(call: Call, evidence: WebResearchResult?, error: String = "Search unavailable"): JSONObject {
         val valid = evidence?.answerText?.isNotBlank() == true
         val payload = JSONObject().put("success", valid)
-            .put("result", if (valid) evidence!!.answerText.take(5000) else error.take(240))
+            .put("result", if (valid) evidence!!.answerText.take(1800) else error.take(240))
         if (valid) {
             payload.put("sources", JSONArray().apply {
                 evidence!!.sources.take(4).forEach { source ->
