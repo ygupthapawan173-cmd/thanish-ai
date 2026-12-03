@@ -1292,7 +1292,10 @@ class GeminiLiveDuplexEngine(
                     (serverRenewRequested || SystemClock.elapsedRealtime() - connectedAtMs >= 9 * 60_000L)
                 if (activeSingleTurn || renewAfterDrain) {
                     singleTurnComplete = true
-                    captureJob?.cancel()
+                    captureStartupJob?.cancel(); captureStartupJob = null
+                    captureJob?.cancel(); captureJob = null
+                    releaseMicRecorder()
+                    // Keep the logical lease until playback and session teardown finish.
                     _state.value = _state.value.copy(statusText = if (renewAfterDrain) "Renewing Live after reply" else "Finishing audio")
                     if (playbackQueue?.trySend(playbackEpoch to ByteArray(0))?.isSuccess != true) {
                         fail(session, "Live playback completion queue unavailable")
@@ -1324,7 +1327,8 @@ class GeminiLiveDuplexEngine(
         val rate = 24000
         val minimum = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         check(minimum > 0) { "Unsupported Gemini 24 kHz mono PCM16 output: AudioTrack.getMinBufferSize=$minimum" }
-        val minBuf = maxOf(minimum * 8, 96_000)
+        // 24 kHz mono PCM16: avoid the previous two-second startup reservoir.
+        val minBuf = maxOf(minimum * 2, 9_600)
         val track = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder().setUsage(if (android.os.Build.VERSION.SDK_INT >= 26) AudioAttributes.USAGE_ASSISTANT else AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
             .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
@@ -1336,6 +1340,11 @@ class GeminiLiveDuplexEngine(
             applySpeakerPreference(track)
             val gain = playbackGainProvider().takeIf { it.isFinite() }?.coerceIn(0.1f, 1f) ?: 1f
             track.setVolume(gain)
+            // API 31+ defaults to the buffer capacity before streaming can start.
+            // A short spoken reply must not remain stranded below that threshold.
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                track.setStartThresholdInFrames(1)
+            }
             track.play()
             check(track.playState == AudioTrack.PLAYSTATE_PLAYING) { "AudioTrack failed to start" }
             return track
@@ -1355,22 +1364,47 @@ class GeminiLiveDuplexEngine(
             var writtenFrames = 0L
             var countedEpoch = playbackEpoch
             var recoveryAttempts = 0
+            var firstWriteAt = 0L
+            var playbackProgressLogged = false
             for ((epoch, pcm) in queue) {
                 if (epoch != playbackEpoch || playbackSession != session) continue
                 if (!isAllowed()) { fail(playbackSession, "Live session paused by privacy policy"); break }
                 if (epoch != countedEpoch) {
                     countedEpoch = epoch
                     writtenFrames = 0L
+                    firstWriteAt = 0L
+                    playbackProgressLogged = false
                 }
                 if (pcm.isEmpty()) {
-                    val deadline = SystemClock.elapsedRealtime() + 15_000L
+                    var head = track.playbackHeadPosition.toLong() and 0xffffffffL
+                    var lastProgressAt = SystemClock.elapsedRealtime()
+                    val remainingMs = ((writtenFrames - head).coerceAtLeast(0L) * 1000L / 24_000L)
+                    val deadline = lastProgressAt + (remainingMs + 3_000L).coerceIn(3_000L, 30_000L)
+                    if (head < writtenFrames && android.os.Build.VERSION.SDK_INT >= 31) {
+                        runCatching { track.setStartThresholdInFrames(1) }
+                    }
                     while (isActive && playbackSession == session && epoch == playbackEpoch &&
-                        (track.playbackHeadPosition.toLong() and 0xffffffffL) < writtenFrames &&
-                        SystemClock.elapsedRealtime() < deadline) {
+                        head < writtenFrames && SystemClock.elapsedRealtime() < deadline &&
+                        SystemClock.elapsedRealtime() - lastProgressAt < 3_000L) {
                         delay(20L)
+                        if (playbackSession != session || epoch != playbackEpoch || !isAllowed()) break
+                        val nextHead = track.playbackHeadPosition.toLong() and 0xffffffffL
+                        if (nextHead > head) {
+                            lastProgressAt = SystemClock.elapsedRealtime()
+                            if (!playbackProgressLogged && firstWriteAt > 0L) {
+                                playbackProgressLogged = true
+                                CrashRecoveryHandler.recordRecoverable(appContext, "Gemini Live playback",
+                                    "Playback head advanced after ${lastProgressAt - firstWriteAt} ms")
+                            }
+                        }
+                        head = nextHead
                     }
                     if (isActive && playbackSession == session && epoch == playbackEpoch) {
-                        if ((track.playbackHeadPosition.toLong() and 0xffffffffL) < writtenFrames) {
+                        if (!isAllowed()) {
+                            fail(playbackSession, "Live session paused by privacy policy")
+                        } else if (head < writtenFrames) {
+                            CrashRecoveryHandler.recordRecoverable(appContext, "Gemini Live playback",
+                                "Drain stalled: rendered=$head submitted=$writtenFrames frames")
                             fail(playbackSession, "Live audio drain timeout")
                         } else if (wakeGreetingPending) {
                             synchronized(this@GeminiLiveDuplexEngine) {
@@ -1385,6 +1419,8 @@ class GeminiLiveDuplexEngine(
                             main.post {
                                 synchronized(this@GeminiLiveDuplexEngine) {
                                     if (playbackSession == session && singleTurnComplete && isAllowed()) {
+                                        CrashRecoveryHandler.recordRecoverable(appContext, "Gemini Live playback",
+                                            "Native audio playback completed")
                                         if (renewAfterDrain && wanted) {
                                             ++session
                                             closeSession()
@@ -1434,6 +1470,8 @@ class GeminiLiveDuplexEngine(
                         }
                         if (!recovered) break
                         writtenFrames = 0L
+                        firstWriteAt = 0L
+                        playbackProgressLogged = false
                         lastWriteAt = SystemClock.elapsedRealtime()
                         synchronized(this@GeminiLiveDuplexEngine) {
                             if (playbackSession == session && epoch == playbackEpoch) _state.value = _state.value.copy(statusText = "Audio playback recovered")
@@ -1449,8 +1487,15 @@ class GeminiLiveDuplexEngine(
                                 MasterIntelligenceCore.recordSuccess(EngineId.VOICE, (SystemClock.elapsedRealtime() - wakeStartedAtMs).coerceAtLeast(1L), "Native wake greeting audio queued")
                             }
                         }
+                        if (firstWriteAt == 0L) firstWriteAt = lastWriteAt
                         offset += n
                         writtenFrames += n / 2L
+                        if (!playbackProgressLogged &&
+                            (track.playbackHeadPosition.toLong() and 0xffffffffL) > 0L) {
+                            playbackProgressLogged = true
+                            CrashRecoveryHandler.recordRecoverable(appContext, "Gemini Live playback",
+                                "Playback head advanced after ${SystemClock.elapsedRealtime() - firstWriteAt} ms")
+                        }
                     }
                 }
             }

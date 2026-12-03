@@ -282,8 +282,10 @@ class OnlineBackgroundVoiceService : Service() {
         tts.stop()
         releaseWake(keepCpuAwake = true)
         retryAt = SystemClock.elapsedRealtime()
-        publish(message)
+        // A requested rearm is not proof that the recorder is active.
+        publish("Rearming offline wake")
         if (offlineWake == null && offlineWakeAllowed()) armWake()
+        else publish("Offline wake standby — waiting for microphone")
     }
 
     private fun yieldForeground() {
@@ -308,6 +310,11 @@ class OnlineBackgroundVoiceService : Service() {
             val message = if (!screenReady() && !prefs.settings.value.screenLockWakeEnabled)
                 "Offline wake paused — screen lock disabled" else "Offline wake standby — microphone busy"
             if (_status.value != message) publish(message)
+            return
+        }
+        if (com.example.voice.VoiceMic.lease.isBusy()) {
+            retryAt = now + 150L
+            publish("Offline wake standby — waiting for microphone")
             return
         }
         val token = ++wakeGeneration
@@ -810,6 +817,9 @@ class OnlineBackgroundVoiceService : Service() {
         }
         releaseWake(keepCpuAwake = true)
         if (!forceTranscription && startNativeLiveIfAllowed()) return
+        // Clear any previous error before exposing the new Listening phase to the
+        // state collector; stale STT errors must not cancel a fresh wake turn.
+        input.stopListening()
         phase = "Listening"
         voiceStage("Starting command transcription")
         listenDeadline = SystemClock.elapsedRealtime() + HandsFreeWakePolicy.BACKGROUND_COMMAND_DEADLINE_MS

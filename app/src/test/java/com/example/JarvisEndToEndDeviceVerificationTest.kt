@@ -123,6 +123,14 @@ class JarvisEndToEndDeviceVerificationTest {
         assertTrue(source("voice/TeluguTtsController.kt").contains("7_000L"))
         assertTrue(source("voice/TeluguTtsController.kt").contains("localBackup?.await()"))
         assertTrue(source("voice/TeluguTtsController.kt").contains("localBackup?.cancel()"))
+        val liveSource = source("ai/GeminiLiveDuplexEngine.kt")
+        assertTrue(liveSource.contains("setStartThresholdInFrames(1)"))
+        assertTrue(liveSource.contains("Native audio playback completed"))
+        assertTrue(liveSource.contains("Drain stalled: rendered="))
+        val inputSource = source("voice/VoiceInputController.kt")
+        assertTrue(inputSource.contains("micBusyRetryUsed"))
+        assertTrue(inputSource.contains("Microphone busy — handoff deadline exceeded"))
+        assertTrue(source("omega/OnlineBackgroundVoiceService.kt").contains("Rearming offline wake"))
     }
     @Test fun s20TenglishOmegaAndSourceGuards() {
         assertEquals("today gold price", SmartAiTaskRouter.englishIndexSearchQuery("ఈ రోజు gold rate ఎంత ఉంది"))

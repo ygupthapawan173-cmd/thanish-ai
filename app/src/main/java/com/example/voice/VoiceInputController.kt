@@ -54,6 +54,8 @@ class VoiceInputController(
     private val tried = mutableSetOf<StreamingVoiceEngineKind>()
     private val excludedSttModels = mutableSetOf<String>()
     private var setupRetryUsed = false
+    private var micBusyRetryUsed = false
+    private var micWaitDeadlineMs = 0L
     private var cloudCollectorJob: Job? = null
 
     @Volatile
@@ -83,6 +85,8 @@ class VoiceInputController(
             tried.clear()
             excludedSttModels.clear()
             setupRetryUsed = false
+            micBusyRetryUsed = false
+            micWaitDeadlineMs = 0L
             sessionTimeoutMs = timeoutMs.coerceIn(5_000L, 60_000L)
             startedAtMs = SystemClock.elapsedRealtime()
             sessionDeadlineMs = startedAtMs + sessionTimeoutMs
@@ -120,6 +124,23 @@ class VoiceInputController(
             finishError(8, blocked)
             return
         }
+        // Never seize another capture owner's lease. Wait briefly for the prior
+        // Live/Vosk/foreground session to release, within the original deadline.
+        if (VoiceMic.lease.isBusy()) {
+            val now = SystemClock.elapsedRealtime()
+            if (micWaitDeadlineMs == 0L) micWaitDeadlineMs = minOf(sessionDeadlineMs, now + 1_500L)
+            if (now >= micWaitDeadlineMs) {
+                finishError(8, "Microphone busy — handoff deadline exceeded")
+                return
+            }
+            val token = generation
+            _state.value = VoiceInputState(isListening = true, diagnosticsNote = "Waiting for microphone handoff")
+            main.postDelayed({
+                if (!released && generation == token) tryNextCloudEngine()
+            }, 50L)
+            return
+        }
+        micWaitDeadlineMs = 0L
         val engine = VoiceEngineSelector.selectBest(true, false, true,
             geminiKeyProvider().isNotBlank() && StreamingVoiceEngineKind.GEMINI_TRANSCRIBE_LIVE !in tried).selectedEngine
         if (engine == StreamingVoiceEngineKind.LOCAL_KEYWORD_WAKE) {
@@ -166,6 +187,16 @@ class VoiceInputController(
                     cloudCollectorJob?.cancel(); cloudCollectorJob = null
                     val blocked = cloudBlockReason()
                     if (blocked != null || st.error.startsWith("Cloud audio stopped") || st.error.startsWith("Cloud audio not permitted")) finishError(8, blocked ?: st.error)
+                    else if (st.error == "Microphone busy" && !micBusyRetryUsed && remainingSessionMs() > 1_500L) {
+                        micBusyRetryUsed = true
+                        tried.remove(engine)
+                        val retryToken = generation
+                        _state.value = VoiceInputState(isListening = true, diagnosticsNote = "Recovering microphone handoff")
+                        main.postDelayed({
+                            if (!released && generation == retryToken) tryNextCloudEngine()
+                        }, 50L)
+                    }
+                    else if (st.error == "Microphone busy") finishError(8, "Microphone busy — handoff retry exhausted")
                     else if (st.error.startsWith("No speech detected") || st.error.contains("microphone capture silenced")) finishError(7, st.error)
                     else if (VoiceSessionDeadlinePolicy.setupFallbackAllowed(st.error, st.measuredConnectLatencyMs,
                         st.partialTranscript, client.attemptedModel, remainingSessionMs(), setupRetryUsed) ||
@@ -237,7 +268,8 @@ class VoiceInputController(
         cloudClient = null
         VoiceMic.lease.release(this)
         AgentHudBus.setMainMicBusy(false, this)
-        _state.value = _state.value.copy(isListening = false, audioAmplitude = 0f)
+        _state.value = VoiceInputState()
+        micWaitDeadlineMs = 0L
     }
 
 
