@@ -112,8 +112,14 @@ class DeviceActionExecutor(
                 return blocked("Say the exact saved routine name or trigger.")
             return executeNamedRoutine(routine, ::foregroundActionAllowed)
         }
+        if (toolName == "task_completed") return blocked("Completion marker requires verified execution.")
+        val directRegularTools = setOf(
+            "toggle_flashlight", "set_flashlight", "open_app", "open_app_instance",
+            "scroll_screen", "navigate_device", "set_media_volume", "adjust_media_volume",
+            "set_brightness", "get_battery_status", "go_to_background"
+        )
         val proposedArguments = args.toString()
-        if (!com.example.MainActivity.confirmModelAction(name, proposedArguments, userRequest))
+        if (toolName !in directRegularTools && !com.example.MainActivity.confirmModelAction(name, proposedArguments, userRequest))
             return blocked("Action not approved by user.")
         coroutineContext.ensureActive()
         if (!foregroundActionAllowed() ||
