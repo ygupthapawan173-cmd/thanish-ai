@@ -1,4 +1,4 @@
-name: P15 free search retest
+name: P15 TinyFish free retrieval QA
 on:
   push:
     branches:
@@ -13,7 +13,7 @@ jobs:
   capability:
     if: github.ref == 'refs/heads/p15-search-qa'
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,8 +21,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Free search eligibility and grounded evidence retest (no release)
+      - name: Two rounds of free TinySearch and TinyFetch (no release)
         env:
-          JARVIS_CI_GEMINI_KEY: ${{ secrets.JARVIS_CI_GEMINI_KEY }}
-          JARVIS_CI_GEMINI_FREE_TIER: ${{ vars.JARVIS_CI_GEMINI_FREE_TIER }}
+          TINYFISH_API_KEY: ${{ secrets.TINYFISH_API_KEY }}
         run: python3 ci/gemini-authenticated-check.py
