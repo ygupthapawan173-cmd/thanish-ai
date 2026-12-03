@@ -1,4 +1,4 @@
-name: P15 isolated search capability QA
+name: P15 seven free text models QA
 on:
   push:
     branches:
@@ -21,84 +21,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Two independent search checks (no APK or release)
+      - name: Two independent free text generation checks (no APK or release)
         env:
           JARVIS_CI_GEMINI_KEY: ${{ secrets.JARVIS_CI_GEMINI_KEY }}
           JARVIS_CI_GEMINI_FREE_TIER: ${{ vars.JARVIS_CI_GEMINI_FREE_TIER }}
         run: python3 ci/gemini-authenticated-check.py
-  aicredits:
-    if: github.ref == 'refs/heads/p15-search-qa'
-    runs-on: ubuntu-latest
-    timeout-minutes: 4
-    steps:
-      - name: AICredits read-only wallet and model catalog check twice
-        env:
-          AICREDITS_API_KEY: ${{ secrets.AICREDITS_API_KEY }}
-          AICREDITS_KEY: ${{ secrets.AICREDITS_KEY }}
-          AICREDIT_API_KEY: ${{ secrets.AICREDIT_API_KEY }}
-          AICREDIT_KEY: ${{ secrets.AICREDIT_KEY }}
-          JARVIS_CI_AICREDITS_KEY: ${{ secrets.JARVIS_CI_AICREDITS_KEY }}
-          JARVIS_CI_AICREDIT_KEY: ${{ secrets.JARVIS_CI_AICREDIT_KEY }}
-          JARVIS_CI_AICREDITS_API_KEY: ${{ secrets.JARVIS_CI_AICREDITS_API_KEY }}
-        run: |
-          python3 - <<'PY'
-          import os, re, json, urllib.request, urllib.error
-          from decimal import Decimal
-          names = ("AICREDITS_API_KEY", "AICREDITS_KEY", "AICREDIT_API_KEY",
-                   "AICREDIT_KEY", "JARVIS_CI_AICREDITS_KEY", "JARVIS_CI_AICREDIT_KEY",
-                   "JARVIS_CI_AICREDITS_API_KEY")
-          configured = [n for n in names if os.environ.get(n, "").strip()]
-          if not configured:
-              raise SystemExit("NOT_RUN: no matching AICredits secret name")
-          selected = configured[0]
-          key = os.environ[selected].strip()
-          if not re.fullmatch(r"sk-[0-9a-fA-F]{64}", key):
-              raise SystemExit("BLOCKED: key format does not match documented AICredits API key")
-          # Refuse redirects so credentials cannot be forwarded to another host.
-          class NoRedirect(urllib.request.HTTPRedirectHandler):
-              def redirect_request(self, *args, **kwargs):
-                  return None
-          opener = urllib.request.build_opener(NoRedirect())
-          def get(path, auth=False):
-              headers = {"Accept": "application/json"}
-              if auth:
-                  headers["Authorization"] = "Bearer " + key
-              try:
-                  with opener.open(urllib.request.Request("https://api.aicredits.in" + path,
-                                   headers=headers), timeout=20) as response:
-                      return json.loads(response.read(8_000_000))
-              except urllib.error.HTTPError as exc:
-                  raise RuntimeError("HTTP " + str(exc.code)) from None
-              except Exception:
-                  raise RuntimeError("transport/JSON error") from None
-          print("Using configured secret name: " + selected, flush=True)
-          outcomes = []
-          for i in (1, 2):
-              try:
-                  wallet = get("/v1/credits", True)
-                  if not isinstance(wallet, dict) or "error" in wallet:
-                      raise RuntimeError("wallet response unavailable")
-                  safe = {}
-                  for k, v in wallet.items():
-                      if re.fullmatch(r"(?:balance|credits|remaining|available|wallet_balance)(?:_inr|_paise|_usd)?", k, re.I) and not isinstance(v, bool):
-                          if re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?", str(v)):
-                              safe[k] = str(v)
-                  print("ROUND " + str(i) + " PASS wallet authentication", flush=True)
-                  print("WALLET_NUMERIC_FIELDS " + json.dumps(safe), flush=True)
-                  models = get("/api/models").get("data", [])
-                  google = [m for m in models if str(m.get("id","")).startswith("google/") and m.get("is_active", True)]
-                  if not google:
-                      raise RuntimeError("no active Google models")
-                  print("ROUND " + str(i) + " PASS Google catalog " + str(len(google)), flush=True)
-                  candidates = [{"id":m["id"],"endpoints":m.get("endpoints",[])} for m in google
-                      if any(x in m["id"] for x in ("flash-lite", "flash-live", "3.8-live", "search", "grounding"))]
-                  print("CATALOG_CANDIDATES " + json.dumps(candidates)[:6000], flush=True)
-                  outcomes.append(True)
-              except RuntimeError as exc:
-                  print("ROUND " + str(i) + " FAIL " + str(exc), flush=True)
-                  outcomes.append(False)
-                  break
-          if outcomes != [True, True]:
-              raise SystemExit("AICredits read-only checks not qualified")
-          print("PASS BOTH read-only rounds; no generation request or credit debit tested")
-          PY
