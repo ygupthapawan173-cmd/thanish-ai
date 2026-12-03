@@ -219,8 +219,7 @@ class MainActivity : ComponentActivity() {
         /** Resume only the original, still-active coroutine after native OS consent. */
         internal suspend fun requestRuntimePermissionAwait(permission: String): Boolean =
             withContext(Dispatchers.Main.immediate) {
-                if (tool == "task_completed" || com.example.control.DeviceControlEngine.isSupportedCommand(request)) return@withContext true
-                val host = activeHost?.get() ?: return@withContext false
+                    val host = activeHost?.get() ?: return@withContext false
                 if (permission !in runtimePermissionAllowlist || !host.permissionHostReady()) return@withContext false
                 val result = kotlinx.coroutines.CompletableDeferred<Boolean>()
                 if (!host.launchRuntimePermission(permission, result)) return@withContext false

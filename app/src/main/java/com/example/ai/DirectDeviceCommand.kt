@@ -512,7 +512,7 @@ internal object DirectDeviceCommand {
 
     private fun parseExplicitSms(raw: String): Action? {
         val text = raw.trim()
-            .replace(Regex("^(?:(?:hey|hi|hello|ok|okay) )?jarvis[, :]+|^service[, :]+", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("^(?:(?:hey|hi|hello|ok|okay) )?(?:jarvis|jervis)[, :]+|^service[, :]+", RegexOption.IGNORE_CASE), "")
             .replace(Regex("^(?:(?:హే|హేయ్|ఏ) )?జార్విస్[ ,:]+"), "")
             .replace(Regex("^(?:(?:can|could|would) you |please |just )+", RegexOption.IGNORE_CASE), "")
         val match = Regex("""^(?:send (?:an? )?sms to)\s+([^:\r\n]{1,80}):\s*(.{1,300})$""", RegexOption.IGNORE_CASE).matchEntire(text)
@@ -593,6 +593,7 @@ internal object DirectDeviceCommand {
         val on = "(?:on|ఆన్|chalu)"; val off = "(?:off|ఆఫ్|bandh|band|బంద్|బండ్)"
         val suffix = "(?: (?:chey|cheyi|cheyyi|cheyu|chesey|cheyandi|karo|pannu|veyi|veyyi|చేయి|చెయ్|చెయ్యి|చేయండి|వేయి|వెయ్యి|వేసేయ్|వేయండి|చెయ్యండి|చేసేయ్|పెట్టు))?"
         val torchCommand = core.trimEnd('?').trim()
+            .replace(Regex("\\btorch of chain\\b", RegexOption.IGNORE_CASE), "torch off")
             .replace(Regex("^(?:సరే|okay|ok|sare)\\s*[, ]\\s*"), "")
         if (Regex("^(?:open|enable) (?:the )?$torch$suffix$").matches(torchCommand)) return Action("toggle_flashlight", true)
         if (Regex("^(?:close|disable) (?:the )?$torch$suffix$").matches(torchCommand)) return Action("toggle_flashlight", false)
