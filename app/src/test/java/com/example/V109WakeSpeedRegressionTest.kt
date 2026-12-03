@@ -208,15 +208,20 @@ class V109WakeSpeedRegressionTest {
             primary = "gemini-3.8-flash",
             discoveredModels = emptyList()
         )
-        assertEquals(listOf("gemini-3.8-flash", "gemini-3.5-flash-lite"), emptyDiscovery)
+        // Only the three models that passed both qualification rounds are fallback defaults.
+        assertEquals(listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemma-4-26b-a4b-it"), emptyDiscovery)
+        assertFalse(emptyDiscovery.contains("gemini-3.8-flash"))
     }
 
     @Test
     fun currentGeminiDefaultsExcludeStaleAndUnverifiedIds() {
-        assertEquals(listOf("gemini-3.5-flash-lite", "gemini-3.8-flash"),
+        val verifiedDefaults = listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemma-4-26b-a4b-it")
+        assertEquals(verifiedDefaults,
             GeminiModelSelectionPolicy.buildCandidates("gemini-4-hydrogen", emptyList()))
-        assertEquals(listOf("gemini-3.5-flash-lite", "gemini-3.8-flash"),
+        assertEquals(verifiedDefaults,
             GeminiModelSelectionPolicy.buildCandidates("gemini-2.5-flash-lite", emptyList()))
+        assertEquals(listOf("gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemma-4-26b-a4b-it"),
+            GeminiModelSelectionPolicy.buildCandidates("gemini-3.1-flash-lite", emptyList()))
         assertEquals(listOf("gemini-3.5-flash-lite"),
             GeminiModelSelectionPolicy.buildCandidates("gemini-3.8-flash",
                 listOf("models/gemini-3.5-flash-lite", "models/gemini-3.8-flash-lite-tts")))
