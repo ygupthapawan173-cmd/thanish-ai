@@ -290,6 +290,7 @@ class GeminiLiveDuplexEngine(
     @Volatile private var playbackEpoch = 0L
     @Volatile private var singleTurnComplete = false
     @Volatile private var activeSingleTurn = singleTurn
+    @Volatile private var continuousReplyDraining = false
     @Volatile private var wakeGreetingPending = false
     @Volatile private var wakeGreetingSent = false
     @Volatile var wakeGreetingAudioStarted = false
@@ -415,7 +416,8 @@ class GeminiLiveDuplexEngine(
 
     private fun liveInstruction(): String = CreatorIdentity.SYSTEM_CONTEXT +
         "\n" + com.example.voice.VoiceSpeechPolicy.liveLanguageInstruction(languageProvider()) +
-        " Answer ordinary conversation directly in the user's language without device tools. " +
+        " " + com.example.voice.VoiceSpeechPolicy.transcriptionInstruction(languageProvider()) +
+        " The local wake acknowledgement is already spoken. Listen for the user's actual command immediately; never require the user to say speak or talk first. Do not answer silence or echo. Preserve names, numbers and action order. Answer ordinary conversation directly in the user's language without device tools. " +
         (if (!wakeGreetingPending && runCatching { silentExecutionProvider() }.getOrDefault(false))
             "Silent execution applies only to requested tool actions: no spoken progress or confirmation; speak normal answers. " else "") +
         (if (wakeGreetingPending) "For the initial synthetic wake cue only, say exactly Yes Boss warmly; no tools. Then listen. " else "") +
@@ -1272,6 +1274,7 @@ class GeminiLiveDuplexEngine(
                 wakeOutputSuppressed = false
                 clearPendingWakeOutput()
                 transcriptSafetyNet.clear()
+                continuousReplyDraining = false
                 interruptPlayback()
                 _state.value = _state.value.copy(isAiSpeaking = false, statusText = "Listening...")
                 return
@@ -1326,6 +1329,7 @@ class GeminiLiveDuplexEngine(
                     fail(session, "Live turn completed without audio")
                     return
                 }
+                val hadNativeAudio = turnHasNativeAudio
                 rememberCompletedTurn()
                 renewAfterDrain = !activeSingleTurn && connectedAtMs > 0L &&
                     (serverRenewRequested || SystemClock.elapsedRealtime() - connectedAtMs >= 9 * 60_000L)
@@ -1339,6 +1343,11 @@ class GeminiLiveDuplexEngine(
                     if (playbackQueue?.trySend(playbackEpoch to ByteArray(0))?.isSuccess != true) {
                         fail(session, "Live playback completion queue unavailable")
                     }
+                } else if (backgroundOwned && hadNativeAudio) {
+                    continuousReplyDraining = true
+                    _state.value = _state.value.copy(isAiSpeaking = true, statusText = "Finishing audio")
+                    if (playbackQueue?.trySend(playbackEpoch to ByteArray(0))?.isSuccess != true)
+                        fail(session, "Live continuous playback completion queue unavailable")
                 } else {
                     _state.value = _state.value.copy(isAiSpeaking = false, statusText = "Listening...")
                 }
@@ -1454,6 +1463,19 @@ class GeminiLiveDuplexEngine(
                                 }
                             }
                             // The actual command uses the same socket and playback worker.
+                            continue
+                        } else if (backgroundOwned && continuousReplyDraining && !singleTurnComplete) {
+                            synchronized(this@GeminiLiveDuplexEngine) {
+                                if (playbackSession == session && epoch == playbackEpoch && isAllowed()) {
+                                    continuousReplyDraining = false
+                                    lastVoiceAt = SystemClock.elapsedRealtime()
+                                    _state.value = _state.value.copy(isAiSpeaking = false, statusText = "Listening for command")
+                                    CrashRecoveryHandler.recordRecoverable(appContext, "Gemini Live playback",
+                                        "Continuous reply drained; listening resumed")
+                                }
+                            }
+                            firstWriteAt = 0L
+                            playbackProgressLogged = false
                             continue
                         } else {
                             main.post {
@@ -1704,7 +1726,14 @@ class GeminiLiveDuplexEngine(
                         // Serialize the gate with tool replies and cancellations.
                         val forwarded = synchronized(this@GeminiLiveDuplexEngine) {
                             if (token != session || singleTurnComplete || !isAllowed()) false
-                            else if (searchPending) {
+                            else if (backgroundOwned && !activeSingleTurn &&
+                                (_state.value.isAiSpeaking || continuousReplyDraining)) {
+                                // Half-duplex spoken replies: retain the same recorder
+                                // and socket, but do not upload our own playback echo.
+                                preconnect.clear()
+                                deferredToolAudio.clear()
+                                true
+                            } else if (searchPending) {
                                 preconnect.clear()
                                 deferredToolAudio.offer(buf, read, rms, sampleNow, playbackEpoch)
                                 true
@@ -1818,6 +1847,7 @@ class GeminiLiveDuplexEngine(
         runCatching { audioTrack?.pause() }; runCatching { audioTrack?.flush() }; runCatching { audioTrack?.release() }; audioTrack = null
         if (nativePlaybackSeen) AgentHudBus.notePlaybackEnded()
         nativePlaybackSeen = false
+        continuousReplyDraining = false
         runCatching { webSocket?.close(1000, "Done") }; webSocket = null
         VoiceMic.lease.release(this)
         AgentHudBus.setMainMicBusy(false, this)

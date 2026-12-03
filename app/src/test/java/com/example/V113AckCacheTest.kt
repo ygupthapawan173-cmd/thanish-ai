@@ -34,8 +34,8 @@ class V113AckCacheTest {
         assertNull(AckCachePolicy.premiumDurationMs(ByteArray(48044)))
     }
     @Test fun premiumCacheVersionAndVoiceIdentityAreDistinct() {
-        assertEquals("premium_yes_boss_live_v3_Puck.wav", AckCachePolicy.premiumFileName("Puck"))
-        assertEquals("premium_yes_boss_live_v3_Charon.wav", AckCachePolicy.premiumFileName("Charon"))
+        assertEquals("premium_yes_boss_live_v4_Puck.wav", AckCachePolicy.premiumFileName("Puck"))
+        assertEquals("premium_yes_boss_live_v4_Charon.wav", AckCachePolicy.premiumFileName("Charon"))
         assertEquals(AckCachePolicy.premiumFileName("Puck"), AckCachePolicy.premiumFileName("../invalid"))
         assertTrue(AckCachePolicy.canAutoPrepare(null, 0L))
         assertFalse(AckCachePolicy.canAutoPrepare(10L, 300_009L))

@@ -69,7 +69,7 @@ internal object VoiceSpeechPolicy {
     fun transcriptionInstruction(configured: String): String = when (mode(configured)) {
         "te-IN" -> "Prioritize Telugu recognition; preserve spoken English names and terms."
         "en-IN" -> "Prioritize English recognition; preserve spoken Telugu words."
-        else -> "Recognize natural Tenglish (Telugu-English code switching) and pure English or Telugu. Keep Telugu words in Telugu script and spoken English terms, technical names and acronyms in English script. Prioritize Telugu when ambiguous."
+        else -> "Recognize natural Andhra Telugu, Tenglish code switching and English. Preserve Telugu words in Telugu script, English app names, song titles, acronyms, contact names, spoken numbers, negation and action order. Do not translate or invent missing names, message bodies or commands. Prioritize Telugu when ambiguous."
     } + " Transcribe exactly what was spoken in the original languages. Never translate, paraphrase or invent words."
 
     fun premiumMaleVoice(configured: String): String =

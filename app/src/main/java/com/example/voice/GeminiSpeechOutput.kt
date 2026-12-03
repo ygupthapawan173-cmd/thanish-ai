@@ -96,7 +96,7 @@ internal object GeminiSpeechOutput {
                     val setup = JSONObject().put("setup", JSONObject()
                         .put("model", "models/" + model.removePrefix("models/"))
                         .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject()
-                            .put("text", "On the synthetic wake cue only, speak exactly Yes Boss in a warm, natural, concise voice. No extra words. Do not invoke tools."))))
+                            .put("text", "On the synthetic wake cue only, say exactly Yes Boss once, warmly and naturally, like a calm Indian personal assistant speaking to a familiar person. Use a relaxed conversational cadence, clear pronunciation, gentle energy, no theatrical or robotic tone, no long pauses and no extra words. Do not invoke tools."))))
                         .put("generationConfig", generation))
                     if (!webSocket.send(setup.toString())) reject("Live greeting setup send failed")
                 }

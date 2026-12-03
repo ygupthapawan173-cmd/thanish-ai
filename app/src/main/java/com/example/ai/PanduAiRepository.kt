@@ -396,7 +396,13 @@ class PanduAiRepository(
         OfflineUnitConverter.answer(prompt)?.let { return@withContext Result.success(BackgroundSearchReply(it, nativeWebReply = true)) }
         val explicit = DirectDeviceCommand.parsePlan(prompt)
         if (explicit != null) {
-            if (explicit.any { it.tool !in DirectDeviceCommand.ordinaryTools } || !allowExplicitLocal()) {
+            // Exact communications use the existing resolved-recipient path, only
+            // while unlocked JARVIS is foreground. Never authorize private reads,
+            // deletion, payment, or arbitrary model proposals here.
+            val explicitCommunication = explicit.size == 1 &&
+                explicit.single().tool in setOf("dial_contact", "send_sms", "whatsapp_draft", "whatsapp_call") &&
+                actionExecutor.foregroundActionAllowed()
+            if ((!explicitCommunication && explicit.any { it.tool !in DirectDeviceCommand.ordinaryTools }) || !allowExplicitLocal()) {
                 return@withContext Result.success(BackgroundSearchReply("Unlock and open JARVIS for this command."))
             }
             coroutineContext.ensureActive()

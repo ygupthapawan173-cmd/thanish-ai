@@ -290,14 +290,14 @@ class TeluguTtsController(
         activeJob = scope.launch {
             try {
                 val timeoutMs = 24_000L
-                val cloudTimeoutMs = if (backgroundOwned && !cloudPreview) 7_000L else timeoutMs
+                val cloudTimeoutMs = if (backgroundOwned && !cloudPreview) 4_500L else timeoutMs
                 // Prepare a local fallback during the cloud wait, not after it.
                 // Child of the active playback job: cancellation/consent stops both.
                 val localBackup: Deferred<Result<ByteArray>>? =
                     if (backgroundOwned && !useLocal && !cloudPreview && !offlinePreview &&
                         !privacyBlocked(s, cloud = false)) {
                         async<Result<ByteArray>> {
-                            kotlinx.coroutines.delay(1_500L)
+                            kotlinx.coroutines.delay(250L)
                             val fallback: Result<ByteArray> =
                                 if (token != generation || privacyBlocked(cloudSettings?.invoke() ?: s, cloud = false)) {
                                     Result.failure<ByteArray>(java.io.IOException("Local fallback cancelled by policy"))

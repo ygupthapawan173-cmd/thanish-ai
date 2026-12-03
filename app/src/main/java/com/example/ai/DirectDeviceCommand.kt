@@ -233,10 +233,14 @@ internal object DirectDeviceCommand {
     fun parsePlan(raw: String): List<Action>? {
         if (raw.length > 400) return null
         parse(raw)?.let { return listOf(it) }
-        val parts = raw.trim().split(Regex("(?i)\\s+(?:and then|then|and|తర్వాత|తరువాత|ఆ తర్వాత)\\s+"))
+        val parts = raw.trim().split(Regex("(?i)\\s+(?:and then|then|and|తర్వాత|తరువాత|ఆ తర్వాత|మరియు)\\s+"))
         if (parts.size !in 2..4) return null
         val actions = parts.map { parse(it) ?: return null }
-        if (actions.any { it.tool !in liveHardwareTools }) return null
+        // Only bounded, independently parsed, non-sensitive action sequences.
+        // Never split a contact/message payload into an executable chain.
+        val chainTools = liveHardwareTools + setOf("open_app", "open_app_instance", "youtube_search",
+            "youtube_play", "browser_search", "open_website", "set_alarm", "set_timer", "open_system_settings")
+        if (actions.any { it.tool !in chainTools }) return null
         return actions
     }
     private fun parseEliteCommand(q: String, original: String): Action? {
@@ -354,6 +358,15 @@ internal object DirectDeviceCommand {
         val regionalSettings = Regex("""^(wifi|wi-fi|వైఫై|వై ఫై|bluetooth|బ్లూటూత్|బ్లూటూతు) (?:settings|సెట్టింగ్స్|సెట్టింగులు) (?:open chey|open cheyyi|open cheyi|ఓపెన్ చెయ్|ఓపెన్ చేయి|తెరువు|తెరవండి)$""").matchEntire(q)
         if (regionalSettings != null) return Action("open_system_settings", if (regionalSettings.groupValues[1] in setOf("bluetooth", "బ్లూటూత్", "బ్లూటూతు")) "bluetooth" else "wifi")
         if (q in setOf("open settings","launch settings","సెట్టింగ్స్ ఓపెన్ చేయి","సెట్టింగ్స్ తెరువు")) return Action("open_system_settings","general")
+        // Common spoken "open YouTube and play" is one native play operation.
+        val openAndPlay = Regex(
+            """^(?:యూట్యూబ్|youtube)\s+(?:ఓపెన్\s+చేసి|open\s+chesi|తెరిచి)\s+(.{1,140}?)\s+(?:ప్లే\s+(?:చేయి|చెయ్|చెయ్యి|చేయండి|చేసేయ్)|పెట్టు|play\s+(?:chey|cheyyi|cheyandi)|pettu)$""",
+            RegexOption.IGNORE_CASE).matchEntire(original)
+        if (openAndPlay != null) {
+            val title = openAndPlay.groupValues[1].trim()
+            val query = if (title.lowercase(java.util.Locale.ROOT) in setOf("నాకు ఒక పాట", "ఒక పాట", "oka song", "naku oka song", "నాకు పాట", "song")) "Telugu songs" else title
+            return Action("youtube_play", query)
+        }
         val teluguPlay = Regex(
             """^(.{1,160}?) (?:యూట్యూబ్‌లో|యూట్యూబ్లో|youtube lo) (?:ప్లే చేయి|ప్లే చెయ్|play chey|play cheyyi)$""",
             RegexOption.IGNORE_CASE).matchEntire(original)
@@ -577,7 +590,7 @@ internal object DirectDeviceCommand {
         if (extra != null) return extra
         val torch = "(?:flash[ -]?(?:light|lite)|flash|torch(?: light)?|light|batti|టార్చ్(?: లైట్)?|లైట్|ఫ్లాష్[‌ -]?లైట్|ఫ్లాష్[‌ -]?లైటు)"
         val on = "(?:on|ఆన్|chalu)"; val off = "(?:off|ఆఫ్|bandh|band|బంద్|బండ్)"
-        val suffix = "(?: (?:chey|cheyi|cheyyi|cheyu|chesey|cheyandi|karo|pannu|veyi|చేయి|చెయ్|చెయ్యి|చేయండి|వేయి|చెయ్యండి|చేసేయ్|పెట్టు))?"
+        val suffix = "(?: (?:chey|cheyi|cheyyi|cheyu|chesey|cheyandi|karo|pannu|veyi|veyyi|చేయి|చెయ్|చెయ్యి|చేయండి|వేయి|వెయ్యి|వేసేయ్|వేయండి|చెయ్యండి|చేసేయ్|పెట్టు))?"
         val torchCommand = core.trimEnd('?').trim()
             .replace(Regex("^(?:సరే|okay|ok|sare)\\s*[, ]\\s*"), "")
         if (Regex("^(?:open|enable) (?:the )?$torch$suffix$").matches(torchCommand)) return Action("toggle_flashlight", true)

@@ -908,12 +908,16 @@ class OnlineBackgroundVoiceService : Service() {
             var streamStarted = false
             var streamFinalized = false
             val reply = withTimeoutOrNull(45_000L) {
-                val ordinaryCommand = com.example.ai.DirectDeviceCommand.parsePlan(command)?.all {
+                val explicitPlan = com.example.ai.DirectDeviceCommand.parsePlan(command)
+                val ordinaryCommand = explicitPlan?.all {
                     it.tool in com.example.ai.DirectDeviceCommand.ordinaryTools
                 } == true
+                val explicitCommunication = explicitPlan?.singleOrNull()?.tool in
+                    setOf("dial_contact", "send_sms", "whatsapp_draft", "whatsapp_call") &&
+                    AgentHudBus.isAppInForeground.value
                 repository.answerBackgroundQuestion(command.take(1_000), allowExplicitLocal = {
                     allowedOnlineAction() && HandsFreeWakePolicy.localActionAllowed(screenReady(), lockedVoiceSession,
-                        !ordinaryCommand && prefs.settings.value.biometricSafetyLock)
+                        !ordinaryCommand && !explicitCommunication && prefs.settings.value.biometricSafetyLock)
                 }) { partial ->
                     main.post {
                         if (responseToken == responseGeneration && !streamFinalized && allowedOnlineAction() &&

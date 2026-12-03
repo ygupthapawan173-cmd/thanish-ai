@@ -6,7 +6,7 @@ import java.nio.ByteOrder
 /** Validate the canonical PCM WAV emitted by the local neural voice engine before caching. */
 internal object AckCachePolicy {
     // Version the generated phrase so the old pronunciation is not reused after upgrading.
-    fun premiumFileName(voice: String): String = "premium_yes_boss_live_v3_" + VoiceSpeechPolicy.geminiVoice(voice) + ".wav"
+    fun premiumFileName(voice: String): String = "premium_yes_boss_live_v4_" + VoiceSpeechPolicy.geminiVoice(voice) + ".wav"
     const val MAX_PREMIUM_BYTES = 192_044L
     const val AUTO_RETRY_MS = 300_000L
     const val MAX_LIVE_PCM_BYTES = 192_000 // 4 seconds at 24 kHz PCM16 mono.
