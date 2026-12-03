@@ -34,6 +34,34 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class V110MasterIntelligenceTest {
+    @Test fun livePlaybackBufferAcceptsBurstsInOrderAndReleasesCapacity() {
+        val buffer = com.example.ai.LivePlaybackBuffer()
+        val epoch = 7L
+        repeat(128) { index ->
+            assertTrue(buffer.offer(epoch, byteArrayOf(index.toByte(), 0)))
+        }
+        assertTrue(buffer.offer(epoch, ByteArray(0)))
+        repeat(128) { index ->
+            val frame = requireNotNull(buffer.frames.tryReceive().getOrNull())
+            assertEquals(epoch, frame.first)
+            assertEquals(index.toByte(), frame.second[0])
+            buffer.consumed(frame.second)
+        }
+        val drain = requireNotNull(buffer.frames.tryReceive().getOrNull())
+        assertTrue(drain.second.isEmpty())
+        buffer.consumed(drain.second)
+        val max = ByteArray(com.example.ai.LivePlaybackBuffer.MAX_BUFFER_BYTES)
+        assertTrue(buffer.offer(epoch, max))
+        assertFalse(buffer.offer(epoch, byteArrayOf(0, 0)))
+        buffer.discardPending()
+        assertTrue(buffer.offer(epoch + 1, max))
+        val consumed = requireNotNull(buffer.frames.tryReceive().getOrNull())
+        buffer.consumed(consumed.second)
+        assertTrue(buffer.offer(epoch + 1, byteArrayOf(1, 2)))
+        buffer.close()
+        assertFalse(buffer.offer(epoch + 1, byteArrayOf(1, 2)))
+    }
+
     @Test
     fun tinyFishRollingQuotaStopsWithoutRetryingPaidEndpoints() {
         val budget = WebResearchClient.FreeTinyFishBudget()

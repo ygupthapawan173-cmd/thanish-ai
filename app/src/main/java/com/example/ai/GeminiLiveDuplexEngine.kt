@@ -69,6 +69,47 @@ data class LiveDuplexState(
             ?: "none selected"
 }
 
+/**
+ * Gemini can generate PCM faster than AudioTrack renders it. Bound memory by
+ * audio bytes as well as packet count, rather than a short 32-packet window.
+ * A queue belongs to one session; stale consumers cannot change a new budget.
+ */
+internal class LivePlaybackBuffer {
+    companion object {
+        const val MAX_BUFFER_BYTES = 3_840_000 // 80 seconds at 24 kHz mono PCM16
+        const val MAX_PACKETS = 2048
+    }
+    val frames = Channel<Pair<Long, ByteArray>>(MAX_PACKETS)
+    private var queuedBytes = 0
+
+    @Synchronized
+    fun offer(epoch: Long, pcm: ByteArray): Boolean {
+        if (pcm.size > MAX_BUFFER_BYTES - queuedBytes) return false
+        if (!frames.trySend(epoch to pcm).isSuccess) return false
+        queuedBytes += pcm.size
+        return true
+    }
+
+    @Synchronized
+    fun consumed(pcm: ByteArray) {
+        queuedBytes = (queuedBytes - pcm.size).coerceAtLeast(0)
+    }
+
+    @Synchronized
+    fun discardPending() {
+        while (true) {
+            val frame = frames.tryReceive().getOrNull() ?: break
+            queuedBytes = (queuedBytes - frame.second.size).coerceAtLeast(0)
+        }
+    }
+
+    @Synchronized
+    fun close() {
+        frames.cancel()
+        queuedBytes = 0
+    }
+}
+
 private object LiveModelDiagnostics {
     @Volatile var lastSelected: String = ""
 }
@@ -288,7 +329,7 @@ class GeminiLiveDuplexEngine(
     private var watchdog: Job? = null
     private var reconnectJob: Job? = null
     private var playbackJob: Job? = null
-    private var playbackQueue: Channel<Pair<Long, ByteArray>>? = null
+    private var playbackQueue: LivePlaybackBuffer? = null
     @Volatile private var playbackEpoch = 0L
     @Volatile private var singleTurnComplete = false
     @Volatile private var activeSingleTurn = singleTurn
@@ -1326,7 +1367,7 @@ class GeminiLiveDuplexEngine(
                         turnHasNativeAudio = true
                         nativePlaybackSeen = true
                         _state.value = _state.value.copy(isAiSpeaking = true, statusText = "Speaking...")
-                        if (playbackQueue?.trySend(playbackEpoch to pcm)?.isSuccess != true) {
+                        if (playbackQueue?.offer(playbackEpoch, pcm) != true) {
                             fail(session, "Live playback queue overflow")
                             return
                         }
@@ -1343,7 +1384,7 @@ class GeminiLiveDuplexEngine(
                     outputTranscript.clear()
                     turnHasNativeAudio = false
                     _state.value = _state.value.copy(statusText = "Finishing wake greeting")
-                    if (playbackQueue?.trySend(playbackEpoch to ByteArray(0))?.isSuccess != true) fail(session, "Wake greeting drain unavailable")
+                    if (playbackQueue?.offer(playbackEpoch, ByteArray(0)) != true) fail(session, "Wake greeting drain unavailable")
                     return
                 }
                 val silentToolTurn = (turnDeviceAttempted || liveToolCallsThisTurn > 0) &&
@@ -1374,13 +1415,13 @@ class GeminiLiveDuplexEngine(
                     releaseMicRecorder()
                     // Keep the logical lease until playback and session teardown finish.
                     _state.value = _state.value.copy(statusText = if (renewAfterDrain) "Renewing Live after reply" else "Finishing audio")
-                    if (playbackQueue?.trySend(playbackEpoch to ByteArray(0))?.isSuccess != true) {
+                    if (playbackQueue?.offer(playbackEpoch, ByteArray(0)) != true) {
                         fail(session, "Live playback completion queue unavailable")
                     }
                 } else if (backgroundOwned && hadNativeAudio) {
                     continuousReplyDraining = true
                     _state.value = _state.value.copy(isAiSpeaking = true, statusText = "Finishing audio")
-                    if (playbackQueue?.trySend(playbackEpoch to ByteArray(0))?.isSuccess != true)
+                    if (playbackQueue?.offer(playbackEpoch, ByteArray(0)) != true)
                         fail(session, "Live continuous playback completion queue unavailable")
                 } else {
                     _state.value = _state.value.copy(isAiSpeaking = false, statusText = "Listening...")
@@ -1440,7 +1481,7 @@ class GeminiLiveDuplexEngine(
     private fun initPlayback() {
         var track = createPlaybackTrack()
         audioTrack = track
-        val queue = Channel<Pair<Long, ByteArray>>(32)
+        val queue = LivePlaybackBuffer()
         playbackQueue = queue
         val playbackSession = session
         playbackJob = scope.launch(playbackDispatcher) {
@@ -1449,7 +1490,8 @@ class GeminiLiveDuplexEngine(
             var recoveryAttempts = 0
             var firstWriteAt = 0L
             var playbackProgressLogged = false
-            for ((epoch, pcm) in queue) {
+            for ((epoch, pcm) in queue.frames) {
+                queue.consumed(pcm)
                 if (epoch != playbackEpoch || playbackSession != session) continue
                 if (!isAllowed()) { fail(playbackSession, "Live session paused by privacy policy"); break }
                 if (epoch != countedEpoch) {
@@ -1600,8 +1642,7 @@ class GeminiLiveDuplexEngine(
 
     private fun interruptPlayback() {
         ++playbackEpoch
-        val q = playbackQueue
-        if (q != null) while (q.tryReceive().isSuccess) {}
+        playbackQueue?.discardPending()
         runCatching { audioTrack?.pause(); audioTrack?.flush(); audioTrack?.play() }
     }
 
