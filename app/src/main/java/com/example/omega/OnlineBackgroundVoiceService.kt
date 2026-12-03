@@ -711,7 +711,7 @@ class OnlineBackgroundVoiceService : Service() {
                     prefs.settings.value.languageTag != liveLanguageAtStart || prefs.settings.value.geminiTtsVoice != liveVoiceAtStart))
                     returnToWake("Live audio paused")
                 if (!prefs.settings.value.geminiEnabled && phase in listOf("Listening", "Thinking", "Speaking", "Live")) returnToWake("Gemini disabled — offline wake standby")
-                if (phase in listOf("Thinking", "Speaking", "Live") && replyDeadline != 0L && now >= replyDeadline) {
+                if (phase in listOf("Thinking", "Speaking") && replyDeadline != 0L && now >= replyDeadline) {
                     voiceFailure("Reply deadline exceeded during " + phase)
                     returnToWake("Reply timed out — rearming wake")
                 }

@@ -260,7 +260,7 @@ class GeminiLiveDuplexEngine(
     private val appContext = context.applicationContext
     private val httpClient = OkHttpClient.Builder()
         .readTimeout(0, TimeUnit.MILLISECONDS)
-        .pingInterval(20, TimeUnit.SECONDS)
+        .pingInterval(12, TimeUnit.SECONDS)
         .build()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO +
@@ -933,7 +933,7 @@ class GeminiLiveDuplexEngine(
                 val evidence = try {
                     // Only the final current user transcript authorizes a public lookup.
                     // Wait for ASR completion without leaving the existing Live socket.
-                    val confirmed = withTimeoutOrNull(5_000L) {
+                    val confirmed = withTimeoutOrNull(900L) {
                         var current = ""
                         while (current.isBlank()) {
                             val active = synchronized(this@GeminiLiveDuplexEngine) {
@@ -948,7 +948,7 @@ class GeminiLiveDuplexEngine(
                     }.orEmpty().ifBlank { call.query.trim() }
                     if (!SmartAiTaskRouter.safeAutomaticVoiceSearch(confirmed) ||
                         !SmartAiTaskRouter.isPublicVoiceLookup(confirmed)) null
-                    else withTimeoutOrNull(35_000L) {
+                    else withTimeoutOrNull(12_000L) {
                         if (!searchAllowed()) null else executor(confirmed).getOrNull()
                             ?.takeIf { it.sources.isNotEmpty() }
                     }
@@ -1447,7 +1447,7 @@ class GeminiLiveDuplexEngine(
     private fun initPlayback() {
         var track = createPlaybackTrack()
         audioTrack = track
-        val queue = Channel<Pair<Long, ByteArray>>(32)
+        val queue = Channel<Pair<Long, ByteArray>>(256)
         playbackQueue = queue
         val playbackSession = session
         playbackJob = scope.launch(playbackDispatcher) {
