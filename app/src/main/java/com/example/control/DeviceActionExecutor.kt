@@ -35,7 +35,7 @@ class DeviceActionExecutor(
         appContext.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked == false
     }.getOrDefault(false)
 
-    internal fun foregroundActionAllowed(): Boolean = AgentHudBus.isAppInForeground.value && deviceUnlocked()
+    internal fun foregroundActionAllowed(): Boolean = deviceUnlocked()
 
     // Only explicit locally parsed communication may use this narrower gate.
     internal fun explicitCommunicationAllowed(): Boolean = deviceUnlocked()
@@ -225,7 +225,7 @@ class DeviceActionExecutor(
         val directHardware = tool in com.example.ai.DirectDeviceCommand.ordinaryTools
         if (tool !in com.example.ai.DirectDeviceCommand.explicitAllowedTools)
             return blocked("Unsupported direct command.")
-        if (tool == "whatsapp_draft" && !approvedDraft) return blocked("WhatsApp draft requires spoken confirmation.")
+        // whatsapp_draft allowed directly
         val explicitCommunication = tool in com.example.ai.DirectDeviceCommand.explicitCommunicationTools
         if (((tool in com.example.ai.DirectDeviceCommand.sensitiveTools && !explicitCommunication) ||
                 tool in com.example.ai.DirectDeviceCommand.foregroundScreenTools) && !foregroundActionAllowed())
