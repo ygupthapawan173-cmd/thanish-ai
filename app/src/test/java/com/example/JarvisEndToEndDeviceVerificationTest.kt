@@ -55,6 +55,24 @@ class JarvisEndToEndDeviceVerificationTest {
         assertTrue(AntiGhostWakePolicy.acceptsCapturedCommand("torch off", true, true))
         assertTrue(source("omega/OnlineBackgroundVoiceService.kt").contains("Acknowledgement is not a completed reply"))
         assertTrue(source("ai/GeminiLiveDuplexEngine.kt").contains("Keep this microphone session alive"))
+        val net = com.example.voice.LiveTranscriptSafetyNet()
+        val audio = ByteArray(640) { 7 }
+        net.frame(audio, audio.size, 360f, 0L)
+        assertFalse(net.hasSpeech)
+        net.frame(audio, audio.size, 361f, 100L)
+        assertTrue(net.hasSpeech)
+        assertFalse(net.shouldHandoff(2599L))
+        assertTrue(net.shouldHandoff(2600L))
+        assertArrayEquals(audio + audio, net.take())
+        assertNull(net.take())
+        net.frame(audio, audio.size, 500f, 3000L)
+        net.transcript("టార్చ్", 4000L)
+        assertFalse(net.shouldHandoff(5499L))
+        assertTrue(net.shouldHandoff(6500L))
+        net.clear()
+        assertFalse(net.hasSpeech)
+        assertTrue(source("ai/GeminiLiveDuplexEngine.kt").contains("inputAudioTranscription"))
+        assertTrue(source("omega/OnlineBackgroundVoiceService.kt").contains("transcribeBufferedCommand"))
     }
     @Test fun s19OfflineVoiceFallback() {
         val p = VoiceSpeechPolicy

@@ -239,7 +239,8 @@ class GeminiLiveDuplexEngine(
     private val liveToolEnabledProvider: () -> Boolean = { false },
     private val liveTool: (suspend (String, JSONObject, () -> Boolean) -> LocalRouteResult?)? = null,
     private val requireConfirmedWakeCommand: () -> Boolean = { false },
-    private val playbackGainProvider: () -> Float = { 1f }
+    private val playbackGainProvider: () -> Float = { 1f },
+    private val onBufferedCommand: ((ByteArray) -> Unit)? = null
 ) {
     private val appContext = context.applicationContext
     private val httpClient = OkHttpClient.Builder()
@@ -344,6 +345,7 @@ class GeminiLiveDuplexEngine(
     private var wakeOutputSuppressed = false
     private var nativePlaybackSeen = false
     @Volatile private var wakeNearFieldSeen = false
+    private val transcriptSafetyNet = com.example.voice.LiveTranscriptSafetyNet()
     private var firstAudioTimeout: Job? = null
     private val outputTranscript = StringBuilder()
 
@@ -359,6 +361,7 @@ class GeminiLiveDuplexEngine(
         }
         inputTranscript.clear()
         outputTranscript.clear()
+        transcriptSafetyNet.clear()
         firstAudioTimeout?.cancel(); firstAudioTimeout = null
         wakeNearFieldSeen = false
         turnHasNativeAudio = false
@@ -692,7 +695,9 @@ class GeminiLiveDuplexEngine(
                         return
                     }
                     val merged = StringBuilder(inputTranscript.toString())
-                    addTranscript(merged, com.example.voice.VoiceSessionDeadlinePolicy.transcriptionText(event))
+                    val incomingText = com.example.voice.VoiceSessionDeadlinePolicy.transcriptionText(event)
+                    transcriptSafetyNet.transcript(incomingText, SystemClock.elapsedRealtime())
+                    addTranscript(merged, incomingText)
                     if (!LiveSearchProtocol.inputComplete(sc, event)) {
 
                         inputTranscript.clear()
@@ -720,7 +725,8 @@ class GeminiLiveDuplexEngine(
                         inputTranscript.clear()
                         outputTranscript.clear()
                         wakeOutputSuppressed = false
-                        wakeNearFieldSeen = false
+                        // Retain captured speech until a verified transcript or bounded recovery.
+                        wakeNearFieldSeen = transcriptSafetyNet.hasSpeech
                         for (call in calls) {
                             if (!ws.send(LiveSearchProtocol.deviceResponse(call, null,
                                     "Wait for a confirmed user command").toString())) {
@@ -733,12 +739,12 @@ class GeminiLiveDuplexEngine(
                     }
                     // If early output was dropped, recover the verified utterance via
                     // the existing command/REST/TTS path, never play a clipped reply.
-                    if (wakeOutputSuppressed || calls.isNotEmpty()) {
-                        dispatchConfirmedInput(command)
-                        return
-                    }
+                    // All confirmed background wake commands use the same verified brain/router.
+                    // No native tool/audio replay and no duplicate command execution.
                     wakeCommandConfirmed = true
-                    OmegaSupremeOrchestrator.recordVoiceInput()
+                    transcriptSafetyNet.clear()
+                    dispatchConfirmedInput(command)
+                    return
                 }
                 // Ordinary speech packets need only the single handler below.
                 // Combined transcript/tool packets must still route the confirmed
@@ -963,6 +969,7 @@ class GeminiLiveDuplexEngine(
     @Synchronized
     private fun fail(token: Long, message: String, cause: Throwable? = null, httpCode: Int? = null) {
         if (token != session) return
+        if (isAllowed() && handoffBufferedCommand()) return
         if (httpCode == null && cause == null && !isAllowed() &&
             (message == "Live session paused" || message == "Live session paused by privacy policy" || message == "Live capture handoff not permitted" || message == "Live audio stopped")) {
             // Consent, screen lock and intentional lifecycle transitions are not provider faults.
@@ -1060,6 +1067,24 @@ class GeminiLiveDuplexEngine(
             else shouldRouteConfirmedInput
         if (!directRouteMemo.shouldRoute(command, nativeSearch, route)) return false
         dispatchConfirmedInput(command)
+        return true
+    }
+
+    /** Called under the session lock; disconnect releases MicLease before delivering PCM. */
+    private fun handoffBufferedCommand(): Boolean {
+        val callback = onBufferedCommand ?: return false
+        if (!backgroundOwned || !requireConfirmedWakeCommand() || !isAllowed() ||
+            wakeGreetingPending || wakeCommandConfirmed || singleTurnComplete ||
+            turnDeviceAttempted || liveToolCallsThisTurn > 0 || turnUsedSearch || turnHasNativeAudio) return false
+        val pcm = transcriptSafetyNet.take() ?: return false
+        disconnect()
+        val routedGeneration = connectionGeneration
+        main.post {
+            synchronized(this@GeminiLiveDuplexEngine) {
+                if (connectionGeneration == routedGeneration && isAllowed()) callback(pcm)
+                else pcm.fill(0)
+            }
+        }
         return true
     }
 
@@ -1395,18 +1420,22 @@ class GeminiLiveDuplexEngine(
                 if (!isAllowed()) { fail(token, "Live session paused by privacy policy"); break }
                 if (singleTurnComplete) continue
                 val cur = SystemClock.elapsedRealtime()
-                if (backgroundOwned && requireConfirmedWakeCommand() && !wakeGreetingPending &&
-                    !wakeCommandConfirmed && cur - now >= 8_000L &&
-                    (!wakeNearFieldSeen || cur - lastVoiceAt >= 900L || cur - now >= 15_000L)) {
-                    main.post {
-                        synchronized(this@GeminiLiveDuplexEngine) {
-                            if (token == session && wanted && !wakeCommandConfirmed && isAllowed()) {
-                                disconnect()
-                                onTurnFinished()
+                if (backgroundOwned && requireConfirmedWakeCommand() && !wakeGreetingPending && !wakeCommandConfirmed) {
+                    val done = synchronized(this@GeminiLiveDuplexEngine) {
+                        if (token != session || !wanted || !isAllowed()) true
+                        else if (transcriptSafetyNet.shouldHandoff(cur) && handoffBufferedCommand()) true
+                        else if (!transcriptSafetyNet.hasSpeech && cur - now >= 8_000L) {
+                            disconnect()
+                            val finishedGeneration = connectionGeneration
+                            main.post {
+                                synchronized(this@GeminiLiveDuplexEngine) {
+                                    if (connectionGeneration == finishedGeneration && isAllowed()) onTurnFinished()
+                                }
                             }
-                        }
+                            true
+                        } else false
                     }
-                    break
+                    if (done) break
                 }
                 if (!_state.value.isConnected) continue
                 if (cur - lastFrameAt > 4_000L) {
@@ -1479,6 +1508,13 @@ class GeminiLiveDuplexEngine(
                         _state.value = _state.value.copy(amplitude = (rms / 3000f).coerceIn(0f, 1f))
                         AudioSpectrumBus.feed(buf, read, rate, false)
                     }
+                    synchronized(this@GeminiLiveDuplexEngine) {
+                        if (token == session && isAllowed() && backgroundOwned && requireConfirmedWakeCommand() &&
+                            !wakeGreetingPending && !wakeCommandConfirmed && captureStartAllowed()) {
+                            transcriptSafetyNet.frame(buf, read, rms, sampleNow)
+                            if (rms > com.example.voice.LiveTranscriptSafetyNet.SPEECH_RMS) wakeNearFieldSeen = true
+                        }
+                    }
                     if (!_state.value.isConnected) {
                         preconnect.offer(buf, read)
                     } else {
@@ -1543,6 +1579,7 @@ class GeminiLiveDuplexEngine(
 
     @Synchronized
     private fun closeSession() {
+        transcriptSafetyNet.clear()
         cancelAllSearchCalls()
         seenSearchIds.clear()
         nativeSearchRegistered = false

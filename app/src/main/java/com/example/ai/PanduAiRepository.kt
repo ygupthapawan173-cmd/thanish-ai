@@ -1272,10 +1272,57 @@ class PanduAiRepository(
         return result.takeIf { GeminiModelSelectionPolicy.estimatedTokens(it.toString()) <= 11_500 }
     }
 
-    private suspend fun postGemini(apiKey: String, model: String, payload: JSONObject): JSONObject {
+    /** Recover the already captured utterance, never start a second microphone or execute tools. */
+    internal suspend fun transcribeBufferedCommand(pcm: ByteArray, language: String, allowed: () -> Boolean): Result<String> = withContext(Dispatchers.IO) {
+        if (pcm.size !in 2..com.example.voice.LiveTranscriptSafetyNet.MAX_BYTES || pcm.size % 2 != 0 || !allowed()) {
+            return@withContext Result.failure(IOException("Buffered speech unavailable or not authorized"))
+        }
+        val wav = java.nio.ByteBuffer.allocate(44 + pcm.size).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray(Charsets.US_ASCII)); putInt(36 + pcm.size)
+            put("WAVEfmt ".toByteArray(Charsets.US_ASCII)); putInt(16)
+            putShort(1); putShort(1); putInt(16000); putInt(32000); putShort(2); putShort(16)
+            put("data".toByteArray(Charsets.US_ASCII)); putInt(pcm.size); put(pcm)
+        }.array()
+        try {
+            val instruction = com.example.voice.VoiceSpeechPolicy.transcriptionInstruction(language) +
+                " Return only the exact spoken utterance, no answer or commentary. If no intelligible speech, return an empty response."
+            val payload = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user")
+                .put("parts", JSONArray().put(JSONObject().put("text", instruction))
+                    .put(JSONObject().put("inline_data", JSONObject().put("mime_type", "audio/wav")
+                        .put("data", android.util.Base64.encodeToString(wav, android.util.Base64.NO_WRAP)))))))
+                .put("generationConfig", JSONObject().put("temperature", 0).put("maxOutputTokens", 512))
+            for (slot in slotManager.getOrderedChatSlots().take(2)) {
+                if (!allowed()) throw CancellationException("Buffered speech consent revoked")
+                val models = try { geminiQueue(slot, "", true) }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: IOException) { continue }
+                // Gemma is text-only in this app; only discovered policy-approved Gemini audio-capable Flash models.
+                val model = models.firstOrNull { it.startsWith("gemini-") &&
+                    GeminiModelSelectionPolicy.canonical(it).contains("flash") && !cooling(slot, it) } ?: continue
+                if (!allowed()) throw CancellationException("Buffered speech consent revoked")
+                try {
+                    val text = extractGeminiText(postGemini(slot.apiKey, model, payload,
+                        budgetTokens = 4096)).trim()
+                    if (!allowed()) throw CancellationException("Buffered speech consent revoked")
+                    if (text.isNotBlank()) return@withContext Result.success(text.take(1000))
+                    // Empty provider output is not a command.
+                    return@withContext Result.failure(IOException("Buffered transcription returned no text"))
+                } catch (e: IOException) {
+                    val message = e.message.orEmpty()
+                    if (GeminiModelSelectionPolicy.isQuota(message)) {
+                        if (!message.contains("local model budget")) markQuota(slot, model, message)
+                    } else markUnavailable(slot, model, message)
+                }
+            }
+            Result.failure(IOException("No eligible free buffered transcription result"))
+        } finally { wav.fill(0) }
+    }
+
+    private suspend fun postGemini(apiKey: String, model: String, payload: JSONObject,
+        budgetTokens: Int = GeminiModelSelectionPolicy.estimatedTokens(payload.toString())): JSONObject {
         if (!settingsProvider().geminiEnabled) throw CancellationException("Gemini disabled")
         if (!GeminiModelSelectionPolicy.isFreeTextModel(model) || !GeminiModelSelectionPolicy.runtimeEligible(model)) throw IOException("Gemini model excluded by free account policy")
-        if (!GeminiModelSelectionPolicy.requestBudget.reserve(model, GeminiModelSelectionPolicy.estimatedTokens(payload.toString()))) throw IOException("HTTP 429 local model budget exhausted")
+        if (!GeminiModelSelectionPolicy.requestBudget.reserve(model, budgetTokens)) throw IOException("HTTP 429 local model budget exhausted")
         val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
         val req = Request.Builder()
             .url(url)

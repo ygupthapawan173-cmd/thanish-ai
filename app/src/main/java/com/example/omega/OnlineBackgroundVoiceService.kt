@@ -539,6 +539,7 @@ class OnlineBackgroundVoiceService : Service() {
                     accept(command)
                 }
             },
+            onBufferedCommand = { pcm -> recoverBufferedCommand(pcm) },
             onAuthRejected = { key, code ->
                 slotManager.slots.value.filter { it.provider == com.example.data.SlotProvider.GEMINI && it.apiKey == key }
                     .forEach { slotManager.recordOutcome(it.id, code, 0L) }
@@ -663,7 +664,8 @@ class OnlineBackgroundVoiceService : Service() {
                     voiceFailure("Gemini Live connection setup exceeded wake budget")
                     recoverLiveCapture()
                 }
-                if (phase == "Listening" && listenDeadline != 0L && now >= listenDeadline) {
+                if (phase == "Buffered transcription" && !allowedOnlineAction()) returnToWake("Voice paused by privacy or network policy")
+                if (phase in listOf("Listening", "Buffered transcription") && listenDeadline != 0L && now >= listenDeadline) {
                     voiceFailure("Command capture deadline exceeded")
                     returnToWake("Listening for Hey JARVIS")
                 }
@@ -752,6 +754,38 @@ class OnlineBackgroundVoiceService : Service() {
             }
             // Existing watchdog handles delayed recovery; task removal must not shorten error backoff.
             if (phase == "Wake idle" && offlineWake == null && SystemClock.elapsedRealtime() >= retryAt && offlineWakeAllowed()) armWake()
+        }
+    }
+
+    private fun recoverBufferedCommand(pcm: ByteArray) {
+        if (phase != "Live" || ackPlaying || !allowedOnlineAction()) { pcm.fill(0); return }
+        phase = "Buffered transcription"
+        liveSetupDeadline = 0L
+        replyDeadline = 0L
+        listenDeadline = SystemClock.elapsedRealtime() + 18_000L
+        _serviceLiveState.value = null
+        liveKey = ""
+        voiceStage("Live transcript deadline: recovering original PCM via free REST transcription")
+        publish("Listening for command...")
+        val token = ++responseGeneration
+        responseJob = scope.launch {
+            try {
+                val result = withTimeoutOrNull(15_000L) {
+                    repository.transcribeBufferedCommand(pcm, prefs.settings.value.languageTag) {
+                        started && !closed && phase == "Buffered transcription" && token == responseGeneration && allowedOnlineAction()
+                    }
+                }
+                if (token != responseGeneration || phase != "Buffered transcription" || !allowedOnlineAction()) return@launch
+                val text = result?.getOrNull().orEmpty()
+                if (text.isBlank()) {
+                    voiceFailure("Buffered transcription unavailable — no command executed")
+                    returnToWake("Listening for Hey JARVIS")
+                } else {
+                    voiceStage("Confirmed Live transcript routed to command pipeline (buffered recovery)")
+                    phase = "Listening"
+                    accept(text)
+                }
+            } finally { pcm.fill(0) }
         }
     }
 

@@ -58,3 +58,61 @@ internal object VoiceSessionDeadlinePolicy {
         if (room > 0) target.append(text.take(room))
     }
 }
+
+/** Single-microphone, bounded in-memory PCM recovery. Caller serializes session ownership. */
+internal class LiveTranscriptSafetyNet {
+    companion object {
+        const val SPEECH_RMS = 360f
+        const val TRANSCRIPT_MS = 2_500L
+        const val SILENCE_MS = 900L
+        const val MAX_CAPTURE_MS = 15_000L
+        const val MAX_BYTES = 512_000
+        private const val PRE_ROLL_BYTES = 16_000
+    }
+    private val pcm = ByteArray(MAX_BYTES)
+    private var size = 0
+    private var firstSpeech = -1L
+    private var lastSpeech = -1L
+    private var lastTranscript = -1L
+    private var pending = false
+    val hasSpeech: Boolean get() = firstSpeech >= 0L
+
+    fun frame(bytes: ByteArray, count: Int, rms: Float, now: Long) {
+        if (count <= 0 || count > bytes.size || count % 2 != 0 || now < 0L) return
+        if (rms.isFinite() && rms > SPEECH_RMS) {
+            if (!hasSpeech) firstSpeech = now
+            lastSpeech = now
+        }
+        if (!hasSpeech) {
+            val n = minOf(count, PRE_ROLL_BYTES)
+            val retain = minOf(size, PRE_ROLL_BYTES - n)
+            pcm.copyInto(pcm, 0, size - retain, size)
+            bytes.copyInto(pcm, retain, count - n, count)
+            size = retain + n
+        } else {
+            val n = minOf(count, pcm.size - size)
+            bytes.copyInto(pcm, size, 0, n)
+            size += n
+        }
+    }
+    fun transcript(text: String, now: Long) {
+        if (hasSpeech && text.isNotBlank()) lastTranscript = now
+    }
+    fun shouldHandoff(now: Long): Boolean {
+        if (!hasSpeech) return false
+        // Missing first transcript OR a partial transcript whose final event never arrives.
+        if (lastTranscript < firstSpeech && now - firstSpeech >= TRANSCRIPT_MS ||
+            lastTranscript >= firstSpeech && now - maxOf(lastSpeech, lastTranscript) >= TRANSCRIPT_MS) pending = true
+        return (pending && now - lastSpeech >= SILENCE_MS) ||
+            now - firstSpeech >= MAX_CAPTURE_MS || size == pcm.size
+    }
+    fun take(): ByteArray? {
+        val result = if (hasSpeech && size > 0) pcm.copyOf(size) else null
+        clear()
+        return result
+    }
+    fun clear() {
+        pcm.fill(0)
+        size = 0; firstSpeech = -1L; lastSpeech = -1L; lastTranscript = -1L; pending = false
+    }
+}
