@@ -917,10 +917,34 @@ class OnlineBackgroundVoiceService : Service() {
                 val explicitRoutine = explicitPlan?.singleOrNull()?.tool == "run_routine" &&
                     AgentHudBus.isAppInForeground.value
                 val unifiedControl = com.example.control.DeviceControlEngine.isSupportedCommand(command)
+                val explicitPlan = com.example.ai.DirectDeviceCommand.parsePlan(command)
+                val ordinaryCommand = explicitPlan?.all {
+                    it.tool in com.example.ai.DirectDeviceCommand.ordinaryTools
+                } == true
+                val explicitCommunication = explicitPlan?.singleOrNull()?.tool in
+                    com.example.ai.DirectDeviceCommand.explicitCommunicationTools
+                val explicitRoutine = explicitPlan?.singleOrNull()?.tool == "run_routine" &&
+                    AgentHudBus.isAppInForeground.value
+                val unifiedControl = com.example.control.DeviceControlEngine.isSupportedCommand(command)
                 repository.answerBackgroundQuestion(command.take(1_000), allowExplicitLocal = {
                     allowedOnlineAction() && HandsFreeWakePolicy.localActionAllowed(screenReady(), lockedVoiceSession,
-                        !ordinaryCommand && !explicitCommunication && !explicitRoutine && prefs.settings.value.biometricSafetyLock) && !unifiedControl)
+                        !ordinaryCommand && !explicitCommunication && !explicitRoutine && prefs.settings.value.biometricSafetyLock && !unifiedControl)
                 }) { partial ->
+                    main.post {
+                        if (responseToken == responseGeneration && !streamFinalized && allowedOnlineAction() &&
+                            prefs.settings.value.autoSpeak && phase in listOf("Thinking", "Speaking")) {
+                            if (!streamStarted) {
+                                phase = "Speaking"
+                                publish("Speaking Telugu/English reply")
+                                tts.configure(TeluguVoiceReplies.effectiveLocale(prefs.settings.value.languageTag, utterance = partial))
+                                tts.beginSentenceStream()
+                                streamStarted = true
+                            }
+                            if (tts.isSentenceStreamActive) tts.offerSentenceStream(partial)
+                        }
+                    }
+                }.getOrNull()
+            } { partial ->
                     main.post {
                         if (responseToken == responseGeneration && !streamFinalized && allowedOnlineAction() &&
                             prefs.settings.value.autoSpeak && phase in listOf("Thinking", "Speaking")) {
