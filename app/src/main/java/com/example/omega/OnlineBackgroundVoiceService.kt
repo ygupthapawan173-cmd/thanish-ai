@@ -908,10 +908,18 @@ class OnlineBackgroundVoiceService : Service() {
             var streamStarted = false
             var streamFinalized = false
             val reply = withTimeoutOrNull(45_000L) {
+                val explicitPlan = com.example.ai.DirectDeviceCommand.parsePlan(command)
+                val ordinaryCommand = explicitPlan?.all {
+                    it.tool in com.example.ai.DirectDeviceCommand.ordinaryTools
+                } == true
+                val explicitCommunication = explicitPlan?.singleOrNull()?.tool in
+                    com.example.ai.DirectDeviceCommand.explicitCommunicationTools
+                val explicitRoutine = explicitPlan?.singleOrNull()?.tool == "run_routine" &&
+                    AgentHudBus.isAppInForeground.value
                 val unifiedControl = com.example.control.DeviceControlEngine.isSupportedCommand(command)
                 repository.answerBackgroundQuestion(command.take(1_000), allowExplicitLocal = {
                     allowedOnlineAction() && HandsFreeWakePolicy.localActionAllowed(screenReady(), lockedVoiceSession,
-                        !unifiedControl && prefs.settings.value.biometricSafetyLock)
+                        !ordinaryCommand && !explicitCommunication && !explicitRoutine && prefs.settings.value.biometricSafetyLock) && !unifiedControl)
                 }) { partial ->
                     main.post {
                         if (responseToken == responseGeneration && !streamFinalized && allowedOnlineAction() &&
