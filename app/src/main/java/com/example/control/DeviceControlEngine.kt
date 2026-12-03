@@ -3,15 +3,15 @@ package com.example.control
 import com.example.ai.DirectDeviceCommand
 
 /**
- * Push 2: Unified Device Control Engine (Non-Invasive Facade).
- * Handles both hardware/app controls and explicit communication controls (WhatsApp, Calls, SMS)
- * without touching wake-word, microphone lease, or audio playback queues.
+ * Push 3: Full Unified Device Control Engine (Non-Invasive Facade).
+ * Covers hardware/app, communication, routines, and all custom/screen commands
+ * defined in DirectDeviceCommand.explicitAllowedTools without touching the voice pipeline.
  */
 object DeviceControlEngine {
     @Volatile
     var enabled: Boolean = true
 
-    enum class Domain { HARDWARE_APP, COMMUNICATION }
+    enum class Domain { HARDWARE_APP, COMMUNICATION, ROUTINE, CUSTOM_CONTROL }
 
     sealed class ControlResult {
         data class Handled(
@@ -31,6 +31,8 @@ object DeviceControlEngine {
         return when {
             plan.all { it.tool in DirectDeviceCommand.ordinaryTools } -> Domain.HARDWARE_APP
             plan.singleOrNull()?.tool in DirectDeviceCommand.explicitCommunicationTools -> Domain.COMMUNICATION
+            plan.singleOrNull()?.tool == "run_routine" -> Domain.ROUTINE
+            plan.all { it.tool in DirectDeviceCommand.explicitAllowedTools } -> Domain.CUSTOM_CONTROL
             else -> null
         }
     }
