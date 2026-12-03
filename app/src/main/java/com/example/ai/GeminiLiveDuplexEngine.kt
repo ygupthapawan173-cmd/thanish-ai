@@ -932,8 +932,12 @@ class GeminiLiveDuplexEngine(
                         current
                     }.orEmpty()
                     if (!SmartAiTaskRouter.safeAutomaticVoiceSearch(confirmed) ||
-                        !SmartAiTaskRouter.isPublicVoiceLookup(confirmed)) null
-                    else withTimeoutOrNull(35_000L) {
+                        !SmartAiTaskRouter.isPublicVoiceLookup(confirmed)) {
+                        CrashRecoveryHandler.recordRecoverable(appContext, "Gemini Live search authorization",
+                            if (confirmed.isBlank()) "Final user transcript unavailable before search deadline"
+                            else "Confirmed transcript did not authorize a public lookup")
+                        null
+                    } else withTimeoutOrNull(35_000L) {
                         if (!searchAllowed()) null else executor(confirmed).getOrNull()
                             ?.takeIf { it.sources.isNotEmpty() }
                     }
@@ -1103,7 +1107,9 @@ class GeminiLiveDuplexEngine(
         if (authCode != null && rejectedKey.isNotBlank()) main.post { onAuthRejected(rejectedKey, authCode) }
         val failedModel = _state.value.activeModel
         val attemptedTool = turnDeviceAttempted || liveToolCallsThisTurn > 0 || turnUsedSearch
-        val emptyWakeTurn = backgroundOwned && requireConfirmedWakeCommand() &&
+        // No confirmed transcript: avoid reopening a recorder for silence,
+        // including in continuous native mode.
+        val emptyWakeTurn = backgroundOwned &&
             message in setOf("Live turn completed without audio", "Live first audio deadline exceeded") &&
             confirmedDeviceInput.isBlank()
         val recaptureAllowed = !singleTurnComplete && !attemptedTool && !turnHasNativeAudio && !emptyWakeTurn
@@ -1352,6 +1358,8 @@ class GeminiLiveDuplexEngine(
                         _state.value = _state.value.copy(isAiSpeaking = false, statusText = "Listening for command")
                         return
                     }
+                    // Recover an existing verified speech buffer before reopening capture.
+                    if (handoffBufferedCommand()) return
                     fail(session, "Live turn completed without audio")
                     return
                 }

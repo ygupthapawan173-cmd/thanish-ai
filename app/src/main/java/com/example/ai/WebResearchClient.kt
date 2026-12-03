@@ -283,16 +283,30 @@ internal class WebResearchClient(private val context: Context? = null) {
         if ((searchBlockedUntil[provider] ?: 0L) > System.currentTimeMillis()) {
             throw IOException("Search source cooling down")
         }
-        val request = Request.Builder().url(url).header("User-Agent", searchAgent)
-            .header("Accept", accept).get().build()
-        return builtInSearchClient.newCall(request).awaitParsed { response ->
-            if (response.code == 403 || response.code == 429) {
-                val seconds = response.header("Retry-After")?.toLongOrNull()?.coerceIn(60L, 86400L) ?: 60L
-                searchBlockedUntil[provider] = System.currentTimeMillis() + seconds * 1000L
+        var current = url
+        // Keep global redirects disabled, including all credentialed requests.
+        for (hop in 0..2) {
+            val request = Request.Builder().url(current).header("User-Agent", searchAgent)
+                .header("Accept", accept).get().build()
+            val result: Pair<okhttp3.HttpUrl?, String?> = builtInSearchClient.newCall(request).awaitParsed { response ->
+                if (response.code == 403 || response.code == 429) {
+                    val seconds = response.header("Retry-After")?.toLongOrNull()?.coerceIn(60L, 86400L) ?: 60L
+                    searchBlockedUntil[provider] = System.currentTimeMillis() + seconds * 1000L
+                }
+                if (response.code in setOf(301, 302, 303, 307, 308)) {
+                    val next = if (provider == "Google News RSS" && hop < 2)
+                        allowedNewsRedirect(current, response.header("Location")) else null
+                    if (next == null) throw IOException("HTTP " + response.code + ": search redirect rejected")
+                    next to null
+                } else {
+                    if (!response.isSuccessful) throw IOException("HTTP " + response.code + ": search unavailable")
+                    null to response.boundedJsonText(512L * 1024L)
+                }
             }
-            if (!response.isSuccessful) throw IOException("HTTP " + response.code + ": search unavailable")
-            response.boundedJsonText(512L * 1024L)
+            result.second?.let { return it }
+            current = requireNotNull(result.first)
         }
+        throw IOException("Search redirect limit reached")
     }
 
     private fun publicUrl(base: String, vararg parameters: Pair<String, String>): okhttp3.HttpUrl =
@@ -547,7 +561,7 @@ internal class WebResearchClient(private val context: Context? = null) {
                 // treat a search index headline as a verified price or article body.
                 val feeds = coroutineScope {
                     val editions = if (query.any { it in '\u0C00'..'\u0C7F' })
-                        listOf("te-IN" to "IN:te") else listOf("en-IN" to "IN:en")
+                        listOf("te-IN" to "IN:te", "en-IN" to "IN:en") else listOf("en-IN" to "IN:en")
                     editions.map { (lang, edition) ->
                         async {
                             try {
@@ -692,8 +706,11 @@ internal class WebResearchClient(private val context: Context? = null) {
         val gathered = mutableListOf<WebResearchResult>()
         var last: Throwable = IOException("Search returned no grounding sources")
         val result = withTimeoutOrNull(if (multiSource) 23_000L else 17_000L) {
-            val groups = (if (tinyFishKey.isNotBlank() && SmartAiTaskRouter.safeAutomaticVoiceSearch(original.ifBlank { cleanQuery }))
-                listOf(listOf("TinySearch")) else emptyList()) + order.chunked(3)
+            // Start RSS alongside the configured free search slot; a slow
+            // TinySearch call must not consume the public fallback deadline.
+            val engines = (if (tinyFishKey.isNotBlank() && SmartAiTaskRouter.safeAutomaticVoiceSearch(original.ifBlank { cleanQuery }))
+                listOf("TinySearch") else emptyList()) + order
+            val groups = engines.distinct().chunked(3)
             for (group in groups) {
                 coroutineScope {
                     val results = Channel<Pair<String, Result<WebResearchResult>>>(group.size)
@@ -760,6 +777,10 @@ internal class WebResearchClient(private val context: Context? = null) {
             val failure = if (result == null) IOException("Search connection timed out") else last
             com.example.security.CrashRecoveryHandler.recordProviderFailure(
                 "keyless-search", "All public search providers", searchFailureDetail(failure))
+            if (tinyFishKey.isBlank()) context?.let {
+                com.example.security.CrashRecoveryHandler.recordRecoverable(it, "Web search configuration",
+                    "TinyFish search slot not configured; only Google News RSS is available")
+            }
             return@withContext Result.failure(failure)
         }
         val ranked = rankAndVerifySources(chosen.flatMap { it.sources })
@@ -804,6 +825,20 @@ internal class WebResearchClient(private val context: Context? = null) {
         Result.failure(IOException("Paid Deep Research is disabled; use Gemini grounded search"))
 
     companion object {
+        // Only the same public HTTPS RSS search origin and unchanged query.
+        internal fun allowedNewsRedirect(from: okhttp3.HttpUrl, location: String?): okhttp3.HttpUrl? {
+            if (location.isNullOrBlank()) return null
+            val next = from.resolve(location) ?: return null
+            fun rssEndpoint(url: okhttp3.HttpUrl): Boolean = url.isHttps &&
+                url.host == "news.google.com" && url.port == 443 &&
+                url.username.isEmpty() && url.password.isEmpty() &&
+                url.encodedPath in setOf("/rss/search", "/rss/search/") &&
+                url.fragment == null && url.queryParameterValues("q").size == 1 &&
+                !url.queryParameter("q").isNullOrBlank()
+            return next.takeIf { rssEndpoint(from) && rssEndpoint(it) &&
+                it.queryParameter("q") == from.queryParameter("q") && it != from }
+        }
+
         private val tinyBudget = FreeTinyFishBudget()
         private val googleGate = kotlinx.coroutines.sync.Mutex()
         private val googleBlockedUntil = java.util.concurrent.atomic.AtomicLong(0L)

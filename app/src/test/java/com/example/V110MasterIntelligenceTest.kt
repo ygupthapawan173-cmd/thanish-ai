@@ -612,6 +612,18 @@ class V110MasterIntelligenceTest {
         assertTrue(WebResearchClient.authorizedSearchEngineOrder("latest news").contains("Google News RSS"))
     }
 
+    @Test fun googleNewsRedirectIsBoundedToTheSamePublicQuery() {
+        val original = okhttp3.HttpUrl.Builder().scheme("https").host("news.google.com")
+            .addPathSegment("rss").addPathSegment("search").addQueryParameter("q", "ISRO news").build()
+        assertNotNull(WebResearchClient.allowedNewsRedirect(original, "/rss/search?q=ISRO%20news&hl=en-IN"))
+        assertNull(WebResearchClient.allowedNewsRedirect(original, "https://example.com/rss/search?q=ISRO%20news"))
+        assertNull(WebResearchClient.allowedNewsRedirect(original, "http://news.google.com/rss/search?q=ISRO%20news"))
+        assertNull(WebResearchClient.allowedNewsRedirect(original, "/rss/search?q=another"))
+        assertNull(WebResearchClient.allowedNewsRedirect(original, "/rss/search?q=ISRO%20news&q=extra"))
+        assertNull(WebResearchClient.allowedNewsRedirect(original, "/sorry/index?q=ISRO%20news"))
+        assertNull(WebResearchClient.allowedNewsRedirect(original, original.toString()))
+    }
+
     @Test fun omegaGroundingRequiresSupportedSegmentsNotJustLinks() {
         val parts = JSONArray().put(JSONObject().put("text", "Supported public fact. Unsupported claim."))
         val meta = JSONObject().put("groundingChunks", JSONArray().put(JSONObject().put("web",
