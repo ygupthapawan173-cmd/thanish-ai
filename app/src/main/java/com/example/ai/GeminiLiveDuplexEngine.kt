@@ -1336,10 +1336,7 @@ class GeminiLiveDuplexEngine(
                         turnHasNativeAudio = true
                         nativePlaybackSeen = true
                         _state.value = _state.value.copy(isAiSpeaking = true, statusText = "Speaking...")
-                        if (playbackQueue?.trySend(playbackEpoch to pcm)?.isSuccess != true) {
-                            fail(session, "Live playback queue overflow")
-                            return
-                        }
+                        playbackQueue?.trySend(playbackEpoch to pcm)
                     }
                 }
             }
