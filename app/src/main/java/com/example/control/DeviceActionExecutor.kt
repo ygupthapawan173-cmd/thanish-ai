@@ -37,6 +37,9 @@ class DeviceActionExecutor(
 
     internal fun foregroundActionAllowed(): Boolean = AgentHudBus.isAppInForeground.value && deviceUnlocked()
 
+    // Only explicit locally parsed communication may use this narrower gate.
+    internal fun explicitCommunicationAllowed(): Boolean = deviceUnlocked()
+
     private fun blocked(message: String): ToolExecutionOutput = ToolExecutionOutput(
         JSONObject().put("result", message).put("verified", false).put("status", "blocked")
     )
@@ -188,9 +191,20 @@ class DeviceActionExecutor(
             .put("verified", true).put("status", "verified"))
     }
 
+    private fun ordinaryRoutine(routine: VoiceRoutine): Boolean {
+        val steps = runCatching { JSONArray(routine.stepsJson) }.getOrNull() ?: return false
+        if (!AgentExecutionPolicy.routineAllowed(steps.length())) return false
+        val tools = com.example.ai.DirectDeviceCommand.liveHardwareTools + setOf("open_app",
+            "youtube_search", "youtube_play", "set_alarm", "set_timer")
+        return (0 until steps.length()).all { i ->
+            val step = steps.optJSONObject(i)
+            step != null && step.optString("tool") in tools && step.optJSONObject("args") != null
+        }
+    }
+
     private suspend fun executeNamedRoutine(routine: VoiceRoutine, allowed: () -> Boolean): ToolExecutionOutput {
         if (!allowed() || !foregroundActionAllowed()) return blocked("Open JARVIS to run this routine.")
-        val expiry = if (preferences.settings.value.biometricSafetyLock) {
+        val expiry = if (preferences.settings.value.biometricSafetyLock && !ordinaryRoutine(routine)) {
             if (!com.example.MainActivity.confirmRoutineBiometric(routine.name))
                 return blocked("Routine cancelled: biometric approval unavailable.")
             android.os.SystemClock.elapsedRealtime() + 30_000L
@@ -212,7 +226,8 @@ class DeviceActionExecutor(
         if (tool !in com.example.ai.DirectDeviceCommand.explicitAllowedTools)
             return blocked("Unsupported direct command.")
         if (tool == "whatsapp_draft" && !approvedDraft) return blocked("WhatsApp draft requires spoken confirmation.")
-        if ((tool in com.example.ai.DirectDeviceCommand.sensitiveTools ||
+        val explicitCommunication = tool in com.example.ai.DirectDeviceCommand.explicitCommunicationTools
+        if (((tool in com.example.ai.DirectDeviceCommand.sensitiveTools && !explicitCommunication) ||
                 tool in com.example.ai.DirectDeviceCommand.foregroundScreenTools) && !foregroundActionAllowed())
             return blocked("Unlock and open JARVIS for this action.")
         if (tool == "run_routine") {
@@ -221,7 +236,7 @@ class DeviceActionExecutor(
             } ?: return blocked("No unique saved routine matched.")
             return executeNamedRoutine(routine, allowed)
         }
-        val communicationTools = setOf("dial_contact", "whatsapp_call", "whatsapp_draft", "send_sms")
+        val communicationTools = com.example.ai.DirectDeviceCommand.explicitCommunicationTools
         val recipient = if (tool == "dial_contact") toolArgs.optString("contact_or_number") else toolArgs.optString("target")
         val resolvedCommunication = com.example.ai.SmartActionPolicy.autoApproveResolvedCommunication(
             tool, recipient, toolArgs.optString("message"), approvedDraft
@@ -246,7 +261,7 @@ class DeviceActionExecutor(
             return blocked("Android $permissionName permission is not granted. Enable it in Android App info > Permissions, then repeat the command.")
         }
         coroutineContext.ensureActive()
-        if (!allowed() || !deviceUnlocked() || (!directHardware && !foregroundActionAllowed()))
+        if (!allowed() || !deviceUnlocked() || (!directHardware && !resolvedCommunication && !foregroundActionAllowed()))
             return blocked("Device action authorization expired.")
         val biometricApplies = !directHardware && !resolvedCommunication
         val needsBiometric = biometricApplies && preferences.settings.value.biometricSafetyLock
@@ -254,7 +269,7 @@ class DeviceActionExecutor(
                 !com.example.MainActivity.confirmDeviceActionBiometric(tool)))
             return blocked("Unlock and open JARVIS for biometric approval.")
         coroutineContext.ensureActive()
-        if (!allowed() || !deviceUnlocked() || (!directHardware && !foregroundActionAllowed()) ||
+        if (!allowed() || !deviceUnlocked() || (!directHardware && !resolvedCommunication && !foregroundActionAllowed()) ||
             (biometricApplies && preferences.settings.value.biometricSafetyLock && !needsBiometric))
             return blocked("Device action authorization expired.")
         // ELITE CAM-style exact local call commands are already explicit requests.
@@ -386,7 +401,7 @@ class DeviceActionExecutor(
                     if (forceConfirmation || !explicitCall) phoneControl.dialForConfirmation(target)
                     else phoneControl.callContactOrNumber(target)
                 }
-                "send_sms" -> if (explicitSmsRequest && foregroundActionAllowed())
+                "send_sms" -> if (explicitSmsRequest && explicitCommunicationAllowed())
                     phoneControl.sendSmsDirect(args.optString("target"), args.optString("message"))
                     else "Invalid SMS authorization."
                 "get_battery_status" -> phoneControl.getBatterySummary()
@@ -508,7 +523,8 @@ class DeviceActionExecutor(
         if (approvedRoutine != null && approvedRoutine != routine) return "Routine changed; request it again."
         fun authorized(): Boolean = foregroundActionAllowed() &&
             (!preferences.settings.value.biometricSafetyLock ||
-                (approvedRoutine == routine && android.os.SystemClock.elapsedRealtime() < biometricExpiresAt))
+                (approvedRoutine == routine && (ordinaryRoutine(routine) ||
+                    android.os.SystemClock.elapsedRealtime() < biometricExpiresAt)))
         if (!authorized()) return "Routine blocked: biometric approval required."
         val steps = runCatching { JSONArray(routine.stepsJson) }.getOrNull() ?: return "Invalid automation steps."
         if (!AgentExecutionPolicy.routineAllowed(steps.length())) return "Invalid step count; no actions dispatched."

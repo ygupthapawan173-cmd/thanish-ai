@@ -218,7 +218,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         onTurnFinished = { OnlineBackgroundVoiceService.foregroundReleased() },
         shouldRouteConfirmedInput = { repository.requiresCommandRouting(it) },
         shouldRouteWithNativeSearch = { repository.requiresCommandRouting(it, preferNativeSearch = true) },
-        searchEnabledProvider = { preferences.settings.value.webSearchGrounding && !preferences.settings.value.zeroQuotaWebSearch },
+        searchEnabledProvider = { preferences.settings.value.webSearchGrounding },
         searchTool = { query -> repository.searchLiveWeb(query) },
         deviceEnabledProvider = { preferences.settings.value.nativeLiveDeviceControl && preferences.settings.value.geminiEnabled &&
             AgentHudBus.isAppInForeground.value &&

@@ -557,7 +557,7 @@ class OnlineBackgroundVoiceService : Service() {
             },
             shouldRouteConfirmedInput = { repository.requiresCommandRouting(it) },
             shouldRouteWithNativeSearch = { repository.requiresCommandRouting(it, preferNativeSearch = true) },
-            searchEnabledProvider = { prefs.settings.value.webSearchGrounding && !prefs.settings.value.zeroQuotaWebSearch },
+            searchEnabledProvider = { prefs.settings.value.webSearchGrounding && allowedOnlineAction() },
             searchTool = { query -> repository.searchLiveWeb(query) },
             // The confirmed-device tool accepts only locally parsed ordinary commands.
             // A saved biometric preference must not gate these low-risk explicit actions.
@@ -708,8 +708,8 @@ class OnlineBackgroundVoiceService : Service() {
                     returnToWake("Listening for Hey JARVIS")
                 }
                 if (phase == "Live" && (!allowedOnlineAction() || !prefs.settings.value.useLiveSessionAudio || !prefs.settings.value.autoSpeak ||
-                    prefs.settings.value.languageTag != liveLanguageAtStart || prefs.settings.value.geminiTtsVoice != liveVoiceAtStart ||
-                    (replyDeadline == 0L && !prefs.settings.value.continuousConversation))) returnToWake("Live audio paused")
+                    prefs.settings.value.languageTag != liveLanguageAtStart || prefs.settings.value.geminiTtsVoice != liveVoiceAtStart))
+                    returnToWake("Live audio paused")
                 if (!prefs.settings.value.geminiEnabled && phase in listOf("Listening", "Thinking", "Speaking", "Live")) returnToWake("Gemini disabled — offline wake standby")
                 if (phase in listOf("Thinking", "Speaking", "Live") && replyDeadline != 0L && now >= replyDeadline) {
                     voiceFailure("Reply deadline exceeded during " + phase)
@@ -913,11 +913,12 @@ class OnlineBackgroundVoiceService : Service() {
                     it.tool in com.example.ai.DirectDeviceCommand.ordinaryTools
                 } == true
                 val explicitCommunication = explicitPlan?.singleOrNull()?.tool in
-                    setOf("dial_contact", "send_sms", "whatsapp_draft", "whatsapp_call") &&
+                    com.example.ai.DirectDeviceCommand.explicitCommunicationTools
+                val explicitRoutine = explicitPlan?.singleOrNull()?.tool == "run_routine" &&
                     AgentHudBus.isAppInForeground.value
                 repository.answerBackgroundQuestion(command.take(1_000), allowExplicitLocal = {
                     allowedOnlineAction() && HandsFreeWakePolicy.localActionAllowed(screenReady(), lockedVoiceSession,
-                        !ordinaryCommand && !explicitCommunication && prefs.settings.value.biometricSafetyLock)
+                        !ordinaryCommand && !explicitCommunication && !explicitRoutine && prefs.settings.value.biometricSafetyLock)
                 }) { partial ->
                     main.post {
                         if (responseToken == responseGeneration && !streamFinalized && allowedOnlineAction() &&

@@ -58,8 +58,12 @@ class LocalCommandRouter(
         return LocalRouteResult("Which contact? "+entries.joinToString("; ")+". Say the number or exact name.",
             choice.action.tool,status="pending_confirmation")
     }
+    private fun contactActionAllowed(tool: String): Boolean =
+        if (tool in DirectDeviceCommand.explicitCommunicationTools) executor.explicitCommunicationAllowed()
+        else executor.foregroundActionAllowed()
+
     private suspend fun routeContact(action: DirectDeviceCommand.Action, recipient: com.example.control.ContactMatch, allowed: () -> Boolean, ambiguousLabel: Boolean = false): LocalRouteResult {
-        if (!allowed() || !executor.foregroundActionAllowed()) return LocalRouteResult("Open JARVIS for this command.",action.tool,status="blocked")
+        if (!allowed() || !contactActionAllowed(action.tool)) return LocalRouteResult("Open JARVIS for this command.",action.tool,status="blocked")
         val verifiedLabel = if (ambiguousLabel) recipient.phoneNumber else recipient.displayName
         if (action.tool=="whatsapp_draft") {
             val draft = action.argument as DirectDeviceCommand.Draft
@@ -185,15 +189,15 @@ class LocalCommandRouter(
                     else -> (action.argument as DirectDeviceCommand.DeleteMessage).target
                 }
                 if (target.isNotBlank()) {
-                    if (!executor.foregroundActionAllowed()) return LocalRouteResult("Open JARVIS for this command.",action.tool,status="blocked")
+                    if (!contactActionAllowed(action.tool)) return LocalRouteResult("Unlock JARVIS for this command.",action.tool,status="blocked")
                     if (!executor.phoneControl.ensureRecipientPermission(target))
                         return LocalRouteResult("Contacts permission not granted or request cancelled.",action.tool,status="blocked")
-                    if (!allowed() || !executor.foregroundActionAllowed())
+                    if (!allowed() || !contactActionAllowed(action.tool))
                         return LocalRouteResult("Command authorization expired.",action.tool,status="blocked")
                     val candidates = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         executor.phoneControl.explicitRecipientChoices(target)
                     }
-                    if (!allowed() || !executor.foregroundActionAllowed()) return LocalRouteResult("Command authorization expired.",action.tool,status="blocked")
+                    if (!allowed() || !contactActionAllowed(action.tool)) return LocalRouteResult("Command authorization expired.",action.tool,status="blocked")
                     if (candidates.isEmpty()) return LocalRouteResult("I couldn't find a phone number for $target.",action.tool,status="failed")
                     if (candidates.size == 1) {
                         val exactRequired = action.tool in setOf("dial_contact", "send_sms", "whatsapp_call") ||

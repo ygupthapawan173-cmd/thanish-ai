@@ -452,7 +452,9 @@ internal class WebResearchClient(private val context: Context? = null) {
                 // Public headlines only. Keep the publisher and publication date; never
                 // treat a search index headline as a verified price or article body.
                 val feeds = coroutineScope {
-                    listOf("en-IN" to "IN:en").map { (lang, edition) ->
+                    val editions = if (query.any { it in '\u0C00'..'\u0C7F' })
+                        listOf("te-IN" to "IN:te") else listOf("en-IN" to "IN:en")
+                    editions.map { (lang, edition) ->
                         async {
                             try {
                                 val xml = fetchPublic(engine, publicUrl("https://news.google.com/rss/search",
@@ -586,9 +588,8 @@ internal class WebResearchClient(private val context: Context? = null) {
         val indexQuery = SmartAiTaskRouter.englishIndexSearchQuery(original.ifBlank { cleanQuery })
             ?: SmartAiTaskRouter.englishIndexSearchQuery(cleanQuery)
         val scopeQuery = indexQuery ?: cleanQuery
-        val englishOnly = setOf("GDELT", "Google News RSS", "Wikipedia")
-        // Unknown Telugu terms are not silently dropped or sent to English-only indexes.
-        // DuckDuckGo and Wikidata retain Unicode query support.
+        val englishOnly = setOf("GDELT", "Wikipedia")
+        // Google News accepts Unicode queries. Preserve the safe original Telugu query.
         val order = authorizedSearchEngineOrder(indexQuery ?: cleanQuery)
             .filter { it !in englishOnly || indexQuery != null }
         val unicodeQuery = if (indexQuery == null && SmartAiTaskRouter.safeAutomaticVoiceSearch(original))
@@ -606,7 +607,7 @@ internal class WebResearchClient(private val context: Context? = null) {
                             withTimeoutOrNull(if (engine == "Open-Meteo") 13_000L else 8_000L) {
                                 try {
                                     val providerQuery = if (engine in englishOnly) requireNotNull(indexQuery)
-                                        else if (engine == "DuckDuckGo") indexQuery ?: unicodeQuery
+                                        else if (engine == "DuckDuckGo" || engine == "Google News RSS") indexQuery ?: unicodeQuery
                                         else indexQuery ?: cleanQuery
                                     val value = try { retrieveSource(engine, providerQuery, allowUnlinkedSnippets) }
                                     catch (e: CancellationException) { throw e }

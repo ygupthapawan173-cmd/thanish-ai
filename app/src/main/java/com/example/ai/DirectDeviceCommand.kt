@@ -212,7 +212,8 @@ internal object DirectDeviceCommand {
         "scroll_screen", "open_app_instance", "youtube_subscribe", "youtube_first_result", "youtube_like",
         "youtube_skip_ad", "youtube_open_channel", "inspect_screen", "press_key")
     val ordinaryTools = liveHardwareTools + liveForegroundTools
-    val sensitiveTools = setOf("dial_contact", "send_sms", "whatsapp_draft", "whatsapp_call", "whatsapp_delete", "reply_notification", "run_routine")
+    val explicitCommunicationTools = setOf("dial_contact", "send_sms", "whatsapp_draft", "whatsapp_call")
+    val sensitiveTools = explicitCommunicationTools + setOf("whatsapp_delete", "reply_notification", "run_routine")
     val foregroundScreenTools = setOf("click_ui_element", "type_text", "task_completed", "youtube_accessibility_action")
     val explicitAllowedTools = ordinaryTools + sensitiveTools + foregroundScreenTools
     data class Sms(val target: String, val message: String)

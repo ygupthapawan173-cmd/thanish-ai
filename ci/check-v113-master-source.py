@@ -126,4 +126,13 @@ assert 'FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYP
 assert 'android:showWhenLocked="true"' in manifest and 'android:turnScreenOn="true"' in manifest
 assert 'armSherpaWake' not in (root / 'java/com/example/omega/OnlineBackgroundVoiceService.kt').read_text()
 
+# F17 protects the verified voice contracts without freezing an untested APK.
+live_source = (root / 'java/com/example/ai/GeminiLiveDuplexEngine.kt').read_text()
+assert 'val nativeToolsAllowed = !backgroundOwned' in live_source
+assert 'Continuous reply drained; listening resumed' in live_source
+assert 'SmartAiTaskRouter.safeAutomaticVoiceSearch(confirmed)' in live_source
+assert 'executor(confirmed)' in live_source
+assert 'replyDeadline == 0L && !prefs.settings.value.continuousConversation' not in wake_source
+orb_source = (root / 'assets/orb.html').read_text()
+assert 'window.JarvisOrb' in orb_source and 'document.hidden' in orb_source
 print('PASS: JARVIS V1000 OMEGA CORE source audit passed')

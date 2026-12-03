@@ -329,9 +329,10 @@ class PanduAiRepository(
             webSearchEnabled = s.webSearchGrounding, deepResearchEnabled = s.deepResearchEnabled, voicePublicSearch = true)
         if (localRouter.handlesFollowUp(prompt) ||
             DirectDeviceCommand.parsePlan(prompt) != null || OfflineUnitConverter.answer(prompt) != null || plan.releaseAction != null) return true
-        // Confirmed public voice lookups are app-routed, not dependent on a model choosing a tool.
-        if (SmartAiTaskRouter.isPublicVoiceLookup(prompt)) return true
-        if (preferNativeSearch && !s.zeroQuotaWebSearch && s.webSearchGrounding && plan.requiresWebSearch && !plan.prefersDeepResearch) return false
+        // Keep a public lookup on the native Live voice when its search tool is registered.
+        if (SmartAiTaskRouter.isPublicVoiceLookup(prompt)) return !(preferNativeSearch && s.webSearchGrounding)
+        if (preferNativeSearch && s.webSearchGrounding && plan.requiresWebSearch &&
+            SmartAiTaskRouter.safeAutomaticVoiceSearch(prompt)) return false
         return plan.requiresWebSearch || plan.prefersDeepResearch || plan.intelligenceMode == IntelligenceMode.DEEP
     }
 
@@ -360,23 +361,21 @@ class PanduAiRepository(
         )
     }
 
-    // Live returns the excerpts on its own socket. Only Telugu query normalization may use a bounded free text call.
+    // Same Live socket, with the existing public-evidence quota and cost policy.
     internal suspend fun searchLiveWeb(query: String): Result<WebResearchResult> {
         val current = settingsProvider()
         if (!current.webSearchGrounding)
             return Result.failure(IOException("Web search is off in Settings"))
-        if (current.zeroQuotaWebSearch)
-            return Result.failure(IOException("Use the built-in free search route"))
         if (!current.cloudAudioConsentGranted || current.micPrivacyMuted)
             return Result.failure(IOException("Cloud voice session unavailable"))
-        val normalized = if (current.zeroQuotaWebSearch) SmartAiTaskRouter.cleanPublicSearchQuery(query)
-            else normalizePublicSearchQuery(query, slotManager.getOrderedChatSlots(), current)
-        val started = System.nanoTime()
-        val result = webResearch.searchKeyless(normalized, allowUnlinkedSnippets = false, originalQuery = query)
-        val elapsed = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L)
-        if (result.isSuccess) MasterIntelligenceCore.recordSuccess(EngineId.INTERNET_SEARCH, elapsed, "Search excerpts retrieved; factual agreement unverified")
-        else MasterIntelligenceCore.recordFailure(EngineId.INTERNET_SEARCH, WebResearchClient.searchFailureDetail(result.exceptionOrNull()), elapsed)
-        return result
+        if (!SmartAiTaskRouter.safeAutomaticVoiceSearch(query) ||
+            !SmartAiTaskRouter.isPublicVoiceLookup(query))
+            return Result.failure(IOException("Only a confirmed public lookup is allowed"))
+        val plan = MasterAiBrain.classifyAndPlan(query, current.intelligenceMode,
+            configuredLanguage = current.languageTag, webSearchEnabled = current.webSearchGrounding,
+            deepResearchEnabled = current.deepResearchEnabled, voicePublicSearch = true)
+        val slots = if (current.geminiEnabled) slotManager.getOrderedChatSlots() else emptyList()
+        return runSearchPipeline(slots, query, plan, current) { _, _ -> }
     }
 
     suspend fun answerBackgroundQuestion(prompt: String, allowExplicitLocal: () -> Boolean = { false }, onSpeechPartial: (String) -> Unit = {}): Result<BackgroundSearchReply> = withContext(Dispatchers.IO) {
@@ -396,13 +395,14 @@ class PanduAiRepository(
         OfflineUnitConverter.answer(prompt)?.let { return@withContext Result.success(BackgroundSearchReply(it, nativeWebReply = true)) }
         val explicit = DirectDeviceCommand.parsePlan(prompt)
         if (explicit != null) {
-            // Exact communications use the existing resolved-recipient path, only
-            // while unlocked JARVIS is foreground. Never authorize private reads,
-            // deletion, payment, or arbitrary model proposals here.
+            // Exact communications still require an unlocked device and resolved recipient.
+            // Private reads, deletion and payment retain their separate authorization.
             val explicitCommunication = explicit.size == 1 &&
-                explicit.single().tool in setOf("dial_contact", "send_sms", "whatsapp_draft", "whatsapp_call") &&
+                explicit.single().tool in DirectDeviceCommand.explicitCommunicationTools &&
+                actionExecutor.explicitCommunicationAllowed()
+            val explicitRoutine = explicit.size == 1 && explicit.single().tool == "run_routine" &&
                 actionExecutor.foregroundActionAllowed()
-            if ((!explicitCommunication && explicit.any { it.tool !in DirectDeviceCommand.ordinaryTools }) || !allowExplicitLocal()) {
+            if ((!explicitCommunication && !explicitRoutine && explicit.any { it.tool !in DirectDeviceCommand.ordinaryTools }) || !allowExplicitLocal()) {
                 return@withContext Result.success(BackgroundSearchReply("Unlock and open JARVIS for this command."))
             }
             coroutineContext.ensureActive()
@@ -925,7 +925,8 @@ class PanduAiRepository(
         val builtIn = webResearch.searchKeyless(normalized, originalQuery = query, multiSource = multiSource)
         val searchElapsed = ((System.nanoTime() - searchStarted) / 1_000_000L).coerceAtLeast(1L)
         val evidence = builtIn.getOrNull()
-        if (evidence != null && evidence.sources.isNotEmpty()) {
+        if (evidence != null && evidence.sources.isNotEmpty() &&
+            (s.zeroQuotaWebSearch || evidence.evidenceSufficient)) {
             MasterIntelligenceCore.recordSuccess(EngineId.INTERNET_SEARCH, searchElapsed, "Keyless excerpts retrieved; factual agreement unverified")
             if (cacheKey != null && evidence.evidenceSufficient && evidence.sources.isNotEmpty() &&
                 evidence.answerText.isNotBlank() && evidence.answerText.length <= 8000 &&
@@ -1015,6 +1016,8 @@ class PanduAiRepository(
                 }
             }
         }
+        // If authorized grounding did not supply better evidence, retain honest excerpts.
+        if (evidence != null && evidence.sources.isNotEmpty()) return Result.success(evidence)
         return Result.failure(failure)
     }
 

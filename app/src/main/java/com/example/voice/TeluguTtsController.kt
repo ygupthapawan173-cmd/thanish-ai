@@ -290,7 +290,9 @@ class TeluguTtsController(
         activeJob = scope.launch {
             try {
                 val timeoutMs = 24_000L
-                val cloudTimeoutMs = if (backgroundOwned && !cloudPreview) 4_500L else timeoutMs
+                // Native Live search bypasses the separate TTS route. Give other
+                // routed replies a bounded cloud window with the existing local backup.
+                val cloudTimeoutMs = if (backgroundOwned && !cloudPreview) 9_000L else timeoutMs
                 // Prepare a local fallback during the cloud wait, not after it.
                 // Child of the active playback job: cancellation/consent stops both.
                 val localBackup: Deferred<Result<ByteArray>>? =

@@ -261,9 +261,8 @@ class PhoneControlManager(private val context: Context) {
     internal fun sendSmsDirect(number: String, message: String): String {
         if (!SmartActionPolicy.autoApproveResolvedCommunication("send_sms", number, message, false))
             return "Invalid SMS recipient or message."
-        if (!AgentHudBus.isAppInForeground.value ||
-            runCatching { context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked != false }.getOrDefault(true))
-            return "Device locked or app not foreground; SMS blocked."
+        if (runCatching { context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked != false }.getOrDefault(true))
+            return "Device locked; SMS blocked."
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED)
             return "SMS permission not granted."
         return try {
