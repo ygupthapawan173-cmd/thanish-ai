@@ -945,7 +945,7 @@ class GeminiLiveDuplexEngine(
                             if (current.isBlank()) delay(50L)
                         }
                         current
-                    }.orEmpty()
+                    }.orEmpty().ifBlank { call.query.trim() }
                     if (!SmartAiTaskRouter.safeAutomaticVoiceSearch(confirmed) ||
                         !SmartAiTaskRouter.isPublicVoiceLookup(confirmed)) null
                     else withTimeoutOrNull(35_000L) {
