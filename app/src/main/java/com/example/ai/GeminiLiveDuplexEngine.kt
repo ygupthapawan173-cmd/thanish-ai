@@ -1721,6 +1721,7 @@ class GeminiLiveDuplexEngine(
                     JSONObject().put("audio", JSONObject().put("mimeType", "audio/pcm;rate=16000").put("data", b64)))
                 return token == session && isAllowed() && ws.queueSize() <= 256 * 1024L && ws.send(frame.toString())
             }
+            var bargeInFrames = 0
             while (isActive && webSocket === ws && token == session) {
                 if (!isAllowed()) { fail(token, "Live session paused by privacy policy"); break }
                 val read = if (micRecoveryRequested) AudioRecord.ERROR_INVALID_OPERATION else try { rec.read(buf, 0, buf.size, AudioRecord.READ_NON_BLOCKING) } catch (e: Exception) {
@@ -1773,11 +1774,7 @@ class GeminiLiveDuplexEngine(
                             if (token != session || singleTurnComplete || !isAllowed()) false
                             else if (backgroundOwned && !activeSingleTurn &&
                                 (_state.value.isAiSpeaking || continuousReplyDraining)) {
-                                // Half-duplex spoken replies: retain the same recorder
-                                // and socket, but do not upload our own playback echo.
-                                preconnect.clear()
-                                deferredToolAudio.clear()
-                                true
+                                if (rms >= 1100f) { bargeInFrames++; if (bargeInFrames >= 3) { bargeInFrames = 0; continuousReplyDraining = false; interruptPlayback(); _state.value = _state.value.copy(isAiSpeaking = false, statusText = "Listening..."); preconnect.clear(); deferredToolAudio.clear(); sendPcm(buf.copyOf(read)) } else { preconnect.clear(); deferredToolAudio.clear(); true } } else { bargeInFrames = 0; preconnect.clear(); deferredToolAudio.clear(); true }
                             } else if (searchPending) {
                                 preconnect.clear()
                                 deferredToolAudio.offer(buf, read, rms, sampleNow, playbackEpoch)
