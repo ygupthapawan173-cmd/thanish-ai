@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Exact ELITE CAM (com.jarvis.assistant 1.8.7) Gemini function declarations.
+ * Exact ELITE CAM (com.(?:jarvis|jervis).assistant 1.8.7) Gemini function declarations.
  * The catalog is shared by the foreground model schema and the Live bridge so
  * both routes speak the original tool language instead of repo-internal names.
  */
@@ -310,7 +310,7 @@ internal object DirectDeviceCommand {
         if (Regex("^(?:(?:make it|go|make) )?full\\s*screen(?: mode| karo| kardo| kar do)?$").matches(q) ||
             Regex("^(?:expand|maximi[sz]e) (?:the )?(?:video|screen|player)$").matches(q) ||
             q in setOf("youtube fullscreen","youtube full screen","ఫుల్ స్క్రీన్ చేయి")) return Action("youtube_fullscreen")
-        if (q in setOf("go to background","go background","go in background","go in the background","minimize","minimize jarvis","hide jarvis","go to home screen","background me jao","background mein jao","background ki vellu","background po","background ch jao","background la ja","background e jao","send to background","go to sleep","sleep jarvis","enter standby","standby mode","so jao","paduko","sleep","బ్యాక్ గ్రౌండ్ లోకి వెళ్ళు")) return Action("go_background")
+        if (q in setOf("go to background","go background","go in background","go in the background","minimize","minimize (?:jarvis|jervis)","hide (?:jarvis|jervis)","go to home screen","background me jao","background mein jao","background ki vellu","background po","background ch jao","background la ja","background e jao","send to background","go to sleep","sleep (?:jarvis|jervis)","enter standby","standby mode","so jao","paduko","sleep","బ్యాక్ గ్రౌండ్ లోకి వెళ్ళు")) return Action("go_background")
         if (q in setOf("open camera app", "launch camera app",
             "camera open chey", "camera open cheyyi",
             "కెమెరా తెరువు", "కెమెరా ఓపెన్ చేయి",
@@ -512,8 +512,8 @@ internal object DirectDeviceCommand {
 
     private fun parseExplicitSms(raw: String): Action? {
         val text = raw.trim()
-            .replace(Regex("^(?:(?:hey|hi|hello|ok|okay) )?(?:jarvis|jervis)[, :]+|^service[, :]+", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("^(?:(?:హే|హేయ్|ఏ) )?జార్విస్[ ,:]+"), "")
+            .replace(Regex("^(?:(?:hey|hi|hello|ok|okay) )?(?:(?:jarvis|jervis)|jervis)[, :]+|^service[, :]+", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("^(?:(?:హే|హేయ్|ఏ) )?(?:జార్విస్|జెర్విస్)[ ,:]+"), "")
             .replace(Regex("^(?:(?:can|could|would) you |please |just )+", RegexOption.IGNORE_CASE), "")
         val match = Regex("""^(?:send (?:an? )?sms to)\s+([^:\r\n]{1,80}):\s*(.{1,300})$""", RegexOption.IGNORE_CASE).matchEntire(text)
             ?: Regex("""^([^:\r\n]{1,80}?)\s+(?:ki|కి|కు)\s+(?:sms|ఎస్ఎంఎస్|ఎస్‌ఎంఎస్)\s+(?:pampu|పంపు|పంపించు)\s*:\s*(.{1,300})$""", RegexOption.IGNORE_CASE).matchEntire(text)
@@ -560,16 +560,16 @@ internal object DirectDeviceCommand {
     fun parse(raw: String): Action? {
         if (raw.length > 400) return null
         val original = raw.trim().trimEnd('.', '!', '?', ':', ';').trim()
-            .replace(Regex("^(?:(?:hey|hi|hello|ok|okay) )?jarvis[, :]+|^service[, :]+", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("^(?:(?:హే|హేయ్|ఏ) )?జార్విస్[ ,:]+"), "")
+            .replace(Regex("^(?:(?:hey|hi|hello|ok|okay) )?(?:jarvis|jervis)[, :]+|^service[, :]+", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("^(?:(?:హే|హేయ్|ఏ) )?(?:జార్విస్|జెర్విస్)[ ,:]+"), "")
             .replace(Regex("^(?:(?:can|could|would) you |please |just )+", RegexOption.IGNORE_CASE), "")
         val q = raw.lowercase(java.util.Locale.ROOT).trim().trimEnd('.', '!', '?', ':', ';').trim()
             .replace(Regex("[\\u200C\\u200D]"), "")
-            .replace(Regex("\\s+"), " ").replace(Regex("^(?:(?:hey|hi|hello|ok|okay) )?jarvis[, :]+|^service[, :]+"), "")
+            .replace(Regex("\\s+"), " ").replace(Regex("^(?:(?:hey|hi|hello|ok|okay) )?(?:jarvis|jervis)[, :]+|^service[, :]+"), "")
         val normalizedDigits = q.map { ch ->
             if (ch in '\u0C66'..'\u0C6F') ('0'.code + (ch.code - '\u0C66'.code)).toChar() else ch
         }.joinToString("")
-        val core = normalizedDigits.replace(Regex("^(?:(?:హే|హేయ్|ఏ) )?జార్విస్[ ,:]+"), "")
+        val core = normalizedDigits.replace(Regex("^(?:(?:హే|హేయ్|ఏ) )?(?:జార్విస్|జెర్విస్)[ ,:]+"), "")
             .replace(Regex("^(?:(?:can|could|would) you |please |just )+"), "")
             .removeSuffix(" please").trim()
         if (!SmartActionPolicy.permits(core)) return null
