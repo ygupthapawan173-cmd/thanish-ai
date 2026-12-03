@@ -293,14 +293,24 @@ class TeluguTtsController(
                 val cloudTimeoutMs = if (backgroundOwned && !cloudPreview) 7_000L else timeoutMs
                 // Prepare a local fallback during the cloud wait, not after it.
                 // Child of the active playback job: cancellation/consent stops both.
-                val localBackup = if (backgroundOwned && !useLocal && !cloudPreview && !offlinePreview &&
-                    !privacyBlocked(s, cloud = false)) async {
-                    kotlinx.coroutines.delay(1_500L)
-                    if (token != generation || privacyBlocked(cloudSettings?.invoke() ?: s, cloud = false))
-                        Result.failure<ByteArray>(java.io.IOException("Local fallback cancelled by policy"))
-                    else withTimeoutOrNull(timeoutMs) { OfflineHdVoicePacks.synthesizeSystem(appContext, clean, langCode) }
-                        ?: Result.failure(java.io.IOException("Offline synthesis timed out"))
-                } else null
+                val localBackup: Deferred<Result<ByteArray>>? =
+                    if (backgroundOwned && !useLocal && !cloudPreview && !offlinePreview &&
+                        !privacyBlocked(s, cloud = false)) {
+                        async<Result<ByteArray>> {
+                            kotlinx.coroutines.delay(1_500L)
+                            val fallback: Result<ByteArray> =
+                                if (token != generation || privacyBlocked(cloudSettings?.invoke() ?: s, cloud = false)) {
+                                    Result.failure<ByteArray>(java.io.IOException("Local fallback cancelled by policy"))
+                                } else {
+                                    withTimeoutOrNull<Result<ByteArray>>(timeoutMs) {
+                                        OfflineHdVoicePacks.synthesizeSystem(appContext, clean, langCode)
+                                    } ?: Result.failure<ByteArray>(java.io.IOException("Offline synthesis timed out"))
+                                }
+                            fallback
+                        }
+                    } else {
+                        null
+                    }
                 var result: Result<ByteArray> = Result.failure(java.io.IOException("No installed voice pack or configured API"))
                 if (useLocal) {
                     result = withTimeoutOrNull(timeoutMs) {
