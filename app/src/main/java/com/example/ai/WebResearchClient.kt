@@ -638,7 +638,7 @@ internal class WebResearchClient(private val context: Context? = null) {
         var last: Throwable = IOException("Search returned no grounding sources")
         val result = withTimeoutOrNull(if (multiSource) 23_000L else 17_000L) {
             val groups = (if (tinyFishKey.isNotBlank() && SmartAiTaskRouter.safeAutomaticVoiceSearch(original.ifBlank { cleanQuery }))
-                listOf(listOf("TinySearch")) else emptyList()) + order.chunked(3)
+                listOf(listOf("TinySearch")) else emptyList()) + order.chunked(3) + listOf(searchEngineOrder(indexQuery ?: cleanQuery).filter { it != "Google WebView" && it != "Google News RSS" && (it !in englishOnly || indexQuery != null) }.take(2)).filter { it.isNotEmpty() }
             for (group in groups) {
                 coroutineScope {
                     val results = Channel<Pair<String, Result<WebResearchResult>>>(group.size)
@@ -968,7 +968,7 @@ internal class WebResearchClient(private val context: Context? = null) {
         // Keep the existing parser for authorized fixtures and the user-facing
         // browser command; public RSS and supported grounding are separate paths.
         internal fun authorizedSearchEngineOrder(query: String): List<String> =
-            searchEngineOrder(query).filter { it != "Google WebView" }.ifEmpty { listOf("DuckDuckGo", "Wikipedia", "Google News RSS") }
+            searchEngineOrder(query).filter { it == "Google News RSS" }.ifEmpty { listOf("Google News RSS") }
 
         internal fun searchEngineOrder(query: String): List<String> {
             val q = query.lowercase(java.util.Locale.ROOT)
