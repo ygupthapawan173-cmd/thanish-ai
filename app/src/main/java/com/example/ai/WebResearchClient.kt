@@ -968,7 +968,7 @@ internal class WebResearchClient(private val context: Context? = null) {
         // Keep the existing parser for authorized fixtures and the user-facing
         // browser command; public RSS and supported grounding are separate paths.
         internal fun authorizedSearchEngineOrder(query: String): List<String> =
-            searchEngineOrder(query).filter { it == "Google News RSS" }.ifEmpty { listOf("Google News RSS") }
+            searchEngineOrder(query).filter { it != "Google WebView" }.ifEmpty { listOf("DuckDuckGo", "Wikipedia", "Google News RSS") }
 
         internal fun searchEngineOrder(query: String): List<String> {
             val q = query.lowercase(java.util.Locale.ROOT)
