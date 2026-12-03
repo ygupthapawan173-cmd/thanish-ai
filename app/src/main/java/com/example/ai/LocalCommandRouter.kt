@@ -14,7 +14,7 @@ class LocalCommandRouter(
     internal fun handlesFollowUp(raw: String): Boolean {
         val pending = pendingContact.get() ?: return false
         return android.os.SystemClock.elapsedRealtime() < pending.expiresAt &&
-            (DirectDeviceCommand.confirmation(raw) != null ||
+            (
                 selectContact(raw,pending.choices) != null ||
                 isContactChoiceReply(raw) ||
                 pending.choices.any {
@@ -161,7 +161,7 @@ class LocalCommandRouter(
             if (recipient != null) return routeContact(contact.action,recipient,allowed,
                 ambiguousLabel=contact.choices.count { it.displayName.equals(recipient.displayName,true) } > 1)
             val choiceText = normalizeChoice(rawPrompt)
-            if (DirectDeviceCommand.confirmation(rawPrompt) != null ||
+            if (
                 isContactChoiceReply(rawPrompt) ||
                 choiceText.startsWith("option ") || choiceText.startsWith("number ") ||
                 contact.choices.any { it.displayName.equals(choiceText,true) }) {
