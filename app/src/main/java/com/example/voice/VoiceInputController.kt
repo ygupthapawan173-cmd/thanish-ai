@@ -99,6 +99,8 @@ class VoiceInputController(
                 return@post
             }
 
+            // Prevent wake reacquisition while command capture awaits its lease.
+            AgentHudBus.setMainMicBusy(true, this)
             if (owner != "background-capture") {
                 com.example.omega.OnlineBackgroundVoiceService.yieldToForeground(appContext)
             }
@@ -109,6 +111,8 @@ class VoiceInputController(
 
     private fun cloudBlockReason(): String? = when {
         released -> "Cloud audio stopped — session released"
+        owner == "foreground-main" && !AgentHudBus.isAppInForeground.value ->
+            "Cloud audio stopped — foreground capture no longer active"
         !cloudConsentProvider() -> "Cloud audio stopped — microphone privacy or cloud consent disabled"
         privacyRestricted() -> "Cloud audio stopped — screen off or device locked"
         !hasValidatedInternet() -> "Cloud audio stopped — validated internet unavailable"
@@ -130,7 +134,8 @@ class VoiceInputController(
             val now = SystemClock.elapsedRealtime()
             if (micWaitDeadlineMs == 0L) micWaitDeadlineMs = minOf(sessionDeadlineMs, now + 1_500L)
             if (now >= micWaitDeadlineMs) {
-                finishError(8, "Microphone busy — handoff deadline exceeded")
+                val label = VoiceMic.lease.ownership()?.label ?: "released"
+                finishError(8, "Microphone busy — handoff deadline exceeded ($label)")
                 return
             }
             val token = generation

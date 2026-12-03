@@ -213,7 +213,7 @@ internal class OfflineWakeSession(private val bank: ModelBank, requestedPhrase: 
     @SuppressLint("MissingPermission")
     private fun openMic(): Boolean = synchronized(gate) {
         if (stopped) return@synchronized false
-        check(VoiceMic.lease.acquire(this)) { "Microphone busy" }
+        check(VoiceMic.lease.acquire(this, "Offline Vosk wake")) { "Microphone busy" }
         val minimum = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         check(minimum > 0) { "Invalid wake microphone buffer" }
         val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000,
@@ -351,6 +351,8 @@ internal class OfflineWakeSession(private val bank: ModelBank, requestedPhrase: 
                         }
                     }
                 } finally {
+                    // Leave native capture before potentially slow recognizer destruction.
+                    closeMic()
                     recognizer.close()
                 }
             }

@@ -539,7 +539,7 @@ class GeminiLiveDuplexEngine(
         }
         LiveModelDiagnostics.lastSelected = rawModel
         AgentHudBus.setMainMicBusy(true, this)
-        if (!VoiceMic.lease.acquire(this)) {
+        if (!VoiceMic.lease.acquire(this, if (backgroundOwned) "Background Gemini Live" else "Foreground Gemini Live")) {
             if (micHandoffAttempts < 10) {
                 micHandoffAttempts++
                 val generation = connectionGeneration
@@ -697,7 +697,7 @@ class GeminiLiveDuplexEngine(
             return
         }
         if (json.has("goAway")) serverRenewRequested = true
-        if (json.has("setupComplete") && !_state.value.isConnected) {
+        if ((json.has("setupComplete") || json.has("setup_complete")) && !_state.value.isConnected) {
             setupTimeout?.cancel()
             setupTimeout = null
             scope.launch {
@@ -800,6 +800,13 @@ class GeminiLiveDuplexEngine(
                     inputTranscript.clear()
                     inputTranscript.append(command)
                     confirmedDeviceInput = command
+                    if (activeSingleTurn) {
+                        // Finalized single-shot input no longer requires physical capture.
+                        // Retain the logical lease until native playback/session teardown.
+                        captureStartupJob?.cancel(); captureStartupJob = null
+                        captureJob?.cancel(); captureJob = null
+                        releaseMicRecorder()
+                    }
                     com.example.voice.AutoLanguageSession.recordRecognizedText(command)
                     OmegaSupremeOrchestrator.recordVoiceInput()
                     CrashRecoveryHandler.recordRecoverable(appContext, "Gemini Live", "Confirmed speech; primary native audio reply")
@@ -1555,7 +1562,8 @@ class GeminiLiveDuplexEngine(
             while (isActive && token == session && wanted) {
                 delay(if (backgroundOwned && requireConfirmedWakeCommand()) 100L else 500L)
                 if (!isAllowed()) { fail(token, "Live session paused by privacy policy"); break }
-                if (singleTurnComplete) continue
+                if (singleTurnComplete ||
+                    (backgroundOwned && requireConfirmedWakeCommand() && activeSingleTurn && wakeCommandConfirmed)) continue
                 val cur = SystemClock.elapsedRealtime()
                 if (backgroundOwned && requireConfirmedWakeCommand() && !wakeGreetingPending && !wakeCommandConfirmed) {
                     val done = synchronized(this@GeminiLiveDuplexEngine) {

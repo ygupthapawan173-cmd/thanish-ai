@@ -402,11 +402,15 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch(engineHandler) {
+            var previousManual = geminiLiveEngine.state.value
             combine(geminiLiveEngine.state, OnlineBackgroundVoiceService.serviceLiveState) { manual, wake ->
-                wake ?: manual
-            }.collect { live ->
+                manual to (wake ?: manual)
+            }.collect { (manual, live) ->
                 val previousLive = _uiState.value.liveDuplexState
                 val wasActive = previousLive.isConnected || previousLive.isConnecting
+                val manualEnded = (previousManual.isConnected || previousManual.isConnecting) &&
+                    !manual.isConnected && !manual.isConnecting
+                previousManual = manual
                 _uiState.update { cur ->
                     val nextState = when {
                         live.isAiSpeaking -> AiActivityState.SPEAKING
@@ -427,9 +431,9 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                 if (wasActive && !live.isConnected && !live.isConnecting) {
                     val s = preferences.settings.value
                     // Only the foreground engine can start foreground recovery; the service owns its fallback.
-                    if (live.error != null && live.recaptureAllowed &&
+                    if (manualEnded && manual.error != null && manual.recaptureAllowed &&
                         OnlineBackgroundVoiceService.serviceLiveState.value == null &&
-                        geminiLiveEngine.state.value == live && AgentHudBus.isAppInForeground.value &&
+                        geminiLiveEngine.state.value == manual && AgentHudBus.isAppInForeground.value &&
                         s.geminiEnabled && s.cloudAudioConsentGranted && !s.micPrivacyMuted &&
                         !AgentHudBus.isTtsBusy.value) {
                         geminiLiveEngine.disconnect()

@@ -124,6 +124,8 @@ class OnlineBackgroundVoiceService : Service() {
     @Volatile private var wakeGeneration = 0L
     private var retryAt = 0L
     private var wakeFailures = 0
+    private var lastBlockedOwner = ""
+    private var lastBlockedReportAt = 0L
     private var ackDeadline = 0L
     private var lastIdlePrewarmAtMs = 0L
     private var listenDeadline = 0L
@@ -190,7 +192,11 @@ class OnlineBackgroundVoiceService : Service() {
     }
 
     private fun resumeAfterForeground() {
-        if (!started || !wakeMode || phase != "Wake idle") return
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { resumeAfterForeground() }
+            return
+        }
+        if (!started || closed || !wakeMode || phase != "Wake idle") return
         if (offlineWake == null) {
             if (SystemClock.elapsedRealtime() >= retryAt && offlineWakeAllowed()) armWake()
         }
@@ -236,12 +242,13 @@ class OnlineBackgroundVoiceService : Service() {
 
     private fun releaseWake(keepCpuAwake: Boolean = false) {
         ++wakeGeneration
-        wakeCollector?.cancel()
-        wakeCollector = null
         val client = offlineWake
         offlineWake = null
         wakeSessionDeadline = 0L
+        // Stop the blocking read before cancelling its worker.
         client?.stop()
+        wakeCollector?.cancel()
+        wakeCollector = null
 
         // Keep the CPU available across a short, bounded handoff / reconnect gap.
         if (keepCpuAwake && started && !closed && wakeMode && wakeAllowed() &&
@@ -261,9 +268,11 @@ class OnlineBackgroundVoiceService : Service() {
         runCatching { if (lock?.isHeld == true) lock.release() }
     }
 
-    private fun returnToWake(message: String) {
+    private fun returnToWake(message: String, rearmDelayMs: Long = 0L) {
         if (!wakeMode) { finish(message); return }
-        phase = "Wake idle"
+        if (!started || closed || phase == "Releasing") return
+        // Suppress reentrant state collectors until turn teardown completes.
+        phase = "Releasing"
         lockedVoiceSession = false
         forceTranscriptionAfterAck = false
         ackPlaying = false
@@ -281,17 +290,18 @@ class OnlineBackgroundVoiceService : Service() {
         input.stopListening()
         tts.stop()
         releaseWake(keepCpuAwake = true)
-        retryAt = SystemClock.elapsedRealtime()
-        // A requested rearm is not proof that the recorder is active.
+        retryAt = SystemClock.elapsedRealtime() + rearmDelayMs
+        phase = "Wake idle"
+        voiceStage("Turn teardown completed; rearm requested")
         publish("Rearming offline wake")
-        if (offlineWake == null && offlineWakeAllowed()) armWake()
-        else publish("Offline wake standby — waiting for microphone")
+        if (rearmDelayMs == 0L && offlineWakeAllowed()) armWake()
+        else if (rearmDelayMs > 0L) publish(message)
+        else publish("Offline wake standby — waiting for audio cooldown")
     }
 
     private fun yieldForeground() {
         if (!started || !wakeMode) return
-        returnToWake("Wake standby — foreground active")
-        retryAt = SystemClock.elapsedRealtime() + 250L
+        returnToWake("Wake standby — foreground active", rearmDelayMs = 300L)
     }
 
     // Passive capture does not request playback focus or change the global audio mode.
@@ -312,11 +322,18 @@ class OnlineBackgroundVoiceService : Service() {
             if (_status.value != message) publish(message)
             return
         }
-        if (com.example.voice.VoiceMic.lease.isBusy()) {
+        val owner = com.example.voice.VoiceMic.lease.ownership()
+        if (owner != null) {
             retryAt = now + 150L
-            publish("Offline wake standby — waiting for microphone")
+            publish("Offline wake standby — microphone owned by ${owner.label}")
+            if (lastBlockedOwner != owner.label || now - lastBlockedReportAt >= 15_000L) {
+                lastBlockedOwner = owner.label
+                lastBlockedReportAt = now
+                voiceStage("Wake handoff waiting: ${owner.label}, held ${owner.heldMs} ms")
+            }
             return
         }
+        lastBlockedOwner = ""
         val token = ++wakeGeneration
         fun current() = started && !closed && wakeMode && token == wakeGeneration && phase == "Wake idle"
         val session = OfflineWakeSession(wakeModelBank, prefs.settings.value.customWakePhrase)
@@ -332,6 +349,8 @@ class OnlineBackgroundVoiceService : Service() {
                         main.post {
                             if (current()) {
                                 wakeFailures = 0
+                                lastBlockedOwner = ""
+                                voiceStage("Offline wake recorder active; microphone rearm complete")
                                 publish("Listening • Offline local wake (Vosk)")
                             }
                         }
@@ -1090,7 +1109,10 @@ class OnlineBackgroundVoiceService : Service() {
 
         fun yieldToForeground(context: Context) {
             val running = instance
-            if (running?.wakeMode == true) running.yieldForeground() else if (running != null) stop(context)
+            if (running?.wakeMode == true) {
+                if (Looper.myLooper() == Looper.getMainLooper()) running.yieldForeground()
+                else running.main.post { if (instance === running) running.yieldForeground() }
+            } else if (running != null) stop(context)
         }
 
         fun foregroundReleased() {

@@ -132,6 +132,38 @@ class JarvisEndToEndDeviceVerificationTest {
         assertTrue(inputSource.contains("Microphone busy — handoff deadline exceeded"))
         assertTrue(source("omega/OnlineBackgroundVoiceService.kt").contains("Rearming offline wake"))
     }
+    @Test fun s21MicrophoneOwnershipCannotBeStolen() {
+        val lease = com.example.voice.MicLease()
+        val wake = Any()
+        val live = Any()
+        assertNull(lease.ownership())
+        assertTrue(lease.acquire(wake, "Offline Vosk wake"))
+        assertEquals("Offline Vosk wake", lease.ownership()?.label)
+        assertFalse(lease.acquire(live, "Background Gemini Live"))
+        lease.release(live)
+        assertTrue(lease.owns(wake))
+        assertTrue(lease.acquire(wake, "different label"))
+        assertEquals("Offline Vosk wake", lease.ownership()?.label)
+        lease.release(wake)
+        assertFalse(lease.isBusy())
+        assertTrue(lease.acquire(live, "Background Gemini Live"))
+        assertEquals("Background Gemini Live", lease.ownership()?.label)
+        lease.release(wake)
+        assertTrue(lease.owns(live))
+        lease.release(live)
+        assertNull(lease.ownership())
+    }
+    @Test fun s22TeardownAndRearmOrdering() {
+        val service = source("omega/OnlineBackgroundVoiceService.kt")
+        val teardown = service.substringAfter("private fun returnToWake(").substringBefore("private fun yieldForeground(")
+        assertTrue(teardown.indexOf("phase = \"Releasing\"") in 0 until teardown.indexOf("live.disconnect()"))
+        assertTrue(teardown.indexOf("input.stopListening()") in 0 until teardown.indexOf("phase = \"Wake idle\""))
+        val vosk = source("omega/FastWakeDetector.kt")
+        assertTrue(vosk.contains("closeMic()\n                    recognizer.close()"))
+        assertTrue(service.contains("Offline wake recorder active; microphone rearm complete"))
+        assertTrue(source("ui/PanduViewModel.kt").contains("manualEnded && manual.error"))
+        assertTrue(source("voice/VoiceInputController.kt").contains("VoiceMic.lease.ownership()?.label"))
+    }
     @Test fun s20TenglishOmegaAndSourceGuards() {
         assertEquals("today gold price", SmartAiTaskRouter.englishIndexSearchQuery("ఈ రోజు gold rate ఎంత ఉంది"))
         assertEquals("te-IN", MasterAiBrain.detectResponseLanguage("torch off chey", "auto"))

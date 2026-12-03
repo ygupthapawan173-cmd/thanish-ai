@@ -82,7 +82,8 @@ internal class CloudTranscribeClient(
         if (remainingMs <= 0L) { fail("Speech session timed out"); return }
         val captureBudget = if (continuousWake) remainingMs.coerceIn(15_000L, 300_000L) else remainingMs.coerceAtMost(35_000L)
         if (!gemini || key.isBlank() || !allowed()) { fail("Cloud transcription unavailable"); return }
-        if (!VoiceMic.lease.acquire(this)) { fail("Microphone busy"); return }
+        val label = if (backgroundCommand) "Background Cloud STT" else "Foreground Cloud STT"
+        if (!VoiceMic.lease.acquire(this, label)) { fail("Microphone busy"); return }
         lease = true
         if (!continuousWake) AgentHudBus.setMainMicBusy(true, this)
         startMs = SystemClock.elapsedRealtime()

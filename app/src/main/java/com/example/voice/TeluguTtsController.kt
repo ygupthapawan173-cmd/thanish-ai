@@ -340,7 +340,8 @@ class TeluguTtsController(
                     if (cloudError is GeminiVoiceRateLimitException) {
                         cooldownUntil = SystemClock.elapsedRealtime() + cloudError.retryAfterMs
                     } else if (cloudError?.message?.contains("timed out", ignoreCase = true) == true) {
-                        cooldownUntil = maxOf(cooldownUntil, SystemClock.elapsedRealtime() + 8_000L)
+                        // Do not pay repeated cloud timeouts on immediately following turns.
+                        cooldownUntil = maxOf(cooldownUntil, SystemClock.elapsedRealtime() + 30_000L)
                     }
                 }
                 if (result.isFailure && !cloudPreview && !useLocal && token == generation && !privacyBlocked(cloudSettings?.invoke() ?: s, cloud = false)) {
