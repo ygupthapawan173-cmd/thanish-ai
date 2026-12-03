@@ -78,7 +78,15 @@ for retired in ('voice/SarvamRealtimeSttClient.kt', 'voice/SarvamVoiceClient.kt'
     assert not (root / 'java/com/example' / retired).exists(), f'Retired source: {retired}'
 assert 'data class StreamSttState' in (root / 'java/com/example/voice/CloudTranscribeClient.kt').read_text()
 assert 'normalizeForSpeech' in (root / 'java/com/example/voice/VoiceSpeechPolicy.kt').read_text()
-assert 'const val MAX_SLOTS = 2' in (root / 'java/com/example/data/ApiSlotManager.kt').read_text()
+assert 'const val MAX_SLOTS = 1' in (root / 'java/com/example/data/ApiSlotManager.kt').read_text()
+assert 'retainPrimaryGeminiSlot' in (root / 'java/com/example/data/ApiSlotManager.kt').read_text()
+prefs_source = (root / 'java/com/example/data/OmegaPreferences.kt').read_text()
+assert 'enc_tinyfish_search_key' in prefs_source and 'protectedSecret(clean)' in prefs_source
+assert 'TinyFish Search API' in (root / 'java/com/example/ui/SettingsScreen.kt').read_text()
+search_source = (root / 'java/com/example/ai/WebResearchClient.kt').read_text()
+assert 'https://api.search.tinyfish.ai' in search_source and '.header("X-API-Key", key)' in search_source
+assert 'api.agent.tinyfish.ai' not in search_source and 'api.browser.tinyfish.ai' not in search_source
+assert 'Automated Google WebView access not authorized' in search_source
 assert 'searchKeyless' in (root / 'java/com/example/ai/WebResearchClient.kt').read_text()
 for p in root.rglob('*.kt'):
     text = p.read_text()

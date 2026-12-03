@@ -43,6 +43,9 @@ class V110MasterIntelligenceTest {
         assertEquals("", off.effectiveGeminiKey())
         assertEquals("sample-key", off.geminiApiKey)
         assertEquals("sample-key", off.copy(geminiEnabled = true).effectiveGeminiKey())
+        val search = on.copy(tinyFishApiKey = "search-only-sample")
+        assertEquals("sample-key", search.effectiveGeminiKey())
+        assertEquals("search-only-sample", search.copy(geminiEnabled = false).tinyFishApiKey)
     }
 
     @Test
@@ -55,7 +58,13 @@ class V110MasterIntelligenceTest {
             ApiSlot(id = "d", label = "Disabled", provider = SlotProvider.GEMINI, apiKey = "disabled", enabled = false),
             ApiSlot(id = "e", label = "Next", provider = SlotProvider.GEMINI, apiKey = "next", priority = 2)
         )
-        assertEquals(2, com.example.data.ApiSlotManager.MAX_SLOTS)
+        assertEquals(1, com.example.data.ApiSlotManager.MAX_SLOTS)
+        assertEquals(listOf("e"), ApiSlotSelectionPolicy.retainPrimaryGeminiSlot(slots,
+            "next", "gemini-3.5-flash-lite", true).map { it.id })
+        assertEquals("selected-only", ApiSlotSelectionPolicy.retainPrimaryGeminiSlot(slots,
+            "selected-only", "gemini-3.5-flash-lite", true).single().apiKey)
+        assertEquals(listOf("b"), ApiSlotSelectionPolicy.retainPrimaryGeminiSlot(slots,
+            "", "gemini-3.5-flash-lite", false).map { it.id })
         assertEquals(listOf("b", "e"), ApiSlotSelectionPolicy.selectChatSlots(slots, AiProvider.GEMINI, true, false, now).map { it.id })
         assertEquals("INVALID", slots[0].managementState("primary", now))
         assertEquals("COOLDOWN", slots[2].managementState("primary", now))

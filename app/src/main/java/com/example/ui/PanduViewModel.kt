@@ -682,6 +682,28 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         slotManager.deleteSlot(id)
     }
 
+    fun setTinyFishKey(key: String): Boolean = performSlotAction {
+        preferences.setTinyFishApiKey(key)
+        _uiState.update { it.copy(diagnosticResult = null) }
+    }
+
+    fun testTinyFishConnection() {
+        if (connectionJob?.isActive == true) return
+        val key = preferences.settings.value.tinyFishApiKey.trim()
+        if (key.isBlank()) return
+        connectionJob = viewModelScope.launch(engineHandler) {
+            _uiState.update { it.copy(isTestingConnection = true, diagnosticResult = null) }
+            try {
+                val result = repository.testTinyFishConnection(key)
+                if (preferences.settings.value.tinyFishApiKey.trim() == key) {
+                    _uiState.update { it.copy(diagnosticResult = result, statusBanner = result.summary) }
+                }
+            } finally {
+                _uiState.update { it.copy(isTestingConnection = false) }
+            }
+        }
+    }
+
     fun testSlotConnection(slot: ApiSlot) {
         if (!preferences.settings.value.geminiEnabled || connectionJob?.isActive == true) return
         connectionJob = viewModelScope.launch(engineHandler) {

@@ -300,6 +300,36 @@ internal class WebResearchClient(private val context: Context? = null) {
             parameters.forEach { (key, value) -> addQueryParameter(key, value) }
         }.build()
 
+    // Only the documented free TinySearch origin receives this search credential.
+    // No redirects, arbitrary hosts, browser/agent endpoints or Gemini keys.
+    private suspend fun tinySearchJson(query: String, key: String): JSONObject {
+        require(key.isNotBlank() && key.length <= 256 && key.all { it.code in 33..126 })
+        require(SmartAiTaskRouter.safeAutomaticVoiceSearch(query))
+        val provider = "TinySearch"
+        if ((searchBlockedUntil[provider] ?: 0L) > System.currentTimeMillis()) {
+            throw IOException("Search source cooling down")
+        }
+        val url = publicUrl("https://api.search.tinyfish.ai", "query" to query,
+            "location" to "IN", "language" to if (query.any { it in '\u0C00'..'\u0C7F' }) "te" else "en")
+        val request = Request.Builder().url(url).header("X-API-Key", key)
+            .header("Accept", "application/json").get().build()
+        return builtInSearchClient.newCall(request).awaitParsed { response ->
+            if (response.code in setOf(401, 402, 403, 429)) {
+                val seconds = response.header("Retry-After")?.toLongOrNull()?.coerceIn(60L, 86400L) ?: 60L
+                searchBlockedUntil[provider] = System.currentTimeMillis() + seconds * 1000L
+            }
+            if (!response.isSuccessful) throw IOException("HTTP " + response.code + ": TinySearch unavailable")
+            JSONObject(response.boundedJsonText(512L * 1024L))
+        }
+    }
+
+    internal suspend fun testTinySearch(key: String): Result<WebResearchResult> = withContext(Dispatchers.IO) {
+        try {
+            Result.success(retrieveSource("TinySearch", "ISRO latest official mission news", false, key))
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { Result.failure(e) }
+    }
+
     private suspend fun publicJson(provider: String, base: String, vararg parameters: Pair<String, String>): JSONObject =
         JSONObject(fetchPublic(provider, publicUrl(base, *parameters), "application/json"))
 
@@ -428,7 +458,7 @@ internal class WebResearchClient(private val context: Context? = null) {
         }
     }
 
-    private suspend fun retrieveSource(engine: String, query: String, allowUnlinked: Boolean): WebResearchResult {
+    private suspend fun retrieveSource(engine: String, query: String, allowUnlinked: Boolean, tinyFishKey: String = ""): WebResearchResult {
         val evidence = mutableListOf<Pair<WebSourceReference, String>>()
         fun add(title: String, url: String, description: String) {
             val parsed = url.toHttpUrlOrNull() ?: return
@@ -443,6 +473,15 @@ internal class WebResearchClient(private val context: Context? = null) {
             }
         }
         when (engine) {
+            "TinySearch" -> {
+                val data = tinySearchJson(query, tinyFishKey)
+                jsonObjects(data.optJSONArray("results")).forEach { item ->
+                    val title = item.optString("title").replace(tinyFishKey, "[REDACTED]")
+                    val link = item.optString("url")
+                    val snippet = item.optString("snippet").replace(tinyFishKey, "[REDACTED]")
+                    if (!link.contains(tinyFishKey)) add(title, link, snippet)
+                }
+            }
             "Google WebView" -> throw IOException("Automated Google WebView access not authorized")
             "DuckDuckGo" -> {
                 val html = fetchPublic(engine, publicUrl("https://html.duckduckgo.com/html/", "q" to query, "kl" to "in-en"), "text/html")
@@ -564,19 +603,19 @@ internal class WebResearchClient(private val context: Context? = null) {
             else -> throw IOException("Unknown search source")
         }
         if (evidence.isEmpty()) throw IOException("Search returned no grounding sources")
-        val selected = evidence.take(2)
+        val selected = evidence.take(if (engine == "TinySearch") 6 else 2)
         return WebResearchResult("Unverified source excerpts:\n" + selected.joinToString("\n") {
             it.first.title + ": " + it.second + " [" + it.first.url + "]"
         }, selected.map { it.first }, engine)
     }
 
-    suspend fun searchKeyless(query: String, allowUnlinkedSnippets: Boolean = false, originalQuery: String = query, multiSource: Boolean = false): Result<WebResearchResult> = withContext(Dispatchers.IO) {
+    suspend fun searchKeyless(query: String, allowUnlinkedSnippets: Boolean = false, originalQuery: String = query, multiSource: Boolean = false, tinyFishKey: String = ""): Result<WebResearchResult> = withContext(Dispatchers.IO) {
         val cleanQuery = com.example.security.DiagnosticRedaction.clean(query.trim().take(400))
         if (cleanQuery.isBlank() || cleanQuery.contains("[REDACTED]")) return@withContext Result.failure(IOException("Empty or private search query"))
         val original = com.example.security.DiagnosticRedaction.clean(originalQuery.trim().take(400))
             .takeUnless { it.contains("[REDACTED]") }.orEmpty()
         val key = java.security.MessageDigest.getInstance("SHA-256")
-            .digest((cleanQuery + "|" + original + "|" + allowUnlinkedSnippets + "|" + multiSource).toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+            .digest((cleanQuery + "|" + original + "|" + allowUnlinkedSnippets + "|" + multiSource + "|" + tinyFishKey.isNotBlank()).toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
         val now = android.os.SystemClock.elapsedRealtime()
         synchronized(keylessCache) {
             keylessCache.entries.removeAll { it.value.expiresAt <= now }
@@ -598,7 +637,9 @@ internal class WebResearchClient(private val context: Context? = null) {
         val gathered = mutableListOf<WebResearchResult>()
         var last: Throwable = IOException("Search returned no grounding sources")
         val result = withTimeoutOrNull(if (multiSource) 23_000L else 17_000L) {
-            for (group in order.chunked(3)) {
+            val groups = (if (tinyFishKey.isNotBlank() && SmartAiTaskRouter.safeAutomaticVoiceSearch(original.ifBlank { cleanQuery }))
+                listOf(listOf("TinySearch")) else emptyList()) + order.chunked(3)
+            for (group in groups) {
                 coroutineScope {
                     val results = Channel<Pair<String, Result<WebResearchResult>>>(group.size)
                     val jobs = group.map { engine ->
@@ -606,10 +647,11 @@ internal class WebResearchClient(private val context: Context? = null) {
                             val outcome =
                             withTimeoutOrNull(if (engine == "Open-Meteo") 13_000L else 8_000L) {
                                 try {
-                                    val providerQuery = if (engine in englishOnly) requireNotNull(indexQuery)
+                                    val providerQuery = if (engine == "TinySearch") original.ifBlank { cleanQuery }
+                                        else if (engine in englishOnly) requireNotNull(indexQuery)
                                         else if (engine == "DuckDuckGo" || engine == "Google News RSS") indexQuery ?: unicodeQuery
                                         else indexQuery ?: cleanQuery
-                                    val value = try { retrieveSource(engine, providerQuery, allowUnlinkedSnippets) }
+                                    val value = try { retrieveSource(engine, providerQuery, allowUnlinkedSnippets, tinyFishKey) }
                                     catch (e: CancellationException) { throw e }
                                     catch (e: Exception) {
                                         // Bilingual fallback only for public encyclopedia/entity lookup,

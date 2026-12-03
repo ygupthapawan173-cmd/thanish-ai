@@ -81,7 +81,7 @@ import androidx.compose.foundation.layout.Box
 private data class SettingsSectionMeta(val index: Int, val title: String, val subtitle: String, val aliases: String)
 
 private val SETTINGS_SECTIONS = listOf(
-    SettingsSectionMeta(0, "API Connections", "Two Gemini keys · built-in internet search", "api key gemini"),
+    SettingsSectionMeta(0, "API Connections", "One Gemini key · TinyFish web search", "api key gemini tinyfish search"),
     SettingsSectionMeta(1, "Voice & Language", "Tenglish (TE + EN) · natural voice", "voice offline wake lock telugu english tenglish live audio"),
     SettingsSectionMeta(2, "AI Model Management", "Free-only catalog discovery", "models discover health free paid"),
     SettingsSectionMeta(3, "Background Service", "Foreground microphone service & battery optimization", "battery background service ram"),
@@ -222,7 +222,7 @@ fun SettingsTabScreen(
                     )
                 }
             }
-            item { CompactSettingsRow("Gemini API Slots", Icons.Rounded.Memory) { viewModel.openSettingsPage(0) } }
+            item { CompactSettingsRow("API Connections", Icons.Rounded.Memory) { viewModel.openSettingsPage(0) } }
             item { CompactSettingsRow("Device Control", Icons.Rounded.Tune) { viewModel.navigateTo(JarvisTab.CONTROL) } }
             item { CompactSettingsRow("Accessibility & Permissions", Icons.Rounded.Notifications) { viewModel.openSettingsPage(4) } }
             item { CompactSettingsRow("Voice & Language", Icons.Rounded.GraphicEq) { viewModel.openSettingsPage(1) } }
@@ -408,11 +408,14 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
     val slotProvider = SlotProvider.GEMINI
     val geminiSlots = uiState.slots.filter { it.provider == SlotProvider.GEMINI }
     val selectedKey = s.geminiApiKey.trim()
+    var tinyKeyDraft by remember { mutableStateOf("") }
+    var tinyKeyError by remember { mutableStateOf("") }
+    val tinyConfigured = s.tinyFishApiKey.isNotBlank()
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(Modifier.fillMaxWidth().omegaGlassCard(20.dp, highlighted = true).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("SECURE API SLOTS", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            Text("Gemini · Primary + Backup", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
+            Text("Gemini · AI & natural voice", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
             Text("${geminiSlots.size}/${com.example.data.ApiSlotManager.MAX_SLOTS} configured", color = OmegaColors.IceWhite, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             geminiSlots.forEach { slot ->
                 Column(Modifier.fillMaxWidth().omegaGlassCard(14.dp).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -465,12 +468,31 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
                 dismissButton = { OutlinedButton(onClick = { removeId = null }) { Text("Cancel") } })
         }
         Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Built-in Web Search", color = OmegaColors.NeonCyan, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Text("Eight public search sources · No separate search API key",
+            Text("TinyFish Search API", color = OmegaColors.NeonCyan, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(if (tinyConfigured) "•••••••• · 1/1 configured" else "0/1 configured",
                 color = OmegaColors.MutedSlate, fontSize = 12.sp)
+            OutlinedTextField(value = tinyKeyDraft, onValueChange = { tinyKeyDraft = it.take(256); tinyKeyError = "" },
+                label = { Text(if (tinyConfigured) "Replace TinyFish key" else "TinyFish API key") },
+                visualTransformation = PasswordVisualTransformation(), singleLine = true,
+                colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
+            Button(onClick = {
+                if (viewModel.setTinyFishKey(tinyKeyDraft)) { tinyKeyDraft = ""; tinyKeyError = "" }
+                else tinyKeyError = "Could not store the search key securely."
+            }, enabled = tinyKeyDraft.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                Text(if (tinyConfigured) "Replace key" else "Add key")
+            }
+            if (tinyConfigured) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                OutlinedButton(onClick = { viewModel.testTinyFishConnection() }, enabled = !uiState.isTestingConnection,
+                    modifier = Modifier.weight(1f)) { Text("Test") }
+                OutlinedButton(onClick = {
+                    if (viewModel.setTinyFishKey("")) { tinyKeyDraft = ""; tinyKeyError = "" }
+                    else tinyKeyError = "Could not remove the search key."
+                }, modifier = Modifier.weight(1f)) { Text("Remove") }
+            }
             Text(if (s.webSearchGrounding) "Search enabled" else "Search disabled", color = OmegaColors.MutedSlate, fontSize = 12.sp)
-            Text("Search sends the query to Google WebView and other public providers as needed. Availability and snippet accuracy vary; blocked Google requests fall back.",
+            Text("Encrypted search-only key. Free TinySearch requests; Google News RSS remains available. No paid fallback.",
                 color = OmegaColors.MutedSlate, fontSize = 11.sp)
+            if (tinyKeyError.isNotBlank()) Text(tinyKeyError, color = OmegaColors.CrimsonErr, fontSize = 12.sp)
         }
         uiState.diagnosticResult?.let { diag ->
             Text(DiagnosticRedaction.clean(diag.summary), color = if (diag.isSuccess) OmegaColors.EmeraldLive else OmegaColors.CrimsonErr, fontSize = 12.sp)

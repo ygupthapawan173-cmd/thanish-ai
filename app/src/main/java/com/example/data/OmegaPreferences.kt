@@ -64,7 +64,8 @@ data class OmegaSettings(
     val zeroQuotaWebSearch: Boolean = true,
     val privatePriorityAlerts: Boolean = false,
     val silentExecution: Boolean = false,
-    val nightWhisperEnabled: Boolean = false
+    val nightWhisperEnabled: Boolean = false,
+    val tinyFishApiKey: String = ""
 ) {
     fun effectiveGeminiKey(): String = if (geminiEnabled) geminiApiKey.trim() else ""
 
@@ -106,6 +107,7 @@ class OmegaPreferences(context: Context) {
             assistantName = "JARVIS V1000 • OMEGA CORE",
             activeProvider = provider,
             geminiApiKey = KeystoreCryptoManager.decrypt(prefs.getString(KEY_GEMINI_KEY, "").orEmpty()),
+            tinyFishApiKey = KeystoreCryptoManager.decrypt(prefs.getString(KEY_TINYFISH_KEY, "").orEmpty()),
             geminiChatModel = prefs.getString(KEY_GEMINI_CHAT_MODEL, "gemini-3.5-flash-lite")?.ifBlank { "gemini-3.5-flash-lite" } ?: "gemini-3.5-flash-lite",
             geminiLiveVoiceModel = prefs.getString(KEY_GEMINI_LIVE_MODEL, "gemini-3.8-live")?.ifBlank { "gemini-3.8-live" } ?: "gemini-3.8-live",
             intelligenceMode = IntelligenceMode.fromStored(prefs.getString(KEY_INTEL_MODE, null)),
@@ -159,12 +161,22 @@ class OmegaPreferences(context: Context) {
         return protectedSecret(newVal)
     }
 
+    /** Search-only credential; deliberately separate from Gemini model/voice slots. */
+    @Synchronized
+    fun setTinyFishApiKey(key: String) {
+        val clean = key.trim()
+        require(clean.length <= 256 && clean.all { it.code in 33..126 }) { "Invalid search credential" }
+        val encrypted = protectedSecret(clean)
+        check(prefs.edit().putString(KEY_TINYFISH_KEY, encrypted).commit()) { "Search credential storage failed" }
+        _settings.value = load()
+    }
+
     @Synchronized
     fun update(transform: (OmegaSettings) -> OmegaSettings) {
         val old = _settings.value
         val requested = transform(old)
         val u = requested.copy(assistantName = "JARVIS V1000 • OMEGA CORE", activeProvider = AiProvider.GEMINI,
-            freeModelPriority = true, allowPaidModels = false,
+            freeModelPriority = true, allowPaidModels = false, tinyFishApiKey = old.tinyFishApiKey,
             customWakePhrase = com.example.voice.AudioCapturePolicy.normalizeCustomWake(requested.customWakePhrase))
         val geminiEnc = keepOrProtect(u.geminiApiKey, old.geminiApiKey, KEY_GEMINI_KEY)
         val releaseTokEnc = keepOrProtect(u.releaseAuthToken, old.releaseAuthToken, KEY_RELEASE_TOKEN)
@@ -261,6 +273,7 @@ class OmegaPreferences(context: Context) {
         private const val KEY_USER_NAME = "user_name"
         private const val KEY_PROVIDER = "active_provider"
         private const val KEY_GEMINI_KEY = "enc_gemini_key"
+        private const val KEY_TINYFISH_KEY = "enc_tinyfish_search_key"
         private const val KEY_LEGACY_OPENROUTER_KEY = "enc_openrouter_key"
         private const val KEY_OPENAI_KEY = "enc_openai_key"
         private const val KEY_SARVAM_KEY = "enc_sarvam_key"
