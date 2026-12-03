@@ -479,7 +479,9 @@ class GeminiLiveDuplexEngine(
                 verifiedCatalog?.takeIf { it.keyDigest == digest &&
                     SystemClock.elapsedRealtime() - it.verifiedAtMs in 0L..300_000L }
             }
-            val discovery = if (cached == null) withTimeoutOrNull(com.example.voice.VoiceSessionDeadlinePolicy.SETUP_TIMEOUT_MS) {
+            val discoveryTimeoutMs = if (backgroundOwned && !requireConfirmedWakeCommand()) 8_000L
+                else com.example.voice.VoiceSessionDeadlinePolicy.SETUP_TIMEOUT_MS
+            val discovery = if (cached == null) withTimeoutOrNull(discoveryTimeoutMs) {
                 ModelDiscoveryService().discoverGeminiModels(key)
             } else null
             val models = cached?.models ?: discovery?.getOrNull()?.liveVoiceModels.orEmpty()
@@ -575,7 +577,7 @@ class GeminiLiveDuplexEngine(
                         if (!isAllowed()) { fail(token, "Live session paused"); return }
                             // Wake-originated tools are app-routed from the confirmed utterance.
                             // Manual foreground Live retains its native tool catalog.
-                            val nativeToolsAllowed = !(backgroundOwned && requireConfirmedWakeCommand())
+                            val nativeToolsAllowed = !backgroundOwned
                             nativeSearchRegistered = nativeToolsAllowed && searchTool != null && runCatching { searchEnabledProvider() }.getOrDefault(false)
                             nativeDeviceRegistered = nativeToolsAllowed && deviceTool != null && runCatching { deviceEnabledProvider() }.getOrDefault(false)
                             nativeLiveToolRegistered = nativeToolsAllowed && liveTool != null && runCatching { liveToolEnabledProvider() }.getOrDefault(false)
@@ -668,7 +670,8 @@ class GeminiLiveDuplexEngine(
                 }
             }
             setupTimeout = scope.launch {
-                delay(com.example.voice.VoiceSessionDeadlinePolicy.SETUP_TIMEOUT_MS)
+                delay(if (backgroundOwned && !requireConfirmedWakeCommand()) 12_000L
+                    else com.example.voice.VoiceSessionDeadlinePolicy.SETUP_TIMEOUT_MS)
                 synchronized(this@GeminiLiveDuplexEngine) {
                     if (token == session && !_state.value.isConnected) fail(token, "Live setup timeout")
                 }
@@ -1213,6 +1216,7 @@ class GeminiLiveDuplexEngine(
         try {
             val sc = message.optJSONObject("serverContent") ?: message.optJSONObject("server_content") ?: return
             if (singleTurnComplete) return
+            if (backgroundOwned && !captureStartAllowed()) return
             val inputEvent = sc.optJSONObject("inputTranscription") ?: sc.optJSONObject("input_transcription")
             addTranscript(inputTranscript, com.example.voice.VoiceSessionDeadlinePolicy.transcriptionText(inputEvent))
             val confirmed = LiveSearchProtocol.inputComplete(sc, inputEvent)
@@ -1220,7 +1224,7 @@ class GeminiLiveDuplexEngine(
             if (confirmed && !sc.optBoolean("interrupted", false)) confirmedDeviceInput = command.takeIf { it.length <= 400 }.orEmpty()
             if (confirmed && command.isNotBlank()) {
                 com.example.voice.AutoLanguageSession.recordRecognizedText(command)
-                if (!backgroundOwned) OmegaSupremeOrchestrator.recordVoiceInput()
+                if (!backgroundOwned || !requireConfirmedWakeCommand()) OmegaSupremeOrchestrator.recordVoiceInput()
             }
             val modelTurn = sc.optJSONObject("modelTurn") ?: sc.optJSONObject("model_turn")
             val hasOutput = (modelTurn?.optJSONArray("parts")?.length() ?: 0) > 0
@@ -1251,7 +1255,7 @@ class GeminiLiveDuplexEngine(
                 _state.value = _state.value.copy(isAiSpeaking = false, statusText = "Listening...")
                 return
             }
-            if (confirmed && !wakeGreetingPending) armFirstAudioDeadline()
+            if (confirmed && !wakeGreetingPending && (!backgroundOwned || requireConfirmedWakeCommand())) armFirstAudioDeadline()
             val parts = modelTurn?.optJSONArray("parts")
             if (turnDeviceClaimed && searchPending && parts != null) return
             if (parts != null) {
@@ -1291,6 +1295,17 @@ class GeminiLiveDuplexEngine(
                 val silentToolTurn = (turnDeviceAttempted || liveToolCallsThisTurn > 0) &&
                     runCatching { silentExecutionProvider() }.getOrDefault(false)
                 if (!turnHasNativeAudio && !silentToolTurn) {
+                    if (backgroundOwned && !requireConfirmedWakeCommand() && command.isBlank()) {
+                        // Empty provider turn is not a reason to open a competing STT recorder.
+                        disconnect()
+                        val finishedGeneration = connectionGeneration
+                        main.post {
+                            synchronized(this@GeminiLiveDuplexEngine) {
+                                if (connectionGeneration == finishedGeneration && isAllowed()) onTurnFinished()
+                            }
+                        }
+                        return
+                    }
                     fail(session, "Live turn completed without audio")
                     return
                 }
@@ -1334,8 +1349,9 @@ class GeminiLiveDuplexEngine(
         val rate = 24000
         val minimum = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         check(minimum > 0) { "Unsupported Gemini 24 kHz mono PCM16 output: AudioTrack.getMinBufferSize=$minimum" }
-        // 24 kHz mono PCM16: avoid the previous two-second startup reservoir.
-        val minBuf = maxOf(minimum * 2, 9_600)
+        // Reference buffer capacity; retain API 31+ short-clip start threshold.
+        val minBuf = if (backgroundOwned && !requireConfirmedWakeCommand())
+            maxOf(minimum * 8, 96_000) else maxOf(minimum * 2, 9_600)
         val track = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder().setUsage(if (android.os.Build.VERSION.SDK_INT >= 26) AudioAttributes.USAGE_ASSISTANT else AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
             .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())

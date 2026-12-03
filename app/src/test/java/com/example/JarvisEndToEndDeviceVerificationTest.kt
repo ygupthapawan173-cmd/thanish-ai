@@ -164,6 +164,18 @@ class JarvisEndToEndDeviceVerificationTest {
         assertTrue(source("ui/PanduViewModel.kt").contains("manualEnded && manual.error"))
         assertTrue(source("voice/VoiceInputController.kt").contains("VoiceMic.lease.ownership()?.label"))
     }
+    @Test fun s23DirectNativeParityKeepsToolBoundary() {
+        val service = source("omega/OnlineBackgroundVoiceService.kt")
+        val live = source("ai/GeminiLiveDuplexEngine.kt")
+        val wake = source("omega/FastWakeDetector.kt")
+        assertTrue(service.contains("requireConfirmedWakeCommand = { false }"))
+        assertTrue(service.contains("captureStartAllowed = { !ackPlaying }"))
+        assertTrue(live.contains("val nativeToolsAllowed = !backgroundOwned"))
+        assertTrue(live.contains("maxOf(minimum * 8, 96_000)"))
+        assertTrue(live.contains("setStartThresholdInFrames(1)"))
+        assertTrue(wake.contains("val hit = AudioCapturePolicy.acceptsConfiguredWake"))
+        assertTrue(service.contains("HandsFreeWakePolicy.localActionAllowed"))
+    }
     @Test fun s20TenglishOmegaAndSourceGuards() {
         assertEquals("today gold price", SmartAiTaskRouter.englishIndexSearchQuery("ఈ రోజు gold rate ఎంత ఉంది"))
         assertEquals("te-IN", MasterAiBrain.detectResponseLanguage("torch off chey", "auto"))

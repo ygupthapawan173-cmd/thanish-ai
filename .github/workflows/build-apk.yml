@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - v115-omega-brain
+      - elite-voice-parity-test
   workflow_dispatch:
 
 permissions:

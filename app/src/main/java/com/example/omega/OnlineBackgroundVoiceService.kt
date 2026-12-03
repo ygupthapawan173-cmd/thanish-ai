@@ -458,9 +458,9 @@ class OnlineBackgroundVoiceService : Service() {
         liveKey = slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty()
         if (liveKey.isBlank()) return false
         phase = "Live"
-        // Discovery and microphone handoff have separate bounded budgets; socket setup itself is 2500 ms.
-        liveSetupDeadline = SystemClock.elapsedRealtime() + 6_500L
-        voiceStage("Opening Gemini Live command session")
+        // Direct-native parity trial: permit discovery and the original socket budget.
+        liveSetupDeadline = SystemClock.elapsedRealtime() + 24_000L
+        voiceStage("Opening Gemini Live command session (direct-native parity trial)")
         liveLanguageAtStart = settings.languageTag
         liveVoiceAtStart = settings.geminiTtsVoice
         listenDeadline = 0L
@@ -533,7 +533,7 @@ class OnlineBackgroundVoiceService : Service() {
                 prefs.settings.value.useLiveSessionAudio && prefs.settings.value.autoSpeak &&
                 slotManager.slots.value.any { it.provider == com.example.data.SlotProvider.GEMINI && it.enabled && it.apiKey == liveKey && it.status != com.example.data.SlotStatus.INVALID_AUTH } },
             captureStartAllowed = { !ackPlaying },
-            requireConfirmedWakeCommand = { wakeMode },
+            requireConfirmedWakeCommand = { false }, // Direct native voice trial; action authorization unchanged.
             playbackGainProvider = { com.example.voice.VocalStressRadar.currentNightGain(prefs.settings.value.nightWhisperEnabled) },
             voiceNameProvider = { prefs.settings.value.geminiTtsVoice },
             languageProvider = { prefs.settings.value.languageTag },

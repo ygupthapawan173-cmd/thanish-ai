@@ -270,7 +270,6 @@ internal class OfflineWakeSession(private val bank: ModelBank, requestedPhrase: 
                     var lastMetric = 0L
                     var peak = 0f
                     var finalConfidence = 0f
-                    var recentWakeEnergyAt: Long? = null
                     var ready = false
                     while (!stopped && allowed()) {
                         currentCoroutineContext().ensureActive()
@@ -293,7 +292,6 @@ internal class OfflineWakeSession(private val bank: ModelBank, requestedPhrase: 
                                 check(now - silencedAt < 15_000L) { "Android wake microphone silenced for 15 seconds" }
                             } else if (silencedAt != 0L) {
                                 recognizer.reset()
-                                recentWakeEnergyAt = null
                                 filled = 0
                                 silencedAt = 0L
                                 lastReadAtMs = now
@@ -314,7 +312,6 @@ internal class OfflineWakeSession(private val bank: ModelBank, requestedPhrase: 
                         if (silencedAt != 0L) continue
                         capturedFrames++
                         val rms = kotlin.math.sqrt(frame.sumOf { it.toDouble() * it } / frame.size).toInt()
-                        recentWakeEnergyAt = com.example.voice.AntiGhostWakePolicy.recentEnergyAt(rms, recentWakeEnergyAt, now)
                         val startedAt = SystemClock.elapsedRealtime()
                         val final = recognizer.acceptWaveForm(frame, frame.size)
                         val json = JSONObject(if (final) recognizer.result else recognizer.partialResult)
@@ -326,10 +323,8 @@ internal class OfflineWakeSession(private val bank: ModelBank, requestedPhrase: 
                         } else emptyList()
                         val confidence = scored.filter { it.first.equals("jarvis", true) || (customPhrase.isNotBlank() && phrase.equals(customPhrase, true)) }
                             .maxOfOrNull { it.second }?.takeIf { it.isFinite() && it in 0.0..1.0 }?.toFloat() ?: 0f
-                        val hit = com.example.voice.AntiGhostWakePolicy.acceptsWake(
-                            AudioCapturePolicy.acceptsConfiguredWake(final, phrase, scored, customPhrase),
-                            phrase, recentWakeEnergyAt, now)
-                        if (final) recentWakeEnergyAt = null
+                        // Restore the #281 configured grammar/confidence gate.
+                        val hit = AudioCapturePolicy.acceptsConfiguredWake(final, phrase, scored, customPhrase)
                         if (!ready) { ready = true; onReady() }
                         val finishedAt = SystemClock.elapsedRealtime()
                         if (final && phrase.isNotBlank()) {
