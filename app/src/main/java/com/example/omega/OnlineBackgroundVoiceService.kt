@@ -464,8 +464,9 @@ class OnlineBackgroundVoiceService : Service() {
         liveLanguageAtStart = settings.languageTag
         liveVoiceAtStart = settings.geminiTtsVoice
         listenDeadline = 0L
-        // Wake-triggered requests are single shot; manual foreground Live is unchanged.
-        val continuous = false
+        // An explicit wake opens a multi-turn session, including consented lock-screen voice.
+        // The existing idle watchdog, privacy gate and stop command return it to Vosk.
+        val continuous = true
         replyDeadline = if (continuous) 0L else SystemClock.elapsedRealtime() + HandsFreeWakePolicy.REPLY_DEADLINE_MS
         _serviceLiveState.value = LiveDuplexState(isConnecting = true, statusText = "Connecting Gemini Live")
         publish("Connecting Gemini Live native audio")
@@ -520,6 +521,16 @@ class OnlineBackgroundVoiceService : Service() {
                 if (awaitingFinalReply && !tts.lastSpeechSucceeded) {
                     phase = "Thinking"
                     publish("Voice stream interrupted — waiting for final reply")
+                } else if (tts.lastSpeechSucceeded && !awaitingFinalReply && wakeMode && allowedOnlineAction()) {
+                    // Routed search/device replies temporarily leave Live. Reopen only
+                    // after playback has finished and its echo window has elapsed.
+                    val token = responseGeneration
+                    main.postDelayed({
+                        if (started && !closed && phase == "Speaking" && token == responseGeneration) {
+                            input.stopListening()
+                            if (!startNativeLiveIfAllowed()) returnToWake("Listening for Hey JARVIS")
+                        }
+                    }, com.example.voice.AntiGhostWakePolicy.POST_TTS_COOLDOWN_MS)
                 } else returnToWake(if (tts.lastSpeechSucceeded) "Listening for Hey JARVIS" else "Voice reply unavailable — wake rearmed")
             }
         }
@@ -548,8 +559,10 @@ class OnlineBackgroundVoiceService : Service() {
             shouldRouteWithNativeSearch = { repository.requiresCommandRouting(it, preferNativeSearch = true) },
             searchEnabledProvider = { prefs.settings.value.webSearchGrounding && !prefs.settings.value.zeroQuotaWebSearch },
             searchTool = { query -> repository.searchLiveWeb(query) },
+            // The confirmed-device tool accepts only locally parsed ordinary commands.
+            // A saved biometric preference must not gate these low-risk explicit actions.
             deviceEnabledProvider = { prefs.settings.value.nativeLiveDeviceControl && allowedOnlineAction() &&
-                HandsFreeWakePolicy.localActionAllowed(screenReady(), lockedVoiceSession, prefs.settings.value.biometricSafetyLock) },
+                HandsFreeWakePolicy.localActionAllowed(screenReady(), lockedVoiceSession, false) },
             deviceTool = { command, allowed -> repository.executeLiveDeviceCommand(command, allowed) },
             silentExecutionProvider = { prefs.settings.value.silentExecution },
             liveToolEnabledProvider = { prefs.settings.value.nativeLiveDeviceControl && allowedOnlineAction() &&
@@ -895,7 +908,13 @@ class OnlineBackgroundVoiceService : Service() {
             var streamStarted = false
             var streamFinalized = false
             val reply = withTimeoutOrNull(45_000L) {
-                repository.answerBackgroundQuestion(command.take(1_000), allowExplicitLocal = { allowedOnlineAction() && HandsFreeWakePolicy.localActionAllowed(screenReady(), lockedVoiceSession, prefs.settings.value.biometricSafetyLock) }) { partial ->
+                val ordinaryCommand = com.example.ai.DirectDeviceCommand.parsePlan(command)?.all {
+                    it.tool in com.example.ai.DirectDeviceCommand.ordinaryTools
+                } == true
+                repository.answerBackgroundQuestion(command.take(1_000), allowExplicitLocal = {
+                    allowedOnlineAction() && HandsFreeWakePolicy.localActionAllowed(screenReady(), lockedVoiceSession,
+                        !ordinaryCommand && prefs.settings.value.biometricSafetyLock)
+                }) { partial ->
                     main.post {
                         if (responseToken == responseGeneration && !streamFinalized && allowedOnlineAction() &&
                             prefs.settings.value.autoSpeak && phase in listOf("Thinking", "Speaking")) {

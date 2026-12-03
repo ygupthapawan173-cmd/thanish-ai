@@ -404,6 +404,7 @@ class GeminiLiveDuplexEngine(
     }
 
     private fun deviceAllowed(): Boolean = nativeDeviceRegistered && !wakeGreetingPending && !singleTurnComplete && isAllowed() &&
+        (!backgroundOwned || captureStartAllowed()) &&
         runCatching { deviceEnabledProvider() }.getOrDefault(false)
 
     private fun searchAllowed(): Boolean = nativeSearchRegistered && !wakeGreetingPending && isAllowed() &&
@@ -575,11 +576,12 @@ class GeminiLiveDuplexEngine(
                             if (token != session || this@GeminiLiveDuplexEngine.webSocket !== webSocket) return
                             CrashRecoveryHandler.recordHttpStatus("Gemini Live", response.code)
                         if (!isAllowed()) { fail(token, "Live session paused"); return }
-                            // Wake-originated tools are app-routed from the confirmed utterance.
-                            // Manual foreground Live retains its native tool catalog.
+                            // Background Live may expose only the confirmed-utterance device tool.
+                            // Arbitrary model proposals and native web tools remain foreground-only.
                             val nativeToolsAllowed = !backgroundOwned
                             nativeSearchRegistered = nativeToolsAllowed && searchTool != null && runCatching { searchEnabledProvider() }.getOrDefault(false)
-                            nativeDeviceRegistered = nativeToolsAllowed && deviceTool != null && runCatching { deviceEnabledProvider() }.getOrDefault(false)
+                            nativeDeviceRegistered = (nativeToolsAllowed || (backgroundOwned && !requireConfirmedWakeCommand())) &&
+                                deviceTool != null && runCatching { deviceEnabledProvider() }.getOrDefault(false)
                             nativeLiveToolRegistered = nativeToolsAllowed && liveTool != null && runCatching { liveToolEnabledProvider() }.getOrDefault(false)
                             val generation = JSONObject().put("responseModalities", JSONArray().put("AUDIO"))
                                 .put("speechConfig", JSONObject().put("voiceConfig", JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", com.example.voice.VoiceSpeechPolicy.geminiVoice(voiceNameProvider())))))
@@ -839,7 +841,12 @@ class GeminiLiveDuplexEngine(
                     val command = merged.toString().trim()
                     confirmedDeviceInput = command.takeIf { it.length <= 400 }.orEmpty()
                     directRouteMemo.clear()
-                    if (handoffConfirmedInput(command, confirmed = true, interrupted = false)) return
+                    // A matching native call in this packet may execute on the same socket.
+                    // Other confirmed requests retain the existing deterministic local route.
+                    val matchingDeviceCall = deviceAllowed() && calls.any {
+                        it.name == LiveSearchProtocol.DEVICE_NAME && LiveSearchProtocol.safeDevicePlan(command, it.query)
+                    }
+                    if (!matchingDeviceCall && handoffConfirmedInput(command, confirmed = true, interrupted = false)) return
                 }
                 if (!interrupted && calls.isNotEmpty()) startSearchCalls(token, ws, calls)
                 if (token == session && webSocket === ws) handleMessage(json)
@@ -1141,6 +1148,8 @@ class GeminiLiveDuplexEngine(
     // Called under the same session lock as tool dispatch. The existing repository
     // routes retain all local action, foreground, consent and biometric checks.
     private fun handoffConfirmedInput(command: String, confirmed: Boolean, interrupted: Boolean): Boolean {
+        if (deviceAllowed() && turnDeviceClaimed && searchPending &&
+            LiveSearchProtocol.safeDevicePlan(command, command)) return false
         if (!LiveSearchProtocol.canHandoffConfirmedInput(command, confirmed, interrupted,
                 wakeGreetingPending, singleTurnComplete,
                 LiveSearchProtocol.pendingToolBlocksLocalCommand(command, searchPending,
@@ -1221,6 +1230,18 @@ class GeminiLiveDuplexEngine(
             addTranscript(inputTranscript, com.example.voice.VoiceSessionDeadlinePolicy.transcriptionText(inputEvent))
             val confirmed = LiveSearchProtocol.inputComplete(sc, inputEvent)
             val command = inputTranscript.toString().trim()
+            if (backgroundOwned && confirmed && !sc.optBoolean("interrupted", false) &&
+                command.trimEnd('.', '!', '?').trim().lowercase(java.util.Locale.ROOT) in
+                    setOf("stop conversation", "end conversation", "stop listening", "conversation stop", "మాట్లాడటం ఆపు", "వినడం ఆపు")) {
+                disconnect()
+                val finishedGeneration = connectionGeneration
+                main.post {
+                    synchronized(this@GeminiLiveDuplexEngine) {
+                        if (connectionGeneration == finishedGeneration && isAllowed()) onTurnFinished()
+                    }
+                }
+                return
+            }
             if (confirmed && !sc.optBoolean("interrupted", false)) confirmedDeviceInput = command.takeIf { it.length <= 400 }.orEmpty()
             if (confirmed && command.isNotBlank()) {
                 com.example.voice.AutoLanguageSession.recordRecognizedText(command)
@@ -1296,14 +1317,10 @@ class GeminiLiveDuplexEngine(
                     runCatching { silentExecutionProvider() }.getOrDefault(false)
                 if (!turnHasNativeAudio && !silentToolTurn) {
                     if (backgroundOwned && !requireConfirmedWakeCommand() && command.isBlank()) {
-                        // Empty provider turn is not a reason to open a competing STT recorder.
-                        disconnect()
-                        val finishedGeneration = connectionGeneration
-                        main.post {
-                            synchronized(this@GeminiLiveDuplexEngine) {
-                                if (connectionGeneration == finishedGeneration && isAllowed()) onTurnFinished()
-                            }
-                        }
+                        // Ignore empty turns, without refreshing the idle deadline or
+                        // opening a competing recorder. Wait for a real utterance.
+                        rememberCompletedTurn()
+                        _state.value = _state.value.copy(isAiSpeaking = false, statusText = "Listening for command")
                         return
                     }
                     fail(session, "Live turn completed without audio")
@@ -1610,7 +1627,10 @@ class GeminiLiveDuplexEngine(
                     main.post {
                         synchronized(this@GeminiLiveDuplexEngine) {
                             if (token == session && wanted && !singleTurnComplete) {
-                                fail(token, "Live command listening timed out")
+                                if (backgroundOwned) {
+                                    disconnect()
+                                    onTurnFinished()
+                                } else fail(token, "Live command listening timed out")
                             }
                         }
                     }

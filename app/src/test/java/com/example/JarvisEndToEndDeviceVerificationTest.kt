@@ -176,6 +176,19 @@ class JarvisEndToEndDeviceVerificationTest {
         assertTrue(wake.contains("val hit = AudioCapturePolicy.acceptsConfiguredWake"))
         assertTrue(service.contains("HandsFreeWakePolicy.localActionAllowed"))
     }
+    @Test fun s24ContinuousVoiceAndExactOrdinaryCommandGuard() {
+        val service = source("omega/OnlineBackgroundVoiceService.kt")
+        val live = source("ai/GeminiLiveDuplexEngine.kt")
+        val executor = source("control/DeviceActionExecutor.kt")
+        assertTrue(service.contains("val continuous = true"))
+        assertTrue(service.contains("!ordinaryCommand && prefs.settings.value.biometricSafetyLock"))
+        assertTrue(service.contains("HandsFreeWakePolicy.localActionAllowed(screenReady(), lockedVoiceSession, false)"))
+        assertTrue(live.contains("LiveSearchProtocol.safeDevicePlan(command, it.query)"))
+        assertTrue(live.contains("Ignore empty turns"))
+        assertTrue(live.contains("stop conversation"))
+        assertTrue(executor.contains("phoneControl.ensureRuntimePermission(permission)"))
+        assertTrue(executor.contains("!allowed() || !deviceUnlocked()"))
+    }
     @Test fun s20TenglishOmegaAndSourceGuards() {
         assertEquals("today gold price", SmartAiTaskRouter.englishIndexSearchQuery("ఈ రోజు gold rate ఎంత ఉంది"))
         assertEquals("te-IN", MasterAiBrain.detectResponseLanguage("torch off chey", "auto"))

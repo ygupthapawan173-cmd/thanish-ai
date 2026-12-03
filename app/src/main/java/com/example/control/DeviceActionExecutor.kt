@@ -236,8 +236,15 @@ class DeviceActionExecutor(
             "send_sms" -> android.Manifest.permission.SEND_SMS
             else -> null
         }
-        if (permission != null && !phoneControl.ensureRuntimePermission(permission))
-            return blocked("Required Android permission not granted or request cancelled. Open unlocked JARVIS and grant access.")
+        if (permission != null && !phoneControl.ensureRuntimePermission(permission)) {
+            val permissionName = when (permission) {
+                android.Manifest.permission.CAMERA -> "Camera"
+                android.Manifest.permission.CALL_PHONE -> "Phone"
+                android.Manifest.permission.SEND_SMS -> "SMS"
+                else -> "required"
+            }
+            return blocked("Android $permissionName permission is not granted. Enable it in Android App info > Permissions, then repeat the command.")
+        }
         coroutineContext.ensureActive()
         if (!allowed() || !deviceUnlocked() || (!directHardware && !foregroundActionAllowed()))
             return blocked("Device action authorization expired.")
