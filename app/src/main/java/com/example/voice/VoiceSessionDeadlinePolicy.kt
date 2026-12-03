@@ -75,14 +75,15 @@ internal class LiveTranscriptSafetyNet {
     private var lastSpeech = -1L
     private var lastTranscript = -1L
     private var pending = false
+    private var streamEndAt = -1L
+    val streamEnded: Boolean get() = streamEndAt >= 0L
     private var noiseFloor = 100f
     private var previousRms = 0f
     private var stableFrames = 0
-    private var lastSpeechEnd = 0
     val hasSpeech: Boolean get() = firstSpeech >= 0L
 
     fun frame(bytes: ByteArray, count: Int, rms: Float, now: Long) {
-        if (count <= 0 || count > bytes.size || count % 2 != 0 || now < 0L) return
+        if (streamEnded || count <= 0 || count > bytes.size || count % 2 != 0 || now < 0L) return
         // A stationary loud floor is not continuous speech. Adapt slowly on
         // quiet frames and sustained low-variation energy; do not raise the wake threshold.
         val level = rms.takeIf { it.isFinite() && it >= 0f } ?: 0f
@@ -108,14 +109,23 @@ internal class LiveTranscriptSafetyNet {
             val n = minOf(count, pcm.size - size)
             bytes.copyInto(pcm, size, 0, n)
             size += n
-            if (speech) lastSpeechEnd = size
         }
     }
     fun transcript(text: String, now: Long) {
         if (hasSpeech && text.isNotBlank()) lastTranscript = now
     }
+    // Automatic server VAD remains enabled. Explicitly flush a finished local
+    // utterance, then give the provider a separate bounded final transcript window.
+    fun shouldEndStream(now: Long): Boolean = hasSpeech && !streamEnded &&
+        (now - lastSpeech >= SILENCE_MS || now - firstSpeech >= MAX_CAPTURE_MS || size == pcm.size)
+
+    fun markStreamEnd(now: Long) {
+        if (hasSpeech && !streamEnded && now >= lastSpeech) streamEndAt = now
+    }
+
     fun shouldHandoff(now: Long): Boolean {
         if (!hasSpeech) return false
+        if (streamEnded) return now - streamEndAt >= TRANSCRIPT_MS
         // Missing first transcript OR a partial transcript whose final event never arrives.
         if (lastTranscript < firstSpeech && now - firstSpeech >= TRANSCRIPT_MS ||
             lastTranscript >= firstSpeech && now - maxOf(lastSpeech, lastTranscript) >= TRANSCRIPT_MS) pending = true
@@ -123,13 +133,14 @@ internal class LiveTranscriptSafetyNet {
             now - firstSpeech >= MAX_CAPTURE_MS || size == pcm.size
     }
     fun take(): ByteArray? {
-        val result = if (hasSpeech && size > 0) pcm.copyOf(minOf(size, lastSpeechEnd + 8_000)) else null
+        // Preserve the captured utterance, including quiet syllables after the last RMS hit.
+        val result = if (hasSpeech && size > 0) pcm.copyOf(size) else null
         clear()
         return result
     }
     fun clear() {
         pcm.fill(0)
         size = 0; firstSpeech = -1L; lastSpeech = -1L; lastTranscript = -1L; pending = false
-        noiseFloor = 100f; previousRms = 0f; stableFrames = 0; lastSpeechEnd = 0
+        noiseFloor = 100f; previousRms = 0f; stableFrames = 0; streamEndAt = -1L
     }
 }

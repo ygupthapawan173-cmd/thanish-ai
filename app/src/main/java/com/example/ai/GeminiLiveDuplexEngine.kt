@@ -345,10 +345,12 @@ class GeminiLiveDuplexEngine(
     private var wakeOutputSuppressed = false
     private val pendingWakeOutput = ArrayList<JSONObject>()
     private var pendingWakeOutputChars = 0
+    private var pendingWakeTurnComplete = false
 
     private fun clearPendingWakeOutput() {
         pendingWakeOutput.clear()
         pendingWakeOutputChars = 0
+        pendingWakeTurnComplete = false
     }
 
     // Keep early native speech only in RAM until the user's transcript is confirmed.
@@ -491,7 +493,9 @@ class GeminiLiveDuplexEngine(
                     if (cached == null && models.isNotEmpty()) {
                         verifiedCatalog = VerifiedLiveCatalog(digest, models.toList(), SystemClock.elapsedRealtime())
                     }
-                    liveCatalog = GeminiModelSelectionPolicy.liveQueue(models, liveModelProvider())
+                    liveCatalog = if (backgroundOwned && requireConfirmedWakeCommand())
+                        GeminiModelSelectionPolicy.backgroundLiveQueue(models, liveModelProvider())
+                    else GeminiModelSelectionPolicy.liveQueue(models, liveModelProvider())
                     catalogKey = key
                     if (liveCatalog.isEmpty()) {
                         wanted = false
@@ -755,6 +759,15 @@ class GeminiLiveDuplexEngine(
                     val command = com.example.voice.HandsFreeWakePolicy.commandAfterWake(merged.toString())
                     inputTranscript.clear()
                     inputTranscript.append(merged)
+                    if (command.isBlank() && wakeNearFieldSeen && transcriptSafetyNet.hasSpeech &&
+                        calls.isEmpty() && !wakeOutputSuppressed &&
+                        (sc?.optBoolean("turnComplete", false) == true || sc?.optBoolean("turn_complete", false) == true)) {
+                        // Input transcription and native output may arrive in different packets.
+                        // Preserve a completed native reply until late input confirmation or PCM recovery.
+                        bufferPendingWakeOutput(sc)
+                        pendingWakeTurnComplete = true
+                        return
+                    }
                     if (!wakeNearFieldSeen ||
                         com.example.voice.AntiGhostWakePolicy.confirmedSpeechRejectionReason(command) != null) {
                         // A silence/echo turn before a confirmed command is not a reply.
@@ -792,6 +805,7 @@ class GeminiLiveDuplexEngine(
                     CrashRecoveryHandler.recordRecoverable(appContext, "Gemini Live", "Confirmed speech; primary native audio reply")
                     armFirstAudioDeadline()
                     val buffered = pendingWakeOutput.toList()
+                    val completedBeforeTranscript = pendingWakeTurnComplete
                     clearPendingWakeOutput()
                     for (packet in buffered) {
                         if (token != session || webSocket !== ws || !isAllowed()) return
@@ -802,6 +816,7 @@ class GeminiLiveDuplexEngine(
                     val remainder = JSONObject(sc?.toString() ?: "{}")
                     remainder.remove("inputTranscription")
                     remainder.remove("input_transcription")
+                    if (completedBeforeTranscript) remainder.put("turnComplete", true)
                     handleMessage(JSONObject().put("serverContent", remainder))
                     return
                 }
@@ -1136,6 +1151,17 @@ class GeminiLiveDuplexEngine(
             wakeGreetingPending || wakeCommandConfirmed || singleTurnComplete ||
             turnDeviceAttempted || liveToolCallsThisTurn > 0 || turnUsedSearch || turnHasNativeAudio) return false
         val pcm = transcriptSafetyNet.take() ?: return false
+        val failed = GeminiModelSelectionPolicy.canonical(_state.value.activeModel)
+        val now = System.currentTimeMillis()
+        if (failed.isNotBlank() && liveCatalog.any {
+                val candidate = GeminiModelSelectionPolicy.canonical(it)
+                candidate != failed && !liveCooldown.blocked(liveScope, candidate, now) &&
+                    !GeminiModelSelectionPolicy.requestBudget.providerBlocked(it)
+            }) {
+            liveCooldown.mark(liveScope, failed, now, 60_000L)
+            CrashRecoveryHandler.recordRecoverable(appContext, "Gemini Live recovery",
+                "Transcript stalled; alternate discovered Live model preferred on next wake")
+        }
         disconnect()
         val routedGeneration = connectionGeneration
         main.post {
@@ -1489,7 +1515,9 @@ class GeminiLiveDuplexEngine(
                 if (backgroundOwned && requireConfirmedWakeCommand() && !wakeGreetingPending && !wakeCommandConfirmed) {
                     val done = synchronized(this@GeminiLiveDuplexEngine) {
                         if (token != session || !wanted || !isAllowed()) true
-                        else if (transcriptSafetyNet.shouldHandoff(cur) && handoffBufferedCommand()) true
+                        else if (transcriptSafetyNet.shouldHandoff(cur) &&
+                            (transcriptSafetyNet.streamEnded || !_state.value.isConnected || cur - lastFrameAt > 500L) &&
+                            handoffBufferedCommand()) true
                         else if (!transcriptSafetyNet.hasSpeech && cur - now >= 8_000L) {
                             disconnect()
                             val finishedGeneration = connectionGeneration
@@ -1594,8 +1622,27 @@ class GeminiLiveDuplexEngine(
                             } else {
                                 if (!wakeGreetingPending && rms >= com.example.voice.AntiGhostWakePolicy.MIN_WAKE_RMS)
                                     wakeNearFieldSeen = true
-                                deferredToolAudio.drain(sampleNow, playbackEpoch, ::sendPcm) &&
-                                    preconnect.drain(::sendPcm) && sendPcm(buf.copyOf(read))
+                                if (backgroundOwned && requireConfirmedWakeCommand() && !wakeGreetingPending &&
+                                    (wakeCommandConfirmed || transcriptSafetyNet.streamEnded)) {
+                                    // Single-shot: do not feed microphone noise or speaker echo into a finished turn.
+                                    preconnect.clear()
+                                    deferredToolAudio.clear()
+                                    true
+                                } else {
+                                    val sent = deferredToolAudio.drain(sampleNow, playbackEpoch, ::sendPcm) &&
+                                        preconnect.drain(::sendPcm) && sendPcm(buf.copyOf(read))
+                                    if (sent && backgroundOwned && requireConfirmedWakeCommand() &&
+                                        !wakeGreetingPending && transcriptSafetyNet.shouldEndStream(sampleNow)) {
+                                        val flushed = ws.send(JSONObject().put("realtimeInput",
+                                            JSONObject().put("audioStreamEnd", true)).toString())
+                                        if (flushed) {
+                                            transcriptSafetyNet.markStreamEnd(sampleNow)
+                                            CrashRecoveryHandler.recordRecoverable(appContext, "Gemini Live capture",
+                                                "Local speech ended; audioStreamEnd sent")
+                                        }
+                                        flushed
+                                    } else sent
+                                }
                             }
                         }
                         if (!forwarded) {

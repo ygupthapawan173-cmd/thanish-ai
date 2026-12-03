@@ -69,6 +69,16 @@ internal object GeminiModelSelectionPolicy {
         return listOf(chosen) + discovered.filterNot { it == chosen }
     }
     fun liveQueue(discovered: List<String>, preferred: String = "") = prioritize(queue(requestedLiveOrder, discovered), preferred)
+
+    /** Background single-shot voice prioritizes a discovered Flash Live alternative
+     * when 3.8 realtime turns are unreliable. No undiscovered model is injected. */
+    fun backgroundLiveQueue(discovered: List<String>, preferred: String): List<String> {
+        val candidates = liveQueue(discovered, preferred)
+        val requested = canonical(preferred)
+        return if (requested.isBlank() || requested == "gemini-3.8-live")
+            prioritize(candidates, "gemini-3-flash-live")
+        else candidates
+    }
     // Google redirects the legacy Flash endpoint to a newer model from December 1.
     // Do not treat a redirected endpoint as independent available quota or free grounding.
     fun runtimeEligible(id: String, nowMs: Long = System.currentTimeMillis()): Boolean =
