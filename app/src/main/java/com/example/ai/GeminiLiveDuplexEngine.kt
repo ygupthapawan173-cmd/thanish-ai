@@ -159,8 +159,7 @@ internal object LiveSearchProtocol {
         if (transcript.length > 400 || requested.length > 400) return false
         val actual = DirectDeviceCommand.parsePlan(transcript) ?: return false
         val proposed = DirectDeviceCommand.parsePlan(requested) ?: return false
-        return actual == proposed && (actual.all { it.tool in DirectDeviceCommand.liveHardwareTools } ||
-            (actual.size == 1 && actual.single().tool in DirectDeviceCommand.liveForegroundTools))
+        return actual == proposed && com.example.control.DeviceControlEngine.isSupportedCommand(transcript)
     }
 
     fun deviceResponse(call: Call, result: LocalRouteResult?, error: String): JSONObject {
@@ -1002,7 +1001,7 @@ class GeminiLiveDuplexEngine(
             var result: LocalRouteResult? = null
             var error = "Voice command incomplete or unmatched; repeat the full command."
             try {
-                val command = withTimeoutOrNull(5_000L) {
+                val command = withTimeoutOrNull(900L) {
                     var confirmed = ""
                     while (allowed() && confirmed.isBlank()) {
                         confirmed = synchronized(this@GeminiLiveDuplexEngine) { confirmedDeviceInput }
