@@ -420,6 +420,21 @@ class PanduAiRepository(
             }
             coroutineContext.ensureActive()
             if (!allowExplicitLocal()) return@withContext Result.failure(IllegalStateException("Device action no longer authorized"))
+            val engineResult = com.example.control.DeviceControlEngine.tryExecute(
+                transcript = prompt,
+                allowed = allowExplicitLocal
+            ) { cmd, ok ->
+                localRouter.executeExplicit(cmd, ok)?.let { hit ->
+                    com.example.control.DeviceControlEngine.ControlResult.Handled(
+                        reply = hit.replyText,
+                        tool = "device_control",
+                        verified = hit.status == "verified"
+                    )
+                }
+            }
+            if (engineResult is com.example.control.DeviceControlEngine.ControlResult.Handled) {
+                return@withContext Result.success(BackgroundSearchReply(engineResult.reply))
+            }
             return@withContext runCatching { BackgroundSearchReply(requireNotNull(localRouter.executeExplicit(prompt, allowExplicitLocal)).replyText) }
                 .onFailure { if (it is CancellationException) throw it }
         }
