@@ -93,6 +93,19 @@ internal object LiveSearchProtocol {
         command.isNotBlank() && !com.example.voice.HandsFreeWakePolicy.isWakeOnly(command) &&
             !greetingPending && !turnComplete && !toolPending && !toolAttempted && !audioStarted
 
+    // Proactive audio can intentionally suppress a silence/echo turn. Never
+    // treat filler as a new command, and never ignore an attempted tool or reply.
+    internal fun ignorableBackgroundSilentTurn(input: String, output: String, toolAttempted: Boolean): Boolean =
+        !toolAttempted && output.isBlank() &&
+            com.example.voice.AntiGhostWakePolicy.confirmedSpeechRejectionReason(
+                com.example.voice.HandsFreeWakePolicy.commandAfterWake(input)) != null
+
+    // A completed remote turn cannot be recovered by recording new ambient
+    // audio. A confirmed unanswered transcript can still be routed once.
+    internal fun canRecaptureAfterFailure(background: Boolean, message: String): Boolean =
+        !background || message !in setOf("Live turn completed without audio",
+            "Live first audio deadline exceeded", "Live command listening timed out")
+
     // A pending model device call may be abandoned before dispatch; an executed
     // action must never be replayed through the local command route.
     internal fun pendingToolBlocksLocalCommand(command: String, pending: Boolean, deviceClaimed: Boolean,
@@ -501,7 +514,9 @@ class GeminiLiveDuplexEngine(
                     if (cached == null && models.isNotEmpty()) {
                         verifiedCatalog = VerifiedLiveCatalog(digest, models.toList(), SystemClock.elapsedRealtime())
                     }
-                    liveCatalog = if (backgroundOwned && requireConfirmedWakeCommand())
+                    // Apply the existing reliability ordering to direct-native
+                    // background sessions too, not only the strict single-shot path.
+                    liveCatalog = if (backgroundOwned)
                         GeminiModelSelectionPolicy.backgroundLiveQueue(models, liveModelProvider())
                     else GeminiModelSelectionPolicy.liveQueue(models, liveModelProvider())
                     catalogKey = key
@@ -1103,12 +1118,13 @@ class GeminiLiveDuplexEngine(
         if (authCode != null && rejectedKey.isNotBlank()) main.post { onAuthRejected(rejectedKey, authCode) }
         val failedModel = _state.value.activeModel
         val attemptedTool = turnDeviceAttempted || liveToolCallsThisTurn > 0 || turnUsedSearch
-        val emptyWakeTurn = backgroundOwned && requireConfirmedWakeCommand() &&
-            message in setOf("Live turn completed without audio", "Live first audio deadline exceeded") &&
-            confirmedDeviceInput.isBlank()
-        val recaptureAllowed = !singleTurnComplete && !attemptedTool && !turnHasNativeAudio && !emptyWakeTurn
+        val recaptureAllowed = !singleTurnComplete && !attemptedTool && !turnHasNativeAudio &&
+            LiveSearchProtocol.canRecaptureAfterFailure(backgroundOwned, message)
         val recoveredCommand = confirmedDeviceInput.trim().takeIf {
-            authCode == null && isAllowed() && LiveSearchProtocol.canRecoverUnansweredInput(
+            authCode == null && isAllowed() &&
+                (!backgroundOwned || com.example.voice.AntiGhostWakePolicy.confirmedSpeechRejectionReason(
+                    com.example.voice.HandsFreeWakePolicy.commandAfterWake(it)) == null) &&
+                LiveSearchProtocol.canRecoverUnansweredInput(
                 it, wakeGreetingPending, singleTurnComplete, searchPending || turnDeviceClaimed, attemptedTool, turnHasNativeAudio)
         }
         val quota = GeminiModelSelectionPolicy.isQuota(message) || httpCode == 429
@@ -1343,11 +1359,15 @@ class GeminiLiveDuplexEngine(
                 val silentToolTurn = (turnDeviceAttempted || liveToolCallsThisTurn > 0) &&
                     runCatching { silentExecutionProvider() }.getOrDefault(false)
                 if (!turnHasNativeAudio && !silentToolTurn) {
-                    if (backgroundOwned && !requireConfirmedWakeCommand() && command.isBlank()) {
-                        // Ignore empty turns, without refreshing the idle deadline or
-                        // opening a competing recorder. Wait for a real utterance.
+                    if (backgroundOwned && !requireConfirmedWakeCommand() &&
+                        LiveSearchProtocol.ignorableBackgroundSilentTurn(command, outputTranscript.toString(),
+                            turnDeviceAttempted || liveToolCallsThisTurn > 0 || turnUsedSearch)) {
+                        // Silence/filler is not a failed user request. Clear it without
+                        // adding phantom conversation history or refreshing the idle deadline.
+                        inputTranscript.clear()
                         rememberCompletedTurn()
-                        _state.value = _state.value.copy(isAiSpeaking = false, statusText = "Listening for command")
+                        if (!continuousReplyDraining)
+                            _state.value = _state.value.copy(isAiSpeaking = false, statusText = "Listening for command")
                         return
                     }
                     fail(session, "Live turn completed without audio")

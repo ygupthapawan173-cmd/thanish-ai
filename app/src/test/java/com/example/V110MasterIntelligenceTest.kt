@@ -317,6 +317,24 @@ class V110MasterIntelligenceTest {
     }
 
     @Test
+    fun backgroundLiveSilentTurnsDoNotStartBlindRecapture() {
+        val p = LiveSearchProtocol
+        assertTrue(p.ignorableBackgroundSilentTurn("", "", false))
+        assertTrue(p.ignorableBackgroundSilentTurn("Hey JARVIS", "", false))
+        assertTrue(p.ignorableBackgroundSilentTurn("hmm", "", false))
+        assertTrue(p.ignorableBackgroundSilentTurn("సరే", "", false))
+        assertFalse(p.ignorableBackgroundSilentTurn("weather", "", false))
+        assertFalse(p.ignorableBackgroundSilentTurn("వాతావరణం", "", false))
+        assertFalse(p.ignorableBackgroundSilentTurn("", "Spoken response missing", false))
+        assertFalse(p.ignorableBackgroundSilentTurn("", "", true))
+        assertFalse(p.canRecaptureAfterFailure(true, "Live turn completed without audio"))
+        assertFalse(p.canRecaptureAfterFailure(true, "Live first audio deadline exceeded"))
+        assertFalse(p.canRecaptureAfterFailure(true, "Live command listening timed out"))
+        assertTrue(p.canRecaptureAfterFailure(true, "Live setup timeout"))
+        assertTrue(p.canRecaptureAfterFailure(false, "Live turn completed without audio"))
+    }
+
+    @Test
     fun googleSnapshotRetriesEmptyEvidenceAndSupportsAlternateSnippetMarkup() {
         val empty = JSONObject().put("rows", JSONArray()).put("html", "<main></main>").toString()
         assertNull(WebResearchClient.parseGoogleSnapshot(empty))
