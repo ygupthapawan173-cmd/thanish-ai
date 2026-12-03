@@ -917,15 +917,6 @@ class OnlineBackgroundVoiceService : Service() {
                 val explicitRoutine = explicitPlan?.singleOrNull()?.tool == "run_routine" &&
                     AgentHudBus.isAppInForeground.value
                 val unifiedControl = com.example.control.DeviceControlEngine.isSupportedCommand(command)
-                val explicitPlan = com.example.ai.DirectDeviceCommand.parsePlan(command)
-                val ordinaryCommand = explicitPlan?.all {
-                    it.tool in com.example.ai.DirectDeviceCommand.ordinaryTools
-                } == true
-                val explicitCommunication = explicitPlan?.singleOrNull()?.tool in
-                    com.example.ai.DirectDeviceCommand.explicitCommunicationTools
-                val explicitRoutine = explicitPlan?.singleOrNull()?.tool == "run_routine" &&
-                    AgentHudBus.isAppInForeground.value
-                val unifiedControl = com.example.control.DeviceControlEngine.isSupportedCommand(command)
                 repository.answerBackgroundQuestion(command.take(1_000), allowExplicitLocal = {
                     allowedOnlineAction() && HandsFreeWakePolicy.localActionAllowed(screenReady(), lockedVoiceSession,
                         !ordinaryCommand && !explicitCommunication && !explicitRoutine && prefs.settings.value.biometricSafetyLock && !unifiedControl)
