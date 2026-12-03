@@ -1,0 +1,1 @@
+Vosk mobile English model 0.15, Apache 2.0: https://alphacephei.com/vosk/models
