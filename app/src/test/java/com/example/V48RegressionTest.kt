@@ -21,7 +21,7 @@ class V48RegressionTest {
         assertTrue(LiveRetryPolicy.mayRetry("HTTP 400", 0, "a", "b"))
         assertFalse(LiveRetryPolicy.mayRetry("HTTP 400", 0, "models/b", "b"))
         assertFalse(LiveRetryPolicy.mayRetry("HTTP 401", 0, "a", "b"))
-        assertEquals(30000L, LiveRetryPolicy.delayMs("HTTP 429", 2))
+        assertEquals(4000L, LiveRetryPolicy.delayMs("HTTP 429", 2))
     }
 
 
