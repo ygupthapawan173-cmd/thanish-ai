@@ -833,6 +833,8 @@ class OnlineBackgroundVoiceService : Service() {
             com.example.ai.VoiceExpenseLedger.isRequest(command) ||
             com.example.ai.SmartAiTaskRouter.isCasualConversation(command)
         val rejection = if (command.isBlank()) "empty_or_wake_only"
+            else if (wakeMode && validatedStage != null)
+                com.example.voice.AntiGhostWakePolicy.confirmedSpeechRejectionReason(command)
             else if (wakeMode) com.example.voice.AntiGhostWakePolicy.rejectionReason(command, explicit) else null
         if (rejection != null) {
             voiceStage("Command rejected: $rejection")

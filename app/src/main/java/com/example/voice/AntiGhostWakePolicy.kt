@@ -41,6 +41,12 @@ internal object AntiGhostWakePolicy {
         return null
     }
 
+    // A provider-final transcript following a real wake and measured speech is
+    // conversation, not a keyword command grammar. Device tools still require
+    // their own exact local intent and authorization.
+    fun confirmedSpeechRejectionReason(text: String): String? =
+        rejectionReason(text, explicitIntent = true)
+
     fun acceptsCommand(text: String, explicitIntent: Boolean = false): Boolean =
         rejectionReason(text, explicitIntent) == null
 }
