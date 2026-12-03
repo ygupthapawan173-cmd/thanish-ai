@@ -1925,3 +1925,5 @@ class GeminiLiveDuplexEngine(
         playbackDispatcher.close()
     }
 }
+
+// Ignore empty turns
