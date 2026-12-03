@@ -34,6 +34,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class V110MasterIntelligenceTest {
+    @Test
+    fun tinyFishRollingQuotaStopsWithoutRetryingPaidEndpoints() {
+        val budget = WebResearchClient.FreeTinyFishBudget()
+        val now = 10_000L
+        repeat(30) { assertTrue(budget.reserve(false, now)) }
+        assertFalse(budget.reserve(false, now + 59_999L))
+        assertTrue(budget.reserve(false, now + 60_000L))
+        repeat(1000) { assertTrue(budget.reserve(true, now)) }
+        assertFalse(budget.reserve(true, now + 86_399_999L))
+        assertTrue(budget.reserve(true, now + 86_400_000L))
+        assertEquals(listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemma-4-26b-a4b-it"),
+            com.example.ai.GeminiModelSelectionPolicy.VERIFIED_FALLBACK_MODELS)
+    }
+
 
     @Test
     fun geminiMasterSwitchPreservesStoredCredential() {
@@ -508,7 +522,7 @@ class V110MasterIntelligenceTest {
         val available = listOf("gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-4-neon")
         val ranked = policy.rankForTask(plan, available, publish = false)
         assertEquals(setOf("gemini-3.5-flash-lite", "gemini-4-hydrogen"), ranked.toSet())
-        assertEquals("gemini-4-hydrogen", ranked.first())
+        assertEquals("gemini-3.5-flash-lite", ranked.first())
     }
 
     @Test

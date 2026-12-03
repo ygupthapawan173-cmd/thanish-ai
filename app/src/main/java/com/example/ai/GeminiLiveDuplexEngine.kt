@@ -1343,7 +1343,9 @@ class GeminiLiveDuplexEngine(
                 val silentToolTurn = (turnDeviceAttempted || liveToolCallsThisTurn > 0) &&
                     runCatching { silentExecutionProvider() }.getOrDefault(false)
                 if (!turnHasNativeAudio && !silentToolTurn) {
-                    if (backgroundOwned && !requireConfirmedWakeCommand() && command.isBlank()) {
+                    if (backgroundOwned && !activeSingleTurn && command.isBlank() &&
+                        confirmedDeviceInput.isBlank() && !wakeNearFieldSeen && !transcriptSafetyNet.hasSpeech &&
+                        !turnUsedSearch && !turnDeviceAttempted && liveToolCallsThisTurn == 0) {
                         // Ignore empty turns, without refreshing the idle deadline or
                         // opening a competing recorder. Wait for a real utterance.
                         rememberCompletedTurn()

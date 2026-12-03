@@ -8,7 +8,7 @@ import org.json.JSONArray
 /** Prefer the current key's actual discovered chat models. Do not inject unlisted IDs
  * into a successful discovery result. Use documented current defaults only without discovery. */
 internal object GeminiModelSelectionPolicy {
-    val VERIFIED_FALLBACK_MODELS = listOf("gemini-3.5-flash-lite", "gemini-3.8-flash")
+    val VERIFIED_FALLBACK_MODELS = listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemma-4-26b-a4b-it")
 
     data class Limits(val rpm: Int, val tpm: Int, val rpd: Int)
     val requestedFreeOrder = listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
@@ -182,8 +182,8 @@ internal object GeminiModelSelectionPolicy {
         val knowledge = !reasoning && plan.intelligenceMode != com.example.data.IntelligenceMode.FAST &&
             plan.domain in setOf(KnowledgeDomain.SCIENTIFIC, KnowledgeDomain.HISTORY, KnowledgeDomain.INDIAN_HISTORY_MYTHOLOGY)
         val order = when {
-            reasoning -> listOf("gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash")
-            knowledge -> listOf("gemma-4-31b-it", "gemma-4-26b-a4b-it")
+            reasoning -> listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemma-4-26b-a4b-it", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash")
+            knowledge -> listOf("gemma-4-26b-a4b-it", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemma-4-31b-it")
             else -> listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
         } + requestedFreeOrder
         val scored = candidates.map { id ->

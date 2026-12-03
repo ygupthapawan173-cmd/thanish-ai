@@ -87,6 +87,9 @@ search_source = (root / 'java/com/example/ai/WebResearchClient.kt').read_text()
 assert 'https://api.search.tinyfish.ai' in search_source and '.header("X-API-Key", key)' in search_source
 assert 'api.agent.tinyfish.ai' not in search_source and 'api.browser.tinyfish.ai' not in search_source
 assert 'Automated Google WebView access not authorized' in search_source
+assert 'https://api.fetch.tinyfish.ai' in search_source
+assert 'FreeTinyFishBudget' in search_source and 'forceRefresh' in search_source
+assert 'Trying authorized Gemini Google Search grounding...' not in (root / 'java/com/example/ai/PanduAiRepository.kt').read_text()
 assert 'searchKeyless' in (root / 'java/com/example/ai/WebResearchClient.kt').read_text()
 for p in root.rglob('*.kt'):
     text = p.read_text()
