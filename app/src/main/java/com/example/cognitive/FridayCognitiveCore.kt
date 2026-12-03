@@ -116,9 +116,7 @@ class FridayCognitiveCore(
                     }
                     "Sub-Query: $subQ (${bundle.engineUsed})\n${bundle.formattedContext}"
                 }
-            }.awaitAll().joinToString("
----
-")
+            }.awaitAll().joinToString("\n---\n")
         }
 
         // Stage 5: Analytical Synthesis
@@ -140,12 +138,8 @@ class FridayCognitiveCore(
         // Stage 6: Skeptic & Self-Verification Pass
         onStageUpdate("Running skeptic verification & confidence calibration...")
         val verificationRaw = generateWithQuotaFallback(
-            systemInstruction = "You are FRIDAY's Skeptic Verification Core. Audit the draft response against the live evidence to remove any unsupported claims. Reply strictly as JSON: {"confidence": 0.90, "verified_text": "..."}",
-            userPrompt = "Live Evidence:
-$combinedEvidence
-
-Draft Response:
-$draftResponse"
+            systemInstruction = "You are FRIDAY's Skeptic Verification Core. Audit the draft response against the live evidence to remove any unsupported claims. Reply strictly as JSON: {\"confidence\": 0.90, \"verified_text\": \"...\"}",
+            userPrompt = "Live Evidence:\n$combinedEvidence\n\nDraft Response:\n$draftResponse"
         )
         val (confidence, verifiedAnswer) = parseVerificationJson(verificationRaw, draftResponse)
 
@@ -170,7 +164,7 @@ $draftResponse"
             "plan", "compare", "analyze", "architecture", "research", "strategy", "why", "build",
             "ప్లాన్", "విశ్లేషించు", "తేడా", "ఎలా", "పరిశోధన"
         )
-        val words = query.trim().split("\s+".toRegex()).size
+        val words = query.trim().split("\\s+".toRegex()).size
         var score = if (words > 9) 6 else 4
         if (analyticalTriggers.any { query.lowercase().contains(it) }) score += 3
         return score.coerceIn(1, 10)
