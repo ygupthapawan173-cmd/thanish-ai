@@ -5,6 +5,33 @@ import kotlin.math.pow
 
 /** Explicit local calculators; no live prices, predictions, transactions or network. */
 internal object FinancialPulseEngine {
+    /** Public headline subscriptions are not numeric price or investment alerts. */
+    internal enum class MarketTopic(val label: String, val query: String, val terms: Set<String>) {
+        GOLD("Gold", "gold price India today", setOf("gold")),
+        SILVER("Silver", "silver price India today", setOf("silver")),
+        FUEL("Fuel", "petrol diesel price India today", setOf("petrol", "diesel")),
+        USD("USD / INR", "US dollar rupee exchange rate India today", setOf("dollar", "usd", "rupee", "inr"))
+    }
+
+    internal fun recentMarketHeadline(topic: MarketTopic, sources: List<WebSourceReference>,
+        now: java.time.Instant): WebSourceReference? {
+        return sources.asSequence().take(12).filter { it.provider == "Google News RSS" }
+            .mapNotNull { source ->
+                val uri = runCatching { java.net.URI(source.url) }.getOrNull() ?: return@mapNotNull null
+                if (uri.scheme != "https" || uri.host != "news.google.com" || uri.userInfo != null ||
+                    uri.port !in setOf(-1, 443) || !uri.path.orEmpty().startsWith("/rss/articles/")) return@mapNotNull null
+                val words = Regex("[a-z]+").findAll(source.title.lowercase(Locale.ROOT)).map { it.value }.toSet()
+                if (words.intersect(topic.terms).isEmpty() || source.title.isBlank() ||
+                    com.example.security.DiagnosticRedaction.clean(source.title) != source.title) return@mapNotNull null
+                val date = runCatching {
+                    java.time.ZonedDateTime.parse(source.excerpt.substringAfterLast(" | Published: ", "").trim(),
+                        java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant()
+                }.getOrNull() ?: return@mapNotNull null
+                if (date.isAfter(now) || date.isBefore(now.minusSeconds(48L * 3600L))) return@mapNotNull null
+                date to source
+            }.maxByOrNull { it.first }?.second
+    }
+
     private val command = Regex("""^(gst|gold cost|emi|sip)\s+([0-9]{1,10}(?:\.[0-9]{1,4})?)\s+([0-9]{1,10}(?:\.[0-9]{1,4})?)(?:\s+([0-9]{1,10}(?:\.[0-9]{1,4})?))?(?:\s+([0-9]{1,10}(?:\.[0-9]{1,4})?))?$""")
     private fun money(value: Double) = String.format(Locale.ROOT, "₹%.2f", value)
     /** Compare user-supplied quotes of the same item, currency and unit; never invent market rates. */

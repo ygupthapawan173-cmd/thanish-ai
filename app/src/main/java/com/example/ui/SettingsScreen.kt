@@ -93,7 +93,8 @@ private val SETTINGS_SECTIONS = listOf(
     SettingsSectionMeta(9, "Voice Preview", "Gemini · Android offline fallback · Preview", "offline english telugu voice preview"),
     SettingsSectionMeta(10, "Appearance", "Original liquid palette · rendering quality", "appearance rendering orb colors animation theme"),
     SettingsSectionMeta(11, "Engine Diagnostics", "Live System & Voice Diagnostics", "diagnostic xray error crash logs engine readiness http"),
-    SettingsSectionMeta(12, "Export Configuration", "Export non-secret preferences", "backup export share config")
+    SettingsSectionMeta(12, "Export Configuration", "Export non-secret preferences", "backup export share config"),
+    SettingsSectionMeta(13, "Market Headlines", "Opt-in daily public news alerts", "gold silver petrol diesel usd dollar market alerts")
 )
 
 @Composable
@@ -236,6 +237,7 @@ fun SettingsTabScreen(
             item { CompactSettingsRow("Voice & Language", Icons.Rounded.GraphicEq) { viewModel.openSettingsPage(1) } }
             item { CompactSettingsRow("App Update", Icons.Rounded.Settings) { viewModel.openSettingsPage(SettingsSearchPolicy.UPDATE_PAGE) } }
             item { CompactSettingsRow("Privacy & Security", Icons.Rounded.Tune) { viewModel.openSettingsPage(5) } }
+            item { CompactSettingsRow("Market Headlines", Icons.Rounded.Notifications) { viewModel.openSettingsPage(13) } }
             item { CompactSettingsRow("About", Icons.Rounded.Home) { viewModel.openSettingsPage(7) } }
             return@LazyColumn
         }
@@ -257,6 +259,7 @@ fun SettingsTabScreen(
             9 -> item { VoicePreferencesSection(uiState, viewModel) }
             11 -> item { LiveDiagnosticXRay(uiState, viewModel) }
             12 -> item { ExportConfigSection(uiState, viewModel) }
+            13 -> item { MarketHeadlineSection(uiState.settings.webSearchGrounding) }
             10 -> item {
                 Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Orb rendering", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
@@ -268,6 +271,45 @@ fun SettingsTabScreen(
             }
         }
         item { Spacer(Modifier.height(10.dp)) }
+    }
+}
+
+@Composable
+private fun MarketHeadlineSection(webEnabled: Boolean) {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    val scheduler = com.example.omega.MarketHeadlineScheduler
+    var selected by remember { mutableStateOf(com.example.ai.FinancialPulseEngine.MarketTopic.entries.filter {
+        scheduler.enabled(context, it) }.toSet()) }
+    var busy by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Daily market headlines", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
+        Text("Optional Google News alerts for India, about once per day when online. Android may defer delivery. These are headlines, not verified live price or threshold alerts. Enable notifications in System Permissions. Turning web search off pauses retrieval.",
+            color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        com.example.ai.FinancialPulseEngine.MarketTopic.entries.forEach { topic ->
+            val active = topic in selected
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(topic.label, modifier = Modifier.weight(1f), color = OmegaColors.IceWhite)
+                OutlinedButton(enabled = !busy && (active || webEnabled), onClick = {
+                    busy = true
+                    scope.launch {
+                        try {
+                            val ok = withContext(Dispatchers.IO) {
+                                scheduler.setEnabled(context, topic, !active)
+                            }
+                            selected = com.example.ai.FinancialPulseEngine.MarketTopic.entries.filter {
+                                scheduler.enabled(context, it) }.toSet()
+                            note = if (ok) "Headline subscription updated." else "Not confirmed. Check notification permission and try again."
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (_: Exception) { note = "Subscription update failed." }
+                        finally { busy = false }
+                    }
+                }) { Text(if (active) "ON" else "OFF") }
+            }
+        }
+        if (note.isNotBlank()) Text(note, color = OmegaColors.MutedSlate, fontSize = 12.sp)
     }
 }
 

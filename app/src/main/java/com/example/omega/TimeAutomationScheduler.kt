@@ -22,6 +22,7 @@ import androidx.work.WorkerParameters
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.ExistingWorkPolicy
 import androidx.work.workDataOf
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -219,5 +220,106 @@ class DailyRoutineWorker(context: Context, parameters: WorkerParameters) : Worke
         val epoch = inputData.getLong("epoch", -1)
         if (epoch < 0) return Result.failure()
         return if (TimeAutomationScheduler.runQueued(applicationContext, name, token, day, epoch) { isStopped }) Result.success() else Result.failure()
+    }
+}
+
+// Explicit opt-in headline subscriptions; no account data, model calls or microphone.
+internal object MarketHeadlineScheduler {
+    private const val PREFS = "jarvis_market_headlines_v1"
+    private const val CHANNEL = "jarvis_market_headlines"
+    private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun workName(topic: com.example.ai.FinancialPulseEngine.MarketTopic) = "jarvis-market-" + topic.name
+    fun enabled(context: Context, topic: com.example.ai.FinancialPulseEngine.MarketTopic): Boolean =
+        prefs(context).getString(topic.name, null) != null
+    private fun token(context: Context, topic: com.example.ai.FinancialPulseEngine.MarketTopic) =
+        prefs(context).getString(topic.name, null)
+
+    fun notificationsAllowed(context: Context): Boolean {
+        val manager = context.getSystemService(android.app.NotificationManager::class.java) ?: return false
+        return manager.areNotificationsEnabled() &&
+            (android.os.Build.VERSION.SDK_INT < 33 ||
+                androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED) &&
+            (android.os.Build.VERSION.SDK_INT < 26 ||
+                manager.getNotificationChannel(CHANNEL)?.importance != android.app.NotificationManager.IMPORTANCE_NONE)
+    }
+
+    // Called on IO from the settings UI. Persist opt-out before cancelling the work.
+    @Synchronized fun setEnabled(context: Context, topic: com.example.ai.FinancialPulseEngine.MarketTopic,
+        enable: Boolean): Boolean {
+        val wm = WorkManager.getInstance(context)
+        val store = prefs(context)
+        if (!enable) {
+            if (!store.edit().remove(topic.name).commit()) return false
+            wm.cancelUniqueWork(workName(topic))
+            context.getSystemService(android.app.NotificationManager::class.java)?.cancel(4800 + topic.ordinal)
+            return true
+        }
+        if (!notificationsAllowed(context)) return false
+        val approval = UUID.randomUUID().toString()
+        if (!store.edit().putString(topic.name, approval).commit()) return false
+        return try {
+            val request = androidx.work.PeriodicWorkRequestBuilder<MarketHeadlineWorker>(24, TimeUnit.HOURS)
+                .setConstraints(androidx.work.Constraints.Builder()
+                    .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build())
+                .setInputData(workDataOf("topic" to topic.name, "token" to approval)).build()
+            wm.enqueueUniquePeriodicWork(workName(topic), androidx.work.ExistingPeriodicWorkPolicy.UPDATE, request)
+                .result.get(10, TimeUnit.SECONDS)
+            true
+        } catch (_: Exception) {
+            store.edit().remove(topic.name).commit()
+            false
+        }
+    }
+
+    internal suspend fun run(context: Context, topic: com.example.ai.FinancialPulseEngine.MarketTopic,
+        approval: String) {
+        if (token(context, topic) != approval || !notificationsAllowed(context)) return
+        val preferences = OmegaPreferences(context)
+        val webAllowed = try { preferences.settings.value.webSearchGrounding } finally { preferences.close() }
+        if (!webAllowed) return
+        val result = com.example.ai.WebResearchClient(context).searchKeyless(topic.query).getOrNull() ?: return
+        val headline = com.example.ai.FinancialPulseEngine.recentMarketHeadline(topic, result.sources, java.time.Instant.now()) ?: return
+        kotlin.coroutines.coroutineContext.ensureActive()
+        synchronized(this) {
+            if (token(context, topic) != approval || !notificationsAllowed(context)) return@synchronized
+            val current = OmegaPreferences(context)
+            val stillAllowed = try { current.settings.value.webSearchGrounding } finally { current.close() }
+            if (!stillAllowed) return@synchronized
+            val store = prefs(context)
+            val fingerprint = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(headline.url.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+            val key = topic.name + "_last"
+            if (store.getString(key, null) == fingerprint) return@synchronized
+            val manager = context.getSystemService(android.app.NotificationManager::class.java) ?: return@synchronized
+            if (android.os.Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
+                android.app.NotificationChannel(CHANNEL, "Market headlines", android.app.NotificationManager.IMPORTANCE_LOW))
+            if (!notificationsAllowed(context)) return@synchronized
+            val click = PendingIntent.getActivity(context, 4800 + topic.ordinal,
+                Intent(Intent.ACTION_VIEW, Uri.parse(headline.url)), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val notification = androidx.core.app.NotificationCompat.Builder(context, CHANNEL)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle(topic.label + " • market headline")
+                .setContentText(headline.title.take(180))
+                .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(
+                    headline.title.take(180) + "\nIndexed news; live price not verified. Tap to read source."))
+                .setVisibility(androidx.core.app.NotificationCompat.VISIBILITY_PRIVATE)
+                .setContentIntent(click).setAutoCancel(true).build()
+            // Deduplicate before delivery; a killed process cannot repeat the same item.
+            if (store.edit().putString(key, fingerprint).commit()) manager.notify(4800 + topic.ordinal, notification)
+        }
+    }
+}
+
+class MarketHeadlineWorker(context: Context, parameters: WorkerParameters) : androidx.work.CoroutineWorker(context, parameters) {
+    override suspend fun doWork(): Result {
+        val topic = com.example.ai.FinancialPulseEngine.MarketTopic.entries.firstOrNull { it.name == inputData.getString("topic") }
+            ?: return Result.failure()
+        val approval = inputData.getString("token") ?: return Result.failure()
+        return try {
+            MarketHeadlineScheduler.run(applicationContext, topic, approval)
+            Result.success()
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { Result.failure() }
     }
 }

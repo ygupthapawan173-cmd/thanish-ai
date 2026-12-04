@@ -11,8 +11,8 @@ class V1000LocalCapabilitiesTest {
         val all = manifest.modules.flatMap { it.capabilities }
         assertEquals(100, all.size)
         assertEquals(32, all.count { it.status == JarvisCapabilityManifest.Status.IMPLEMENTED })
-        assertEquals(46, all.count { it.status == JarvisCapabilityManifest.Status.CONDITIONAL })
-        assertEquals(22, all.count { it.status == JarvisCapabilityManifest.Status.PLANNED })
+        assertEquals(50, all.count { it.status == JarvisCapabilityManifest.Status.CONDITIONAL })
+        assertEquals(18, all.count { it.status == JarvisCapabilityManifest.Status.PLANNED })
         listOf("what features do you have", "list your capabilities", "నీలో ఏమేమి ఫీచర్లు ఉన్నాయి",
             "నువ్వు ఏమేమి చేయగలవు", "Hey Jarvis, what can you do?", "nee features cheppu").forEach {
             assertTrue(it, manifest.isRequest(it))
@@ -20,6 +20,20 @@ class V1000LocalCapabilitiesTest {
         listOf("hello", "what features does Android have", "don't list your capabilities",
             "list your capabilities and call Ravi").forEach { assertFalse(it, manifest.isRequest(it)) }
         assertTrue(manifest.answer("what can you do", "en-IN", false, false)!!.contains("Web search: OFF; Gemini: OFF"))
+    }
+
+    @Test fun marketHeadlineSelectionRejectsStaleFutureAndUnrelatedSources() {
+        val now = java.time.Instant.parse("2026-12-04T12:00:00Z")
+        val topic = FinancialPulseEngine.MarketTopic.GOLD
+        fun row(title: String, date: String, url: String = "https://news.google.com/rss/articles/1") =
+            WebSourceReference(title, url, "Google News RSS", "Indexed headline: " + title + " | Published: " + date)
+        val valid = row("Gold prices in India", "Fri, 04 Dec 2026 10:00:00 GMT")
+        val stale = row("Gold prices", "Tue, 01 Dec 2026 10:00:00 GMT")
+        val future = row("Gold prices", "Sat, 05 Dec 2026 10:00:00 GMT")
+        val unrelated = row("Cricket news", "Fri, 04 Dec 2026 11:00:00 GMT")
+        val wrongHost = row("Gold prices", "Fri, 04 Dec 2026 11:00:00 GMT", "https://example.com/rss/articles/1")
+        assertEquals(valid, FinancialPulseEngine.recentMarketHeadline(topic, listOf(stale, future, unrelated, wrongHost, valid), now))
+        assertNull(FinancialPulseEngine.recentMarketHeadline(topic, listOf(stale, future, unrelated, wrongHost), now))
     }
 
     @Test fun calculationsAreBoundedAndDoNotInventCurrentPrices() {
