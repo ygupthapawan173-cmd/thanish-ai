@@ -56,6 +56,25 @@ internal class VoiceExpenseLedger(private val store: Store) {
             } catch (_: Exception) { failed() }
         }
     }
+    /** User-initiated export only; never routed through AI or spoken replies. */
+    fun exportCsv(today: LocalDate, authorized: () -> Boolean): String? = synchronized(lock) {
+        if (!authorized()) return@synchronized null
+        try {
+            val rows = decode(store.load().orEmpty())
+                .filter { it.date in today.minusDays(89)..today }
+                .sortedWith(compareBy<Entry> { it.date }.thenBy { it.category })
+            if (!authorized()) return@synchronized null
+            buildString {
+                append("date,category,amount_inr,entry_count\n")
+                rows.forEach { row ->
+                    append(row.date).append(',').append(row.category).append(',')
+                    append(java.math.BigDecimal.valueOf(row.paise, 2).toPlainString())
+                    append(',').append(row.count).append('\n')
+                }
+            }
+        } catch (_: Exception) { null }
+    }
+
     private fun decode(raw: String): List<Entry> {
         require(raw.length <= 100_000)
         if (raw.isBlank()) return emptyList()

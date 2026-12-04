@@ -256,7 +256,7 @@ fun SettingsTabScreen(
             }
             9 -> item { VoicePreferencesSection(uiState, viewModel) }
             11 -> item { LiveDiagnosticXRay(uiState, viewModel) }
-            12 -> item { ExportConfigSection(uiState) }
+            12 -> item { ExportConfigSection(uiState, viewModel) }
             10 -> item {
                 Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Orb rendering", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
@@ -757,11 +757,25 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
 }
 
 @Composable
-private fun ExportConfigSection(uiState: PanduUiState) {
+private fun ExportConfigSection(uiState: PanduUiState, viewModel: PanduViewModel) {
     val context = LocalContext.current
     val s = uiState.settings
     val scope = rememberCoroutineScope()
     var note by remember { mutableStateOf("") }
+    var exportingExpenses by remember { mutableStateOf(false) }
+    val expenseExport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        if (uri == null) {
+            note = "Expense export cancelled"
+        } else {
+            exportingExpenses = true
+            scope.launch {
+                try {
+                    note = if (viewModel.exportExpensesTo(uri)) "Expense CSV saved to your selected location."
+                    else "Expense export not confirmed. Unlock the device and check the destination."
+                } finally { exportingExpenses = false }
+            }
+        }
+    }
     Column(Modifier.fillMaxWidth().omegaGlassCard(20.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Quick Backup & Export Config", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
         Text("Export a non-secret preferences snapshot. API keys, access tokens, logs and conversation content are excluded.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
@@ -785,6 +799,11 @@ private fun ExportConfigSection(uiState: PanduUiState) {
                 }.getOrElse { "Export unavailable" }
             }
         }, modifier = Modifier.fillMaxWidth()) { Text("Export configuration") }
+        Text("Export up to 90 days of private expense totals as CSV. The selected destination is outside encrypted app storage; share it only with trusted apps.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        OutlinedButton(onClick = {
+            runCatching { expenseExport.launch("jarvis-expenses.csv") }
+                .onFailure { note = "File picker unavailable" }
+        }, enabled = !exportingExpenses, modifier = Modifier.fillMaxWidth()) { Text(if (exportingExpenses) "EXPORTING…" else "EXPORT EXPENSES CSV") }
         if (note.isNotBlank()) Text(note, color = OmegaColors.MutedSlate, fontSize = 12.sp)
     }
 }

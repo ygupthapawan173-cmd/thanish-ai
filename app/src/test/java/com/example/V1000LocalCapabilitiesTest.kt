@@ -10,9 +10,9 @@ class V1000LocalCapabilitiesTest {
         manifest.modules.forEach { assertEquals(10, it.capabilities.size) }
         val all = manifest.modules.flatMap { it.capabilities }
         assertEquals(100, all.size)
-        assertEquals(31, all.count { it.status == JarvisCapabilityManifest.Status.IMPLEMENTED })
-        assertEquals(39, all.count { it.status == JarvisCapabilityManifest.Status.CONDITIONAL })
-        assertEquals(30, all.count { it.status == JarvisCapabilityManifest.Status.PLANNED })
+        assertEquals(32, all.count { it.status == JarvisCapabilityManifest.Status.IMPLEMENTED })
+        assertEquals(44, all.count { it.status == JarvisCapabilityManifest.Status.CONDITIONAL })
+        assertEquals(24, all.count { it.status == JarvisCapabilityManifest.Status.PLANNED })
         listOf("what features do you have", "list your capabilities", "నీలో ఏమేమి ఫీచర్లు ఉన్నాయి",
             "నువ్వు ఏమేమి చేయగలవు", "Hey Jarvis, what can you do?", "nee features cheppu").forEach {
             assertTrue(it, manifest.isRequest(it))
@@ -151,6 +151,14 @@ class V1000LocalCapabilitiesTest {
         assertTrue(ledger.answer("ఖర్చు 10 ఆహారం", date, true) { true }!!.contains("₹272.50"))
         assertTrue(ledger.answer("today expenses", date, false) { true }!!.contains("3 entries"))
         assertTrue(ledger.answer("today expenses", date.plusDays(1), false) { true }!!.contains("₹0.00"))
+        val beforeExport = store.encoded
+        assertNull(ledger.exportCsv(date) { false })
+        val csv = ledger.exportCsv(date) { true }!!
+        assertEquals("date,category,amount_inr,entry_count\n2026-12-02,food,260.00,2\n2026-12-02,travel,12.50,1\n", csv)
+        assertEquals("date,category,amount_inr,entry_count\n", ledger.exportCsv(date.plusDays(90)) { true })
+        var authChecks = 0
+        assertNull(ledger.exportCsv(date) { ++authChecks == 1 })
+        assertEquals(beforeExport, store.encoded)
         val old = store.encoded
         store.fail = true
         assertTrue(ledger.answer("expense 1 food", date, false) { true }!!.contains("no change confirmed"))

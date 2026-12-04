@@ -101,17 +101,23 @@ class SecureSelfUpdater(
                         // Skip isolated QA and unrelated runs rather than letting them mask the owner workflow.
                         val row = (0 until minOf(rows.length(), 20)).asSequence()
                             .mapNotNull { rows.optJSONObject(it) }
-                            .firstOrNull {
+                            .filter {
                                 val branch = it.optString("head_branch")
                                 val event = it.optString("event")
                                 if (isolatedQa) qaWorkflowRunEligible(workflow, branch, event)
                                 else workflowRunEligible(workflow, branch, event)
                             }
-                            ?: return@awaitParsed null
-                        val summary = workflowRunSummary(row.optInt("run_number"), row.optString("status"), row.optString("conclusion"))
-                            ?: return@awaitParsed null
-                        val sha = row.optString("head_sha").takeIf { it.matches(Regex("[a-f0-9]{40}")) }
-                        if (sha == null) summary else "$summary · ${sha.take(7)}"
+                            .take(if (isolatedQa && workflow == "autonomous-self-upgrade.yml") 5 else 1)
+                            .toList()
+                        if (row.isEmpty()) return@awaitParsed null
+                        // Do not skip a malformed newest result and present an older green as current.
+                        val entries = row.map { run ->
+                            val summary = workflowRunSummary(run.optInt("run_number"), run.optString("status"), run.optString("conclusion"))
+                                ?: "run metadata unavailable"
+                            val sha = run.optString("head_sha").takeIf { it.matches(Regex("[a-f0-9]{40}")) }
+                            if (sha == null) summary else "$summary · ${sha.take(7)}"
+                        }
+                        entries.joinToString(" | ")
                     }
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { null }

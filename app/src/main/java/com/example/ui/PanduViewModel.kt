@@ -1438,6 +1438,19 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         checkSignedUpdates(automatic = true)
     }
 
+    suspend fun exportExpensesTo(uri: android.net.Uri): Boolean =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            if (uri.scheme != "content" || !actionExecutor.foregroundActionAllowed()) return@withContext false
+            try {
+                val csv = repository.exportExpenseCsv() ?: return@withContext false
+                if (!actionExecutor.foregroundActionAllowed()) return@withContext false
+                val output = appContext.contentResolver.openOutputStream(uri, "wt") ?: return@withContext false
+                output.use { it.write(csv.toByteArray(Charsets.UTF_8)); it.flush() }
+                true
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { false }
+        }
+
     suspend fun requestEvolutionProposal(actionToken: String, task: String, source: String): String =
         updater.requestEvolutionProposal(actionToken, task, source)
 
@@ -1455,7 +1468,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                 val summary = "V115 APK CI: " + (v115.await() ?: "unavailable") +
                     " • Evolution CI: " + (evolution.await() ?: "no accessible run") +
                     "\nFRIDAY QA APK (not a signed release): " + (qaApk.await() ?: "unavailable") +
-                    "\nFRIDAY Evolution QA: " + (qaEvolution.await() ?: "no accessible run")
+                    "\nFRIDAY Evolution QA (newest first, up to 5 runs): " + (qaEvolution.await() ?: "no accessible run")
                 _uiState.update { it.copy(updateBuildSummary = summary) }
             }
             val res = updater.checkLatestRelease(repo, token)
