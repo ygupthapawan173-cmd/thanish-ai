@@ -11,8 +11,8 @@ class V1000LocalCapabilitiesTest {
         val all = manifest.modules.flatMap { it.capabilities }
         assertEquals(100, all.size)
         assertEquals(32, all.count { it.status == JarvisCapabilityManifest.Status.IMPLEMENTED })
-        assertEquals(44, all.count { it.status == JarvisCapabilityManifest.Status.CONDITIONAL })
-        assertEquals(24, all.count { it.status == JarvisCapabilityManifest.Status.PLANNED })
+        assertEquals(46, all.count { it.status == JarvisCapabilityManifest.Status.CONDITIONAL })
+        assertEquals(22, all.count { it.status == JarvisCapabilityManifest.Status.PLANNED })
         listOf("what features do you have", "list your capabilities", "నీలో ఏమేమి ఫీచర్లు ఉన్నాయి",
             "నువ్వు ఏమేమి చేయగలవు", "Hey Jarvis, what can you do?", "nee features cheppu").forEach {
             assertTrue(it, manifest.isRequest(it))
@@ -47,6 +47,32 @@ class V1000LocalCapabilitiesTest {
         assertNull(r.fridayResearchQuery("FRIDAY research " + "x".repeat(401)))
     }
 
+    @Test fun boundedOfflineReferenceDoesNotClaimGeneralKnowledge() {
+        val r = SmartAiTaskRouter
+        assertTrue(r.localUtilityAnswer("offline what is a prime number", "en-IN", false, false)!!.contains("two positive divisors"))
+        assertNotNull(r.localUtilityAnswer("ఆఫ్‌లైన్ బైట్", "te-IN", false, false))
+        assertNull(r.localUtilityAnswer("offline gold price today", "en-IN", false, false))
+        assertNull(r.localUtilityAnswer("call Ravi", "en-IN", false, false))
+    }
+
+    @Test fun timelineUsesOnlyDatedRssSourcesAndNeverClaimsEventDates() {
+        val r = SmartAiTaskRouter
+        assertTrue(r.fridayTimelineRequest("FRIDAY news timeline elections"))
+        assertEquals("elections", r.fridayResearchQuery("FRIDAY news timeline elections"))
+        assertNull(r.fridayResearchQuery("FRIDAY news timeline my bank account"))
+        val later = WebSourceReference("Later", "https://news.google.com/rss/articles/2", "Google News RSS",
+            "Indexed headline: Later | Published: Thu, 03 Dec 2026 12:00:00 GMT")
+        val earlier = WebSourceReference("Earlier", "https://news.google.com/rss/articles/1", "Google News RSS",
+            "Indexed headline: Earlier | Published: Wed, 02 Dec 2026 12:00:00 GMT")
+        val undated = WebSourceReference("Undated", "https://news.google.com/rss/articles/3", "Google News RSS", "Publication date unavailable")
+        val result = WebResearchClient.publicationTimeline(WebResearchResult("ignored", listOf(later, undated, earlier), "RSS"), false)
+        assertEquals(listOf(earlier, later), result.sources)
+        assertTrue(result.answerText.contains("not verified event dates"))
+        assertTrue(result.answerText.indexOf("2026-12-02") < result.answerText.indexOf("2026-12-03"))
+        assertFalse(result.answerText.contains("Undated"))
+        assertFalse(WebResearchClient.publicationTimeline(WebResearchResult("ignored", listOf(undated), "RSS"), false).evidenceSufficient)
+    }
+
     @Test fun suppliedQuoteComparisonUsesExactDecimalsAndNeverClaimsLiveRates() {
         val f = FinancialPulseEngine
         val answer = f.compareQuotes("compare quotes: 120.50, 99.99, 99.990", false)!!
@@ -64,6 +90,8 @@ class V1000LocalCapabilitiesTest {
         assertFalse(result.contains("123456"))
         assertTrue(c.answer("check scam: https://example.com@evil.example", "en-IN")!!.contains("warning signs detected"))
         assertTrue(c.answer("check scam: https://bit.ly/example", "en-IN")!!.contains("warning signs detected"))
+        assertTrue(c.answer("check link: https://example.com:8443/path", "en-IN")!!.contains("warning signs detected"))
+        assertTrue(c.answer("check link: https://[::1]/", "en-IN")!!.contains("warning signs detected"))
         assertTrue(c.answer("check scam: hello", "en-IN")!!.contains("does not establish safety"))
         assertTrue(c.answer("check scam: ఓటీపీ 123456", "te-IN")!!.contains("హెచ్చరిక"))
         assertTrue(c.answer("breach checklist", "en-IN")!!.contains("No breach lookup"))

@@ -37,7 +37,10 @@ object SmartAiTaskRouter {
         raw.trim().replace(searchWakePrefix, "").trim().takeIf(VoiceExpenseLedger::isRequest)
 
     // Explicit user request only. Do not generate or expand private search queries.
-    private val fridayResearchPrefix = Regex("(?i)^(?:friday research|ఫ్రైడే పరిశోధన)\\s+")
+    private val fridayResearchPrefix = Regex("(?i)^(?:friday research|ఫ్రైడే పరిశోధన|friday news timeline|ఫ్రైడే వార్తల క్రమం)\\s+")
+    private val fridayTimelinePrefix = Regex("(?i)^(?:friday news timeline|ఫ్రైడే వార్తల క్రమం)\\s+")
+    internal fun fridayTimelineRequest(raw: String): Boolean =
+        fridayTimelinePrefix.containsMatchIn(raw.trim().replace(searchWakePrefix, "").trim())
     internal fun fridayResearchRequest(raw: String): Boolean =
         fridayResearchPrefix.containsMatchIn(raw.trim().replace(searchWakePrefix, "").trim())
 

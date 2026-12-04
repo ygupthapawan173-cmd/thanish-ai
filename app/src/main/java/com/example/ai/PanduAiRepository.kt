@@ -416,7 +416,11 @@ class PanduAiRepository(
             configuredLanguage = s.languageTag, webSearchEnabled = true,
             deepResearchEnabled = s.deepResearchEnabled, voicePublicSearch = true)
         val slots = if (s.geminiEnabled) slotManager.getOrderedChatSlots() else emptyList()
-        return runSearchPipeline(slots, query, plan, s, onActivityChange)
+        val evidence = runSearchPipeline(slots, query, plan, s, onActivityChange)
+        if (!SmartAiTaskRouter.fridayTimelineRequest(raw)) return evidence
+        return evidence.map { result ->
+            WebResearchClient.publicationTimeline(result, plan.responseLanguage == "te-IN")
+        }
     }
 
     suspend fun answerBackgroundQuestion(prompt: String, allowExplicitLocal: () -> Boolean = { false }, onSpeechPartial: (String) -> Unit = {}): Result<BackgroundSearchReply> = withContext(Dispatchers.IO) {

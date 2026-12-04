@@ -5,7 +5,7 @@ import java.util.Locale
 
 /** Offline, user-invoked heuristic. No URL fetch, secret storage, telemetry or breach claim. */
 internal object CyberSentinelEngine {
-    private val prefix = Regex("""(?i)^(?:check scam|check phishing|scam check|స్కామ్ చెక్|మోసం చెక్)\s*:\s*""")
+    private val prefix = Regex("""(?i)^(?:check scam|check phishing|scam check|check link|లింక్ చెక్|స్కామ్ చెక్|మోసం చెక్)\s*:\s*""")
     private val signals = Regex("""(?i)\b(?:otp|password|passcode|urgent|verify account|gift card|remote access|screen sharing|refund fee|seed phrase|private key|kyc update)\b|ఓటీపీ|పాస్‌వర్డ్|పాస్వర్డ్|బహుమతి|తక్షణమే""")
     private val url = Regex("""(?i)https?://[^\s<>"']+""")
     fun answer(raw: String, locale: String): String? {
@@ -21,7 +21,8 @@ internal object CyberSentinelEngine {
         val suspiciousUrl = url.findAll(text).take(20).any { match ->
             val uri = runCatching { URI(match.value.trimEnd('.', ',', ')')) }.getOrNull()
             val host = uri?.host.orEmpty().lowercase(Locale.ROOT)
-            uri == null || uri.scheme != "https" || uri.userInfo != null || host.isBlank() ||
+            uri == null || !uri.scheme.equals("https", ignoreCase = true) || uri.userInfo != null || host.isBlank() ||
+                uri.port !in setOf(-1, 443) || host.contains(':') ||
                 host.split('.').any { it.startsWith("xn--") } || host.matches(Regex("[0-9.]+")) ||
                 host in setOf("bit.ly", "tinyurl.com", "t.co")
         }

@@ -782,6 +782,28 @@ internal class WebResearchClient(private val context: Context? = null) {
             return out.distinctBy { it.url }.take(4)
         }
 
+        /** Chronology of indexed publication timestamps, never an inferred event timeline. */
+        internal fun publicationTimeline(result: WebResearchResult, telugu: Boolean): WebResearchResult {
+            val rows = result.sources.asSequence().filter { it.provider == "Google News RSS" }
+                .distinctBy { it.url }.take(12).mapNotNull { source ->
+                    val raw = source.excerpt.substringAfterLast(" | Published: ", "").trim()
+                    val date = runCatching {
+                        java.time.ZonedDateTime.parse(raw, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant()
+                    }.getOrNull() ?: return@mapNotNull null
+                    date to source
+                }.sortedBy { it.first }.toList()
+            val header = if (telugu) "వార్తల ప్రచురణ క్రమం (UTC తేదీలు); సంఘటన జరిగిన తేదీ లేదా వార్త నిజమని నిర్ధారణ కాదు."
+                else "Publication timeline (UTC dates), not verified event dates or factual confirmation."
+            val text = if (rows.isEmpty()) {
+                if (telugu) "తేదీలతో కూడిన వార్తా ఆధారాలు అందలేదు." else "No dated news evidence was returned."
+            } else header + "\n" + rows.joinToString("\n") { (date, source) ->
+                date.atZone(java.time.ZoneOffset.UTC).toLocalDate().toString() + ": " +
+                    com.example.security.DiagnosticRedaction.clean(source.title).take(180) + " — " + source.url
+            }
+            return result.copy(answerText = text, sources = rows.map { it.second },
+                evidenceSufficient = rows.isNotEmpty() && result.evidenceSufficient)
+        }
+
         internal fun independentHostCount(sources: List<WebSourceReference>): Int =
             sources.mapNotNull { ref ->
                 val url = ref.url.toHttpUrlOrNull() ?: return@mapNotNull null
