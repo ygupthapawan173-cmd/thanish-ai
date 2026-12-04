@@ -112,55 +112,65 @@ jobs:
           PKG=com.aistudio.pandubabu.omega.v19ultra
           runner="$PKG.test/androidx.test.runner.AndroidJUnitRunner"
           SDK="$ANDROID_HOME/cmdline-tools/latest/bin"
+          ADB="$ANDROID_HOME/platform-tools/adb"
+          EMULATOR="$ANDROID_HOME/emulator/emulator"
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           echo "KERNEL==\"kvm\", GROUP=\"kvm\", MODE=\"0666\", OPTIONS+=\"static_node=kvm\"" | sudo tee /etc/udev/rules.d/99-jarvis-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           test -r /dev/kvm && test -w /dev/kvm
-          "$SDK/sdkmanager" --sdk_root="$ANDROID_HOME" 'emulator' 'system-images;android-36;google_apis;x86_64'
+          "$SDK/sdkmanager" --sdk_root="$ANDROID_HOME" 'platform-tools' 'emulator' 'system-images;android-36;google_apis;x86_64'
+          test -x "$ADB"
+          test -x "$EMULATOR"
+          "$ADB" version | tee emulator-report/adb-version.txt
+          "$EMULATOR" -version > emulator-report/emulator-version.txt 2>&1
+          "$ADB" start-server
           echo no | "$SDK/avdmanager" create avd -n jarvis-ci -k 'system-images;android-36;google_apis;x86_64' --force
-          "$ANDROID_HOME/emulator/emulator" -avd jarvis-ci -no-window -no-snapshot -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none > emulator-report/emulator.log 2>&1 &
+          "$EMULATOR" -avd jarvis-ci -no-window -no-snapshot -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none > emulator-report/emulator.log 2>&1 &
           emu=$!
           collect() {
-            adb logcat -d -b crash > emulator-report/crashes.txt 2>&1 || true
-            adb shell dumpsys meminfo "$PKG" > emulator-report/memory.txt 2>&1 || true
-            adb emu kill >/dev/null 2>&1 || true
+            "$ADB" logcat -d -b crash > emulator-report/crashes.txt 2>&1 || true
+            "$ADB" shell dumpsys meminfo "$PKG" > emulator-report/memory.txt 2>&1 || true
+            "$ADB" emu kill >/dev/null 2>&1 || true
             kill "$emu" 2>/dev/null || true
           }
           trap collect EXIT
-          timeout 300 adb wait-for-device
-          timeout 300 bash -c 'until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 5; done'
-          adb shell getprop ro.build.version.sdk | tr -d '\r' | tee emulator-report/api.txt
+          timeout 300 "$ADB" wait-for-device
+          kill -0 "$emu"
+          timeout 300 bash -c 'until [[ "$("$1" shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 5; done' _ "$ADB"
+          "$ADB" shell getprop ro.build.version.sdk | tr -d '\r' | tee emulator-report/api.txt
           grep -qx 36 emulator-report/api.txt
-          adb shell input keyevent 82
-          adb shell settings put global window_animation_scale 0
-          adb shell settings put global transition_animation_scale 0
-          adb shell settings put global animator_duration_scale 0
-          adb logcat -c
-          adb install -r -g app/build/outputs/apk/debug/app-debug.apk
-          adb shell am start -W -n "$PKG/com.example.MainActivity" | tee emulator-report/launch.txt
+          "$ADB" shell input keyevent 82
+          "$ADB" shell settings put global window_animation_scale 0
+          "$ADB" shell settings put global transition_animation_scale 0
+          "$ADB" shell settings put global animator_duration_scale 0
+          "$ADB" logcat -c
+          "$ADB" install -r -g app/build/outputs/apk/debug/app-debug.apk
+          "$ADB" shell am start -W -n "$PKG/com.example.MainActivity" | tee emulator-report/launch.txt
           grep -q 'Status: ok' emulator-report/launch.txt
           sleep 5
-          pid=$(adb shell pidof "$PKG" | tr -d '\r')
+          pid=$("$ADB" shell pidof "$PKG" | tr -d '\r')
           test -n "$pid"
-          adb shell input keyevent KEYCODE_HOME
+          "$ADB" shell input keyevent KEYCODE_HOME
           sleep 2
-          adb shell am start -W -n "$PKG/com.example.MainActivity" | tee emulator-report/resume.txt
+          "$ADB" shell am start -W -n "$PKG/com.example.MainActivity" | tee emulator-report/resume.txt
           grep -q 'Status: ok' emulator-report/resume.txt
-          test "$(adb shell pidof "$PKG" | tr -d '\r')" = "$pid"
-          adb exec-out screencap -p > emulator-report/home.png
-          adb install -r -g app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          test "$("$ADB" shell pidof "$PKG" | tr -d '\r')" = "$pid"
+          "$ADB" exec-out screencap -p > emulator-report/home.png
+          "$ADB" install -r -g app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           : > emulator-report/results.txt
           echo 'PASS install, launch and background/resume' >> emulator-report/results.txt
           failed=0
           run_test() {
             local label="$1" class="$2" log="emulator-report/$1.txt"
-            adb shell am force-stop "$PKG"
-            if timeout 750 adb shell am instrument -w -r -e class "$class" "$runner" | tee "$log"; then
+            "$ADB" shell am force-stop "$PKG"
+            if timeout 750 "$ADB" shell am instrument -w -r -e class "$class" "$runner" | tee "$log"; then
               if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed|INSTRUMENTATION_STATUS_CODE: -[12]' "$log" || ! grep -Eq 'OK \([1-9][0-9]* tests?\)' "$log"; then
                 echo "FAIL $label" | tee -a emulator-report/results.txt
                 failed=1
               elif grep -Eq 'INSTRUMENTATION_STATUS_CODE: -[34]' "$log"; then
                 echo "SKIPPED or partially skipped $label (not a PASS)" | tee -a emulator-report/results.txt
+                failed=1
               else
                 echo "PASS $label" | tee -a emulator-report/results.txt
               fi
@@ -183,7 +193,7 @@ jobs:
           run_test command-stress 'com.example.UltimateQaRuntimeTest#seededCommandPolicyStress'
           run_test privacy-policy 'com.example.UltimateQaRuntimeTest#privacyAndExecutionBounds'
           run_test screen-off-ten-minutes 'com.example.WakeDeviceRuntimeTest#screenOffPcmContinuityForTenMinutes'
-          adb logcat -d -b crash > emulator-report/crashes.txt
+          "$ADB" logcat -d -b crash > emulator-report/crashes.txt
           if grep -F "$PKG" emulator-report/crashes.txt; then
             echo 'FAIL app crash recorded' | tee -a emulator-report/results.txt
             failed=1
