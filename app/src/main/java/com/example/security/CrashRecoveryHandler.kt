@@ -56,6 +56,8 @@ object CrashRecoveryHandler {
     val lastException = _lastException.asStateFlow()
     @Volatile private var installed = false
     @Volatile private var app: Context? = null
+    // Access under the handler monitor; clearing diagnostics invalidates all queued writes.
+    private var logEpoch = 0L
     private val http = Regex("(?i)\\bHTTP\\s*[:=]?\\s*(\\d{3})\\b")
     private fun stamp(ms: Long = System.currentTimeMillis()) = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date(ms))
     private fun bounded(s: String): String = if (s.length <= LIMIT) s else s.take(LIMIT) + "\n[Trace truncated at storage limit]"
@@ -103,10 +105,12 @@ object CrashRecoveryHandler {
             f.writeText(DiagnosticRedaction.clean(existing + text).takeLast(LIMIT))
         }
     }
+    @Synchronized
     fun recordRecoverable(context: Context, component: String, reason: String) {
         val ctx = context.applicationContext
         val safe = DiagnosticRedaction.clean("=== RECOVERED [" + stamp() + "] " + component + " ===\n" + reason + "\n\n")
-        io.execute { append(ctx, safe) }
+        val epoch = logEpoch
+        io.execute { synchronized(this) { if (epoch == logEpoch) append(ctx, safe) } }
     }
     @Synchronized
     fun recordProviderFailure(chainId: String, provider: String, reason: String, throwable: Throwable? = null, httpStatus: Int? = null) {
@@ -125,8 +129,11 @@ object CrashRecoveryHandler {
         val entry = CrashLogEntry(stamp(now), safeProvider, message.replace('\n', ' '), trace)
         _lastException.value = entry
         val ctx = app ?: return
+        val epoch = logEpoch
         io.execute {
-            synchronized(this) { saveException(ctx, entry, _lastException.value == entry) }
+            synchronized(this) {
+                if (epoch == logEpoch) saveException(ctx, entry, _lastException.value == entry)
+            }
         }
     }
     @android.annotation.TargetApi(30)
@@ -134,6 +141,7 @@ object CrashRecoveryHandler {
         runCatching {
             val manager = ctx.getSystemService(ActivityManager::class.java) ?: return
             val prefs = ctx.getSharedPreferences("diagnostic_exit_cursor", Context.MODE_PRIVATE)
+            val epoch = synchronized(this) { logEpoch }
             val cursor = prefs.getLong("timestamp", 0L)
             val exits = manager.getHistoricalProcessExitReasons(ctx.packageName, 0, 16)
                 .filter { it.timestamp > cursor && (it.reason == ApplicationExitInfo.REASON_CRASH_NATIVE || it.reason == ApplicationExitInfo.REASON_ANR) }
@@ -155,8 +163,11 @@ object CrashRecoveryHandler {
                 val entry = CrashLogEntry(stamp(exit.timestamp), exit.processName ?: ctx.packageName,
                     kind + "; status=" + exit.status + "; " + exit.description.orEmpty(),
                     trace ?: "Android did not provide a readable text trace; native tombstones may be binary.")
-                synchronized(this) { saveException(ctx, entry, _lastException.value?.timestamp?.let { it <= entry.timestamp } ?: true) }
-                prefs.edit().putLong("timestamp", exit.timestamp).apply()
+                synchronized(this) {
+                    if (epoch != logEpoch) return
+                    saveException(ctx, entry, _lastException.value?.timestamp?.let { it <= entry.timestamp } ?: true)
+                    prefs.edit().putLong("timestamp", exit.timestamp).apply()
+                }
             }
         }.onFailure { recordRecoverable(ctx, "Historical process exit", it.javaClass.simpleName + ": " + it.message.orEmpty()) }
     }
@@ -168,9 +179,14 @@ object CrashRecoveryHandler {
     }.getOrDefault("Diagnostic log unavailable")
     @Synchronized
     fun clearLogs(context: Context) {
-        File(context.applicationContext.filesDir, LOG_FILE).delete()
-        File(context.applicationContext.filesDir, LAST_FILE).delete()
+        logEpoch++
+        val ctx = context.applicationContext
+        File(ctx.filesDir, LOG_FILE).delete()
+        File(ctx.filesDir, LAST_FILE).delete()
+        ctx.getSharedPreferences("diagnostic_exit_cursor", Context.MODE_PRIVATE).edit()
+            .putLong("timestamp", System.currentTimeMillis()).apply()
         _attempts.value = emptyList()
+        _httpStatuses.value = emptyMap()
         _lastException.value = null
     }
 }

@@ -102,13 +102,20 @@ object ConnectionRecoveryManager {
     fun backoffForAttempt(attempt: Int): Long =
         BACKOFF_MS[attempt.coerceIn(0, BACKOFF_MS.lastIndex)]
 
+    private val httpStatus = Regex("""(?i)\bHTTP\s*[:=]?\s*(\d{3})\b""")
+
+    internal fun retryLimit(requested: Int): Int = requested.coerceIn(0, BACKOFF_MS.size)
+
     fun isTransientError(message: String?): Boolean {
         val m = message?.lowercase(java.util.Locale.ROOT).orEmpty()
         if (isQuotaError(m) || listOf("http 400", "http 401", "http 403", "permission",
                 "consent", "privacy", "already started", "replay disabled", "cancelled",
                 "disabled", "device locked", "no discovered", "no eligible").any { it in m }) return false
-        return "timeout" in m || "timed out" in m || "500" in m || "502" in m || "503" in m || "504" in m ||
-            "connect" in m || "reset" in m || "unavailable" in m
+        val status = httpStatus.find(m)?.groupValues?.get(1)?.toIntOrNull()
+        if (status != null) return status in setOf(408, 500, 502, 503, 504)
+        return "timeout" in m || "timed out" in m || "connection" in m ||
+            "connection reset" in m || "service unavailable" in m ||
+            "failed to connect" in m || "unable to resolve host" in m
     }
 
     fun isQuotaError(message: String?): Boolean {
@@ -120,6 +127,7 @@ object ConnectionRecoveryManager {
         maxAttempts: Int = 3,
         engine: EngineId = EngineId.RECOVERY,
         onRecovering: (Int, Long) -> Unit = { _, _ -> },
+        retryAllowed: () -> Boolean = { true },
         block: suspend () -> Result<T>
     ): Result<T> {
         if (!MasterIntelligenceCore.isEngineAvailable(engine)) {
@@ -129,14 +137,16 @@ object ConnectionRecoveryManager {
         var lastResult = block()
         lastResult.exceptionOrNull()?.let { if (it is CancellationException) throw it }
         var attempt = 0
-        while (lastResult.isFailure && attempt < maxAttempts) {
+        while (lastResult.isFailure && attempt < retryLimit(maxAttempts)) {
             val msg = lastResult.exceptionOrNull()?.message
-            if (!isTransientError(msg) || isQuotaError(msg)) break
+            if (!retryAllowed() || !MasterIntelligenceCore.isEngineAvailable(engine) ||
+                !isTransientError(msg) || isQuotaError(msg)) break
             val waitMs = backoffForAttempt(attempt)
             attempt++
             onRecovering(attempt, waitMs)
             MasterIntelligenceCore.recordRecoveryAttempt(engine, attempt, waitMs)
             delay(waitMs)
+            if (!retryAllowed() || !MasterIntelligenceCore.isEngineAvailable(engine)) break
             lastResult = block()
             lastResult.exceptionOrNull()?.let { if (it is CancellationException) throw it }
         }

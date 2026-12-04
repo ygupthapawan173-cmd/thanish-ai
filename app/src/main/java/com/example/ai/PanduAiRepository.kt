@@ -830,7 +830,13 @@ class PanduAiRepository(
             coroutineContext.ensureActive()
             val slotStarted = System.currentTimeMillis()
             var actionStarted = false
-            val attempt = ConnectionRecoveryManager.runWithAutoRecovery(maxAttempts = 2) {
+            val attempt = ConnectionRecoveryManager.runWithAutoRecovery(maxAttempts = 2,
+                retryAllowed = {
+                    val current = settingsProvider()
+                    !actionStarted && current.geminiEnabled && current.geminiApiKey == s.geminiApiKey &&
+                        current.cloudAudioConsentGranted == s.cloudAudioConsentGranted &&
+                        current.micPrivacyMuted == s.micPrivacyMuted
+                }) {
                 runCatching {
                     when (slot.provider) {
                         SlotProvider.GEMINI -> executeGeminiTurn(
