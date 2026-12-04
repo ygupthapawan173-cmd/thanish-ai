@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
+import android.util.AtomicFile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
@@ -34,6 +35,8 @@ object CrashRecoveryHandler {
 
     private const val LOG_FILE = "omega_crash_logs.txt"
     private const val LAST_FILE = "omega_last_exception.txt"
+    private const val FATAL_FILE = "omega_pending_fatal.txt"
+    private val capturingFatal = java.util.concurrent.atomic.AtomicBoolean(false)
     private const val LIMIT = 262144
     private val _attempts = MutableStateFlow<List<ProviderAttemptError>>(emptyList())
     val attempts = _attempts.asStateFlow()
@@ -70,13 +73,22 @@ object CrashRecoveryHandler {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             try {
-                saveException(ctx, CrashLogEntry(stamp(), thread.name, throwable.javaClass.name + ": " + throwable.message.orEmpty(), throwable.stackTraceToString()))
-            } catch (_: Throwable) { }
-            if (previous != null) previous.uncaughtException(thread, throwable)
-            else { android.os.Process.killProcess(android.os.Process.myPid()); kotlin.system.exitProcess(10) }
+                // Do not wait for the diagnostic monitor or queue on a dying process.
+                if (capturingFatal.compareAndSet(false, true)) {
+                    val entry = sanitize(CrashLogEntry(stamp(), thread.name,
+                        throwable.javaClass.name + ": " + throwable.message.orEmpty(), throwable.stackTraceToString()))
+                    writeFatalSnapshot(ctx, entry)
+                }
+            } catch (_: Throwable) {
+                // Best effort only: never prevent Android's fatal exception handling.
+            } finally {
+                if (previous != null) previous.uncaughtException(thread, throwable)
+                else { android.os.Process.killProcess(android.os.Process.myPid()); kotlin.system.exitProcess(10) }
+            }
         }
         Thread({
             runCatching { restoreLast(ctx) }
+            runCatching { restoreFatalSnapshot(ctx) }
             if (Build.VERSION.SDK_INT >= 30) collectExitReasons(ctx)
         }, "jarvis-exit-diagnostics").apply { isDaemon = true; start() }
     }
@@ -88,23 +100,62 @@ object CrashRecoveryHandler {
         val fields = DiagnosticRedaction.clean(f.readText()).split("\n", limit = 4)
         if (fields.size == 4) _lastException.value = CrashLogEntry(fields[0], fields[1], fields[2], fields[3])
     }
-    @Synchronized
-    private fun saveException(ctx: Context, raw: CrashLogEntry, retainLatest: Boolean = true) {
-        val e = CrashLogEntry(raw.timestamp, DiagnosticRedaction.clean(raw.threadName), DiagnosticRedaction.clean(raw.summary).replace('\n', ' '), bounded(DiagnosticRedaction.clean(raw.stackTrace)))
-        if (retainLatest) {
-            _lastException.value = e
-            runCatching { File(ctx.filesDir, LAST_FILE).writeText(listOf(e.timestamp,e.threadName,e.summary,e.stackTrace).joinToString("\n")) }
+    private fun sanitize(raw: CrashLogEntry): CrashLogEntry = CrashLogEntry(
+        raw.timestamp,
+        DiagnosticRedaction.clean(raw.threadName).replace('\n', ' ').replace('\r', ' ').take(160),
+        DiagnosticRedaction.clean(raw.summary).replace('\n', ' ').replace('\r', ' ').take(4096),
+        bounded(DiagnosticRedaction.clean(raw.stackTrace))
+    )
+
+    private fun encode(entry: CrashLogEntry): String =
+        listOf(entry.timestamp, entry.threadName, entry.summary, entry.stackTrace).joinToString("\n")
+
+    private fun exceptionText(entry: CrashLogEntry): String =
+        "=== EXCEPTION [" + entry.timestamp + "] " + entry.threadName + " ===\n" +
+            entry.summary + "\n" + entry.stackTrace + "\n\n"
+
+    private fun writeFatalSnapshot(ctx: Context, entry: CrashLogEntry) {
+        val file = AtomicFile(File(ctx.filesDir, FATAL_FILE))
+        val stream = file.startWrite()
+        try {
+            stream.write(encode(entry).toByteArray(Charsets.UTF_8))
+            file.finishWrite(stream)
+        } catch (failure: Throwable) {
+            file.failWrite(stream)
+            throw failure
         }
-        append(ctx, "=== EXCEPTION [" + e.timestamp + "] " + e.threadName + " ===\n" + e.summary + "\n" + e.stackTrace + "\n\n")
+    }
+
+    @Synchronized
+    private fun restoreFatalSnapshot(ctx: Context) {
+        val file = AtomicFile(File(ctx.filesDir, FATAL_FILE))
+        val fields = file.openRead().use { stream ->
+            if (stream.channel.size() > LIMIT * 4L + 32_768L) return
+            DiagnosticRedaction.clean(stream.bufferedReader(Charsets.UTF_8).readText()).split("\n", limit = 4)
+        }
+        if (fields.size != 4) return
+        val entry = sanitize(CrashLogEntry(fields[0], fields[1], fields[2], fields[3]))
+        val retainLatest = _lastException.value?.timestamp?.let { it <= entry.timestamp } ?: true
+        if (saveException(ctx, entry, retainLatest)) file.delete()
+    }
+
+    @Synchronized
+    private fun saveException(ctx: Context, raw: CrashLogEntry, retainLatest: Boolean = true): Boolean {
+        val e = sanitize(raw)
+        val latestSaved = if (retainLatest) {
+            _lastException.value = e
+            runCatching { File(ctx.filesDir, LAST_FILE).writeText(encode(e)) }.isSuccess
+        } else true
+        val historySaved = append(ctx, exceptionText(e))
+        return latestSaved && historySaved
     }
     @Synchronized
-    private fun append(ctx: Context, text: String) {
+    private fun append(ctx: Context, text: String): Boolean =
         runCatching {
             val f = File(ctx.filesDir, LOG_FILE)
             val existing = if (f.isFile && f.length() <= LIMIT * 4L) f.readText().takeLast(LIMIT) else ""
             f.writeText(DiagnosticRedaction.clean(existing + text).takeLast(LIMIT))
-        }
-    }
+        }.isSuccess
     @Synchronized
     fun recordRecoverable(context: Context, component: String, reason: String) {
         val ctx = context.applicationContext
@@ -183,6 +234,7 @@ object CrashRecoveryHandler {
         val ctx = context.applicationContext
         File(ctx.filesDir, LOG_FILE).delete()
         File(ctx.filesDir, LAST_FILE).delete()
+        AtomicFile(File(ctx.filesDir, FATAL_FILE)).delete()
         ctx.getSharedPreferences("diagnostic_exit_cursor", Context.MODE_PRIVATE).edit()
             .putLong("timestamp", System.currentTimeMillis()).apply()
         _attempts.value = emptyList()
