@@ -11,8 +11,8 @@ class V1000LocalCapabilitiesTest {
         val all = manifest.modules.flatMap { it.capabilities }
         assertEquals(100, all.size)
         assertEquals(32, all.count { it.status == JarvisCapabilityManifest.Status.IMPLEMENTED })
-        assertEquals(57, all.count { it.status == JarvisCapabilityManifest.Status.CONDITIONAL })
-        assertEquals(11, all.count { it.status == JarvisCapabilityManifest.Status.PLANNED })
+        assertEquals(58, all.count { it.status == JarvisCapabilityManifest.Status.CONDITIONAL })
+        assertEquals(10, all.count { it.status == JarvisCapabilityManifest.Status.PLANNED })
         listOf("what features do you have", "list your capabilities", "నీలో ఏమేమి ఫీచర్లు ఉన్నాయి",
             "నువ్వు ఏమేమి చేయగలవు", "Hey Jarvis, what can you do?", "nee features cheppu").forEach {
             assertTrue(it, manifest.isRequest(it))
@@ -113,6 +113,30 @@ class V1000LocalCapabilitiesTest {
         assertNull(r.fridayResearchQuery("FRIDAY research turn on flashlight"))
         assertNull(r.fridayResearchQuery("do not friday research gold price"))
         assertNull(r.fridayResearchQuery("FRIDAY research " + "x".repeat(401)))
+    }
+
+    @Test fun manualMacroValidatesAllStepsAndRejectsSensitiveTools() {
+        val d = DirectDeviceCommand
+        val steps = requireNotNull(d.macroSteps("torch off; volume 30; brightness 40"))
+        assertEquals(listOf("toggle_flashlight", "set_media_volume", "set_brightness"), steps.map { it.tool })
+        assertNull(d.macroSteps("torch off; call Ravi"))
+        assertNull(d.macroSteps("volume 30; volume 50"))
+        assertNull(d.macroSteps("torch off; run routine Night"))
+        assertNull(d.macroSteps("torch off;"))
+        assertTrue(d.validMacroName("Night settings"))
+        assertFalse(d.validMacroName("../"))
+        val action = requireNotNull(d.parse("run macro Night settings"))
+        assertEquals("run_routine", action.tool)
+        assertEquals("Night settings", action.argument)
+    }
+
+    @Test fun offlineMathAndReferenceUseDeterministicAnswers() {
+        val r = SmartAiTaskRouter
+        assertTrue(r.localUtilityAnswer("offline gcd 48 18", "en-IN", false, false)!!.endsWith("6"))
+        assertTrue(r.localUtilityAnswer("offline percent 15 200", "en-IN", false, false)!!.endsWith("30"))
+        assertEquals("32 °F", r.localUtilityAnswer("offline temperature 0 c to f", "en-IN", false, false))
+        assertTrue(r.localUtilityAnswer("offline temperature -300 c to f", "en-IN", false, false)!!.contains("absolute zero"))
+        assertTrue(r.localUtilityAnswer("offline what is density", "en-IN", false, false)!!.contains("mass per unit volume"))
     }
 
     @Test fun boundedOfflineReferenceDoesNotClaimGeneralKnowledge() {

@@ -166,6 +166,32 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(
         writableDatabase.insertWithOnConflict("voice_routines", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
+    /** Insert only; do not overwrite an existing routine, alias or scheduled approval. */
+    internal fun createRoutineIfAbsent(routine: VoiceRoutine): Boolean {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val name = routine.name.trim()
+            val trigger = routine.triggerPhrase.trim()
+            db.rawQuery("SELECT name, trigger_phrase FROM voice_routines", null).use { rows ->
+                while (rows.moveToNext()) {
+                    if (listOf(rows.getString(0), rows.getString(1)).any {
+                            it.equals(name, ignoreCase = true) || it.equals(trigger, ignoreCase = true)
+                        }) return false
+                }
+            }
+            val values = ContentValues().apply {
+                put("name", name)
+                put("trigger_phrase", trigger.lowercase(java.util.Locale.ROOT))
+                put("actions_summary", encrypted(routine.actionsSummary))
+                put("steps_json", encrypted(routine.stepsJson))
+            }
+            if (db.insertWithOnConflict("voice_routines", null, values, SQLiteDatabase.CONFLICT_IGNORE) < 0L) return false
+            db.setTransactionSuccessful()
+            return true
+        } finally { db.endTransaction() }
+    }
+
     fun deleteRoutine(id: Long) {
         writableDatabase.delete("voice_routines", "id = ?", arrayOf(id.toString()))
     }

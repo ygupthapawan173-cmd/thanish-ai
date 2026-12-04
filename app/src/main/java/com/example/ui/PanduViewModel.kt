@@ -1351,6 +1351,44 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
 
     fun cancelPendingNotifReply() = NotificationInbox.clearPendingReply()
 
+    fun saveLocalMacro(name: String, commands: String) {
+        val clean = name.trim()
+        val actions = com.example.ai.DirectDeviceCommand.macroSteps(commands)
+        if (!com.example.ai.DirectDeviceCommand.validMacroName(clean) || actions == null) {
+            _uiState.update { it.copy(statusBanner = "Use a unique name and up to three distinct torch, volume or brightness commands separated by semicolons.") }
+            return
+        }
+        viewModelScope.launch(engineHandler) {
+            if (!AgentHudBus.isAppInForeground.value || !actionExecutor.foregroundActionAllowed()) {
+                _uiState.update { it.copy(statusBanner = "Unlock and open JARVIS to save a macro.") }
+                return@launch
+            }
+            val steps = org.json.JSONArray()
+            for (action in actions) {
+                steps.put(org.json.JSONObject().put("tool", action.tool)
+                    .put("args", com.example.ai.LocalCommandRouter.arguments(action)))
+            }
+            val summary = actions.joinToString(" | ") { action ->
+                when (action.tool) {
+                    "toggle_flashlight" -> if (action.argument == true) "Torch ON" else "Torch OFF"
+                    "set_media_volume" -> "Volume " + action.argument + "%"
+                    else -> "Brightness " + action.argument + "%"
+                }
+            }
+            val saved = try {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    AgentHudBus.isAppInForeground.value && actionExecutor.foregroundActionAllowed() &&
+                        database.createRoutineIfAbsent(VoiceRoutine(name = clean, triggerPhrase = clean,
+                            actionsSummary = summary, stepsJson = steps.toString()))
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { false }
+            refreshSystemMetrics()
+            _uiState.update { it.copy(statusBanner = if (saved) "Macro saved. Say Run macro " + clean + ". No actions executed."
+                else "Macro not saved: duplicate name or storage unavailable.") }
+        }
+    }
+
     fun saveFlashlightSchedule(name: String, hour24: Int, minute: Int, turnOn: Boolean) {
         viewModelScope.launch(engineHandler) {
             val clean = name.trim().ifBlank { "Scheduled Flashlight" }

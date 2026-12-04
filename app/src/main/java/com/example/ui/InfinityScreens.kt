@@ -526,6 +526,8 @@ fun ControlTabScreen(
     var schedName by remember { mutableStateOf("Night Torch Off") }
     var schedHour by remember { mutableStateOf("22") }
     var schedMinute by remember { mutableStateOf("30") }
+    var macroName by remember { mutableStateOf("") }
+    var macroCommands by remember { mutableStateOf("") }
 
     LazyColumn(
         modifier = Modifier
@@ -721,6 +723,20 @@ fun ControlTabScreen(
                         modifier = Modifier.weight(1f)
                     ) { Text("Torch ON", color = OmegaColors.NeonCyan) }
                 }
+                Spacer(Modifier.height(12.dp))
+                Text("Manual voice macros", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
+                Text("Save a unique name and up to three distinct torch, volume or brightness commands separated by semicolons. No automatic scheduling or private actions.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+                OutlinedTextField(value = macroName, onValueChange = { macroName = it.take(60) },
+                    label = { Text("Macro name") }, singleLine = true, colors = omegaTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = macroCommands, onValueChange = { macroCommands = it.take(400) },
+                    label = { Text("Torch off; volume 30; brightness 40") }, singleLine = true,
+                    colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
+                OutlinedButton(onClick = { viewModel.saveLocalMacro(macroName, macroCommands) },
+                    enabled = com.example.ai.DirectDeviceCommand.validMacroName(macroName) &&
+                        com.example.ai.DirectDeviceCommand.macroSteps(macroCommands) != null,
+                    modifier = Modifier.fillMaxWidth()) { Text("Save manual macro") }
+                Text("Say: Run macro [name]. Existing routine security and Android permissions apply.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
                 uiState.routines.forEach { r ->
                     Spacer(Modifier.height(8.dp))
                     Row(

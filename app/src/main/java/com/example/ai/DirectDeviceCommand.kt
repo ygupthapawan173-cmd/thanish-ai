@@ -231,6 +231,26 @@ internal object DirectDeviceCommand {
         "vaddu", "oddu", "vendaam", "nako", "thamba", "naahi", "mat kara", "వద్దు", "ఆపు", "క్యాన్సిల్" -> false
         else -> null
     }
+    /** User-edited, manual-only routine. Validate the entire sequence before storing it. */
+    internal fun macroSteps(raw: String): List<Action>? {
+        if (raw.length !in 3..400 || raw.any { it.isISOControl() }) return null
+        val parts = raw.split(';').map { it.trim() }
+        if (parts.size !in 1..4 || parts.any { it.isBlank() }) return null
+        val steps = parts.map { parse(it) ?: return null }
+        if (steps.any { action ->
+            when (action.tool) {
+                "toggle_flashlight" -> action.argument !is Boolean
+                "set_media_volume", "set_brightness" -> (action.argument as? Int)?.let { it !in 0..100 } != false
+                else -> true
+            }
+        } || steps.map { it.tool }.distinct().size != steps.size) return null
+        return steps
+    }
+
+    internal fun validMacroName(raw: String): Boolean =
+        Regex("""[\p{L}\p{M}\p{N} _.-]{1,60}""").matches(raw.trim()) &&
+            raw.trim().any { it.isLetterOrDigit() }
+
     fun parsePlan(raw: String): List<Action>? {
         if (raw.length > 400) return null
         parse(raw)?.let { return listOf(it) }
@@ -582,9 +602,9 @@ internal object DirectDeviceCommand {
                 RegexOption.IGNORE_CASE).matchEntire(original)
         if (reply != null) return Action("reply_notification",
             NotificationReply(reply.groupValues[1].trim(), reply.groupValues[2].trim()))
-        val routine = Regex("""^(?:run|start|execute) (?:routine|automation) ([\p{L}\p{M}\p{N} ._-]{1,80})$""",
+        val routine = Regex("""^(?:run|start|execute) (?:routine|automation|macro) ([\p{L}\p{M}\p{N} ._-]{1,80})$""",
             RegexOption.IGNORE_CASE).matchEntire(original)
-            ?: Regex("""^([\p{L}\p{M}\p{N} ._-]{1,80}) (?:రొటీన్|రూటీన్|routine) (?:రన్ చేయి|రన్ చెయ్|స్టార్ట్ చేయి|run chey|start chey)$""",
+            ?: Regex("""^([\p{L}\p{M}\p{N} ._-]{1,80}) (?:రొటీన్|రూటీన్|routine|మ్యాక్రో) (?:రన్ చేయి|రన్ చెయ్|స్టార్ట్ చేయి|run chey|start chey)$""",
                 RegexOption.IGNORE_CASE).matchEntire(original)
         if (routine != null) return Action("run_routine", routine.groupValues[1].trim())
         val extra = parseEliteCommand(core.trimEnd('?').trim(), original)
