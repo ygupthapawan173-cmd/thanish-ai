@@ -169,6 +169,17 @@ class LocalCommandRouter(
                 return choicePrompt(contact)
             }
         }
+        val upgradeStage = SelfUpgradeManager.currentState().stage
+        if (upgradeStage != SelfUpgradeManager.Stage.IDLE || SelfUpgradeManager.isUpgradeTrigger(rawPrompt)) {
+            val reply = SelfUpgradeManager.onUserResponse(
+                utterance = rawPrompt,
+                startPushAndWatch = { _ -> },
+                triggerApkInstall = { }
+            )
+            if (reply.isNotBlank()) {
+                return LocalRouteResult(reply, "self_upgrade", verified = true, status = "verified")
+            }
+        }
         val plan = DirectDeviceCommand.parsePlan(rawPrompt) ?: return null
         val messages = mutableListOf<String>()
         val executed = mutableListOf<String>()

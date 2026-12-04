@@ -355,9 +355,10 @@ class DeviceActionExecutor(
             when (name) {
                 "live_web_search" -> webSearchRunner(args.optString("query"))
                 "open_app" -> {
+                    val appName = args.optString("app_name")
                     val number = args.optInt("app_number", 0)
-                    if (number in 1..2) phoneControl.openAppInstance(args.optString("app_name"), number)
-                    else phoneControl.openAppVerified(args.optString("app_name"))
+                    if (number in 1..2) phoneControl.openAppInstance(appName, number)
+                    else phoneControl.openAppByName(appName)
                 }
                 "open_app_instance" -> phoneControl.openAppInstance(args.optString("app_name"),args.optInt("app_number",0))
                 "youtube_subscribe" -> PanduAccessibilityService.instance?.youtubeSubscribe()
