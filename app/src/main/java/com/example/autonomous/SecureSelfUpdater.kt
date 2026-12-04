@@ -13,6 +13,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CancellationException
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -44,6 +46,37 @@ class SecureSelfUpdater(
         .callTimeout(5, TimeUnit.MINUTES)
         .followSslRedirects(false)
         .build()
+
+    /** Owner-initiated proposal only; no patch, push, APK install or release token reuse. */
+    suspend fun requestEvolutionProposal(actionToken: String, task: String, source: String): String =
+        withContext(Dispatchers.IO) {
+            val token = actionToken.trim()
+            val inputs = evolutionProposalInputs(task, source)
+            if (token.length !in 20..512 || token.any { it.isWhitespace() || it.isISOControl() } || inputs == null) {
+                return@withContext "Invalid Actions token, task or Kotlin source path."
+            }
+            try {
+                val request = Request.Builder()
+                    .url("https://api.github.com/repos/ygupthapawan173-cmd/thanish-ai/actions/workflows/autonomous-self-upgrade.yml/dispatches")
+                    .addHeader("Accept", "application/vnd.github+json")
+                    .addHeader("Authorization", "Bearer $token")
+                    .post(JSONObject().put("ref", "friday-ultimate-integration-398").put("inputs", inputs)
+                        .toString().toRequestBody("application/json".toMediaType()))
+                    .build()
+                val proposalClient = client.newBuilder().followRedirects(false)
+                    .followSslRedirects(false).retryOnConnectionFailure(false)
+                    .callTimeout(15, TimeUnit.SECONDS).build()
+                proposalClient.newCall(request).awaitParsed { response ->
+                    when (response.code) {
+                        200, 201, 204 -> "Evolution request accepted by GitHub. Open Evolution CI to review the actual result; no code has been applied."
+                        401, 403, 404 -> "GitHub rejected the request. Check owner authentication, Actions write access and workflow availability."
+                        422 -> "GitHub rejected the workflow inputs or branch."
+                        else -> "GitHub returned HTTP ${response.code}. Check Evolution CI before submitting again."
+                    }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { "Request outcome unknown. Check Evolution CI before submitting again." }
+        }
 
     /** Latest observed workflow status, not a prediction and not proof of device behavior. */
     suspend fun latestWorkflowStatus(repoSlug: String, workflow: String, token: String, isolatedQa: Boolean = false): String? =
@@ -86,6 +119,17 @@ class SecureSelfUpdater(
         }
 
     companion object {
+        internal fun evolutionProposalInputs(task: String, source: String): JSONObject? {
+            val cleanTask = task.trim()
+            val cleanSource = source.trim()
+            val pathPattern = Regex("""app/src/(?:main|test|androidTest)/(?:java|kotlin)/com/example/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.kt(?::[1-9][0-9]{0,5})?""")
+            val secretLike = Regex("""AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[0-9A-Za-z]{20,}|github_pat_[0-9A-Za-z_]{20,}|-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----""")
+            if (cleanTask.length !in 1..1200 || cleanTask.any { it.isISOControl() && it != '\n' && it != '\t' } ||
+                secretLike.containsMatchIn(cleanTask) ||
+                cleanSource.length > 250 || (cleanSource.isNotEmpty() && !pathPattern.matches(cleanSource))) return null
+            return JSONObject().put("proposal_task", cleanTask).put("review_source", cleanSource)
+        }
+
         internal fun workflowRunEligible(workflow: String, branch: String, event: String): Boolean =
             when (workflow) {
                 "build-apk.yml" -> branch == "v115-omega-brain" && event in setOf("push", "workflow_dispatch")

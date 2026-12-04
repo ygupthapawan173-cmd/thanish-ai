@@ -87,6 +87,26 @@ class RecoveryPolicyTest(unittest.TestCase):
         self.assertEqual(m.severity("signing_or_security_blocker"), "critical")
         self.assertEqual(m.severity("bounded_source_repair"), "high")
 
+    def test_read_only_review_scope_and_response(self):
+        path = "app/src/main/java/com/example/voice/MicLease.kt"
+        listing = ("100644 blob " + "a"*40 + "\t" + path + "\0").encode()
+        data = b"package com.example.voice\n" + b"// source line\n"*180
+        with patch.object(m.subprocess, "check_output", side_effect=[listing, data]):
+            excerpt = m.review_source_excerpt(path + ":100")
+            self.assertEqual(excerpt["first_line"], 20)
+            self.assertEqual(excerpt["last_line"], 180)
+            self.assertEqual(excerpt["total_lines"], 181)
+        for invalid in ("../secret.kt", ".github/workflows/build-apk.yml", path + ":0", path + ":1:2"):
+            with self.assertRaises(ValueError):
+                m.review_source_excerpt(invalid)
+        with patch.object(m.subprocess, "check_output", side_effect=[listing, b"AIza" + b"A"*35]):
+            with self.assertRaises(ValueError):
+                m.review_source_excerpt(path)
+        with self.assertRaises(ValueError):
+            m.validated_review({"files": {path: "replacement"}})
+        self.assertEqual(m.validated_review({"review": "Inspect null handling."}), "Inspect null handling.")
+        self.assertFalse(m.checked_paths([path]))
+
     def test_real_git_patch_and_reverse_contract(self):
         # No provider, credentials, network, or production checkout required.
         with tempfile.TemporaryDirectory() as directory:

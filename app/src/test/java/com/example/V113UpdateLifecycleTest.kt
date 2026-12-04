@@ -16,6 +16,22 @@ class V113UpdateLifecycleTest {
         assertFalse(eligible("other.yml", "main", "workflow_dispatch"))
     }
 
+    @Test fun inAppEvolutionCanOnlyRequestProposalOrReadOnlyReview() {
+        val input = com.example.autonomous.SecureSelfUpdater.Companion::evolutionProposalInputs
+        val proposal = input("Fix calculator rounding", "")!!
+        assertEquals("Fix calculator rounding", proposal.getString("proposal_task"))
+        assertEquals("", proposal.getString("review_source"))
+        assertFalse(proposal.has("patches"))
+        assertFalse(proposal.has("reviewed_base"))
+        val path = "app/src/main/java/com/example/voice/MicLease.kt:42"
+        assertEquals(path, input("Review null handling", path)!!.getString("review_source"))
+        assertNull(input("Review", "../secret.kt"))
+        assertNull(input("Review", ".github/workflows/build-apk.yml"))
+        assertNull(input("Review", path + ":1"))
+        assertNull(input("", ""))
+        assertNull(input("AIza" + "A".repeat(35), ""))
+    }
+
     @Test fun isolatedQaStatusIsSeparateFromReleaseStatus() {
         val eligible = com.example.autonomous.SecureSelfUpdater.Companion::qaWorkflowRunEligible
         assertTrue(eligible("build-apk.yml", "friday-ultimate-integration-398", "push"))

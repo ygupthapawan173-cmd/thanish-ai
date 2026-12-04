@@ -55,6 +55,42 @@ def candidate_sources(value, sources):
         raise ValueError("No source change")
     return result
 
+# Review-only mode reads one tracked Kotlin source excerpt, never writes a file.
+REVIEW_SPEC = re.compile(r"(app/src/(?:main|test|androidTest)/(?:java|kotlin)/com/example/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.kt)(?::([1-9][0-9]{0,5}))?")
+SECRET_LIKE = re.compile(r"AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[0-9A-Za-z]{20,}|github_pat_[0-9A-Za-z_]{20,}|-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----")
+
+def review_source_excerpt(spec):
+    match = REVIEW_SPEC.fullmatch(spec) if isinstance(spec, str) and len(spec) <= 250 else None
+    if match is None:
+        raise ValueError("Expected tracked Kotlin path, optionally followed by :line")
+    path, anchor = match[1], int(match[2] or 1)
+    entry = subprocess.check_output(["git", "ls-tree", "-z", "HEAD", "--", path]).decode("utf-8")
+    if not entry or not entry.startswith("100644 blob ") or entry.split("\t", 1)[-1] != path + "\0":
+        raise ValueError("Review source must be an existing tracked regular Kotlin file")
+    data = subprocess.check_output(["git", "show", "HEAD:" + path])
+    if len(data) > 262144:
+        raise ValueError("Source exceeds review size limit")
+    code = data.decode("utf-8")
+    if SECRET_LIKE.search(code):
+        raise ValueError("Source may contain a credential; review locally")
+    lines = code.splitlines()
+    if not lines or anchor > len(lines):
+        raise ValueError("Review line is outside source")
+    first = max(1, anchor - 80)
+    last = min(len(lines), anchor + 80)
+    excerpt = "\n".join(f"{i}: {lines[i-1]}" for i in range(first, last + 1))
+    if len(excerpt.encode()) > 24000:
+        raise ValueError("Review excerpt too large; select a narrower source location")
+    return {"path": path, "first_line": first, "last_line": last, "total_lines": len(lines), "source": excerpt}
+
+def validated_review(value):
+    if not isinstance(value, dict) or set(value) != {"review"}:
+        raise ValueError("Expected review-only response")
+    review = value["review"]
+    if not isinstance(review, str) or not review.strip() or len(review.encode()) > 12000 or SECRET_LIKE.search(review):
+        raise ValueError("Invalid or sensitive review response")
+    return review.strip()
+
 def severity(category):
     if category in {"signing_or_security_blocker", "provenance_or_integrity_blocker", "review_or_security_blocker"}:
         return "critical"

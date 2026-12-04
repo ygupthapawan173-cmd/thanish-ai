@@ -654,6 +654,11 @@ private fun PrivacySecuritySection(uiState: PanduUiState, viewModel: PanduViewMo
 private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewModel) {
     val context = LocalContext.current
     var workflowNotice by remember { mutableStateOf("") }
+    val evolutionScope = rememberCoroutineScope()
+    var evolutionToken by remember { mutableStateOf("") }
+    var evolutionTask by remember { mutableStateOf("") }
+    var evolutionSource by remember { mutableStateOf("") }
+    var evolutionBusy by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.fillMaxWidth().omegaGlassCard(22.dp).padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Installed version", color = OmegaColors.MutedSlate, fontSize = 12.sp)
@@ -686,6 +691,39 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
                 color = OmegaColors.MutedSlate, fontSize = 12.sp)
             Text("AI repair: use your configured GitHub Gemini secret. Select the correct branch in Evolution CI; enter failed_run_id to diagnose or proposal_task for an approved offline utility correction. Eligible transient failures can retry once. Review the patch receipt before verification and publishing. FRIDAY branch builds are isolated QA APKs; signed releases remain separate.",
                 color = OmegaColors.MutedSlate, fontSize = 11.sp)
+            Text("DIRECT EVOLUTION REQUEST • FRIDAY QA only", color = OmegaColors.NeonCyan, fontSize = 12.sp)
+            Text("Use a temporary owner GitHub token with Actions write access for this repository. It is not saved. Your existing Gemini secret stays on GitHub. Tasks and selected source excerpts are sent for AI analysis; do not enter private logs or secrets.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+            OutlinedTextField(value = evolutionToken,
+                onValueChange = { evolutionToken = it.take(512) },
+                label = { Text("Temporary GitHub Actions token") }, singleLine = true,
+                visualTransformation = PasswordVisualTransformation(), enabled = !evolutionBusy,
+                modifier = Modifier.fillMaxWidth(), colors = omegaTextFieldColors())
+            OutlinedTextField(value = evolutionTask,
+                onValueChange = { evolutionTask = it.take(1200) },
+                label = { Text("Describe the bug or requested review") }, enabled = !evolutionBusy,
+                modifier = Modifier.fillMaxWidth(), colors = omegaTextFieldColors())
+            OutlinedTextField(value = evolutionSource,
+                onValueChange = { evolutionSource = it.take(250) },
+                label = { Text("Optional Kotlin path:line (read-only review)") }, singleLine = true,
+                enabled = !evolutionBusy, modifier = Modifier.fillMaxWidth(), colors = omegaTextFieldColors())
+            OutlinedButton(onClick = {
+                val token = evolutionToken
+                val task = evolutionTask
+                val source = evolutionSource
+                evolutionToken = ""
+                evolutionBusy = true
+                workflowNotice = "Submitting owner request…"
+                evolutionScope.launch {
+                    try {
+                        workflowNotice = viewModel.requestEvolutionProposal(token, task, source)
+                    } finally {
+                        evolutionBusy = false
+                    }
+                }
+            }, enabled = !evolutionBusy && evolutionToken.isNotBlank() && evolutionTask.isNotBlank(),
+                modifier = Modifier.fillMaxWidth()) {
+                Text(if (evolutionBusy) "SUBMITTING…" else if (evolutionSource.isBlank()) "REQUEST UTILITY PATCH PROPOSAL" else "REQUEST READ-ONLY SOURCE REVIEW")
+            }
             OutlinedButton(onClick = {
                 workflowNotice = runCatching {
                     context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
