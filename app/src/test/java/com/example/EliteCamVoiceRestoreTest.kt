@@ -71,6 +71,24 @@ class EliteCamVoiceRestoreTest {
         assertFalse(p.acceptsConfiguredWake(true, "hello captain", words, ""))
         assertTrue(p.acceptsConfiguredWake(true, "hey jarvis", listOf("hey" to 0.60, "jarvis" to 0.80), "hello captain"))
     }
+    @Test fun fridayWakeRequiresCompleteGreeting() {
+        val p = com.example.voice.AudioCapturePolicy
+        val words = listOf("hey" to 0.95, "friday" to 0.95)
+        assertTrue(p.acceptsFridayWake(true, "hey friday", words))
+        assertFalse(p.acceptsFridayWake(false, "hey friday", words))
+        assertFalse(p.acceptsFridayWake(true, "friday", listOf("friday" to 0.99)))
+        assertFalse(p.acceptsFridayWake(true, "hey friday", listOf("hey" to 0.60, "friday" to 0.99)))
+        assertFalse(p.acceptsFridayWake(true, "hey jarvis", listOf("hey" to 0.95, "jarvis" to 0.95)))
+    }
+
+    @Test fun omniRouteOnlyAcceptsHttpsV1WithoutEmbeddedCredentials() {
+        assertTrue(com.example.data.OmegaSettings.validOmniRouteUrl("https://gateway.example/v1"))
+        assertFalse(com.example.data.OmegaSettings.validOmniRouteUrl("http://gateway.example/v1"))
+        assertFalse(com.example.data.OmegaSettings.validOmniRouteUrl("https://user:secret@gateway.example/v1"))
+        assertFalse(com.example.data.OmegaSettings.validOmniRouteUrl("https://gateway.example/v1?key=secret"))
+        assertFalse(com.example.data.OmegaSettings.validOmniRouteUrl("https://gateway.example/v1/chat/completions"))
+    }
+
     @Test fun continuousWakeOnlyRecoversActualPcmStall() {
         val p = com.example.voice.AudioCapturePolicy
         assertFalse(p.wakeCaptureStalled(0L, 90_000L))

@@ -20,7 +20,8 @@ internal object HandsFreeWakePolicy {
         "hi jarvis",
         "hello jarvis",
         "ok jarvis",
-        "okay jarvis"
+        "okay jarvis",
+        "hey friday"
     )
 
     private val teluguPhrases = listOf("హే జార్విస్", "ఏ జార్విస్", "హేయ్ జార్విస్", "హే జార్విస్‌")

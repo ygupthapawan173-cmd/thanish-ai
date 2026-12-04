@@ -42,6 +42,11 @@ internal object AudioCapturePolicy {
         if (normalized.length !in 5..48) return ""
         return normalized.takeIf { Regex("[a-z]{2,16}(?: [a-z]{2,16}){1,3}").matches(it) }.orEmpty()
     }
+    const val FRIDAY_WAKE_PHRASE = "hey friday"
+    fun acceptsFridayWake(final: Boolean, phrase: String, words: List<Pair<String, Double>>): Boolean =
+        phrase.trim().equals(FRIDAY_WAKE_PHRASE, ignoreCase = true) &&
+            acceptsConfiguredWake(final, phrase, words, FRIDAY_WAKE_PHRASE)
+
     fun acceptsConfiguredWake(final: Boolean, phrase: String, words: List<Pair<String, Double>>, custom: String): Boolean {
         if (acceptsEliteWake(final, phrase, words)) return true
         val selected = normalizeCustomWake(custom)

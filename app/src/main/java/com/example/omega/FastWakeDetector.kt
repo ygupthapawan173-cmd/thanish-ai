@@ -113,7 +113,9 @@ internal class FastWakeDetector(
  */
 internal class OfflineWakeSession(private val bank: ModelBank, requestedPhrase: String = "") {
     val customPhrase = AudioCapturePolicy.normalizeCustomWake(requestedPhrase)
-    private val grammar = JSONArray((AudioCapturePolicy.eliteWakePhrases + listOf(customPhrase).filter { it.isNotBlank() } + "[unk]").distinct()).toString()
+    private val grammar = JSONArray((AudioCapturePolicy.eliteWakePhrases + AudioCapturePolicy.FRIDAY_WAKE_PHRASE + listOf(customPhrase).filter { it.isNotBlank() } + "[unk]").distinct()).toString()
+    @Volatile var detectedFriday: Boolean = false
+        private set
     data class Metrics(val score: Float = 0f, val peak: Float = 0f, val vad: Float = 0f,
         val rms: Int = 0, val inferenceMs: Long = 0, val hits: Long = 0, val loads: Int = 0,
         val capturedFrames: Long = 0, val lastFrameAtMs: Long = 0, val captureActive: Boolean = false,
@@ -321,10 +323,11 @@ internal class OfflineWakeSession(private val bank: ModelBank, requestedPhrase: 
                             val word = words.optJSONObject(i)
                             (word?.optString("word").orEmpty()) to (word?.optDouble("conf", Double.NaN) ?: Double.NaN)
                         } else emptyList()
-                        val confidence = scored.filter { it.first.equals("jarvis", true) || (customPhrase.isNotBlank() && phrase.equals(customPhrase, true)) }
+                        val confidence = scored.filter { it.first.equals("jarvis", true) || it.first.equals("friday", true) || (customPhrase.isNotBlank() && phrase.equals(customPhrase, true)) }
                             .maxOfOrNull { it.second }?.takeIf { it.isFinite() && it in 0.0..1.0 }?.toFloat() ?: 0f
                         // Restore the #281 configured grammar/confidence gate.
-                        val hit = AudioCapturePolicy.acceptsConfiguredWake(final, phrase, scored, customPhrase)
+                        val fridayHit = AudioCapturePolicy.acceptsFridayWake(final, phrase, scored)
+                        val hit = AudioCapturePolicy.acceptsConfiguredWake(final, phrase, scored, customPhrase) || fridayHit
                         if (!ready) { ready = true; onReady() }
                         val finishedAt = SystemClock.elapsedRealtime()
                         if (final && phrase.isNotBlank()) {
@@ -340,6 +343,7 @@ internal class OfflineWakeSession(private val bank: ModelBank, requestedPhrase: 
                         }
                         if (hit && !stopped && allowed()) {
                             val detectedAt = SystemClock.elapsedRealtime()
+                            detectedFriday = fridayHit
                             closeMic()
                             onWake(detectedAt)
                             return@capture

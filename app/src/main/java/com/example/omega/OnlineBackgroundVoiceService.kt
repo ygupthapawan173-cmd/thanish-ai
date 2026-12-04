@@ -371,6 +371,11 @@ class OnlineBackgroundVoiceService : Service() {
                             }
                             releaseWake(keepCpuAwake = true)
                             wakeFailures = 0
+                            val selection = if (session.detectedFriday) com.example.cognitive.AssistantSelection.FRIDAY
+                                else com.example.cognitive.AssistantSelection.JARVIS
+                            if (prefs.settings.value.assistantSelection != selection) {
+                                prefs.update { it.selectAssistant(selection) }
+                            }
                             handleWakeTriggered(detected, "")
                         }
                     }
@@ -455,6 +460,8 @@ class OnlineBackgroundVoiceService : Service() {
     private fun startNativeLiveIfAllowed(): Boolean {
         val settings = prefs.settings.value
         if (!wakeMode || !allowedOnlineAction() || !settings.useLiveSessionAudio || !settings.autoSpeak) return false
+        // FRIDAY gateway uses confirmed text and Gemini speech, never two microphone owners.
+        if (settings.activePersona == com.example.cognitive.AssistantPersonaMode.FRIDAY && settings.omniRouteConfigured()) return false
         liveKey = slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty()
         if (liveKey.isBlank()) return false
         phase = "Live"

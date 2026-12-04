@@ -96,6 +96,11 @@ object PreloadedAckPlayer {
             premiumAckReady
         }
     }
+    // Locally synthesized 684 ms female-style fixed phrase; no network on wake.
+    private val fridayAckBytes by lazy {
+        android.util.Base64.decode("//MoxAANInKgc0gQAA8ABhHd3d3gOAFwFwbi7v6O73f+c///////////nf///znf5DnO//6EOc75CAAGBiz+H8EFotttttAA//MoxAYOqhMiX4sQAgAAALRGrIAOP7KhySyGF55ztWZNtjf//////////+v61Z//+T6XHiPKLb1zbwfec07CfdySGe1/4AES//MoxAYOgU7+W89oAsf+izXNTDMhixBR1/DCoCcGHGux28dXCuF4J5sin//////7/W6i47OazPLFHYbD9Zb/9RoVqV7//yAM//MoxAcN+U8eXD4Kxj34nfm54CgRfiGe5hNAbMs2/9vBXAQPFzNz/zt9UFDN4QaJm7znCAfOYq7//////zOQAgz//kB/L2/k//MoxAoPMSbmWFhZJAr/u+SIWx6L7DADY6yaeRprg8CY7XKJDD/C/2x6ZbXL1SFUAJlb+VESf/9Yi///KxM0Udt5MtvqAwDg//MoxAgO+JLeXlmGJCZ3yjhI8G2fhgyC7D9WGzGX0NCIZFhY8MQ83VZYoC///Smpv///MLfZN3OBdQ84XaZduEBxS22SSOMC//MoxAcOMHLmWBsGTrA5hpXJ+OVs+5VMBhr7OaxAMediLPFjaGiJ8SmUFQmAQF+w6pJdyyRhOSFulv////hqDkkkkkjA6i2R//MoxAkM2ML6WAvYNrLkro3zSOSBCVq9bS3CrIcYijXrGzsAcjnjeewSDA83Nsvf90WYCYz9/XV85OuOBhbfAJNXLQYMSl6b//MoxBAMuM7YwjmSbCAFzksdYrMmkOMFwTDYwo1S7czX////+QHm6/8RlEp+se8wFljpeABVhwKUOjfaSwjEXeoILN/kYU3y//MoxBgM8NcSPBISPva/pROJcXzig6eRUwwJf////6Lhn+u9zm9S7r5IRFWAEsBqRYbhK3uDlLvLSJVXiLIzXiyaETGZyoGC//MoxB8MOLb2xjmGUGaNt/////1Q2h/8pYpXqSVtLyrYtaAKCyqAK1kuwBI/ukRioCACRmFLIo+LRw2TEyKSQJjAfZf////6//MoxCkMiL7Z4CpMQNR5V/+Vur9zDSoYEzCeQh5C5h97NEJ4p/wk5h5P8RSN+v///6kP//11//t/p27VZWBNIB7PjnC59QGN//MoxDELur7NUggFwaKR3YAAYL4vIa8xfRHXuhTk3hTKGsnmeKY6jWudZV///9dv/oWPamwKTgqwwFirWeWVAF3stltkyDKW//MoxD0M0PbSXgBGNKNAwC8TjH4AKKDsTNIDEShUe4OMOEgqdXEX1u/a9Bb5XO+tyzP//zvDXUjN1AWWqr80ytIkAW7kkVNq//MoxEQNAJ7uXAFGTuZhuSTYuChY7g54qAt////9aj0RI6pxtcl1S0OpqWBHKOKcUQDAF1SA//7IiL///////6tWzK6TIyov//MoxEsM8NJ8AACQDEbQ+9rnuyMqM4Nkt7boQWKtigqxU+EQg4eIVVL9HP+dwdjP4SWHXESvylpXdz2q8xvXzz/7f//f/3////MoxFIMqiqIX0AQAP/bfbekws/18/7dry9cTMMu5hjRVQwziov51GKNBuNUWBtRgfhyMHsO0dQ/BqeJghDw0G46I2kkVjtZ//MoxFoXCxJkAYFAATXTVf//MP8Qv//Uv8xs3//////ob///+Y2Z9SlqVuUrylzBhTBRwrkV2T+BTYLyKb//C/wpTEFNRTMu//MoxDgMcmoIAcEQATEwMFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV", android.util.Base64.NO_WRAP)
+    }
+    private fun localAckBytes() = if (selectedVoice == "Aoede") fridayAckBytes else ramAckCache
     private const val ACK_PLAYBACK_RATE = 1f
     private const val ACK_HANDOFF_MS = 900L
     private val ackAttributes = AudioAttributes.Builder()
@@ -152,7 +157,7 @@ object PreloadedAckPlayer {
     private fun playPreloaded(context: Context, detectedAt: Long, onDone: () -> Unit, retryFocus: Boolean = true): Boolean {
         val pool = soundPool ?: return false
         val premium = premiumAckReady && premiumId != 0 && loadedVoice == selectedVoice
-        if (!premium && !soundReady) return false
+        if (!premium && (selectedVoice == "Aoede" || !soundReady)) return false
         val clipId = if (premium) premiumId else soundId
         val playbackRate = if (premium) 1f else ACK_PLAYBACK_RATE
         val handoffMs = if (premium) premiumDurationMs + 25L else ACK_HANDOFF_MS
@@ -196,7 +201,7 @@ object PreloadedAckPlayer {
                     main.postDelayed({
                         try {
                             if (!playPreloaded(context, detectedAt, onDone, retryFocus = false)) {
-                                playCachedMp3(context, ramAckCache, detectedAt, onDone)
+                                playCachedMp3(context, localAckBytes(), detectedAt, onDone)
                             }
                         } finally {
                             com.example.control.AgentHudBus.setTtsBusy(owner, false, applyEchoCooldown = false)
@@ -281,6 +286,7 @@ object PreloadedAckPlayer {
 
     fun preparePredictiveReadiness(context: Context) {
         warmChimePcm.size
+        fridayAckBytes.size
         prepareSoundPool(context)
         predictiveReady = runCatching { ramAckCache.size == 1368 }.getOrDefault(false)
     }
@@ -320,7 +326,7 @@ object PreloadedAckPlayer {
             usingCachedLocalAudio = predictiveReady
             if (playPreloaded(context, wakeDetectedAtElapsedMs, onDone)) return@Runnable
             // Fixed local audio fallback if SoundPool is still loading.
-            if (predictiveReady) playCachedMp3(context, ramAckCache, wakeDetectedAtElapsedMs, onDone)
+            if (predictiveReady) playCachedMp3(context, localAckBytes(), wakeDetectedAtElapsedMs, onDone)
             else playInstantChime(context, wakeDetectedAtElapsedMs, onDone)
         }
         if (Looper.myLooper() == Looper.getMainLooper()) play.run() else main.post(play)

@@ -67,7 +67,10 @@ data class OmegaSettings(
     val nightWhisperEnabled: Boolean = false,
     val assistantSelection: com.example.cognitive.AssistantSelection = com.example.cognitive.AssistantSelection.JARVIS,
     val activePersona: com.example.cognitive.AssistantPersonaMode = com.example.cognitive.AssistantPersonaMode.JARVIS,
-    val savedJarvisVoice: String = ""
+    val savedJarvisVoice: String = "",
+    val omniRouteUrl: String = "",
+    val omniRouteKey: String = "",
+    val omniRouteEnabled: Boolean = false
 ) {
     fun selectAssistant(selection: com.example.cognitive.AssistantSelection): OmegaSettings {
         val target = when (selection) {
@@ -88,6 +91,18 @@ data class OmegaSettings(
             geminiTtsVoice else savedJarvisVoice.ifBlank { "Puck" }
         return copy(activePersona = target, savedJarvisVoice = jarvis,
             geminiTtsVoice = if (target == com.example.cognitive.AssistantPersonaMode.FRIDAY) "Aoede" else jarvis)
+    }
+
+    fun omniRouteConfigured(): Boolean = omniRouteEnabled && omniRouteKey.isNotBlank() &&
+        validOmniRouteUrl(omniRouteUrl)
+
+    companion object {
+        fun validOmniRouteUrl(raw: String): Boolean = runCatching {
+            val uri = java.net.URI(raw.trim().trimEnd('/'))
+            uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null &&
+                uri.rawQuery == null && uri.rawFragment == null && uri.rawPath == "/v1" &&
+                (uri.port == -1 || uri.port in 1..65535)
+        }.getOrDefault(false)
     }
 
     fun effectiveGeminiKey(): String = if (geminiEnabled) geminiApiKey.trim() else ""
@@ -152,6 +167,9 @@ class OmegaPreferences(context: Context) {
                 else -> com.example.cognitive.AssistantPersonaMode.JARVIS
             },
             savedJarvisVoice = prefs.getString("jarvis_voice_before_friday_v115", "").orEmpty(),
+            omniRouteUrl = prefs.getString("omniroute_https_v1", "").orEmpty(),
+            omniRouteKey = KeystoreCryptoManager.decrypt(prefs.getString("enc_omniroute_key", "").orEmpty()),
+            omniRouteEnabled = prefs.getBoolean("omniroute_enabled", false),
             offlineVoicePreferred = prefs.getBoolean("offline_voice_preferred", false),
 
             languageTag = prefs.getString(KEY_LANGUAGE, "auto") ?: "auto",
@@ -204,11 +222,15 @@ class OmegaPreferences(context: Context) {
             customWakePhrase = "")
         val geminiEnc = keepOrProtect(u.geminiApiKey, old.geminiApiKey, KEY_GEMINI_KEY)
         val releaseTokEnc = keepOrProtect(u.releaseAuthToken, old.releaseAuthToken, KEY_RELEASE_TOKEN)
+        val omniEnc = keepOrProtect(u.omniRouteKey, old.omniRouteKey, "enc_omniroute_key")
 
         val editor = prefs.edit()
             .putString(KEY_USER_NAME, u.userName.trim().ifEmpty { "Boss" })
             .putString(KEY_PROVIDER, u.activeProvider.name)
             .putString(KEY_GEMINI_KEY, geminiEnc)
+            .putString("enc_omniroute_key", omniEnc)
+            .putString("omniroute_https_v1", u.omniRouteUrl)
+            .putBoolean("omniroute_enabled", u.omniRouteEnabled)
             .remove(KEY_SARVAM_KEY)
             .remove(KEY_SARVAM_SPEAKER)
             .remove(KEY_SARVAM_MODEL)

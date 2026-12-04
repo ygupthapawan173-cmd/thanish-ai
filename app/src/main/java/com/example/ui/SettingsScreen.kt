@@ -81,7 +81,7 @@ import androidx.compose.foundation.layout.Box
 private data class SettingsSectionMeta(val index: Int, val title: String, val subtitle: String, val aliases: String)
 
 private val SETTINGS_SECTIONS = listOf(
-    SettingsSectionMeta(0, "API Connections", "One Gemini key · Google public search", "api key gemini google search"),
+    SettingsSectionMeta(0, "API Connections", "Gemini + optional OmniRoute free gateway", "api key gemini google search"),
     SettingsSectionMeta(1, "Voice & Language", "Tenglish (TE + EN) · natural voice", "voice offline wake lock telugu english tenglish live audio"),
     SettingsSectionMeta(2, "AI Model Management", "Free-only catalog discovery", "models discover health free paid"),
     SettingsSectionMeta(3, "Background Service", "Foreground microphone service & battery optimization", "battery background service ram"),
@@ -89,7 +89,7 @@ private val SETTINGS_SECTIONS = listOf(
     SettingsSectionMeta(5, "Privacy & Data Shield", "Privacy, optional biometric lock & secure storage", "privacy security biometric keystore"),
     SettingsSectionMeta(6, "App Update", "Verified APK", "update release sha256 apk"),
     SettingsSectionMeta(7, "About", "Version · Developer · Licenses", "about guptha version developer license"),
-    SettingsSectionMeta(8, "Hey JARVIS & Background", "Offline Hey JARVIS · Gemini Live Telugu · screen lock", "wake yes boss listening online background telugu model"),
+    SettingsSectionMeta(8, "JARVIS / FRIDAY & Background", "Offline dual wake · Gemini Live Telugu · screen lock", "wake friday jarvis yes boss listening online background telugu model"),
     SettingsSectionMeta(9, "Voice & Language", "Same voice settings · compatibility navigation", "offline english telugu voice preview"),
     SettingsSectionMeta(10, "Appearance", "Original liquid palette · rendering quality", "appearance rendering orb colors animation theme"),
     SettingsSectionMeta(11, "Engine Diagnostics", "Live System & Voice Diagnostics", "diagnostic xray error crash logs engine readiness http"),
@@ -483,6 +483,7 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
             Text("Keys are encrypted. Model and project quotas still apply; fallback never bypasses shared quota limits.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
             if (keyError.isNotBlank()) Text(keyError, color = OmegaColors.CrimsonErr, fontSize = 12.sp)
         }
+        OmniRouteSlotSection(uiState, viewModel)
         removeId?.let { id ->
             androidx.compose.material3.AlertDialog(onDismissRequest = { removeId = null }, title = { Text("Remove API slot?") },
                 text = { Text("Only the selected credential is removed. Offline wake remains available.") },
@@ -496,13 +497,59 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
 }
 
 @Composable
+private fun OmniRouteSlotSection(uiState: PanduUiState, viewModel: PanduViewModel) {
+    val s = uiState.settings
+    var url by remember(s.omniRouteUrl) { mutableStateOf(s.omniRouteUrl) }
+    var key by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("OmniRoute · Free AI fallback", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
+        Text(if (s.omniRouteConfigured()) "Configured · strict policy checked before dispatch" else "Not enabled",
+            color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        OutlinedTextField(value = url, onValueChange = { url = it.take(512); error = "" },
+            label = { Text("HTTPS gateway URL ending in /v1") }, singleLine = true,
+            colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = key, onValueChange = { key = it.take(512); error = "" },
+            label = { Text(if (s.omniRouteKey.isBlank()) "Gateway API key" else "New key (blank keeps existing)") },
+            singleLine = true, visualTransformation = PasswordVisualTransformation(),
+            colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
+        Text("Free models only · auto/best-free · no paid fallback. Enable strict freeAccessPolicy on your own gateway. Key must allow chat and read-only settings verification. Enabling sends eligible text questions to your gateway and its free upstreams.",
+            color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        Button(onClick = {
+            val endpoint = url.trim().trimEnd('/')
+            val credential = key.trim().ifBlank { s.omniRouteKey }
+            if (!com.example.data.OmegaSettings.validOmniRouteUrl(endpoint) || credential.isBlank() ||
+                credential.any { it.code !in 33..126 }) {
+                error = "Enter a valid HTTPS /v1 URL and API key."
+            } else {
+                runCatching {
+                    viewModel.updateSettings { it.copy(omniRouteUrl = endpoint, omniRouteKey = credential, omniRouteEnabled = true) }
+                }.onSuccess { key = ""; error = "" }.onFailure { error = "Secure storage unavailable." }
+            }
+        }, modifier = Modifier.fillMaxWidth()) { Text("Apply OmniRoute slot") }
+        BrainToggleRow("OmniRoute enabled", s.omniRouteEnabled) { enabled ->
+            if (!enabled || (s.omniRouteKey.isNotBlank() && com.example.data.OmegaSettings.validOmniRouteUrl(s.omniRouteUrl))) {
+                runCatching { viewModel.updateSettings { it.copy(omniRouteEnabled = enabled) } }
+                    .onFailure { error = "Could not update slot." }
+            } else error = "Configure the gateway first."
+        }
+        if (s.omniRouteKey.isNotBlank()) OutlinedButton(onClick = {
+            runCatching { viewModel.updateSettings { it.copy(omniRouteUrl = "", omniRouteKey = "", omniRouteEnabled = false) } }
+                .onSuccess { key = ""; error = "" }.onFailure { error = "Could not remove slot." }
+        }) { Text("Remove OmniRoute") }
+        if (error.isNotBlank()) Text(error, color = OmegaColors.CrimsonErr, fontSize = 12.sp)
+    }
+}
+
+@Composable
 internal fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduViewModel) {
     val s = uiState.settings
     Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Voice & Language", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
         BrainToggleRow("Robotic command voice", s.roboticCommandVoice) { checked -> viewModel.updateSettings { it.copy(roboticCommandVoice = checked) } }
         BrainToggleRow("Night whisper (10 PM–6 AM)", s.nightWhisperEnabled) { checked -> viewModel.updateSettings { it.copy(nightWhisperEnabled = checked) } }
-        Text("Single-shot commands · fixed Hey JARVIS wake", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        Text("Offline wake · Hey JARVIS / Hey FRIDAY", color = OmegaColors.MutedSlate, fontSize = 12.sp)
         Text("Conversation language", color = OmegaColors.MutedSlate, fontSize = 12.sp)
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             listOf("auto" to "Tenglish (TE + EN)", "te-IN" to "Telugu", "en-IN" to "English").forEach { (tag, label) ->
@@ -533,7 +580,7 @@ internal fun WakeSettingsSection(uiState: PanduUiState, viewModel: PanduViewMode
         Text("Offline Hey JARVIS uses local audio inference while enabled, including while minimized and (if allowed below) locked. Audio is not sent to a provider until online command recognition starts. Stop or mute any time.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
         BrainToggleRow("Allow cloud audio", s.cloudAudioConsentGranted) { checked -> viewModel.updateSettings { it.copy(cloudAudioConsentGranted = checked) } }
         BrainToggleRow("Consent to local wake microphone", s.onlineWakePriority) { checked -> viewModel.updateSettings { it.copy(onlineWakePriority = checked) } }
-        BrainToggleRow("Hey JARVIS offline listening", s.wakeWordEnabled) { viewModel.toggleBackgroundWake(it) }
+        BrainToggleRow("Hey JARVIS / Hey FRIDAY offline listening", s.wakeWordEnabled) { viewModel.toggleBackgroundWake(it) }
         BrainToggleRow("Screen-lock wake", s.screenLockWakeEnabled) { checked ->
             viewModel.updateSettings { it.copy(screenLockWakeEnabled = checked, lockedVoiceConversationEnabled = checked && it.lockedVoiceConversationEnabled) }
         }
