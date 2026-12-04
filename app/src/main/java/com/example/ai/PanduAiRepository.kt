@@ -441,9 +441,10 @@ class PanduAiRepository(
         if (SelfUpgradeManager.isUpgradeTrigger(prompt) ||
             com.example.autonomous.VoiceUpgradeIntentParser.parse(prompt) != null ||
             DirectDeviceCommand.parsePlan(prompt) != null || localRouter.handlesFollowUp(prompt)) return true
+        // Keep conversational greetings in native Live; route FRIDAY reasoning as confirmed text.
+        if (SmartAiTaskRouter.isCasualConversation(prompt)) return false
         if (s.llmGatewayConfigured() && effectivePersona(s, prompt) == com.example.cognitive.AssistantPersonaMode.FRIDAY &&
             !SmartAiTaskRouter.isPublicVoiceLookup(prompt)) return true
-        if (SmartAiTaskRouter.isCasualConversation(prompt)) return false
         val plan = MasterAiBrain.classifyAndPlan(prompt, cognitiveMode(s, prompt), configuredLanguage = s.languageTag,
             webSearchEnabled = s.webSearchGrounding, deepResearchEnabled = s.deepResearchEnabled, voicePublicSearch = true)
         if (localRouter.handlesFollowUp(prompt) ||

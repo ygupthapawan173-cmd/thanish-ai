@@ -460,8 +460,7 @@ class OnlineBackgroundVoiceService : Service() {
     private fun startNativeLiveIfAllowed(): Boolean {
         val settings = prefs.settings.value
         if (!wakeMode || !allowedOnlineAction() || !settings.useLiveSessionAudio || !settings.autoSpeak) return false
-        // FRIDAY gateway uses confirmed text and Gemini speech, never two microphone owners.
-        if (settings.activePersona == com.example.cognitive.AssistantPersonaMode.FRIDAY && settings.llmGatewayConfigured()) return false
+        // Both personas use native Gemini Live capture. Gateway routing happens only after confirmed text.
         liveKey = slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty()
         if (liveKey.isBlank()) return false
         phase = "Live"

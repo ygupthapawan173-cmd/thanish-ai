@@ -123,6 +123,14 @@ assert 'Recognizer(model, 16000f, grammar)' in detector
 assert 'startNativeLiveIfAllowed(wakeGreeting = true)' not in wake_source
 assert 'live.connect(singleTurnMode = !continuous)' in wake_source
 assert 'captureStartAllowed = { !ackPlaying }' in wake_source
+# Text gateway availability must never disable either persona's native wake audio.
+native_start = wake_source.split('private fun startNativeLiveIfAllowed()', 1)[1].split('override fun onBind', 1)[0]
+assert 'llmGatewayConfigured' not in native_start and 'activePersona' not in native_start
+assert 'live.connect(singleTurnMode = !continuous)' in native_start
+repository_source = (root / 'java/com/example/ai/PanduAiRepository.kt').read_text()
+confirmed_route = repository_source.split('internal fun requiresCommandRouting(', 1)[1].split('internal suspend fun executeLiveDeviceCommand', 1)[0]
+assert confirmed_route.index('if (SmartAiTaskRouter.isCasualConversation(prompt)) return false') < confirmed_route.index('if (s.llmGatewayConfigured()')
+assert 'shouldRouteConfirmedInput = { repository.requiresCommandRouting(it) }' in wake_source
 ack_handler = wake_source.split('private fun handleWakeTriggered', 1)[1].split('private fun startNativeLiveIfAllowed', 1)[0]
 assert ack_handler.count('PreloadedAckPlayer.playImmediateAck(') == 1
 assert 'PreloadedAckPlayer.playWakeChime(' not in ack_handler
