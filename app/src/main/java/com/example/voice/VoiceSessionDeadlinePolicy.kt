@@ -28,6 +28,14 @@ internal object VoiceSessionDeadlinePolicy {
         finalizingAtMs > 0L && nowMs >= finalizingAtMs &&
             nowMs - finalizingAtMs >= (if (backgroundCommand) 5_000L else FINAL_RESULT_TIMEOUT_MS)
 
+    /** Provider policy, authentication and quota rejection must end the capture. */
+    fun providerRejectedSpeech(error: String): Boolean =
+        error == "Transcription closed (1008)" ||
+            listOf(401, 403, 429).any { code ->
+                error == "Transcription connection failed HTTP $code" ||
+                    error == "Transcription provider rejected session (code $code)"
+            }
+
     /** Recapture, never replay an incomplete transcript; no quota/auth retries. */
     fun finalRecaptureAllowed(error: String, attemptedModel: String, remainingMs: Long, alreadyRetried: Boolean): Boolean =
         !alreadyRetried && attemptedModel.isNotBlank() && remainingMs >= 6_500L &&

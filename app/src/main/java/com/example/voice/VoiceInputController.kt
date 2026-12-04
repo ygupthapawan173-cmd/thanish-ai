@@ -192,6 +192,7 @@ class VoiceInputController(
                     cloudCollectorJob?.cancel(); cloudCollectorJob = null
                     val blocked = cloudBlockReason()
                     if (blocked != null || st.error.startsWith("Cloud audio stopped") || st.error.startsWith("Cloud audio not permitted")) finishError(8, blocked ?: st.error)
+                    else if (VoiceSessionDeadlinePolicy.providerRejectedSpeech(st.error)) finishError(8, st.error)
                     else if (st.error == "Microphone busy" && !micBusyRetryUsed && remainingSessionMs() > 1_500L) {
                         micBusyRetryUsed = true
                         tried.remove(engine)

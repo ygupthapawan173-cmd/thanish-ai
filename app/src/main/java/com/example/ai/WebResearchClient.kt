@@ -271,15 +271,18 @@ internal class WebResearchClient(private val context: Context? = null) {
 
     private suspend fun fetchPublic(provider: String, url: okhttp3.HttpUrl, accept: String): String =
         publicSearchLock.withLock {
-            if ((searchBlockedUntil[provider] ?: 0L) > android.os.SystemClock.elapsedRealtime()) {
-                throw IOException("Search source cooling down")
+            val blocked = searchBlockedUntil[provider]
+            if (blocked != null && blocked.untilMs > android.os.SystemClock.elapsedRealtime()) {
+                throw IOException("HTTP ${blocked.httpCode}: search source cooling down")
             }
+            searchBlockedUntil.remove(provider)
             val request = Request.Builder().url(url).header("User-Agent", searchAgent)
                 .header("Accept", accept).get().build()
             builtInSearchClient.newCall(request).awaitParsed { response ->
                 if (response.code == 403 || response.code == 429) {
                     val delayMs = publicSearchCooldownMs(response.header("Retry-After"), System.currentTimeMillis())
-                    searchBlockedUntil[provider] = android.os.SystemClock.elapsedRealtime() + delayMs
+                    searchBlockedUntil[provider] = PublicSearchBackoff(
+                        android.os.SystemClock.elapsedRealtime() + delayMs, response.code)
                 }
                 if (!response.isSuccessful) throw IOException("HTTP " + response.code + ": search unavailable")
                 response.boundedJsonText(512L * 1024L)
@@ -416,7 +419,7 @@ internal class WebResearchClient(private val context: Context? = null) {
             sources, chosen.joinToString(" + ") { it.engineUsed },
             evidenceSufficient = !insufficient
         )
-        if (!refresh && sources.isNotEmpty() && !insufficient) synchronized(keylessCache) {
+        if (sources.isNotEmpty() && !insufficient) synchronized(keylessCache) {
             val ttl = searchCacheTtlMs(scopeQuery, sources)
             keylessCache[key] = CachedSearch(android.os.SystemClock.elapsedRealtime() + ttl, combined)
             val limit = if (MasterIntelligenceCore.currentResources().lowMemory) 4 else 24
@@ -437,7 +440,8 @@ internal class WebResearchClient(private val context: Context? = null) {
     companion object {
         // Shared across foreground and background repository instances; no parallel RSS retry burst.
         private val publicSearchLock = Mutex()
-        private val searchBlockedUntil = mutableMapOf<String, Long>()
+        private data class PublicSearchBackoff(val untilMs: Long, val httpCode: Int)
+        private val searchBlockedUntil = mutableMapOf<String, PublicSearchBackoff>()
 
         internal fun publicNewsEditions(query: String): List<Pair<String, String>> =
             if (query.any { it in '\u0C00'..'\u0C7F' })

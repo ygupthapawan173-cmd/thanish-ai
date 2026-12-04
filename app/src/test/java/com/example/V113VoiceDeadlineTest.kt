@@ -34,6 +34,19 @@ class V113VoiceDeadlineTest {
         assertFalse(P.finalRecaptureAllowed("Transcription final result timed out", "", 6500L, false))
     }
 
+    @Test fun providerRestrictionsNeverRecaptureSpeech() {
+        val live = com.example.ai.LiveSearchProtocol
+        for (code in listOf(401, 403, 429)) {
+            assertTrue(live.blocksSpeechRecovery("Live connection error", code))
+            assertFalse(live.canRecaptureAfterFailure(true, "Live connection error HTTP $code"))
+            assertTrue(P.providerRejectedSpeech("Transcription connection failed HTTP $code"))
+            assertTrue(P.providerRejectedSpeech("Transcription provider rejected session (code $code)"))
+        }
+        assertTrue(P.providerRejectedSpeech("Transcription closed (1008)"))
+        assertFalse(P.providerRejectedSpeech("Transcription final result timed out"))
+        assertFalse(live.blocksSpeechRecovery("Live connection error: SocketException", null))
+    }
+
     @Test fun publicSearchBackoffPreservesProviderRestriction() {
         val client = com.example.ai.WebResearchClient.Companion
         assertEquals(300_000L, client.publicSearchCooldownMs(null, 0L))
@@ -43,6 +56,8 @@ class V113VoiceDeadlineTest {
         assertEquals(120_000L, client.publicSearchCooldownMs("Thu, 01 Jan 1970 00:02:00 GMT", 0L))
         assertEquals("HTTP 429: Search quota or billing limit", client.searchFailureDetail(java.io.IOException("HTTP 429: search unavailable")))
         assertEquals("Search models cooling down", client.searchFailureDetail(java.io.IOException("Search source cooling down")))
+        assertEquals("HTTP 429: Search quota or billing limit", client.searchFailureDetail(java.io.IOException("HTTP 429: search source cooling down")))
+        assertEquals("HTTP 403: Search permission or billing restriction", client.searchFailureDetail(java.io.IOException("HTTP 403: search source cooling down")))
     }
 
     @Test fun publicEvidenceExpiresAndSessionMemoryIsBounded() {

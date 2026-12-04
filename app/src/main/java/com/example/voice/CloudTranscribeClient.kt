@@ -129,7 +129,12 @@ internal class CloudTranscribeClient(
             override fun onMessage(ws: WebSocket, text: String) = receive(ws, text)
             override fun onMessage(ws: WebSocket, bytes: ByteString) = receive(ws, bytes.utf8())
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) { if (!finished && socket === ws) { com.example.security.CrashRecoveryHandler.reportEngineFailure(engine.label, t); fail("Transcription connection failed" + (response?.let { " HTTP " + it.code } ?: "")) } }
-            override fun onClosed(ws: WebSocket, code: Int, reason: String) { if (!finished) fail("Transcription closed ($code)") }
+            override fun onClosing(ws: WebSocket, code: Int, reason: String) {
+                if (!finished && socket === ws) fail("Transcription closed ($code)")
+            }
+            override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+                if (!finished && socket === ws) fail("Transcription closed ($code)")
+            }
         })
         // Start PCM capture immediately; setup acknowledgement gates network transmission.
         val activeSocket = socket ?: run { fail("Transcription socket unavailable"); return }

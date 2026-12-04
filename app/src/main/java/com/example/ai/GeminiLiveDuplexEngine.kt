@@ -105,8 +105,13 @@ internal object LiveSearchProtocol {
     internal fun policyClosed(message: String): Boolean =
         message.startsWith("Live server closing (1008)") || message.startsWith("Live session closed (1008)")
 
+    internal fun blocksSpeechRecovery(message: String, httpCode: Int? = null): Boolean =
+        policyClosed(message) || httpCode in listOf(401, 403, 429) ||
+            listOf("HTTP 401", "HTTP 403", "HTTP 429").any { message.contains(it, ignoreCase = true) } ||
+            GeminiModelSelectionPolicy.isQuota(message)
+
     internal fun canRecaptureAfterFailure(background: Boolean, message: String): Boolean =
-        !policyClosed(message) && (!background || message !in setOf("Live turn completed without audio",
+        !blocksSpeechRecovery(message) && (!background || message !in setOf("Live turn completed without audio",
             "Live first audio deadline exceeded", "Live command listening timed out"))
 
     // A pending model device call may be abandoned before dispatch; an executed
@@ -1104,7 +1109,8 @@ class GeminiLiveDuplexEngine(
         if (token != session) return
         // A policy close is not permission to upload the utterance to another session.
         val policyClosed = LiveSearchProtocol.policyClosed(message)
-        if (!policyClosed && isAllowed() && handoffBufferedCommand()) return
+        val speechRecoveryBlocked = LiveSearchProtocol.blocksSpeechRecovery(message, httpCode)
+        if (!speechRecoveryBlocked && isAllowed() && handoffBufferedCommand()) return
         if (httpCode == null && cause == null && !isAllowed() &&
             (message == "Live session paused" || message == "Live session paused by privacy policy" || message == "Live capture handoff not permitted" || message == "Live audio stopped")) {
             // Consent, screen lock and intentional lifecycle transitions are not provider faults.
@@ -1121,10 +1127,10 @@ class GeminiLiveDuplexEngine(
         if (authCode != null && rejectedKey.isNotBlank()) main.post { onAuthRejected(rejectedKey, authCode) }
         val failedModel = _state.value.activeModel
         val attemptedTool = turnDeviceAttempted || liveToolCallsThisTurn > 0 || turnUsedSearch
-        val recaptureAllowed = !singleTurnComplete && !attemptedTool && !turnHasNativeAudio &&
+        val recaptureAllowed = !speechRecoveryBlocked && !singleTurnComplete && !attemptedTool && !turnHasNativeAudio &&
             LiveSearchProtocol.canRecaptureAfterFailure(backgroundOwned, message)
         val recoveredCommand = confirmedDeviceInput.trim().takeIf {
-            !policyClosed && authCode == null && isAllowed() &&
+            !speechRecoveryBlocked && authCode == null && isAllowed() &&
                 (!backgroundOwned || com.example.voice.AntiGhostWakePolicy.confirmedSpeechRejectionReason(
                     com.example.voice.HandsFreeWakePolicy.commandAfterWake(it)) == null) &&
                 LiveSearchProtocol.canRecoverUnansweredInput(
