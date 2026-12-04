@@ -673,6 +673,13 @@ private fun BackgroundBatterySection(uiState: PanduUiState, viewModel: PanduView
 @Composable
 private fun PrivacySecuritySection(uiState: PanduUiState, viewModel: PanduViewModel) {
     val s = uiState.settings
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val monitor = com.example.control.PhishingNotificationMonitor
+    var phishing by remember { mutableStateOf(monitor.enabled(context)) }
+    var showVault by remember { mutableStateOf(false) }
+    var securityNote by remember { mutableStateOf("") }
+    if (showVault) PrivateVaultDialog { showVault = false }
     Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp)) {
         BrainToggleRow("Microphone privacy mute", s.micPrivacyMuted) { checked -> viewModel.updateSettings { it.copy(micPrivacyMuted = checked) } }
         BrainToggleRow("Private priority voice alerts (foreground only)", s.privatePriorityAlerts) { checked ->
@@ -686,10 +693,131 @@ private fun PrivacySecuritySection(uiState: PanduUiState, viewModel: PanduViewMo
         Spacer(Modifier.height(8.dp))
         Text("All API keys and tokens are encrypted with Android Keystore AES-256-GCM. Screen-lock wake requires local microphone consent and lock-screen wake permission.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
         Spacer(Modifier.height(8.dp))
+        BrainToggleRow("Local phishing notification warnings", phishing) { checked ->
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) { monitor.setEnabled(context.applicationContext, checked) }
+                phishing = monitor.enabled(context)
+                securityNote = if (ok) "Preference updated. Notification access and Android notification permission are required."
+                    else "Preference change not confirmed."
+            }
+        }
+        Text("Optional local heuristic; requires existing notification listener access. Warnings contain no message or sender. No online scan.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+        OutlinedButton(onClick = { showVault = true }, modifier = Modifier.fillMaxWidth()) { Text("Private Note Vault") }
+        OutlinedButton(onClick = {
+            securityNote = runCatching {
+                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse("https://haveibeenpwned.com/")))
+                "Opened external breach service; enter your own email there. JARVIS has not checked any account."
+            }.getOrElse { "Browser unavailable." }
+        }, modifier = Modifier.fillMaxWidth()) { Text("Open breach lookup website") }
+        OutlinedButton(onClick = {
+            securityNote = runCatching {
+                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse("https://support.google.com/googleplay/answer/2812853")))
+                "Opened official Play Protect instructions. No malware scan performed by JARVIS."
+            }.getOrElse { "Browser unavailable." }
+        }, modifier = Modifier.fillMaxWidth()) { Text("Play Protect scan instructions") }
+        if (securityNote.isNotBlank()) Text(securityNote, color = OmegaColors.MutedSlate, fontSize = 11.sp)
+        Spacer(Modifier.height(8.dp))
         OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.clearSessionContext() }, modifier = Modifier.fillMaxWidth()) {
             Text("Clear Temporary Live Session Context", color = OmegaColors.NeonCyan)
         }
     }
+}
+
+@Composable
+private fun PrivateVaultDialog(onClose: () -> Unit) {
+    val context = LocalContext.current
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val scope = rememberCoroutineScope()
+    val vault = com.example.security.PrivateNoteVault
+    var started by remember { mutableStateOf(-1L) }
+    var note by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("") }
+    var generation by remember { mutableStateOf(0) }
+    var revealed by remember { mutableStateOf(false) }
+    fun lock() { started = -1L; note = ""; revealed = false; generation++ }
+    fun authorized(): Boolean = vault.sessionValid(started, android.os.SystemClock.elapsedRealtime(),
+        lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED), vault.deviceUnlocked(context))
+    androidx.compose.runtime.DisposableEffect(lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE || event == androidx.lifecycle.Lifecycle.Event.ON_STOP) lock()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer); lock() }
+    }
+    LaunchedEffect(started) {
+        if (started >= 0L) {
+            while (authorized()) kotlinx.coroutines.delay(250)
+            lock()
+        }
+    }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { lock(); onClose() },
+        properties = androidx.compose.ui.window.DialogProperties(
+            securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn),
+        title = { Text("Private Note Vault") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Encrypted local note. Biometric access, 30-second session, auto-lock on pause. Not a cryptocurrency wallet or recovery-phrase manager.", fontSize = 12.sp)
+                if (started < 0L) {
+                    OutlinedButton(enabled = !busy, onClick = {
+                        busy = true
+                        scope.launch {
+                            try {
+                                val now = android.os.SystemClock.elapsedRealtime()
+                                if (vault.remainingLockMs(now) > 0L) {
+                                    status = "Temporarily locked after unsuccessful authentication requests. Try again later."
+                                    return@launch
+                                }
+                                val ok = com.example.control.BiometricSafetyGate.authenticateAwait(context,
+                                    "Unlock Private Note", "Verify your identity")
+                                val verified = vault.recordAuthentication(ok, android.os.SystemClock.elapsedRealtime())
+                                if (!verified || !vault.deviceUnlocked(context) ||
+                                    !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                                    status = "Authentication not confirmed. No private note displayed."
+                                    return@launch
+                                }
+                                started = android.os.SystemClock.elapsedRealtime()
+                                val epoch = generation
+                                val value = withContext(Dispatchers.IO) { vault.read(context.applicationContext) { authorized() } }
+                                if (epoch == generation && authorized()) { note = value; status = "" }
+                                else lock()
+                            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (_: Exception) { lock(); status = "Vault unavailable. No note displayed." }
+                            finally { busy = false }
+                        }
+                    }) { Text("Unlock with biometrics") }
+                } else {
+                    OutlinedTextField(value = note, onValueChange = { note = it.take(4000) },
+                        enabled = !busy, label = { Text("Private note") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth())
+                    OutlinedButton(enabled = !busy, onClick = { revealed = !revealed }) {
+                        Text(if (revealed) "Hide note" else "Reveal note")
+                    }
+                    if (revealed) Text(note, fontSize = 12.sp)
+                    OutlinedButton(enabled = !busy, onClick = {
+                        val value = note
+                        busy = true
+                        scope.launch {
+                            try {
+                                val ok = withContext(Dispatchers.IO) { vault.save(context.applicationContext, value) { authorized() } }
+                                status = if (ok) "Encrypted note saved." else "Save not confirmed."
+                            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (_: Exception) { status = "Save not confirmed." }
+                            finally { lock(); busy = false }
+                        }
+                    }) { Text("Save & lock (empty clears)") }
+                }
+                if (status.isNotBlank()) Text(status, fontSize = 12.sp)
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { lock(); onClose() }) { Text("Close") } }
+    )
 }
 
 @Composable

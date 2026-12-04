@@ -71,3 +71,79 @@ object KeystoreCryptoManager {
         return runCatching { decryptStrict(stored) }.getOrDefault("")
     }
 }
+
+
+/** Local single-note vault. UI requires biometric verification; no model, export or cloud route. */
+internal object PrivateNoteVault {
+    private fun file(context: android.content.Context) =
+        android.util.AtomicFile(java.io.File(context.noBackupFilesDir, "private-note.enc"))
+    private var deniedCount = 0
+    private var blockedUntil = 0L
+
+    @Synchronized fun remainingLockMs(now: Long): Long = (blockedUntil - now).coerceAtLeast(0L)
+    @Synchronized fun recordAuthentication(success: Boolean, now: Long): Boolean {
+        if (remainingLockMs(now) > 0L) return false
+        if (success) {
+            deniedCount = 0
+            return true
+        }
+        if (++deniedCount >= 3) {
+            deniedCount = 0
+            blockedUntil = now + 60_000L
+        }
+        return false
+    }
+
+    internal fun sessionValid(started: Long, now: Long, foreground: Boolean, unlocked: Boolean): Boolean =
+        started >= 0L && now >= started && now - started < 30_000L && foreground && unlocked
+
+    fun deviceUnlocked(context: android.content.Context): Boolean =
+        runCatching {
+            context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked == false &&
+                context.getSystemService(android.os.PowerManager::class.java)?.isInteractive == true
+        }.getOrDefault(false)
+
+    @Synchronized fun read(context: android.content.Context, authorized: () -> Boolean): String {
+        check(authorized())
+        val atomic = file(context)
+        val encrypted = try {
+            atomic.openRead().use { input ->
+                require(input.available() in 1..32_000)
+                val bytes = input.readBytes()
+                require(bytes.size in 1..32_000)
+                bytes.toString(Charsets.UTF_8)
+            }
+        } catch (e: java.io.FileNotFoundException) {
+            if (atomic.baseFile.exists()) throw e
+            return ""
+        }
+        val value = KeystoreCryptoManager.decryptStrict(encrypted)
+        require(value.length <= 4000 && authorized())
+        return value
+    }
+
+    @Synchronized fun save(context: android.content.Context, value: String, authorized: () -> Boolean): Boolean {
+        if (!authorized() || value.length > 4000) return false
+        val atomic = file(context)
+        if (value.isEmpty()) {
+            // Explicit authenticated clear; do not leave a plaintext copy.
+            atomic.delete()
+            return !atomic.baseFile.exists()
+        }
+        val encrypted = KeystoreCryptoManager.encrypt(value)
+        if (!authorized()) return false
+        val output = atomic.startWrite()
+        try {
+            output.write(encrypted.toByteArray(Charsets.UTF_8))
+            if (!authorized()) {
+                atomic.failWrite(output)
+                return false
+            }
+            atomic.finishWrite(output)
+        } catch (e: Exception) {
+            atomic.failWrite(output)
+            throw e
+        }
+        return read(context, authorized) == value
+    }
+}

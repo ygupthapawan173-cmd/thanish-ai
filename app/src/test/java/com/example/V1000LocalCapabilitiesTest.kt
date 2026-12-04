@@ -11,8 +11,8 @@ class V1000LocalCapabilitiesTest {
         val all = manifest.modules.flatMap { it.capabilities }
         assertEquals(100, all.size)
         assertEquals(32, all.count { it.status == JarvisCapabilityManifest.Status.IMPLEMENTED })
-        assertEquals(50, all.count { it.status == JarvisCapabilityManifest.Status.CONDITIONAL })
-        assertEquals(18, all.count { it.status == JarvisCapabilityManifest.Status.PLANNED })
+        assertEquals(55, all.count { it.status == JarvisCapabilityManifest.Status.CONDITIONAL })
+        assertEquals(13, all.count { it.status == JarvisCapabilityManifest.Status.PLANNED })
         listOf("what features do you have", "list your capabilities", "నీలో ఏమేమి ఫీచర్లు ఉన్నాయి",
             "నువ్వు ఏమేమి చేయగలవు", "Hey Jarvis, what can you do?", "nee features cheppu").forEach {
             assertTrue(it, manifest.isRequest(it))
@@ -20,6 +20,24 @@ class V1000LocalCapabilitiesTest {
         listOf("hello", "what features does Android have", "don't list your capabilities",
             "list your capabilities and call Ravi").forEach { assertFalse(it, manifest.isRequest(it)) }
         assertTrue(manifest.answer("what can you do", "en-IN", false, false)!!.contains("Web search: OFF; Gemini: OFF"))
+    }
+
+    @Test fun notificationHeuristicRequiresLinkAndDoesNotTreatAllAlertsAsPhishing() {
+        val c = CyberSentinelEngine
+        assertTrue(c.notificationRisk("Verify account", "https://example.com/verify"))
+        assertTrue(c.notificationRisk("Message", "https://bit.ly/example"))
+        assertFalse(c.notificationRisk("OTP 123456", "Use code in your bank app"))
+        assertFalse(c.notificationRisk("News", "https://example.com/news"))
+    }
+
+    @Test fun vaultSessionExpiresAndRequiresForegroundAndUnlockedDevice() {
+        val v = com.example.security.PrivateNoteVault
+        assertTrue(v.sessionValid(100L, 30_099L, true, true))
+        assertFalse(v.sessionValid(100L, 30_100L, true, true))
+        assertFalse(v.sessionValid(100L, 200L, false, true))
+        assertFalse(v.sessionValid(100L, 200L, true, false))
+        assertFalse(v.sessionValid(-1L, 200L, true, true))
+        assertFalse(v.sessionValid(100L, 99L, true, true))
     }
 
     @Test fun marketHeadlineSelectionRejectsStaleFutureAndUnrelatedSources() {

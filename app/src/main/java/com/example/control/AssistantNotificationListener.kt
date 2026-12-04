@@ -178,6 +178,41 @@ object NotificationInbox {
     }
 }
 
+/** Opt-in on-device notification heuristic; never include message, sender or link in alerts. */
+internal object PhishingNotificationMonitor {
+    private const val PREF = "jarvis_phishing_monitor"
+    private const val CHANNEL = "jarvis_phishing_warning"
+    private var lastWarning: Long? = null
+    fun enabled(context: Context): Boolean = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        .getBoolean("enabled", false)
+    @Synchronized fun setEnabled(context: Context, enabled: Boolean): Boolean {
+        val saved = context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putBoolean("enabled", enabled).commit()
+        if (saved && !enabled) context.getSystemService(android.app.NotificationManager::class.java)?.cancel(1944)
+        return saved
+    }
+    @Synchronized fun inspect(context: Context, title: String, body: String) {
+        if (!enabled(context) || !com.example.ai.CyberSentinelEngine.notificationRisk(title, body)) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (lastWarning?.let { now - it in 0L..120_000L } == true) return
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        val manager = context.getSystemService(android.app.NotificationManager::class.java) ?: return
+        if (!manager.areNotificationsEnabled()) return
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            manager.createNotificationChannel(android.app.NotificationChannel(CHANNEL, "Phishing risk warnings",
+                android.app.NotificationManager.IMPORTANCE_LOW))
+            if (manager.getNotificationChannel(CHANNEL)?.importance == android.app.NotificationManager.IMPORTANCE_NONE) return
+        }
+        val notification = androidx.core.app.NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(com.example.R.drawable.mic_ic_jarvis_helmet)
+            .setContentTitle("Possible suspicious notification")
+            .setContentText("A local heuristic found warning signs. Check the original app independently.")
+            .setVisibility(androidx.core.app.NotificationCompat.VISIBILITY_SECRET)
+            .setAutoCancel(true).build()
+        if (runCatching { manager.notify(1944, notification) }.isSuccess) lastWarning = now
+    }
+}
+
 class AssistantNotificationListener : NotificationListenerService() {
     private val timeFormat = SimpleDateFormat("hh:mm a", Locale.getDefault())
 
@@ -188,6 +223,7 @@ class AssistantNotificationListener : NotificationListenerService() {
         val text = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()
             ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
         if (title.isBlank() && text.isBlank()) return
+        runCatching { PhishingNotificationMonitor.inspect(this, title, text) }
 
         val appLabel = runCatching {
             val info = packageManager.getApplicationInfo(sbn.packageName, 0)
