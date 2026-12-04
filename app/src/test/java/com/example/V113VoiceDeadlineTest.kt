@@ -24,12 +24,25 @@ class V113VoiceDeadlineTest {
         assertFalse(P.finalResultExpired(4499L, 1000L))
         assertTrue(P.finalResultExpired(4500L, 1000L))
         assertFalse(P.finalResultExpired(10000L, 0L))
+        assertFalse(P.finalResultExpired(5999L, 1000L, backgroundCommand = true))
+        assertTrue(P.finalResultExpired(6000L, 1000L, backgroundCommand = true))
         assertTrue(P.finalRecaptureAllowed("Transcription final result timed out", "verified-model", 6500L, false))
         assertTrue(P.finalRecaptureAllowed("Transcription completed without text", "verified-model", 6500L, false))
         assertFalse(P.finalRecaptureAllowed("Transcription final result timed out", "verified-model", 6499L, false))
         assertFalse(P.finalRecaptureAllowed("Transcription final result timed out", "verified-model", 6500L, true))
         assertFalse(P.finalRecaptureAllowed("Transcription connection failed HTTP 429", "verified-model", 6500L, false))
         assertFalse(P.finalRecaptureAllowed("Transcription final result timed out", "", 6500L, false))
+    }
+
+    @Test fun publicSearchBackoffPreservesProviderRestriction() {
+        val client = com.example.ai.WebResearchClient.Companion
+        assertEquals(300_000L, client.publicSearchCooldownMs(null, 0L))
+        assertEquals(60_000L, client.publicSearchCooldownMs("1", 0L))
+        assertEquals(120_000L, client.publicSearchCooldownMs("120", 0L))
+        assertEquals(86_400_000L, client.publicSearchCooldownMs("999999999", 0L))
+        assertEquals(120_000L, client.publicSearchCooldownMs("Thu, 01 Jan 1970 00:02:00 GMT", 0L))
+        assertEquals("HTTP 429: Search quota or billing limit", client.searchFailureDetail(java.io.IOException("HTTP 429: search unavailable")))
+        assertEquals("Search models cooling down", client.searchFailureDetail(java.io.IOException("Search source cooling down")))
     }
 
     @Test fun publicEvidenceExpiresAndSessionMemoryIsBounded() {

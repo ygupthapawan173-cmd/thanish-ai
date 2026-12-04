@@ -153,7 +153,7 @@ internal class CloudTranscribeClient(
                     if (micRecording && lastFrameAt > 0L && now - lastFrameAt > 3_500L) {
                         fail("Microphone PCM capture stalled"); break
                     }
-                    if (VoiceSessionDeadlinePolicy.finalResultExpired(now, finalizingAtMs)) {
+                    if (VoiceSessionDeadlinePolicy.finalResultExpired(now, finalizingAtMs, backgroundCommand)) {
                         fail("Transcription final result timed out"); break
                     }
                     if (VoiceSessionDeadlinePolicy.cloudPhaseExpired(elapsed, now - setupStartedMs, captureBudget, captureStarted)) {

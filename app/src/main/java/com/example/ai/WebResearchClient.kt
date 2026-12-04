@@ -10,6 +10,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -262,27 +264,27 @@ internal class WebResearchClient(private val context: Context? = null) {
             .connectTimeout(10, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS)
             .writeTimeout(10, TimeUnit.SECONDS).callTimeout(13, TimeUnit.SECONDS).build()
     }
-    private val searchBlockedUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     private data class CachedSearch(val expiresAt: Long, val value: WebResearchResult)
     private val keylessCache = LinkedHashMap<String, CachedSearch>(24, 0.75f, true)
     private val searchAgent = "JARVIS-INFINITY/113 (https://github.com/ygupthapawan173-cmd/thanish-ai)"
 
-    private suspend fun fetchPublic(provider: String, url: okhttp3.HttpUrl, accept: String): String {
-        if ((searchBlockedUntil[provider] ?: 0L) > System.currentTimeMillis()) {
-            throw IOException("Search source cooling down")
-        }
-        val request = Request.Builder().url(url).header("User-Agent", searchAgent)
-            .header("Accept", accept).get().build()
-        return builtInSearchClient.newCall(request).awaitParsed { response ->
-            if (response.code == 403 || response.code == 429) {
-                val seconds = response.header("Retry-After")?.toLongOrNull()?.coerceIn(60L, 86400L) ?: 60L
-                searchBlockedUntil[provider] = System.currentTimeMillis() + seconds * 1000L
+    private suspend fun fetchPublic(provider: String, url: okhttp3.HttpUrl, accept: String): String =
+        publicSearchLock.withLock {
+            if ((searchBlockedUntil[provider] ?: 0L) > android.os.SystemClock.elapsedRealtime()) {
+                throw IOException("Search source cooling down")
             }
-            if (!response.isSuccessful) throw IOException("HTTP " + response.code + ": search unavailable")
-            response.boundedJsonText(512L * 1024L)
+            val request = Request.Builder().url(url).header("User-Agent", searchAgent)
+                .header("Accept", accept).get().build()
+            builtInSearchClient.newCall(request).awaitParsed { response ->
+                if (response.code == 403 || response.code == 429) {
+                    val delayMs = publicSearchCooldownMs(response.header("Retry-After"), System.currentTimeMillis())
+                    searchBlockedUntil[provider] = android.os.SystemClock.elapsedRealtime() + delayMs
+                }
+                if (!response.isSuccessful) throw IOException("HTTP " + response.code + ": search unavailable")
+                response.boundedJsonText(512L * 1024L)
+            }
         }
-    }
 
     private fun publicUrl(base: String, vararg parameters: Pair<String, String>): okhttp3.HttpUrl =
         requireNotNull(base.toHttpUrlOrNull()).newBuilder().apply {
@@ -294,26 +296,13 @@ internal class WebResearchClient(private val context: Context? = null) {
             "Google News RSS" -> {
                 // Public headlines only. Keep the publisher and publication date; never
                 // treat a search index headline as a verified price or article body.
-                val feeds = coroutineScope {
-                    val editions = if (query.any { it in '\u0C00'..'\u0C7F' })
-                        listOf("te-IN" to "IN:te") else listOf("en-IN" to "IN:en")
-                    editions.map { (lang, edition) ->
-                        async {
-                            try {
-                                val xml = fetchPublic(engine, publicUrl("https://news.google.com/rss/search",
-                                    "q" to query, "hl" to lang, "gl" to "IN", "ceid" to edition),
-                                    "application/rss+xml, application/xml, text/xml")
-                                parseNewsRss(xml)
-                            } catch (e: CancellationException) { throw e }
-                            catch (e: Exception) {
-                                com.example.security.CrashRecoveryHandler.recordProviderFailure(
-                                    "keyless-search", engine, searchFailureDetail(e))
-                                emptyList()
-                            }
-                        }
-                    }.awaitAll()
-                }
-                val rows = feeds.flatMap { it }.distinctBy { it.url }.take(4)
+                val (lang, edition) = if (query.any { it in '\u0C00'..'\u0C7F' })
+                    "te-IN" to "IN:te" else "en-IN" to "IN:en"
+                // Preserve HTTP/cooldown failures instead of relabeling them as missing citations.
+                val xml = fetchPublic(engine, publicUrl("https://news.google.com/rss/search",
+                    "q" to query, "hl" to lang, "gl" to "IN", "ceid" to edition),
+                    "application/rss+xml, application/xml, text/xml")
+                val rows = parseNewsRss(xml).distinctBy { it.url }.take(4)
                 if (rows.isEmpty()) throw IOException("Search returned no grounding sources")
                 return WebResearchResult(
                     "Indexed news headlines (not independently verified):\n" +
@@ -443,6 +432,21 @@ internal class WebResearchClient(private val context: Context? = null) {
         Result.failure(IOException("Paid Deep Research is disabled; use Gemini grounded search"))
 
     companion object {
+        // Shared across foreground and background repository instances; no parallel RSS retry burst.
+        private val publicSearchLock = Mutex()
+        private val searchBlockedUntil = mutableMapOf<String, Long>()
+
+        internal fun publicSearchCooldownMs(retryAfter: String?, nowWallMs: Long): Long {
+            val raw = retryAfter?.trim().orEmpty()
+            val seconds = raw.toLongOrNull()
+            if (seconds != null) return seconds.coerceIn(60L, 86400L) * 1000L
+            val date = if (raw.isBlank()) null else runCatching {
+                java.text.SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss z", java.util.Locale.US).apply {
+                    isLenient = false
+                }.parse(raw)?.time
+            }.getOrNull()
+            return if (date == null) 300_000L else (date - nowWallMs).coerceIn(60_000L, 86_400_000L)
+        }
 
         internal fun isGoogleSearchPage(raw: String): Boolean {
             val url = raw.toHttpUrlOrNull() ?: return false
@@ -894,7 +898,7 @@ internal class WebResearchClient(private val context: Context? = null) {
                 message.contains("grounding sources", true) || message.contains("citation annotations", true) -> "Provider returned no search citations"
                 message.contains("token limit", true) -> "Search output token limit reached"
                 message.contains("No eligible", true) -> "No eligible search model or authorized provider"
-                message.contains("cooldown", true) -> "Search models cooling down"
+                message.contains("cooldown", true) || message.contains("cooling down", true) -> "Search models cooling down"
                 message.contains("empty", true) -> "Provider returned empty search response"
                 error is java.net.SocketTimeoutException || error is java.io.InterruptedIOException -> "Search connection timed out"
                 else -> "Search request failed; check connection and provider permissions"

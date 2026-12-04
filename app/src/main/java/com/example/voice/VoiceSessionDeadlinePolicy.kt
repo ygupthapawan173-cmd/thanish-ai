@@ -24,8 +24,9 @@ internal object VoiceSessionDeadlinePolicy {
             error == "Transcription provider rejected session (code 404)" ||
             error == "Transcription provider rejected session (code 503)")
 
-    fun finalResultExpired(nowMs: Long, finalizingAtMs: Long): Boolean =
-        finalizingAtMs > 0L && nowMs >= finalizingAtMs && nowMs - finalizingAtMs >= FINAL_RESULT_TIMEOUT_MS
+    fun finalResultExpired(nowMs: Long, finalizingAtMs: Long, backgroundCommand: Boolean = false): Boolean =
+        finalizingAtMs > 0L && nowMs >= finalizingAtMs &&
+            nowMs - finalizingAtMs >= (if (backgroundCommand) 5_000L else FINAL_RESULT_TIMEOUT_MS)
 
     /** Recapture, never replay an incomplete transcript; no quota/auth retries. */
     fun finalRecaptureAllowed(error: String, attemptedModel: String, remainingMs: Long, alreadyRetried: Boolean): Boolean =
