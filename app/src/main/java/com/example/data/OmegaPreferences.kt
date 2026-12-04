@@ -65,7 +65,6 @@ data class OmegaSettings(
     val privatePriorityAlerts: Boolean = false,
     val silentExecution: Boolean = false,
     val nightWhisperEnabled: Boolean = false,
-    val tinyFishApiKey: String = "",
     val assistantSelection: com.example.cognitive.AssistantSelection = com.example.cognitive.AssistantSelection.JARVIS,
     val activePersona: com.example.cognitive.AssistantPersonaMode = com.example.cognitive.AssistantPersonaMode.JARVIS,
     val savedJarvisVoice: String = ""
@@ -116,6 +115,7 @@ class OmegaPreferences(context: Context) {
             .remove("tts_pitch").remove("tts_style").remove("tts_speed")
             .remove("bt_routing").remove("trig_bt").remove("wake_word")
             .remove("offline_fast_cmd").remove("local_brain_mode").remove("local_llm_url")
+            .remove(KEY_TINYFISH_KEY).remove("v113_continuous_conversation").remove("custom_wake_phrase_v113")
             .apply()
         prefs.registerOnSharedPreferenceChangeListener(changeListener)
     }
@@ -131,7 +131,6 @@ class OmegaPreferences(context: Context) {
             assistantName = "JARVIS V1000 • OMEGA CORE",
             activeProvider = provider,
             geminiApiKey = KeystoreCryptoManager.decrypt(prefs.getString(KEY_GEMINI_KEY, "").orEmpty()),
-            tinyFishApiKey = KeystoreCryptoManager.decrypt(prefs.getString(KEY_TINYFISH_KEY, "").orEmpty()),
             geminiChatModel = prefs.getString(KEY_GEMINI_CHAT_MODEL, "gemini-3.5-flash-lite")?.ifBlank { "gemini-3.5-flash-lite" } ?: "gemini-3.5-flash-lite",
             geminiLiveVoiceModel = prefs.getString(KEY_GEMINI_LIVE_MODEL, "gemini-3.8-live")?.ifBlank { "gemini-3.8-live" } ?: "gemini-3.8-live",
             intelligenceMode = IntelligenceMode.fromStored(prefs.getString(KEY_INTEL_MODE, null)),
@@ -141,7 +140,7 @@ class OmegaPreferences(context: Context) {
             deepResearchEnabled = prefs.getBoolean(KEY_DEEP_RESEARCH, true),
             autoSpeak = prefs.getBoolean(KEY_AUTO_SPEAK, true),
             voicePlaybackSpeed = prefs.getFloat("voice_playback_speed", 1f).takeIf { it.isFinite() }?.coerceIn(0.8f, 1.2f) ?: 1f,
-            continuousConversation = prefs.getBoolean("v113_continuous_conversation", false),
+            continuousConversation = false,
             geminiTtsVoice = if (prefs.getString("assistant_selection_v115", null) == "FRIDAY" ||
                 (prefs.getString("assistant_selection_v115", null) == "AUTO" && prefs.getString("active_persona_v115", null) == "FRIDAY")) "Aoede"
             else com.example.voice.VoiceSpeechPolicy.geminiVoice(prefs.getString("gemini_tts_voice", "Puck").orEmpty()),
@@ -157,7 +156,7 @@ class OmegaPreferences(context: Context) {
 
             languageTag = prefs.getString(KEY_LANGUAGE, "auto") ?: "auto",
             geminiEnabled = prefs.getBoolean("gemini_master_enabled", true),
-            customWakePhrase = com.example.voice.AudioCapturePolicy.normalizeCustomWake(prefs.getString("custom_wake_phrase_v113", "").orEmpty()),
+            customWakePhrase = "",
             automaticDiagnostics = prefs.getBoolean("automatic_diagnostics_v113", true),
             smartOptimization = prefs.getBoolean("smart_optimization_v113", true),
             roboticCommandVoice = prefs.getBoolean("robotic_command_voice_v113", false),
@@ -195,24 +194,14 @@ class OmegaPreferences(context: Context) {
         return protectedSecret(newVal)
     }
 
-    /** Search-only credential; deliberately separate from Gemini model/voice slots. */
-    @Synchronized
-    fun setTinyFishApiKey(key: String) {
-        val clean = key.trim()
-        require(clean.length <= 256 && clean.all { it.code in 33..126 }) { "Invalid search credential" }
-        val encrypted = protectedSecret(clean)
-        check(prefs.edit().putString(KEY_TINYFISH_KEY, encrypted).commit()) { "Search credential storage failed" }
-        _settings.value = load()
-    }
-
     @Synchronized
     fun update(transform: (OmegaSettings) -> OmegaSettings) {
         val old = _settings.value
         val requested = transform(old)
         val u = requested.copy(assistantName = "JARVIS V1000 • OMEGA CORE", activeProvider = AiProvider.GEMINI,
-            freeModelPriority = true, allowPaidModels = false, tinyFishApiKey = old.tinyFishApiKey,
+            freeModelPriority = true, allowPaidModels = false, continuousConversation = false,
             geminiTtsVoice = if (requested.activePersona == com.example.cognitive.AssistantPersonaMode.FRIDAY) "Aoede" else requested.geminiTtsVoice,
-            customWakePhrase = com.example.voice.AudioCapturePolicy.normalizeCustomWake(requested.customWakePhrase))
+            customWakePhrase = "")
         val geminiEnc = keepOrProtect(u.geminiApiKey, old.geminiApiKey, KEY_GEMINI_KEY)
         val releaseTokEnc = keepOrProtect(u.releaseAuthToken, old.releaseAuthToken, KEY_RELEASE_TOKEN)
 
@@ -234,7 +223,7 @@ class OmegaPreferences(context: Context) {
             .putBoolean(KEY_DEEP_RESEARCH, u.deepResearchEnabled)
             .putBoolean(KEY_AUTO_SPEAK, u.autoSpeak)
             .putFloat("voice_playback_speed", u.voicePlaybackSpeed.takeIf { it.isFinite() }?.coerceIn(0.8f, 1.2f) ?: 1f)
-            .putBoolean("v113_continuous_conversation", u.continuousConversation)
+            .remove("v113_continuous_conversation")
             .putString("gemini_tts_voice", u.geminiTtsVoice)
             .putString("assistant_selection_v115", u.assistantSelection.name)
             .putString("active_persona_v115", u.activePersona.name)
@@ -244,7 +233,7 @@ class OmegaPreferences(context: Context) {
             .remove("offline_english_speaker")
             .putString(KEY_LANGUAGE, u.languageTag)
             .putBoolean("gemini_master_enabled", u.geminiEnabled)
-            .putString("custom_wake_phrase_v113", u.customWakePhrase)
+            .remove("custom_wake_phrase_v113").remove(KEY_TINYFISH_KEY)
             .putBoolean("automatic_diagnostics_v113", u.automaticDiagnostics)
             .putBoolean("smart_optimization_v113", u.smartOptimization)
             .putBoolean("robotic_command_voice_v113", u.roboticCommandVoice)

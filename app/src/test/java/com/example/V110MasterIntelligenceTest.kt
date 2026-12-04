@@ -43,9 +43,6 @@ class V110MasterIntelligenceTest {
         assertEquals("", off.effectiveGeminiKey())
         assertEquals("sample-key", off.geminiApiKey)
         assertEquals("sample-key", off.copy(geminiEnabled = true).effectiveGeminiKey())
-        val search = on.copy(tinyFishApiKey = "search-only-sample")
-        assertEquals("sample-key", search.effectiveGeminiKey())
-        assertEquals("search-only-sample", search.copy(geminiEnabled = false).tinyFishApiKey)
     }
 
     @Test
@@ -197,7 +194,7 @@ class V110MasterIntelligenceTest {
         assertEquals("gold price", SmartAiTaskRouter.normalizeVoiceSearchQuery("గోల్డ్ ప్రైస్ చెక్ చేసి చెప్పు"))
         assertEquals("gold price in Vijayawada 22k", SmartAiTaskRouter.normalizeVoiceSearchQuery("gold price in Vijayawada 22k"))
         assertTrue(WebResearchClient.isPreciousMetalQuery("గోల్డ్ ప్రైస్"))
-        assertEquals("Google WebView", WebResearchClient.searchEngineOrder("గోల్డ్ ప్రైస్").first())
+        assertEquals("Google News RSS", WebResearchClient.searchEngineOrder("గోల్డ్ ప్రైస్").first())
     }
 
     @Test
@@ -236,16 +233,16 @@ class V110MasterIntelligenceTest {
     }
 
     @Test
-    fun keylessRoutingUsesGoogleWebViewAndPublicFallbacks() {
-        assertEquals(listOf("Open-Meteo", "DuckDuckGo", "Google WebView"), WebResearchClient.searchEngineOrder("weather in Vijayawada"))
+    fun keylessRoutingUsesAuthorizedGoogleNewsOnly() {
+        assertEquals(listOf("Google News RSS"), WebResearchClient.searchEngineOrder("weather in Vijayawada"))
         assertEquals("Vijayawada", WebResearchClient.weatherCity("weather in Vijayawada today"))
         assertEquals(null, WebResearchClient.weatherCity("weather near me"))
-        assertEquals("GDELT", WebResearchClient.searchEngineOrder("latest news in India").first())
+        assertEquals("Google News RSS", WebResearchClient.searchEngineOrder("latest news in India").first())
         assertTrue(WebResearchClient.searchEngineOrder("తాజా వార్తలు").contains("Google News RSS"))
         assertEquals("బంగారం ధర 22k", com.example.ai.SmartAiTaskRouter.cleanPublicSearchQuery("హే జార్విస్, బంగారం ధర 22k"))
-        assertEquals("Europe PMC", WebResearchClient.searchEngineOrder("clinical trial").first())
-        assertTrue(WebResearchClient.searchEngineOrder("Kakatiya dynasty").contains("Wikidata"))
-        assertEquals("Google WebView", WebResearchClient.searchEngineOrder("Kakatiya dynasty").first())
+        assertEquals("Google News RSS", WebResearchClient.searchEngineOrder("clinical trial").first())
+        assertFalse(WebResearchClient.searchEngineOrder("Kakatiya dynasty").contains("Wikidata"))
+        assertEquals("Google News RSS", WebResearchClient.searchEngineOrder("Kakatiya dynasty").first())
         assertTrue(WebResearchClient.isGoogleSearchPage("https://www.google.com/search?q=weather"))
         assertFalse(WebResearchClient.isGoogleSearchPage("https://www.google.com/sorry/index"))
         assertFalse(WebResearchClient.isGoogleSearchPage("https://consent.google.com/search"))

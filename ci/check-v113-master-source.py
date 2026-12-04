@@ -81,12 +81,19 @@ assert 'normalizeForSpeech' in (root / 'java/com/example/voice/VoiceSpeechPolicy
 assert 'const val MAX_SLOTS = 1' in (root / 'java/com/example/data/ApiSlotManager.kt').read_text()
 assert 'retainPrimaryGeminiSlot' in (root / 'java/com/example/data/ApiSlotManager.kt').read_text()
 prefs_source = (root / 'java/com/example/data/OmegaPreferences.kt').read_text()
-assert 'enc_tinyfish_search_key' in prefs_source and 'protectedSecret(clean)' in prefs_source
-assert 'TinyFish Search API' in (root / 'java/com/example/ui/SettingsScreen.kt').read_text()
+assert '.remove(KEY_TINYFISH_KEY)' in prefs_source
+assert 'continuousConversation = false' in prefs_source and 'customWakePhrase = ""' in prefs_source
+assert 'TinyFish Search API' not in (root / 'java/com/example/ui/SettingsScreen.kt').read_text()
 search_source = (root / 'java/com/example/ai/WebResearchClient.kt').read_text()
-assert 'https://api.search.tinyfish.ai' in search_source and '.header("X-API-Key", key)' in search_source
-assert 'api.agent.tinyfish.ai' not in search_source and 'api.browser.tinyfish.ai' not in search_source
-assert 'Automated Google WebView access not authorized' in search_source
+for endpoint in ('https://api.search.tinyfish.ai', 'https://html.duckduckgo.com/html/', 'https://api.gdeltproject.org', 'https://en.wikipedia.org/w/api.php', 'https://www.wikidata.org/w/api.php', 'https://www.ebi.ac.uk/europepmc', 'https://api.open-meteo.com', 'https://geocoding-api.open-meteo.com'):
+    assert endpoint not in search_source, f'Retired search endpoint: {endpoint}'
+assert 'private suspend fun googleWebViewSearch' not in search_source
+for retired in ('cognitive/FridayCognitiveCore.kt', 'cognitive/FreeTriSourceSearchRouter.kt', 'cognitive/DualCoreVoiceBridge.kt', 'ui/components/DualModeHudBar.kt'):
+    assert not (root / 'java/com/example' / retired).exists(), f'Retired duplicate FRIDAY source: {retired}'
+for p in root.rglob('*.kt'):
+    assert not re.search(r'\b(?:tinyFishApiKey|tinyFishKey|testTinySearch|testTinyFishConnection|setTinyFishKey|setTinyFishApiKey|CognitiveTrace|CognitiveMemoryNode|FreeTriSourceSearchRouter|DualCoreVoiceBridge|FridayCognitiveCore|RoutedSearchBundle|DualModeHudBar)\b', p.read_text()), f'Retired reference: {p}'
+assert not list(Path('.').glob('JARVIS*.zip')), 'Patch archives must not be tracked in the active checkout'
+assert 'https://news.google.com/rss/search' in search_source
 assert 'searchKeyless' in (root / 'java/com/example/ai/WebResearchClient.kt').read_text()
 for p in root.rglob('*.kt'):
     text = p.read_text()

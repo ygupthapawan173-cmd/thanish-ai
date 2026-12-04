@@ -493,27 +493,9 @@ internal object FridayTaskEngines {
 }
 
 
-data class CognitiveMemoryNode(
-    val key: String,
-    val content: String,
-    val timestampMs: Long,
-    var strength: Float = 1.0f
-)
-
 data class SearchCitation(
     val title: String,
     val url: String,
     val snippet: String,
     val sourceEngine: String
-)
-
-data class CognitiveTrace(
-    val mode: AssistantPersonaMode,
-    val complexityScore: Int,
-    val systemPath: String,
-    val subGoalsExecuted: List<String>,
-    val citations: List<SearchCitation>,
-    val confidenceScore: Double,
-    val finalAnswer: String,
-    val latencyMs: Long
 )

@@ -81,7 +81,7 @@ import androidx.compose.foundation.layout.Box
 private data class SettingsSectionMeta(val index: Int, val title: String, val subtitle: String, val aliases: String)
 
 private val SETTINGS_SECTIONS = listOf(
-    SettingsSectionMeta(0, "API Connections", "One Gemini key · TinyFish web search", "api key gemini tinyfish search"),
+    SettingsSectionMeta(0, "API Connections", "One Gemini key · Google public search", "api key gemini google search"),
     SettingsSectionMeta(1, "Voice & Language", "Tenglish (TE + EN) · natural voice", "voice offline wake lock telugu english tenglish live audio"),
     SettingsSectionMeta(2, "AI Model Management", "Free-only catalog discovery", "models discover health free paid"),
     SettingsSectionMeta(3, "Background Service", "Foreground microphone service & battery optimization", "battery background service ram"),
@@ -90,7 +90,7 @@ private val SETTINGS_SECTIONS = listOf(
     SettingsSectionMeta(6, "App Update", "Verified APK", "update release sha256 apk"),
     SettingsSectionMeta(7, "About", "Version · Developer · Licenses", "about guptha version developer license"),
     SettingsSectionMeta(8, "Hey JARVIS & Background", "Offline Hey JARVIS · Gemini Live Telugu · screen lock", "wake yes boss listening online background telugu model"),
-    SettingsSectionMeta(9, "Voice Preview", "Gemini · Android offline fallback · Preview", "offline english telugu voice preview"),
+    SettingsSectionMeta(9, "Voice & Language", "Same voice settings · compatibility navigation", "offline english telugu voice preview"),
     SettingsSectionMeta(10, "Appearance", "Original liquid palette · rendering quality", "appearance rendering orb colors animation theme"),
     SettingsSectionMeta(11, "Engine Diagnostics", "Live System & Voice Diagnostics", "diagnostic xray error crash logs engine readiness http"),
     SettingsSectionMeta(12, "Export Configuration", "Export non-secret preferences", "backup export share config"),
@@ -189,30 +189,6 @@ fun SettingsTabScreen(
                         }) { Text("Allow") } },
                         dismissButton = { androidx.compose.material3.TextButton(onClick = { wakeConsent = false }) { Text("Cancel") } }
                     )
-                    var customWakeDialog by rememberSaveable { mutableStateOf(false) }
-                    var wakeDraft by rememberSaveable { mutableStateOf(s.customWakePhrase) }
-                    BrainToggleRow("Custom Wake Word", s.customWakePhrase.isNotBlank()) { enabled ->
-                        if (enabled) { wakeDraft = s.customWakePhrase; customWakeDialog = true }
-                        else viewModel.updateSettings { it.copy(customWakePhrase = "") }
-                    }
-                    if (s.customWakePhrase.isNotBlank()) androidx.compose.material3.TextButton(onClick = { wakeDraft = s.customWakePhrase; customWakeDialog = true }) { Text(s.customWakePhrase) }
-                    if (customWakeDialog) {
-                        val phrase = com.example.voice.AudioCapturePolicy.normalizeCustomWake(wakeDraft)
-                        androidx.compose.material3.AlertDialog(
-                            onDismissRequest = { customWakeDialog = false },
-                            title = { Text("Custom Wake Word") },
-                            text = {
-                                Column {
-                                    OutlinedTextField(value = wakeDraft, onValueChange = { wakeDraft = it.take(48) }, singleLine = true, label = { Text("English wake phrase") })
-                                    Text("Two to four English words supported by the offline model. Hey JARVIS stays enabled. After wake, Gemini Live understands Telugu and English when internet, an API key and cloud audio consent are available. No speaker training.", fontSize = 12.sp)
-                                }
-                            },
-                            confirmButton = { Button(enabled = phrase.isNotBlank(), onClick = {
-                                viewModel.updateSettings { it.copy(customWakePhrase = phrase) }; customWakeDialog = false
-                            }) { Text("Use phrase") } },
-                            dismissButton = { androidx.compose.material3.TextButton(onClick = { customWakeDialog = false }) { Text("Cancel") } }
-                        )
-                    }
                     var lockedConsent by rememberSaveable { mutableStateOf(false) }
                     BrainToggleRow("Background & Lock-Screen Voice", s.lockedVoiceConversationEnabled && s.screenLockWakeEnabled) { enabled ->
                         if (enabled) lockedConsent = true
@@ -458,10 +434,6 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
     val slotProvider = SlotProvider.GEMINI
     val geminiSlots = uiState.slots.filter { it.provider == SlotProvider.GEMINI }
     val selectedKey = s.geminiApiKey.trim()
-    var tinyKeyDraft by remember { mutableStateOf("") }
-    var tinyKeyError by remember { mutableStateOf("") }
-    val tinyConfigured = s.tinyFishApiKey.isNotBlank()
-
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(Modifier.fillMaxWidth().omegaGlassCard(20.dp, highlighted = true).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("SECURE API SLOTS", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -517,33 +489,6 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
                 confirmButton = { Button(onClick = { if (!viewModel.deleteSlot(id)) keyError = "Could not remove slot"; removeId = null }) { Text("Remove") } },
                 dismissButton = { OutlinedButton(onClick = { removeId = null }) { Text("Cancel") } })
         }
-        Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("TinyFish Search API", color = OmegaColors.NeonCyan, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Text(if (tinyConfigured) "•••••••• · 1/1 configured" else "0/1 configured",
-                color = OmegaColors.MutedSlate, fontSize = 12.sp)
-            OutlinedTextField(value = tinyKeyDraft, onValueChange = { tinyKeyDraft = it.take(256); tinyKeyError = "" },
-                label = { Text(if (tinyConfigured) "Replace TinyFish key" else "TinyFish API key") },
-                visualTransformation = PasswordVisualTransformation(), singleLine = true,
-                colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
-            Button(onClick = {
-                if (viewModel.setTinyFishKey(tinyKeyDraft)) { tinyKeyDraft = ""; tinyKeyError = "" }
-                else tinyKeyError = "Could not store the search key securely."
-            }, enabled = tinyKeyDraft.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
-                Text(if (tinyConfigured) "Replace key" else "Add key")
-            }
-            if (tinyConfigured) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                OutlinedButton(onClick = { viewModel.testTinyFishConnection() }, enabled = !uiState.isTestingConnection,
-                    modifier = Modifier.weight(1f)) { Text("Test") }
-                OutlinedButton(onClick = {
-                    if (viewModel.setTinyFishKey("")) { tinyKeyDraft = ""; tinyKeyError = "" }
-                    else tinyKeyError = "Could not remove the search key."
-                }, modifier = Modifier.weight(1f)) { Text("Remove") }
-            }
-            Text(if (s.webSearchGrounding) "Search enabled" else "Search disabled", color = OmegaColors.MutedSlate, fontSize = 12.sp)
-            Text("Encrypted search-only key. Free TinySearch requests; Google News RSS remains available. No paid fallback.",
-                color = OmegaColors.MutedSlate, fontSize = 11.sp)
-            if (tinyKeyError.isNotBlank()) Text(tinyKeyError, color = OmegaColors.CrimsonErr, fontSize = 12.sp)
-        }
         uiState.diagnosticResult?.let { diag ->
             Text(DiagnosticRedaction.clean(diag.summary), color = if (diag.isSuccess) OmegaColors.EmeraldLive else OmegaColors.CrimsonErr, fontSize = 12.sp)
         }
@@ -557,7 +502,7 @@ internal fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduView
         Text("Voice & Language", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
         BrainToggleRow("Robotic command voice", s.roboticCommandVoice) { checked -> viewModel.updateSettings { it.copy(roboticCommandVoice = checked) } }
         BrainToggleRow("Night whisper (10 PM–6 AM)", s.nightWhisperEnabled) { checked -> viewModel.updateSettings { it.copy(nightWhisperEnabled = checked) } }
-        BrainToggleRow("Continue conversation", s.continuousConversation) { checked -> viewModel.updateSettings { it.copy(continuousConversation = checked) } }
+        Text("Single-shot commands · fixed Hey JARVIS wake", color = OmegaColors.MutedSlate, fontSize = 12.sp)
         Text("Conversation language", color = OmegaColors.MutedSlate, fontSize = 12.sp)
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             listOf("auto" to "Tenglish (TE + EN)", "te-IN" to "Telugu", "en-IN" to "English").forEach { (tag, label) ->
@@ -956,7 +901,6 @@ private fun ExportConfigSection(uiState: PanduUiState, viewModel: PanduViewModel
                         .put("renderQuality", s.renderQuality.name).put("intelligenceMode", s.intelligenceMode.name)
                         .put("freeModelPriority", s.freeModelPriority).put("autoSpeak", s.autoSpeak)
                         .put("voicePlaybackSpeed", s.voicePlaybackSpeed).put("offlineVoicePreferred", s.offlineVoicePreferred)
-                        .put("continuousConversation", s.continuousConversation)
                         .put("webSearchGrounding", s.webSearchGrounding).toString(2)
                 }
                 note = runCatching {

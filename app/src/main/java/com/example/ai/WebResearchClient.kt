@@ -1,18 +1,8 @@
 package com.example.ai
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.webkit.CookieManager
-import android.webkit.RenderProcessGoneDetail
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.coroutineScope
@@ -27,7 +17,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import org.json.JSONTokener
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -50,7 +39,7 @@ data class WebResearchResult(
 
 /**
  * Real Live Internet Search & Website Content Extraction (Section 5):
- * - Keyless public sources with bounded parallel retrieval and a user-query Google WebView source
+ * - Google News RSS public excerpts; no automated browser scraping or alternate providers
  * - Gemini Google Search Grounding (`tools: [{"google_search": {}}]`)
  * - Gemini Deep Research (`POST /v1beta/interactions` background workflow + polling)
  * - SSRF-protected public HTTPS website extraction with explicit untrusted-data fencing
@@ -300,193 +289,8 @@ internal class WebResearchClient(private val context: Context? = null) {
             parameters.forEach { (key, value) -> addQueryParameter(key, value) }
         }.build()
 
-    // Only the documented free TinySearch origin receives this search credential.
-    // No redirects, arbitrary hosts, browser/agent endpoints or Gemini keys.
-    private suspend fun tinySearchJson(query: String, key: String): JSONObject {
-        require(key.isNotBlank() && key.length <= 256 && key.all { it.code in 33..126 })
-        require(SmartAiTaskRouter.safeAutomaticVoiceSearch(query))
-        val provider = "TinySearch"
-        if ((searchBlockedUntil[provider] ?: 0L) > System.currentTimeMillis()) {
-            throw IOException("Search source cooling down")
-        }
-        val url = publicUrl("https://api.search.tinyfish.ai", "query" to query,
-            "location" to "IN", "language" to if (query.any { it in '\u0C00'..'\u0C7F' }) "te" else "en")
-        val request = Request.Builder().url(url).header("X-API-Key", key)
-            .header("Accept", "application/json").get().build()
-        return builtInSearchClient.newCall(request).awaitParsed { response ->
-            if (response.code in setOf(401, 402, 403, 429)) {
-                val seconds = response.header("Retry-After")?.toLongOrNull()?.coerceIn(60L, 86400L) ?: 60L
-                searchBlockedUntil[provider] = System.currentTimeMillis() + seconds * 1000L
-            }
-            if (!response.isSuccessful) throw IOException("HTTP " + response.code + ": TinySearch unavailable")
-            JSONObject(response.boundedJsonText(512L * 1024L))
-        }
-    }
-
-    internal suspend fun testTinySearch(key: String): Result<WebResearchResult> = withContext(Dispatchers.IO) {
-        try {
-            Result.success(retrieveSource("TinySearch", "ISRO latest official mission news", false, key))
-        } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { Result.failure(e) }
-    }
-
-    private suspend fun publicJson(provider: String, base: String, vararg parameters: Pair<String, String>): JSONObject =
-        JSONObject(fetchPublic(provider, publicUrl(base, *parameters), "application/json"))
-
-    private fun jsonObjects(array: JSONArray?): List<JSONObject> =
-        if (array == null) emptyList() else (0 until minOf(12, array.length())).mapNotNull { array.optJSONObject(it) }
-
-    // Offscreen only; one WebView at a time, no JavaScript bridge, sign-in or challenge handling.
-    // A failed or blocked request is not retried through alternate identities.
-    @Suppress("SetJavaScriptEnabled")
-    private suspend fun googleWebViewSearch(query: String): WebResearchResult {
-        val appContext = context ?: throw IOException("Google WebView unavailable")
-        if (android.os.SystemClock.elapsedRealtime() < googleBlockedUntil.get())
-            throw IOException("Google WebView cooling down")
-        if (!googleGate.tryLock()) throw IOException("Google WebView busy")
-        try {
-            return withTimeoutOrNull(7_000L) {
-                withContext(Dispatchers.Main.immediate) {
-                    val result = CompletableDeferred<WebResearchResult>()
-                    val view = WebView(appContext)
-                    var rendererGone = false
-                    var extractionStarted = false
-                    var extractionJob: kotlinx.coroutines.Job? = null
-                    fun fail(message: String, blocked: Boolean = false) {
-                        if (blocked) googleBlockedUntil.set(android.os.SystemClock.elapsedRealtime() + 3_600_000L)
-                        result.completeExceptionally(IOException(message))
-                    }
-                    try {
-                        view.settings.apply {
-                            javaScriptEnabled = true
-                            allowFileAccess = false
-                            allowContentAccess = false
-                            domStorageEnabled = false
-                            javaScriptCanOpenWindowsAutomatically = false
-                            setSupportMultipleWindows(false)
-                            setGeolocationEnabled(false)
-                            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                        }
-                        CookieManager.getInstance().setAcceptThirdPartyCookies(view, false)
-                        view.webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
-                                if (!request.isForMainFrame) return true
-                                val allowed = isGoogleSearchPage(request.url.toString())
-                                if (!allowed) fail("Google Search navigation or verification required", true)
-                                return !allowed
-                            }
-                            override fun shouldInterceptRequest(v: WebView, request: WebResourceRequest): WebResourceResponse? {
-                                val uri = request.url
-                                if (uri.scheme == "https" && uri.host in setOf("www.google.com", "www.gstatic.com", "ssl.gstatic.com", "fonts.gstatic.com", "fonts.googleapis.com")) return null
-                                return WebResourceResponse("text/plain", "UTF-8", java.io.ByteArrayInputStream(ByteArray(0)))
-                            }
-                            override fun onPageStarted(v: WebView, url: String, favicon: Bitmap?) {
-                                if (!isGoogleSearchPage(url)) fail("Google Search navigation or verification required", true)
-                            }
-                            override fun onReceivedError(v: WebView, request: WebResourceRequest, error: WebResourceError) {
-                                if (request.isForMainFrame) fail("Google WebView connection failed")
-                            }
-                            override fun onReceivedHttpError(v: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-                                if (request.isForMainFrame) fail("HTTP " + response.statusCode + ": Google WebView unavailable",
-                                    response.statusCode == 403 || response.statusCode == 429)
-                            }
-                            override fun onRenderProcessGone(v: WebView, detail: RenderProcessGoneDetail): Boolean {
-                                rendererGone = true
-                                fail("Google WebView renderer exited")
-                                runCatching { v.destroy() }
-                                return true
-                            }
-                            override fun onPageFinished(v: WebView, url: String) {
-                                if (result.isCompleted || rendererGone || extractionStarted) return
-                                if (!isGoogleSearchPage(url)) {
-                                    fail("Google Search navigation or verification required", true)
-                                    return
-                                }
-                                extractionStarted = true
-                                // Recheck the same page for delayed DOM results, without issuing
-                                // extra HTTP searches or navigating around verification pages.
-                                extractionJob = launch {
-                                    repeat(12) {
-                                        if (result.isCompleted || rendererGone) return@launch
-                                        val snapshot = CompletableDeferred<String?>()
-                                        try {
-                                            v.evaluateJavascript(GOOGLE_RESULT_SCRIPT) { raw ->
-                                                snapshot.complete(runCatching {
-                                                    JSONTokener(raw ?: "null").nextValue() as? String
-                                                }.getOrNull())
-                                            }
-                                            val value = withTimeoutOrNull(500L) { snapshot.await() }
-                                            if (value == "__JARVIS_BLOCKED__") {
-                                                fail("Google Search verification required", true)
-                                                return@launch
-                                            }
-                                            val parsed = withContext(Dispatchers.Default) {
-                                                parseGoogleSnapshot(value)
-                                            }
-                                            if (parsed != null) {
-                                                result.complete(parsed)
-                                                return@launch
-                                            }
-                                        } catch (e: CancellationException) { throw e }
-                                        catch (_: Exception) {
-                                            fail("Google WebView extraction failed")
-                                            return@launch
-                                        } finally {
-                                            snapshot.cancel()
-                                        }
-                                        delay(250L)
-                                    }
-                                    fail("Google WebView returned no paired grounding sources after DOM checks")
-                                }
-                            }
-                        }
-                        view.loadUrl(publicUrl("https://www.google.com/search", "q" to query, "gl" to "IN",
-                            "hl" to if (query.any { it in '\u0C00'..'\u0C7F' }) "te" else "en").toString())
-                        result.await()
-                    } finally {
-                        extractionJob?.cancel()
-                        result.cancel()
-                        if (!rendererGone) {
-                            runCatching { view.stopLoading() }
-                            runCatching { view.destroy() }
-                        }
-                    }
-                }
-            } ?: throw IOException("Google WebView search timed out")
-        } finally {
-            googleGate.unlock()
-        }
-    }
-
-    private suspend fun retrieveSource(engine: String, query: String, allowUnlinked: Boolean, tinyFishKey: String = ""): WebResearchResult {
-        val evidence = mutableListOf<Pair<WebSourceReference, String>>()
-        fun add(title: String, url: String, description: String) {
-            val parsed = url.toHttpUrlOrNull() ?: return
-            if (!parsed.isHttps || parsed.username.isNotEmpty() || parsed.password.isNotEmpty() ||
-                !parsed.host.contains('.') || parsed.host.endsWith(".local") || parsed.host.endsWith(".internal") ||
-                parsed.host.all { it.isDigit() || it == '.' }) return
-            val name = searchPlain(title).take(180)
-            val excerpt = searchPlain(description).take(700)
-            if (name.isBlank() || excerpt.isBlank()) return
-            if (evidence.none { it.first.url == parsed.toString() }) {
-                evidence.add(WebSourceReference(name, parsed.toString(), engine, excerpt) to excerpt)
-            }
-        }
+    private suspend fun retrieveSource(engine: String, query: String): WebResearchResult {
         when (engine) {
-            "TinySearch" -> {
-                val data = tinySearchJson(query, tinyFishKey)
-                jsonObjects(data.optJSONArray("results")).forEach { item ->
-                    val title = item.optString("title").replace(tinyFishKey, "[REDACTED]")
-                    val link = item.optString("url")
-                    val snippet = item.optString("snippet").replace(tinyFishKey, "[REDACTED]")
-                    if (!link.contains(tinyFishKey)) add(title, link, snippet)
-                }
-            }
-            "Google WebView" -> throw IOException("Automated Google WebView access not authorized")
-            "DuckDuckGo" -> {
-                val html = fetchPublic(engine, publicUrl("https://html.duckduckgo.com/html/", "q" to query, "kl" to "in-en"), "text/html")
-                return if (allowUnlinked) parseLiveSearch(html, false, query) else parseBuiltInSearch(html, false)
-            }
             "Google News RSS" -> {
                 // Public headlines only. Keep the publisher and publication date; never
                 // treat a search index headline as a verified price or article body.
@@ -516,106 +320,17 @@ internal class WebResearchClient(private val context: Context? = null) {
                         rows.joinToString("\n") { it.excerpt + " [" + it.url + "]" },
                     rows, engine)
             }
-            "Wikipedia" -> {
-                val obj = publicJson(engine, "https://en.wikipedia.org/w/api.php",
-                    "action" to "query", "generator" to "search", "gsrsearch" to query,
-                    "gsrlimit" to "3", "prop" to "extracts|info", "exintro" to "1",
-                    "explaintext" to "1", "exchars" to "900", "inprop" to "url",
-                    "format" to "json", "formatversion" to "2")
-                jsonObjects(obj.optJSONObject("query")?.optJSONArray("pages"))
-                    .sortedBy { it.optInt("index", Int.MAX_VALUE) }.forEach { page ->
-                    add(page.optString("title"), page.optString("fullurl"), page.optString("extract"))
-                }
-            }
-            "Wikidata" -> {
-                val lang = if (query.any { it in '\u0C00'..'\u0C7F' }) "te" else "en"
-                val obj = publicJson(engine, "https://www.wikidata.org/w/api.php",
-                    "action" to "wbsearchentities", "search" to entitySearchQuery(query), "language" to lang,
-                    "limit" to "3", "format" to "json")
-                jsonObjects(obj.optJSONArray("search")).forEach { item ->
-                    val id = item.optString("id")
-                    if (Regex("Q[1-9][0-9]{0,15}").matches(id)) {
-                        add(item.optString("label"), "https://www.wikidata.org/wiki/" + id,
-                            "Entity description (not a verified claim): " + item.optString("description"))
-                    }
-                }
-            }
-            "GDELT" -> {
-                // News index supplies headlines and observation timestamps, not article bodies.
-                val obj = publicJson(engine, "https://api.gdeltproject.org/api/v2/doc/doc",
-                    "query" to query, "mode" to "artlist", "format" to "json",
-                    "maxrecords" to "5", "timespan" to "7d", "sort" to "DateDesc")
-                for ((index, article) in jsonObjects(obj.optJSONArray("articles")).take(2).withIndex()) {
-                    val title = article.optString("title")
-                    val url = article.optString("url")
-                    val page = if (index == 0) withTimeoutOrNull(2_500L) {
-                        fetchUntrustedWebsiteSummary(url).getOrNull()
-                    } else null
-                    // Only a bounded public excerpt; never bypass login/paywall.
-                    val excerpt = page?.substringAfter('\n')?.substringBefore("[END UNTRUSTED")?.trim()?.take(440).orEmpty()
-                    add(title, url, "Indexed headline: " + title +
-                        " | Observed UTC: " + article.optString("seendate") +
-                        (if (excerpt.isNotBlank()) " | Article excerpt: " + excerpt else ""))
-                }
-            }
-            "Europe PMC" -> {
-                val obj = publicJson(engine, "https://www.ebi.ac.uk/europepmc/webservices/rest/search",
-                    "query" to query.trim().trimEnd('?', '!'), "resultType" to "core", "pageSize" to "3", "format" to "json")
-                jsonObjects(obj.optJSONObject("resultList")?.optJSONArray("result")).forEach { item ->
-                    val source = item.optString("source")
-                    val id = item.optString("id")
-                    if (Regex("[A-Z]{2,12}").matches(source) && Regex("[A-Za-z0-9._-]{1,80}").matches(id)) {
-                        add(item.optString("title"), "https://europepmc.org/article/" + source + "/" + id,
-                            "Publication year: " + item.optString("pubYear") + ". " + item.optString("abstractText"))
-                    }
-                }
-            }
-            "Open-Meteo" -> {
-                // Existing owner-approved non-commercial test channel only.
-                // No device location lookup: use an explicitly named city, and do not guess an ambiguous one.
-                val city = weatherCity(query) ?: throw IOException("Weather requires an explicit city")
-                val places = publicJson(engine, "https://geocoding-api.open-meteo.com/v1/search",
-                    "name" to city, "count" to "5", "language" to "en", "format" to "json")
-                val matches = jsonObjects(places.optJSONArray("results")).filter {
-                    it.optString("name").equals(city, ignoreCase = true)
-                }
-                val place = matches.singleOrNull() ?: throw IOException("Weather city unavailable or ambiguous")
-                val latitude = place.optDouble("latitude")
-                val longitude = place.optDouble("longitude")
-                require(latitude.isFinite() && latitude in -90.0..90.0 && longitude.isFinite() && longitude in -180.0..180.0)
-                val url = publicUrl("https://api.open-meteo.com/v1/forecast", "latitude" to latitude.toString(),
-                    "longitude" to longitude.toString(), "current" to "temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m",
-                    "timezone" to "auto")
-                val obj = JSONObject(fetchPublic(engine, url, "application/json"))
-                val current = obj.optJSONObject("current") ?: throw IOException("No current weather")
-                val units = obj.optJSONObject("current_units") ?: throw IOException("No weather units")
-                val observed = listOf("temperature_2m", "relative_humidity_2m", "weather_code", "wind_speed_10m").mapNotNull { key ->
-                    val number = current.optDouble(key)
-                    if (number.isFinite()) key + ": " + number + " " + units.optString(key) else null
-                }
-                require(observed.isNotEmpty() && current.optString("time").isNotBlank())
-                val name = listOf(place.optString("name"), place.optString("admin1"), place.optString("country"))
-                    .filter { it.isNotBlank() }.distinct().joinToString(", ")
-                add(name + " weather (Open-Meteo)", url.toString(),
-                    "Model-based current conditions at " + current.optString("time") + " " +
-                        obj.optString("timezone") + ": " + observed.joinToString("; ") + ". Data: Open-Meteo.")
-            }
-            else -> throw IOException("Unknown search source")
+            else -> throw IOException("Unsupported search source")
         }
-        if (evidence.isEmpty()) throw IOException("Search returned no grounding sources")
-        val selected = evidence.take(if (engine == "TinySearch") 6 else 2)
-        return WebResearchResult("Unverified source excerpts:\n" + selected.joinToString("\n") {
-            it.first.title + ": " + it.second + " [" + it.first.url + "]"
-        }, selected.map { it.first }, engine)
     }
 
-    suspend fun searchKeyless(query: String, allowUnlinkedSnippets: Boolean = false, originalQuery: String = query, multiSource: Boolean = false, tinyFishKey: String = ""): Result<WebResearchResult> = withContext(Dispatchers.IO) {
+    suspend fun searchKeyless(query: String, allowUnlinkedSnippets: Boolean = false, originalQuery: String = query, multiSource: Boolean = false): Result<WebResearchResult> = withContext(Dispatchers.IO) {
         val cleanQuery = com.example.security.DiagnosticRedaction.clean(query.trim().take(400))
         if (cleanQuery.isBlank() || cleanQuery.contains("[REDACTED]")) return@withContext Result.failure(IOException("Empty or private search query"))
         val original = com.example.security.DiagnosticRedaction.clean(originalQuery.trim().take(400))
             .takeUnless { it.contains("[REDACTED]") }.orEmpty()
         val key = java.security.MessageDigest.getInstance("SHA-256")
-            .digest((cleanQuery + "|" + original + "|" + allowUnlinkedSnippets + "|" + multiSource + "|" + tinyFishKey.isNotBlank()).toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+            .digest((cleanQuery + "|" + original + "|" + allowUnlinkedSnippets + "|" + multiSource).toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
         val now = android.os.SystemClock.elapsedRealtime()
         val refresh = SmartAiTaskRouter.isExplicitSearchRefresh(original.ifBlank { cleanQuery })
         synchronized(keylessCache) {
@@ -642,21 +357,9 @@ internal class WebResearchClient(private val context: Context? = null) {
                     val jobs = group.map { engine ->
                         launch {
                             val outcome =
-                            withTimeoutOrNull(if (engine == "Open-Meteo") 13_000L else 8_000L) {
+                            withTimeoutOrNull(8_000L) {
                                 try {
-                                    val providerQuery = if (engine == "TinySearch") original.ifBlank { cleanQuery }
-                                        else if (engine == "DuckDuckGo" || engine == "Google News RSS") indexQuery ?: unicodeQuery
-                                        else indexQuery ?: cleanQuery
-                                    val value = try { retrieveSource(engine, providerQuery, allowUnlinkedSnippets, tinyFishKey) }
-                                    catch (e: CancellationException) { throw e }
-                                    catch (e: Exception) {
-                                        // Bilingual fallback only for public encyclopedia/entity lookup,
-                                        // never retry a provider rate-limit with a different query.
-                                        if (engine != "Wikidata" || original.isBlank() || original == providerQuery ||
-                                            !SmartAiTaskRouter.safeAutomaticVoiceSearch(original) ||
-                                            e.message.orEmpty().contains("HTTP") || e.message.orEmpty().contains("cooling down")) throw e
-                                        retrieveSource(engine, original, allowUnlinkedSnippets)
-                                    }
+                                    val value = retrieveSource(engine, indexQuery ?: unicodeQuery)
                                     Result.success(value)
                                 }
                                 catch (e: CancellationException) { throw e }
@@ -675,11 +378,7 @@ internal class WebResearchClient(private val context: Context? = null) {
                             outcome.exceptionOrNull()?.let { error ->
                                 last = error
                                 val detail = searchFailureDetail(error)
-                                if (engine == "GDELT") {
-                                    // A failed optional index must not become a fatal voice error.
-                                    // fetchPublic still retains HTTP 403/429 cooldowns.
-                                    context?.let { com.example.security.CrashRecoveryHandler.recordRecoverable(it, engine, detail) }
-                                } else if (detail == "Provider returned no search citations") {
+                                if (detail == "Provider returned no search citations") {
                                     context?.let { com.example.security.CrashRecoveryHandler.recordRecoverable(it, engine, detail) }
                                 } else com.example.security.CrashRecoveryHandler.recordProviderFailure("keyless-search", engine, detail)
                             }
@@ -744,8 +443,6 @@ internal class WebResearchClient(private val context: Context? = null) {
         Result.failure(IOException("Paid Deep Research is disabled; use Gemini grounded search"))
 
     companion object {
-        private val googleGate = kotlinx.coroutines.sync.Mutex()
-        private val googleBlockedUntil = java.util.concurrent.atomic.AtomicLong(0L)
 
         internal fun isGoogleSearchPage(raw: String): Boolean {
             val url = raw.toHttpUrlOrNull() ?: return false
@@ -986,26 +683,14 @@ internal class WebResearchClient(private val context: Context? = null) {
         // Keep the existing parser for authorized fixtures and the user-facing
         // browser command; public RSS and supported grounding are separate paths.
         internal fun authorizedSearchEngineOrder(query: String): List<String> =
-            searchEngineOrder(query).filter { it == "Google News RSS" }.ifEmpty { listOf("Google News RSS") }
+            searchEngineOrder(query)
 
         // Google-only automatic public search: no unauthorized browser scraping or alternate provider fallback.
         internal fun authorizedSearchGroups(query: String): List<List<String>> =
             authorizedSearchEngineOrder(query).distinct().chunked(3)
 
-        internal fun searchEngineOrder(query: String): List<String> {
-            val q = query.lowercase(java.util.Locale.ROOT)
-            return when {
-                weatherCity(query) != null -> listOf("Open-Meteo", "DuckDuckGo", "Google WebView")
-                isPreciousMetalQuery(query) -> listOf("Google WebView", "DuckDuckGo", "GDELT", "Google News RSS")
-                Regex("\\b(?:news|headlines|breaking|election)\\b|వార్తలు|తాజా వార్త").containsMatchIn(q) ->
-                    listOf("GDELT", "Google News RSS", "Google WebView", "DuckDuckGo")
-                Regex("\\b(?:clinical|medical|study|research|pubmed|journal|trial|scientific)\\b|పరిశోధన").containsMatchIn(q) ->
-                    listOf("Europe PMC", "DuckDuckGo", "Google WebView", "Wikipedia")
-                Regex("\\b(?:latest|current|today|price|rate|score|weather|temperature|now)\\b|ఈరోజు|తాజా|ధర|రేటు|వాతావరణం").containsMatchIn(q) ->
-                    listOf("Google WebView", "DuckDuckGo", "GDELT", "Google News RSS")
-                else -> listOf("Google WebView", "DuckDuckGo", "Wikipedia", "Wikidata")
-            }
-        }
+        @Suppress("UNUSED_PARAMETER")
+        internal fun searchEngineOrder(query: String): List<String> = listOf("Google News RSS")
 
         private val searchAnchor = Regex("""(?is)<a\b([^>]{0,4096})>(.{0,12000}?)</a>""")
         private fun attribute(attrs: String, name: String): String =

@@ -278,19 +278,6 @@ class PanduAiRepository(
             }
         }
 
-    suspend fun testTinyFishConnection(key: String): ConnectionDiagnosticResult {
-        val started = System.nanoTime()
-        val result = webResearch.testTinySearch(key)
-        val elapsed = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L)
-        val sources = result.getOrNull()?.sources.orEmpty()
-        val error = result.exceptionOrNull()
-        val success = sources.isNotEmpty()
-        return ConnectionDiagnosticResult(success, "TinyFish Search", "TinySearch", elapsed,
-            if (success) "TinySearch connected: ${sources.size} linked excerpts (not independently verified)"
-            else "TinySearch test failed: " + (error?.let { WebResearchClient.searchFailureDetail(it) } ?: "No linked evidence"),
-            if (success) 200 else parseHttpCode(error?.message) ?: 0)
-    }
-
     suspend fun testSlotConnection(slot: ApiSlot): ConnectionDiagnosticResult = withContext(Dispatchers.IO) {
         val started = System.currentTimeMillis()
         if (!settingsProvider().geminiEnabled || !slot.enabled || slot.isPaidTier) {
@@ -441,7 +428,7 @@ class PanduAiRepository(
             coroutineContext.ensureActive()
             val current = settingsProvider()
             if (!allowed(current)) return Result.failure(IOException("Web search permission changed; comparison stopped."))
-            val settings = current.copy(zeroQuotaWebSearch = true, tinyFishApiKey = "")
+            val settings = current.copy(zeroQuotaWebSearch = true)
             val plan = MasterAiBrain.classifyAndPlan(query, IntelligenceMode.DEEP,
                 configuredLanguage = settings.languageTag, webSearchEnabled = true,
                 deepResearchEnabled = settings.deepResearchEnabled, voicePublicSearch = true)
@@ -1063,7 +1050,7 @@ class PanduAiRepository(
         val refresh = SmartAiTaskRouter.isExplicitSearchRefresh(query)
         val cacheKey = if (s.webSearchGrounding && s.zeroQuotaWebSearch && !refresh &&
             plan.extractedUrl == null && !SmartAiTaskRouter.isFollowUpQuestion(query))
-            "${plan.responseLanguage}|$multiSource|${s.tinyFishApiKey.isNotBlank()}|${query.trim().replace(Regex("\\s+"), " ")}" else null
+            "${plan.responseLanguage}|$multiSource|${query.trim().replace(Regex("\\s+"), " ")}" else null
         if (MasterIntelligenceCore.currentResources().lowMemory) publicEvidenceCache.clear()
         if (cacheKey != null) {
             val hit = publicEvidenceCache.get(cacheKey, android.os.SystemClock.elapsedRealtime())
@@ -1083,8 +1070,7 @@ class PanduAiRepository(
         val normalized = SmartAiTaskRouter.englishIndexSearchQuery(query) ?:
             if (s.zeroQuotaWebSearch) searchQuery else normalizePublicSearchQuery(searchQuery, orderedSlots, s)
         val searchStarted = System.nanoTime()
-        val builtIn = webResearch.searchKeyless(normalized, originalQuery = query, multiSource = multiSource,
-            tinyFishKey = s.tinyFishApiKey.trim())
+        val builtIn = webResearch.searchKeyless(normalized, originalQuery = query, multiSource = multiSource)
         val searchElapsed = ((System.nanoTime() - searchStarted) / 1_000_000L).coerceAtLeast(1L)
         val evidence = builtIn.getOrNull()
         if (evidence != null && evidence.sources.isNotEmpty() &&

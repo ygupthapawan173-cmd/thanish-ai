@@ -27,9 +27,8 @@ case "$CMD" in
     gh run watch "$RUN_ID"
     ;;
   rollback)
-    git reset --hard HEAD~1
-    git push --force-with-lease origin "$BRANCH"
-    echo "ROLLED_BACK_${BRANCH}"
+    echo "Automatic destructive rollback disabled. Use the reviewed Evolution recovery workflow or a reviewed revert commit." >&2
+    exit 1
     ;;
   *)
     echo "Usage: $0 {inspect|push \"commit msg\"|status|watch|rollback}"

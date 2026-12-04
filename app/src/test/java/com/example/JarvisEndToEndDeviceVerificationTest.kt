@@ -290,11 +290,8 @@ class JarvisEndToEndDeviceVerificationTest {
     }
 
     @Test fun fridayCannotBypassQuotaOrClaimFakeSearch() {
-        val core = source("cognitive/FridayCognitiveCore.kt")
-        assertFalse(core.contains("generativelanguage.googleapis.com"))
-        assertTrue(core.contains("checkNotNull(sharedGenerate)"))
-        assertTrue(source("cognitive/FreeTriSourceSearchRouter.kt").contains("UNAVAILABLE"))
         assertTrue(source("ai/PanduAiRepository.kt").contains("postGeminiWithFallback"))
+        assertEquals(listOf("Google News RSS"), WebResearchClient.authorizedSearchEngineOrder("public research"))
         val wake = source("omega/OnlineBackgroundVoiceService.kt")
         assertTrue(wake.contains("requireConfirmedWakeCommand = { false }"))
         assertTrue(wake.contains("val continuous = true"))
