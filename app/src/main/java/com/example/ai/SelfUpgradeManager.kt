@@ -1,125 +1,49 @@
 package com.example.ai
 
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import androidx.core.content.FileProvider
-import java.io.File
+import com.example.security.CrashRecoveryHandler
+import com.example.voice.HandsFreeWakePolicy
+import com.example.voice.VoiceSpeechPolicy
+import java.util.Locale
 
+/**
+ * Source repair and signed release installation are distinct capabilities.
+ * APKs have no source checkout or authorized code-writing backend. Keep this
+ * request read-only until such a backend is explicitly provisioned.
+ */
 object SelfUpgradeManager {
-    enum class Stage {
-        IDLE,
-        AWAITING_FIX_PERMISSION,
-        BUILDING_AND_PUSHING,
-        AWAITING_INSTALL_PERMISSION,
-        INSTALLING
-    }
-
-    data class UpgradeState(
-        val stage: Stage = Stage.IDLE,
-        val summary: String = "",
-        val lastError: String = "",
-        val apkPath: String? = null
-    )
-
-    private var state = UpgradeState()
-
-    fun currentState(): UpgradeState = state
-
     fun isUpgradeTrigger(text: String): Boolean {
-        val q = text.lowercase().trim()
-        return q.contains("self upgrade") || q.contains("upgrade yourself") ||
-            q.contains("సెల్ఫ్ అప్") || q.contains("నిన్ను నువ్వు అప్") ||
-            q.contains("అప్గ్రేడ్ చేసుకో") || q.contains("అప్‌గ్రేడ్ చేసుకో") || q.contains("ప్రాబ్లం") || q.contains("సమస్య") || q.contains("detect")
-    }
-
-    fun isAffirmative(text: String): Boolean {
-        val q = text.lowercase().trim()
-        return q.contains("yes") || q.contains("okay") || q.contains("ok") || q.contains("sure") ||
-            q.contains("సరే") || q.contains("చేసుకో") || q.contains("అవును") || q.contains("పర్మిషన్")
-    }
-
-    fun detectIssues(projectDir: File? = null): List<String> {
-        val issues = mutableListOf<String>()
-        val root = projectDir ?: File(System.getProperty("user.home") ?: ".", "thanish-ai")
-        if (!File(root, "app/src/main/java/com/example/ai/SelfUpgradeManager.kt").exists()) issues += "SelfUpgradeManager.kt మిస్ అవుతోంది"
-        val r = File(root, "app/src/main/java/com/example/ai/LocalCommandRouter.kt")
-        if (r.exists() && !r.readText().contains("SelfUpgradeManager")) issues += "LocalCommandRouter లో SelfUpgradeManager కలవలేదు"
-        val e = File(root, "app/src/main/java/com/example/control/DeviceActionExecutor.kt")
-        if (e.exists() && e.readText().contains("openAppVerified")) issues += "open_app ఇంకా openAppVerified వాడుతోంది"
-        if (issues.isEmpty()) issues += "వాయిస్ రూటింగ్, డైరెక్ట్ కమాండ్ లాటెన్సీ మరియు సేఫ్ అప్‌గ్రేడ్ చెక్స్"
-        return issues
-    }
-
-    fun onTriggerDetected(issueSummary: String = ""): String {
-        val cleanSummary = issueSummary.ifBlank {
-            "వాయిస్ పార్సింగ్, డైరెక్ట్ కమాండ్ రూటింగ్ మరియు సేఫ్ అప్‌గ్రేడ్ చెక్స్"
-        }
-        state = UpgradeState(
-            stage = Stage.AWAITING_FIX_PERMISSION,
-            summary = cleanSummary
+        val command = HandsFreeWakePolicy.commandAfterWake(text)
+            .lowercase(Locale.ROOT)
+            .replace(Regex("[\\u200C\\u200D]"), "")
+            .trim().trimEnd('.', '!', '?').trim()
+            .replace(Regex("\\s+"), " ")
+        return command in setOf(
+            "self repair", "repair yourself", "repair your code", "fix your own code",
+            "self upgrade code", "detect your bugs", "detect issues in jarvis",
+            "జార్విస్ కోడ్ ఫిక్స్ చేయి", "నీ కోడ్ ఫిక్స్ చేసుకో",
+            "నిన్ను నువ్వు ఫిక్స్ చేసుకో", "నీ సమస్యలు గుర్తించు",
+            "సెల్ఫ్ రిపేర్", "సెల్ఫ్ అప్ గ్రేడ్ కోడ్"
         )
-        return "నాకు ఈ సమస్యలు/అప్‌గ్రేడ్ పాయింట్లు కనిపించాయి: $cleanSummary. వీటిని జాగ్రత్తగా ఫిక్స్ చేసి పుష్ చేయడానికి పర్మిషన్ ఇస్తారా?"
     }
 
-    fun onUserResponse(utterance: String, startPushAndWatch: (String) -> Unit, triggerApkInstall: () -> Unit): String {
-        return when (state.stage) {
-            Stage.IDLE -> {
-                if (isUpgradeTrigger(utterance)) onTriggerDetected("") else ""
-            }
-            Stage.AWAITING_FIX_PERMISSION -> {
-                if (isAffirmative(utterance)) {
-                    state = state.copy(stage = Stage.BUILDING_AND_PUSHING, lastError = "")
-                    startPushAndWatch(state.summary)
-                    "సరే, జాగ్రత్తగా ఒకటి రెండు సార్లు చూసుకొని కోడ్ రాసి పుష్ చేస్తున్నాను. పుష్ అయ్యాక బిల్డ్ స్టేటస్ చెప్తాను."
-                } else {
-                    state = UpgradeState(stage = Stage.IDLE)
-                    "సరే, ఇప్పుడు కోడ్ మార్పులు ఆపాను. అవసరమైతే మళ్ళీ చెప్పండి."
-                }
-            }
-            Stage.BUILDING_AND_PUSHING -> {
-                "ప్రస్తుతం కోడ్ పుష్ మరియు బిల్డ్ ప్రాసెస్ నడుస్తోంది. బిల్డ్ గ్రీన్ రాంగానే అడుగుతాను."
-            }
-            Stage.AWAITING_INSTALL_PERMISSION -> {
-                if (isAffirmative(utterance)) {
-                    state = state.copy(stage = Stage.INSTALLING)
-                    triggerApkInstall()
-                    "సరే, కొత్త APK ఇన్‌స్టాలర్ ఓపెన్ చేస్తున్నాను."
-                } else {
-                    state = UpgradeState(stage = Stage.IDLE)
-                    "సరే, APK అప్‌డేట్ ఇప్పుడు ఆపాను."
-                }
-            }
-            Stage.INSTALLING -> {
-                "ఇన్‌స్టాలర్ ప్రాసెస్ కొనసాగుతోంది."
-            }
-        }
-    }
-
-    fun onBuildFinished(success: Boolean, apkFilePath: String? = null, errorMessage: String = ""): String {
-        return if (success) {
-            state = state.copy(
-                stage = Stage.AWAITING_INSTALL_PERMISSION,
-                apkPath = apkFilePath,
-                lastError = ""
-            )
-            "బిల్డ్ గ్రీన్ వచ్చింది సార్, కొత్త APK అప్‌డేట్ చేసుకోమంటారా?"
+    internal fun diagnosticReply(hasRecordedIssue: Boolean, telugu: Boolean): String {
+        return if (telugu) {
+            val evidence = if (hasRecordedIssue) "డయాగ్నస్టిక్స్‌లో గతంలో నమోదైన సమస్య ఉంది. " else
+                "చివరి exception నమోదు కాలేదు; అన్ని సమస్యలు పరిష్కారమయ్యాయని దీని అర్థం కాదు. "
+            evidence + "సోర్స్ కోడ్ మార్చడానికి లేదా GitHubకి పుష్ చేయడానికి అనుమతించిన backend లేదు. ఏ కోడ్ మార్పూ జరగలేదు. Settingsలో Diagnostics మరియు Update చూడండి."
         } else {
-            val err = errorMessage.ifBlank { "బిల్డ్ విఫలమైంది; సేఫ్టీ కోసం ఇన్‌స్టాల్ ఆపాను." }
-            state = UpgradeState(stage = Stage.IDLE, lastError = err)
-            "బిల్డ్ ఫెయిల్ అయింది—మార్పులను సురక్షితంగా నిలిపాను. ఎర్రర్: $err"
+            val evidence = if (hasRecordedIssue) "Diagnostics contains a previously recorded issue. " else
+                "No last exception is recorded; this does not prove the app is bug-free. "
+            evidence + "No authorized source-repair backend is configured. No code was changed or pushed. Open Diagnostics and Update in Settings."
         }
     }
 
-    fun buildApkInstallIntent(context: Context, apkFile: File): Intent {
-        val uri: Uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            apkFile
-        )
-        return Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-    }
+    fun runtimeReply(command: String): String =
+        diagnosticReply(CrashRecoveryHandler.lastException.value != null,
+            VoiceSpeechPolicy.recognizedLocale(command) == "te-IN")
+
+    fun backgroundUpdateReply(command: String): String =
+        if (VoiceSpeechPolicy.recognizedLocale(command) == "te-IN")
+            "ఫోన్ అన్‌లాక్ చేసి JARVIS Settingsలో Update తెరవండి. సంతకం, చెక్‌సమ్ ధృవీకరించిన APK మాత్రమే ఇన్‌స్టాల్ చేయవచ్చు."
+        else "Unlock and open JARVIS Settings, then Update. Only a verified signed APK can be installed after Android installer approval."
 }

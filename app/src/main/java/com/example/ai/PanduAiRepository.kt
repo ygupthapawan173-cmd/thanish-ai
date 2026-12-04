@@ -337,7 +337,10 @@ class PanduAiRepository(
         val s = settingsProvider()
         if (SmartAiTaskRouter.explicitExpenseQuery(prompt) != null) return true
         if (SmartAiTaskRouter.localUtilityAnswer(prompt, s.languageTag, s.webSearchGrounding, s.geminiEnabled) != null) return true
-        if (SmartAiTaskRouter.isCasualConversation(prompt) && !localRouter.handlesFollowUp(prompt)) return false
+        if (SelfUpgradeManager.isUpgradeTrigger(prompt) ||
+            com.example.autonomous.VoiceUpgradeIntentParser.parse(prompt) != null ||
+            DirectDeviceCommand.parsePlan(prompt) != null || localRouter.handlesFollowUp(prompt)) return true
+        if (SmartAiTaskRouter.isCasualConversation(prompt)) return false
         val plan = MasterAiBrain.classifyAndPlan(prompt, s.intelligenceMode, configuredLanguage = s.languageTag,
             webSearchEnabled = s.webSearchGrounding, deepResearchEnabled = s.deepResearchEnabled, voicePublicSearch = true)
         if (localRouter.handlesFollowUp(prompt) ||
@@ -393,6 +396,12 @@ class PanduAiRepository(
 
     suspend fun answerBackgroundQuestion(prompt: String, allowExplicitLocal: () -> Boolean = { false }, onSpeechPartial: (String) -> Unit = {}): Result<BackgroundSearchReply> = withContext(Dispatchers.IO) {
         val localSettings = settingsProvider()
+        if (SelfUpgradeManager.isUpgradeTrigger(prompt)) {
+            return@withContext Result.success(BackgroundSearchReply(SelfUpgradeManager.runtimeReply(prompt)))
+        }
+        if (com.example.autonomous.VoiceUpgradeIntentParser.parse(prompt) != null) {
+            return@withContext Result.success(BackgroundSearchReply(SelfUpgradeManager.backgroundUpdateReply(prompt)))
+        }
         SmartAiTaskRouter.explicitExpenseQuery(prompt)?.let { query ->
             val requestJob = coroutineContext[kotlinx.coroutines.Job]
             val reply = expenseLedger.answer(query, java.time.LocalDate.now(),
@@ -407,6 +416,12 @@ class PanduAiRepository(
         CreatorIdentity.reply(prompt)?.let { return@withContext Result.success(BackgroundSearchReply(it)) }
         OfflineUnitConverter.answer(prompt)?.let { return@withContext Result.success(BackgroundSearchReply(it, nativeWebReply = true)) }
         val explicit = DirectDeviceCommand.parsePlan(prompt)
+        if (explicit == null && localRouter.handlesFollowUp(prompt)) {
+            if (!allowExplicitLocal()) return@withContext Result.success(BackgroundSearchReply("Unlock and open JARVIS for this command."))
+            coroutineContext.ensureActive()
+            val hit = localRouter.executeExplicit(prompt, allowExplicitLocal)
+            return@withContext Result.success(BackgroundSearchReply(hit?.replyText ?: "Contact selection expired. Please repeat the command."))
+        }
         if (explicit != null) {
             // Exact communications still require an unlocked device and resolved recipient.
             // Private reads, deletion and payment retain their separate authorization.
@@ -420,10 +435,12 @@ class PanduAiRepository(
             }
             coroutineContext.ensureActive()
             if (!allowExplicitLocal()) return@withContext Result.failure(IllegalStateException("Device action no longer authorized"))
+            var localRouteAttempted = false
             val engineResult = com.example.control.DeviceControlEngine.tryExecute(
                 transcript = prompt,
                 allowed = allowExplicitLocal
             ) { cmd, ok ->
+                localRouteAttempted = true
                 localRouter.executeExplicit(cmd, ok)?.let { hit ->
                     com.example.control.DeviceControlEngine.ControlResult.Handled(
                         reply = hit.replyText,
@@ -435,6 +452,7 @@ class PanduAiRepository(
             if (engineResult is com.example.control.DeviceControlEngine.ControlResult.Handled) {
                 return@withContext Result.success(BackgroundSearchReply(engineResult.reply))
             }
+            if (localRouteAttempted) return@withContext Result.success(BackgroundSearchReply("Command result unavailable; not retrying automatically."))
             return@withContext runCatching { BackgroundSearchReply(requireNotNull(localRouter.executeExplicit(prompt, allowExplicitLocal)).replyText) }
                 .onFailure { if (it is CancellationException) throw it }
         }
@@ -553,6 +571,14 @@ class PanduAiRepository(
             isDirectCommand = isDirect
         )
 
+        // Source repair is diagnostic-only; the existing signed-release updater is separate.
+        if (attachedImageBase64.isNullOrBlank() && SelfUpgradeManager.isUpgradeTrigger(userMessage)) {
+            return@withContext Result.success(AgentReplyResult(
+                replyText = SelfUpgradeManager.runtimeReply(userMessage),
+                usedModel = "local-diagnostics", providerUsed = "JARVIS Core",
+                domain = plan.domain, intelligenceMode = plan.intelligenceMode
+            ))
+        }
         // 1. Self-upgrade / Release Update voice commands (Section 15)
         if (attachedImageBase64.isNullOrBlank() && plan.releaseAction != null) {
             val reply = when (plan.releaseAction) {

@@ -80,12 +80,12 @@ internal object LiveSearchProtocol {
     data class Call(val id: String, val name: String, val query: String, val args: JSONObject = JSONObject())
 
     // Only a confirmed, current utterance with no dispatched tool can be handed off.
-    // A prior model audio fragment is not proof that a search or action was executed.
+    // Once a reply starts, do not dispatch a late command from that same turn.
     internal fun canHandoffConfirmedInput(
         command: String, confirmed: Boolean, interrupted: Boolean, greetingPending: Boolean,
-        turnComplete: Boolean, toolPending: Boolean, toolAttempted: Boolean
+        turnComplete: Boolean, toolPending: Boolean, toolAttempted: Boolean, audioStarted: Boolean = false
     ): Boolean = command.isNotBlank() && confirmed && !interrupted && !greetingPending &&
-        !turnComplete && !toolPending && !toolAttempted
+        !turnComplete && !toolPending && !toolAttempted && !audioStarted
 
     /** Never replay a tool or an already started spoken reply on transport failure. */
     internal fun canRecoverUnansweredInput(command: String, greetingPending: Boolean,
@@ -1196,7 +1196,8 @@ class GeminiLiveDuplexEngine(
                 wakeGreetingPending, singleTurnComplete,
                 LiveSearchProtocol.pendingToolBlocksLocalCommand(command, searchPending,
                     turnDeviceClaimed, turnDeviceAttempted, liveToolCallsThisTurn > 0 || turnUsedSearch),
-                turnDeviceAttempted || liveToolCallsThisTurn > 0 || turnUsedSearch) || !isAllowed()) return false
+                turnDeviceAttempted || liveToolCallsThisTurn > 0 || turnUsedSearch,
+                audioStarted = turnHasNativeAudio) || !isAllowed()) return false
         val nativeSearch = searchAllowed()
         val route = if (nativeSearch) (shouldRouteWithNativeSearch ?: shouldRouteConfirmedInput)
             else shouldRouteConfirmedInput
@@ -1321,7 +1322,7 @@ class GeminiLiveDuplexEngine(
             }
             if (confirmed && !wakeGreetingPending && (!backgroundOwned || requireConfirmedWakeCommand())) armFirstAudioDeadline()
             val parts = modelTurn?.optJSONArray("parts")
-            if (turnDeviceClaimed && searchPending && parts != null) return
+            if (searchPending && (turnDeviceClaimed || liveToolCallsThisTurn > 0) && parts != null) return
             if (parts != null) {
                 for (i in 0 until parts.length()) {
                     val part = parts.optJSONObject(i) ?: continue

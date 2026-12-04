@@ -132,7 +132,7 @@ class OnlineBackgroundVoiceService : Service() {
     private var replyDeadline = 0L
     @Volatile private var phase = "Idle"
     private var responseJob: Job? = null
-    private var responseGeneration = 0L
+    @Volatile private var responseGeneration = 0L
     private var awaitingFinalReply = false
     private var liveSetupDeadline = 0L
     private var voiceDiagnosticChain = ""
@@ -464,9 +464,9 @@ class OnlineBackgroundVoiceService : Service() {
         liveLanguageAtStart = settings.languageTag
         liveVoiceAtStart = settings.geminiTtsVoice
         listenDeadline = 0L
-        // An explicit wake opens a multi-turn session, including consented lock-screen voice.
-        // The existing idle watchdog, privacy gate and stop command return it to Vosk.
-        val continuous = true
+        // Respect the saved conversation mode. Single-shot replies rearm the offline wake.
+        // The existing idle watchdog, privacy gate and stop command remain in effect.
+        val continuous = settings.continuousConversation
         replyDeadline = if (continuous) 0L else SystemClock.elapsedRealtime() + HandsFreeWakePolicy.REPLY_DEADLINE_MS
         _serviceLiveState.value = LiveDuplexState(isConnecting = true, statusText = "Connecting Gemini Live")
         publish("Connecting Gemini Live native audio")
@@ -528,7 +528,7 @@ class OnlineBackgroundVoiceService : Service() {
                     main.postDelayed({
                         if (started && !closed && phase == "Speaking" && token == responseGeneration) {
                             input.stopListening()
-                            if (!startNativeLiveIfAllowed()) returnToWake("Listening for Hey JARVIS")
+                            if (!prefs.settings.value.continuousConversation || !startNativeLiveIfAllowed()) returnToWake("Listening for Hey JARVIS")
                         }
                     }, com.example.voice.AntiGhostWakePolicy.POST_TTS_COOLDOWN_MS)
                 } else returnToWake(if (tts.lastSpeechSucceeded) "Listening for Hey JARVIS" else "Voice reply unavailable — wake rearmed")
@@ -544,7 +544,7 @@ class OnlineBackgroundVoiceService : Service() {
                 prefs.settings.value.useLiveSessionAudio && prefs.settings.value.autoSpeak &&
                 slotManager.slots.value.any { it.provider == com.example.data.SlotProvider.GEMINI && it.enabled && it.apiKey == liveKey && it.status != com.example.data.SlotStatus.INVALID_AUTH } },
             captureStartAllowed = { !ackPlaying },
-            requireConfirmedWakeCommand = { false }, // Direct native voice trial; action authorization unchanged.
+            requireConfirmedWakeCommand = { true }, // Confirm the utterance before any native reply or action.
             playbackGainProvider = { com.example.voice.VocalStressRadar.currentNightGain(prefs.settings.value.nightWhisperEnabled) },
             voiceNameProvider = { prefs.settings.value.geminiTtsVoice },
             languageProvider = { prefs.settings.value.languageTag },
@@ -870,26 +870,9 @@ class OnlineBackgroundVoiceService : Service() {
             return
         }
         val command = HandsFreeWakePolicy.commandAfterWake(text)
-        val upgradeStage = com.example.ai.SelfUpgradeManager.currentState().stage
-        if (upgradeStage != com.example.ai.SelfUpgradeManager.Stage.IDLE || com.example.ai.SelfUpgradeManager.isUpgradeTrigger(command)) {
-            val detected = com.example.ai.SelfUpgradeManager.detectIssues()
-            val summary = if (detected.isNotEmpty()) detected.joinToString("; ") else ""
-            val voiceReply = if (upgradeStage == com.example.ai.SelfUpgradeManager.Stage.IDLE && com.example.ai.SelfUpgradeManager.isUpgradeTrigger(command)) {
-                com.example.ai.SelfUpgradeManager.onTriggerDetected(summary)
-            } else {
-                com.example.ai.SelfUpgradeManager.onUserResponse(command, {}, {})
-            }
-            listenDeadline = 0L
-            awaitingFinalReply = false
-            phase = "Speaking"
-            replyDeadline = SystemClock.elapsedRealtime() + 20_000L
-            publish(voiceReply)
-            val locale = com.example.voice.VoiceSpeechPolicy.recognizedLocale(command)
-            tts.configure(locale)
-            tts.speak(voiceReply)
-            return
-        }
-        val explicit = com.example.ai.DirectDeviceCommand.parsePlan(command) != null ||
+        val explicit = com.example.ai.SelfUpgradeManager.isUpgradeTrigger(command) ||
+            com.example.autonomous.VoiceUpgradeIntentParser.parse(command) != null ||
+            com.example.ai.DirectDeviceCommand.parsePlan(command) != null ||
             com.example.ai.JarvisCapabilityManifest.isRequest(command) ||
             com.example.ai.VoiceExpenseLedger.isRequest(command) ||
             com.example.ai.SmartAiTaskRouter.isCasualConversation(command)
@@ -924,6 +907,7 @@ class OnlineBackgroundVoiceService : Service() {
         publish("Thinking...")
         val responseToken = ++responseGeneration
         responseJob = scope.launch {
+            val requestJob = coroutineContext[Job]
             var streamStarted = false
             var streamFinalized = false
             val reply = withTimeoutOrNull(45_000L) {
@@ -933,7 +917,9 @@ class OnlineBackgroundVoiceService : Service() {
                 val explicitRoutine = explicitPlan?.singleOrNull()?.tool == "run_routine" && AgentHudBus.isAppInForeground.value
                 val unifiedControl = com.example.control.DeviceControlEngine.isSupportedCommand(command)
                 repository.answerBackgroundQuestion(command.take(1_000), allowExplicitLocal = {
-                    allowedOnlineAction() && HandsFreeWakePolicy.localActionAllowed(screenReady(), lockedVoiceSession, !ordinaryCommand && !explicitCommunication && !explicitRoutine && prefs.settings.value.biometricSafetyLock && !unifiedControl)
+                    requestJob?.isActive != false && responseToken == responseGeneration &&
+                        phase in listOf("Thinking", "Speaking") && allowedOnlineAction() &&
+                        HandsFreeWakePolicy.localActionAllowed(screenReady(), lockedVoiceSession, !ordinaryCommand && !explicitCommunication && !explicitRoutine && prefs.settings.value.biometricSafetyLock && !unifiedControl)
                 }) { partial ->
                     main.post {
                         if (responseToken == responseGeneration && !streamFinalized && allowedOnlineAction() && prefs.settings.value.autoSpeak && phase in listOf("Thinking", "Speaking")) {
@@ -952,6 +938,7 @@ class OnlineBackgroundVoiceService : Service() {
 
             streamFinalized = true
             coroutineContext.ensureActive()
+            if (responseToken != responseGeneration) return@launch
             awaitingFinalReply = false
             if (!allowedOnlineAction()) {
                 returnToWake("Session paused")

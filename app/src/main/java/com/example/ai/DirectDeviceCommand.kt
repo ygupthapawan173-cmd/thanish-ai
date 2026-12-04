@@ -641,7 +641,7 @@ internal object DirectDeviceCommand {
             .replace(Regex("^(?:సరే|okay|ok|sare)\\s*[, ]\\s*"), "")
         val app = (Regex("^$openWord (?:the )?($label)$").matchEntire(appCommand)?.groupValues?.get(1)
             ?: Regex("^($label) $openWord$suffix$").matchEntire(appCommand)?.groupValues?.get(1)
-            ?: Regex("^($label) (?:pettu|petti|పెట్టు|తెరిచి పెట్టు|ఓపెన్ చేసేయ్|ఓపెన్ చెయ్యి|ఓపెన్ చేయండి|ఓపెన్ చెయ్యండి)$").matchEntire(appCommand)?.groupValues?.get(1))
+            ?: Regex("^($label) (?:pettu|petti|open chesey|open cheseyi|పెట్టు|తెరిచి పెట్టు|ఓపెన్ చేసేయ్|ఓపెన్ చేసేయి|ఓపెన్ చెయ్యి|ఓపెన్ చేయండి|ఓపెన్ చెయ్యండి|ఓపెన్ చెయ్యరా|ఓపెన్ చేయరా)$").matchEntire(appCommand)?.groupValues?.get(1))
             ?.replace(Regex("\\s+(?:app|application|please|for me|now|యాప్|అప్)$"), "")?.trim()
         if (app != null && app !in setOf("door", "window", "gate", "bottle", "box", "bag",
                 "something", "anything", "background", "tab", "website", "site") &&

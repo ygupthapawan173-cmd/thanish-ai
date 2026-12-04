@@ -168,7 +168,7 @@ class JarvisEndToEndDeviceVerificationTest {
         val service = source("omega/OnlineBackgroundVoiceService.kt")
         val live = source("ai/GeminiLiveDuplexEngine.kt")
         val wake = source("omega/FastWakeDetector.kt")
-        assertTrue(service.contains("requireConfirmedWakeCommand = { false }"))
+        assertTrue(service.contains("requireConfirmedWakeCommand = { true }"))
         assertTrue(service.contains("captureStartAllowed = { !ackPlaying }"))
         assertTrue(live.contains("val nativeToolsAllowed = !backgroundOwned"))
         assertTrue(live.contains("maxOf(minimum * 8, 96_000)"))
@@ -180,7 +180,7 @@ class JarvisEndToEndDeviceVerificationTest {
         val service = source("omega/OnlineBackgroundVoiceService.kt")
         val live = source("ai/GeminiLiveDuplexEngine.kt")
         val executor = source("control/DeviceActionExecutor.kt")
-        assertTrue(service.contains("val continuous = true"))
+        assertTrue(service.contains("val continuous = settings.continuousConversation"))
         assertTrue(service.contains("!ordinaryCommand && !explicitCommunication && !explicitRoutine && prefs.settings.value.biometricSafetyLock"))
         assertTrue(service.contains("HandsFreeWakePolicy.localActionAllowed(screenReady(), lockedVoiceSession, false)"))
         assertTrue(live.contains("LiveSearchProtocol.safeDevicePlan(command, it.query)"))
@@ -235,7 +235,39 @@ class JarvisEndToEndDeviceVerificationTest {
         assertTrue(guard.contains("captureStartAllowed"))
         assertTrue(source("omega/OnlineBackgroundVoiceService.kt").contains("captureStartAllowed = { !ackPlaying }"))
     }
-    private fun root(): File = generateSequence(File(System.getProperty("user.dir")).absoluteFile) { it.parentFile }
+    @Test fun confirmedCommandNeverRunsAfterAudioOrPriorDispatch() {
+        val command = "వాట్సాప్ ఓపెన్ చేయి"
+        assertTrue(LiveSearchProtocol.canHandoffConfirmedInput(command, true, false, false, false, false, false))
+        assertFalse(LiveSearchProtocol.canHandoffConfirmedInput(command, false, false, false, false, false, false))
+        assertFalse(LiveSearchProtocol.canHandoffConfirmedInput(command, true, false, false, false, false, false, audioStarted = true))
+        assertFalse(LiveSearchProtocol.canHandoffConfirmedInput(command, true, false, false, false, false, true))
+        assertFalse(LiveSearchProtocol.canHandoffConfirmedInput(command, true, true, false, false, false, false))
+    }
+
+    @Test fun sourceRepairIsExplicitAndCannotClaimAnUnconfiguredPush() {
+        assertTrue(SelfUpgradeManager.isUpgradeTrigger("repair your code"))
+        assertTrue(SelfUpgradeManager.isUpgradeTrigger("హే జార్విస్, నీ కోడ్ ఫిక్స్ చేసుకో"))
+        for (query in listOf("problem", "సమస్య", "detect", "open WhatsApp", "WhatsApp problem", "yes", "no", "don't repair your code")) {
+            assertFalse(query, SelfUpgradeManager.isUpgradeTrigger(query))
+        }
+        assertTrue(SelfUpgradeManager.diagnosticReply(true, false).contains("previously recorded issue"))
+        assertTrue(SelfUpgradeManager.diagnosticReply(false, false).contains("No code was changed or pushed"))
+        assertNull(com.example.autonomous.VoiceUpgradeIntentParser.parse("self upgrade code"))
+        assertNull(com.example.autonomous.VoiceUpgradeIntentParser.parse("don't upgrade yourself"))
+        assertEquals(com.example.autonomous.ReleaseVoiceAction.UPGRADE_SELF,
+            com.example.autonomous.VoiceUpgradeIntentParser.parse("హే జార్విస్, అప్‌గ్రేడ్ చేసుకో"))
+    }
+
+    @Test fun mixedLanguageAppCommandsRemainExact() {
+        action("వాట్సాప్ ఓపెన్ చేయి", "open_app", "whatsapp")
+        action("WhatsApp open cheyyi", "open_app", "whatsapp")
+        action("WhatsApp ఓపెన్ చేసేయి", "open_app", "whatsapp")
+        action("Instagram ఓపెన్ చెయ్యరా", "open_app", "instagram")
+        assertNull(DirectDeviceCommand.parsePlan("WhatsApp ఓపెన్ చేయకు"))
+        assertNull(DirectDeviceCommand.parsePlan("how to open WhatsApp"))
+    }
+
+    private fun root(): File = generateSequence(File(requireNotNull(System.getProperty("user.dir"))).absoluteFile) { it.parentFile }
         .first { File(it, "ci/check-v113-master-source.py").isFile }
     private fun source(path: String): String = File(root(), "app/src/main/java/com/example/$path").readText()
 }

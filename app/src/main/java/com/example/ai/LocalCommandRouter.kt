@@ -169,17 +169,6 @@ class LocalCommandRouter(
                 return choicePrompt(contact)
             }
         }
-        val upgradeStage = SelfUpgradeManager.currentState().stage
-        if (upgradeStage != SelfUpgradeManager.Stage.IDLE || SelfUpgradeManager.isUpgradeTrigger(rawPrompt)) {
-            val reply = SelfUpgradeManager.onUserResponse(
-                utterance = rawPrompt,
-                startPushAndWatch = { _ -> },
-                triggerApkInstall = { }
-            )
-            if (reply.isNotBlank()) {
-                return LocalRouteResult(reply, "self_upgrade", verified = true, status = "verified")
-            }
-        }
         val plan = DirectDeviceCommand.parsePlan(rawPrompt) ?: return null
         val messages = mutableListOf<String>()
         val executed = mutableListOf<String>()
@@ -233,6 +222,8 @@ class LocalCommandRouter(
             val telugu = com.example.voice.VoiceSpeechPolicy.recognizedLocale(rawPrompt) == "te-IN"
             messages.add(if (verified && telugu && action.tool == "toggle_flashlight") {
                 if (action.argument == true) "Boss, టార్చ్ ఆన్ అయింది." else "Boss, టార్చ్ ఆఫ్ అయింది."
+            } else if (verified && telugu && action.tool == "open_app") {
+                "Boss, ${action.argument} ఓపెన్ చేశాను."
             } else reply)
             if (!out.responseJson.optBoolean("verified")) {
                 if (status in setOf("failed","blocked")) {
