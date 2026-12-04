@@ -135,6 +135,31 @@ def review_source_excerpt(spec):
         raise ValueError("Review excerpt too large; select a narrower source location")
     return {"path": path, "first_line": first, "last_line": last, "total_lines": len(lines), "source": excerpt}
 
+def related_review_specs(spec):
+    """Fixed, read-only torch routing context; no arbitrary filesystem traversal."""
+    match = REVIEW_SPEC.fullmatch(spec) if isinstance(spec, str) else None
+    if not match:
+        return []
+    targets = (
+        "app/src/main/java/com/example/control/DeviceActionExecutor.kt:377",
+        "app/src/main/java/com/example/control/PhoneControlManager.kt:96",
+        "app/src/main/java/com/example/ai/DirectDeviceCommand.kt:618",
+        "app/src/main/java/com/example/ai/LocalCommandRouter.kt:224",
+    )
+    paths = {entry.split(":")[0] for entry in targets}
+    if match[1] not in paths:
+        return []
+    return [entry for entry in targets if entry.split(":")[0] != match[1]][:3]
+
+def proposal_failure_action(provider, status, gateway_ready):
+    """A quota/auth failure is never retried with the same credential."""
+    if provider == "Gemini":
+        if gateway_ready and status in (400, 401, 403, 404, 408, 422, 429, 500, 502, 503, 504, 0):
+            return "gateway"
+        if status in (400, 404, 500, 502, 503, 504):
+            return "alternate"
+    return "stop"
+
 def validated_review(value):
     if not isinstance(value, dict) or set(value) != {"review"}:
         raise ValueError("Expected review-only response")

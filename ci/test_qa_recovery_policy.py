@@ -8,6 +8,24 @@ spec=importlib.util.spec_from_file_location("qa_recovery",pathlib.Path(__file__)
 m=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 class RecoveryPolicyTest(unittest.TestCase):
+    def test_provider_failure_actions_are_bounded(self):
+        for status in (400, 401, 403, 404, 408, 422, 429, 500, 502, 503, 504, 0):
+            self.assertEqual(m.proposal_failure_action("Gemini", status, True), "gateway")
+            self.assertEqual(m.proposal_failure_action("LLM Gateway", status, True), "stop")
+        for status in (401, 403, 429, 0):
+            self.assertEqual(m.proposal_failure_action("Gemini", status, False), "stop")
+        self.assertEqual(m.proposal_failure_action("Gemini", 400, False), "alternate")
+        self.assertEqual(m.proposal_failure_action("Gemini", 418, True), "stop")
+
+    def test_torch_review_related_sources_do_not_expand_patch_scope(self):
+        path = "app/src/main/java/com/example/control/DeviceActionExecutor.kt:377"
+        related = m.related_review_specs(path)
+        self.assertEqual(len(related), 3)
+        self.assertIn("app/src/main/java/com/example/control/PhoneControlManager.kt:96", related)
+        self.assertTrue(all(m.REVIEW_SPEC.fullmatch(spec) for spec in related))
+        self.assertFalse(m.checked_paths([path.split(":")[0]]))
+        self.assertEqual(m.related_review_specs("../private.kt"), [])
+        self.assertEqual(m.related_review_specs("app/src/main/java/com/example/voice/MicLease.kt:10"), [])
     def test_quota_is_not_code_error(self):
         self.assertEqual(m.classify("provider-api","Gemini Telugu TTS FAIL HTTP 429"),"provider_credentials_billing_or_quota")
     def test_failed_acceptance_is_never_retried_alone(self):
