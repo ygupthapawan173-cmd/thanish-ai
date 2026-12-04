@@ -30,7 +30,7 @@ object SelfUpgradeManager {
         val q = text.lowercase().trim()
         return q.contains("self upgrade") || q.contains("upgrade yourself") ||
             q.contains("సెల్ఫ్ అప్") || q.contains("నిన్ను నువ్వు అప్") ||
-            q.contains("అప్గ్రేడ్ చేసుకో") || q.contains("అప్‌గ్రేడ్ చేసుకో")
+            q.contains("అప్గ్రేడ్ చేసుకో") || q.contains("అప్‌గ్రేడ్ చేసుకో") || q.contains("ప్రాబ్లం") || q.contains("సమస్య") || q.contains("detect")
     }
 
     fun isAffirmative(text: String): Boolean {
@@ -39,7 +39,19 @@ object SelfUpgradeManager {
             q.contains("సరే") || q.contains("చేసుకో") || q.contains("అవును") || q.contains("పర్మిషన్")
     }
 
-    fun onTriggerDetected(issueSummary: String): String {
+    fun detectIssues(projectDir: File? = null): List<String> {
+        val issues = mutableListOf<String>()
+        val root = projectDir ?: File("/data/data/com.termux/files/home/thanish-ai")
+        if (!File(root, "app/src/main/java/com/example/ai/SelfUpgradeManager.kt").exists()) issues += "SelfUpgradeManager.kt మిస్ అవుతోంది"
+        val r = File(root, "app/src/main/java/com/example/ai/LocalCommandRouter.kt")
+        if (r.exists() && !r.readText().contains("SelfUpgradeManager")) issues += "LocalCommandRouter లో SelfUpgradeManager కలవలేదు"
+        val e = File(root, "app/src/main/java/com/example/control/DeviceActionExecutor.kt")
+        if (e.exists() && e.readText().contains("openAppVerified")) issues += "open_app ఇంకా openAppVerified వాడుతోంది"
+        if (issues.isEmpty()) issues += "వాయిస్ రూటింగ్, డైరెక్ట్ కమాండ్ లాటెన్సీ మరియు సేఫ్ అప్‌గ్రేడ్ చెక్స్"
+        return issues
+    }
+
+    fun onTriggerDetected(issueSummary: String = ""): String {
         val cleanSummary = issueSummary.ifBlank {
             "వాయిస్ పార్సింగ్, డైరెక్ట్ కమాండ్ రూటింగ్ మరియు సేఫ్ అప్‌గ్రేడ్ చెక్స్"
         }
