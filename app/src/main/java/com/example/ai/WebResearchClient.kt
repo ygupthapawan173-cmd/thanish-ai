@@ -645,7 +645,6 @@ internal class WebResearchClient(private val context: Context? = null) {
                             withTimeoutOrNull(if (engine == "Open-Meteo") 13_000L else 8_000L) {
                                 try {
                                     val providerQuery = if (engine == "TinySearch") original.ifBlank { cleanQuery }
-                                        else if (engine in englishOnly) requireNotNull(indexQuery)
                                         else if (engine == "DuckDuckGo" || engine == "Google News RSS") indexQuery ?: unicodeQuery
                                         else indexQuery ?: cleanQuery
                                     val value = try { retrieveSource(engine, providerQuery, allowUnlinkedSnippets, tinyFishKey) }
