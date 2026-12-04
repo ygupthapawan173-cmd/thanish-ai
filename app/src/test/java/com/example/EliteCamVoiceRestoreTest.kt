@@ -371,4 +371,30 @@ class EliteCamVoiceRestoreTest {
         assertNull(p.parse("brightness 150 ki pettu"))
         assertNull(p.parse("brightness penchu vaddu"))
     }
+
+    @Test fun policyCloseNeverRecapturesOrRetriesSpeech() {
+        val p = com.example.ai.LiveSearchProtocol
+        for (message in listOf("Live server closing (1008)", "Live session closed (1008)")) {
+            assertTrue(p.policyClosed(message))
+            assertFalse(p.canRecaptureAfterFailure(true, message))
+            assertFalse(p.canRecaptureAfterFailure(false, message))
+            assertFalse(com.example.ai.LiveRetryPolicy.mayRetry(message, 0, "a", "b"))
+        }
+        assertTrue(p.canRecaptureAfterFailure(true, "Live connection error"))
+    }
+
+    @Test fun exactShortPublicQueriesDoNotRelaxAmbiguousDeviceCommands() {
+        val p = com.example.voice.AntiGhostWakePolicy
+        for (query in listOf("weather", "news", "time", "date", "వాతావరణం", "వార్తలు", "సమయం"))
+            assertNull(p.rejectionReason(query))
+        for (query in listOf("send", "call", "delete", "open", "boss", "noise"))
+            assertNotNull(p.rejectionReason(query))
+    }
+
+    @Test fun emptyGoogleFeedHasOnlyOneSameProviderLanguageFallback() {
+        val p = com.example.ai.WebResearchClient.Companion
+        assertEquals(listOf("te-IN" to "IN:te", "en-IN" to "IN:en"), p.publicNewsEditions("తెలుగు వార్తలు"))
+        assertEquals(listOf("en-IN" to "IN:en", "te-IN" to "IN:te"), p.publicNewsEditions("gold news"))
+    }
+
 }

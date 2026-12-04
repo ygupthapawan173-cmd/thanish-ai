@@ -102,9 +102,12 @@ internal object LiveSearchProtocol {
 
     // A completed remote turn cannot be recovered by recording new ambient
     // audio. A confirmed unanswered transcript can still be routed once.
+    internal fun policyClosed(message: String): Boolean =
+        message.startsWith("Live server closing (1008)") || message.startsWith("Live session closed (1008)")
+
     internal fun canRecaptureAfterFailure(background: Boolean, message: String): Boolean =
-        !background || message !in setOf("Live turn completed without audio",
-            "Live first audio deadline exceeded", "Live command listening timed out")
+        !policyClosed(message) && (!background || message !in setOf("Live turn completed without audio",
+            "Live first audio deadline exceeded", "Live command listening timed out"))
 
     // A pending model device call may be abandoned before dispatch; an executed
     // action must never be replayed through the local command route.
@@ -1099,7 +1102,9 @@ class GeminiLiveDuplexEngine(
     @Synchronized
     private fun fail(token: Long, message: String, cause: Throwable? = null, httpCode: Int? = null) {
         if (token != session) return
-        if (isAllowed() && handoffBufferedCommand()) return
+        // A policy close is not permission to upload the utterance to another session.
+        val policyClosed = LiveSearchProtocol.policyClosed(message)
+        if (!policyClosed && isAllowed() && handoffBufferedCommand()) return
         if (httpCode == null && cause == null && !isAllowed() &&
             (message == "Live session paused" || message == "Live session paused by privacy policy" || message == "Live capture handoff not permitted" || message == "Live audio stopped")) {
             // Consent, screen lock and intentional lifecycle transitions are not provider faults.
@@ -1119,7 +1124,7 @@ class GeminiLiveDuplexEngine(
         val recaptureAllowed = !singleTurnComplete && !attemptedTool && !turnHasNativeAudio &&
             LiveSearchProtocol.canRecaptureAfterFailure(backgroundOwned, message)
         val recoveredCommand = confirmedDeviceInput.trim().takeIf {
-            authCode == null && isAllowed() &&
+            !policyClosed && authCode == null && isAllowed() &&
                 (!backgroundOwned || com.example.voice.AntiGhostWakePolicy.confirmedSpeechRejectionReason(
                     com.example.voice.HandsFreeWakePolicy.commandAfterWake(it)) == null) &&
                 LiveSearchProtocol.canRecoverUnansweredInput(
@@ -1128,7 +1133,8 @@ class GeminiLiveDuplexEngine(
         val quota = GeminiModelSelectionPolicy.isQuota(message) || httpCode == 429
         val unavailable = httpCode in listOf(404, 500, 502, 503, 504) ||
             listOf("HTTP 404", "HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504").any { message.contains(it, true) }
-        if (failedModel.isNotBlank() && (quota || unavailable)) {
+        if (policyClosed) verifiedCatalog = null
+        if (failedModel.isNotBlank() && (quota || unavailable || policyClosed)) {
             val now = System.currentTimeMillis()
             val delay = if (quota) GeminiModelSelectionPolicy.quotaDelayMs(message, now) else 60_000L
             liveCooldown.mark(liveScope, GeminiModelSelectionPolicy.canonical(failedModel), now, delay)

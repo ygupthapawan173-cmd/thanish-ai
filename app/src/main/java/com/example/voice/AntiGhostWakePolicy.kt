@@ -11,6 +11,10 @@ internal object AntiGhostWakePolicy {
     private val words = Regex("""[\p{L}\p{M}\p{N}]+""")
     private val filler = setOf("um", "uh", "hmm", "hmmm", "ah", "erm", "mmm", "oh", "hey", "jarvis", "boss", "yes", "ok", "okay", "ఆ", "అ", "ఊ", "హమ్", "హ్మ్", "అం", "హే", "జార్విస్", "బాస్", "అవును", "సరే")
     private val intent = Regex("""(?i)\b(?:what|who|where|when|why|how|which|explain|define|tell|show|search|find|check|calculate|compare|list|open|close|launch|play|stop|pause|resume|turn|set|start|switch|increase|decrease|reduce|enable|disable|call|send|read|write|remind|weather|temperature|rain|news|price|prices|rate|rates|score|time|date|alarm|timer|gst|emi|sip|expense|breach|scam|phishing|entha|enti|emiti|ela|enduku|ekkada|eppudu|epudu|evaru|cheppu|cheppandi|chey|cheyi|cheyyi|cheyandi|cheyali|chesey|chestava|chestundi|kavali|undali|avuthundi|vundi|chudu|choodu|matladu|ivvu|evu|penchu|tagginchu|veyi|apey|aapey|pettu|pampu|vethuku|search|dhara|varthalu)\b|(?:చెప్పు|చెప్పండి|చెప్పగలవా|చెప్పగలరా|కావాలి|ఉండాలి|చేయాలి|చెయ్యి|చేసేయ్|చేస్తావా|చూడు|చూడండి|మాట్లాడు|ఇవ్వు|పెంచు|తగ్గించు|వేయి|ఆపేయ్|ఆపు|తెరుచు|వివరించు|వెతుకు|వెతికి|సెర్చ్|చేయి|చెయ్|పెట్టు|పంపు|తెరువు|ఆన్|ఆఫ్|ఎంత|ఏంటి|ఏమిటి|ఎలా|ఎందుకు|ఎక్కడ|ఎప్పుడు|ఎవరు|ధర|రేటు|వార్తలు|వాతావరణం|వర్షం|ఫీచర్లు|చేయగలవు|సామర్థ్యాలు|సమయం|అలారం|టైమర్|ఖర్చు|మోసం|చెక్)""")
+    // Exact single-word public information requests, never ambiguous device actions.
+    private val shortPublicQuestions = setOf("weather", "news", "time", "date",
+        "వాతావరణం", "వార్తలు", "న్యూస్", "సమయం", "తేదీ", "వెదర్")
+
     fun recentEnergyAt(rms: Int, previous: Long?, nowMs: Long): Long? =
         if (rms >= MIN_WAKE_RMS) nowMs else previous?.takeIf { nowMs - it in 0L..WAKE_ENERGY_WINDOW_MS }
     fun hasWakeToken(text: String): Boolean = wakeToken.containsMatchIn(text)
@@ -35,7 +39,7 @@ internal object AntiGhostWakePolicy {
         val tokens = words.findAll(normalized).map { it.value }.filter { it !in filler }.take(2).count()
         if (tokens == 0) return "echo_or_filler"
         // A verified local intent may be one word (mute, stop, battery); no guessing.
-        if (explicitIntent) return null
+        if (explicitIntent || normalized in shortPublicQuestions) return null
         if (tokens < 2) return "too_few_meaningful_words"
         if (!intent.containsMatchIn(text) && !text.trimEnd().endsWith("?")) return "unrecognized_intent"
         return null

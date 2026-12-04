@@ -296,13 +296,16 @@ internal class WebResearchClient(private val context: Context? = null) {
             "Google News RSS" -> {
                 // Public headlines only. Keep the publisher and publication date; never
                 // treat a search index headline as a verified price or article body.
-                val (lang, edition) = if (query.any { it in '\u0C00'..'\u0C7F' })
-                    "te-IN" to "IN:te" else "en-IN" to "IN:en"
-                // Preserve HTTP/cooldown failures instead of relabeling them as missing citations.
-                val xml = fetchPublic(engine, publicUrl("https://news.google.com/rss/search",
-                    "q" to query, "hl" to lang, "gl" to "IN", "ceid" to edition),
-                    "application/rss+xml, application/xml, text/xml")
-                val rows = parseNewsRss(xml).distinctBy { it.url }.take(4)
+                // A successful empty feed may try the alternate Google edition once.
+                // Never retry a restriction, HTTP error, malformed response or timeout.
+                var rows = emptyList<WebSourceReference>()
+                for ((lang, edition) in publicNewsEditions(query)) {
+                    val xml = fetchPublic(engine, publicUrl("https://news.google.com/rss/search",
+                        "q" to query, "hl" to lang, "gl" to "IN", "ceid" to edition),
+                        "application/rss+xml, application/xml, text/xml")
+                    rows = parseNewsRss(xml).distinctBy { it.url }.take(4)
+                    if (rows.isNotEmpty()) break
+                }
                 if (rows.isEmpty()) throw IOException("Search returned no grounding sources")
                 return WebResearchResult(
                     "Indexed news headlines (not independently verified):\n" +
@@ -435,6 +438,11 @@ internal class WebResearchClient(private val context: Context? = null) {
         // Shared across foreground and background repository instances; no parallel RSS retry burst.
         private val publicSearchLock = Mutex()
         private val searchBlockedUntil = mutableMapOf<String, Long>()
+
+        internal fun publicNewsEditions(query: String): List<Pair<String, String>> =
+            if (query.any { it in '\u0C00'..'\u0C7F' })
+                listOf("te-IN" to "IN:te", "en-IN" to "IN:en")
+            else listOf("en-IN" to "IN:en", "te-IN" to "IN:te")
 
         internal fun publicSearchCooldownMs(retryAfter: String?, nowWallMs: Long): Long {
             val raw = retryAfter?.trim().orEmpty()
