@@ -1416,11 +1416,11 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             val repo = "ygupthapawan173-cmd/thanish-ai"
             val token = preferences.settings.value.releaseAuthToken
             if (!automatic) {
-                val v115 = updater.latestSuccessfulBuild(repo, "v115-omega-brain", token)
-                val main = updater.latestSuccessfulBuild(repo, "main", token)
+                val v115 = updater.latestWorkflowStatus(repo, "build-apk.yml", token)
+                val evolution = updater.latestWorkflowStatus(repo, "autonomous-self-upgrade.yml", token)
                 _uiState.update { it.copy(updateBuildSummary =
-                    "V115 CI: " + (v115?.let { "#$it" } ?: "unavailable") +
-                    " • main CI: " + (main?.let { "#$it" } ?: "unavailable")) }
+                    "V115 APK CI: " + (v115 ?: "unavailable") +
+                    " • Evolution CI: " + (evolution ?: "no accessible run")) }
             }
             val res = updater.checkLatestRelease(repo, token)
             res.onSuccess { info ->

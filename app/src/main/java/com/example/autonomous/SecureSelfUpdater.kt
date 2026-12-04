@@ -45,6 +45,47 @@ class SecureSelfUpdater(
         .followSslRedirects(false)
         .build()
 
+    /** Latest observed workflow status, not a prediction and not proof of device behavior. */
+    suspend fun latestWorkflowStatus(repoSlug: String, workflow: String, token: String): String? =
+        withContext(Dispatchers.IO) {
+            if (!UpdateTransferPolicy.validRepo(repoSlug) ||
+                workflow !in setOf("build-apk.yml", "autonomous-self-upgrade.yml")) return@withContext null
+            kotlinx.coroutines.withTimeoutOrNull(5_000L) {
+                try {
+                    val query = if (workflow == "build-apk.yml") "?branch=v115-omega-brain&per_page=1" else "?per_page=1"
+                    val req = Request.Builder()
+                        .url("https://api.github.com/repos/$repoSlug/actions/workflows/$workflow/runs$query")
+                        .addHeader("Accept", "application/vnd.github+json")
+                        .apply { if (token.isNotBlank()) addHeader("Authorization", "Bearer ${token.trim()}") }.build()
+                    client.newCall(req).awaitParsed { response ->
+                        if (!response.isSuccessful) return@awaitParsed null
+                        val row = JSONObject(response.boundedJsonText(2L * 1024L * 1024L))
+                            .optJSONArray("workflow_runs")?.optJSONObject(0) ?: return@awaitParsed null
+                        if (row.optString("head_branch") !in setOf("main", "v115-omega-brain")) return@awaitParsed null
+                        workflowRunSummary(row.optInt("run_number"), row.optString("status"), row.optString("conclusion"))
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { null }
+            }
+        }
+
+    companion object {
+        internal fun workflowRunSummary(number: Int, status: String, conclusion: String): String? {
+            if (number <= 0) return null
+            val label = when (status) {
+                "queued", "requested", "waiting", "pending" -> "queued"
+                "in_progress" -> "running"
+                "completed" -> when (conclusion) {
+                    "success" -> "success"
+                    "failure", "cancelled", "timed_out", "skipped", "action_required", "neutral", "stale" -> conclusion
+                    else -> "completed; outcome unknown"
+                }
+                else -> "status unknown"
+            }
+            return "#$number · $label"
+        }
+    }
+
     /** Build metadata is informational; only the separately signed V1000 release is installable. */
     suspend fun latestSuccessfulBuild(repoSlug: String, branch: String, token: String): Int? =
         withContext(Dispatchers.IO) {

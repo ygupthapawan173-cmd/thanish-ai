@@ -28,7 +28,7 @@ object OfflineHdVoicePacks {
                     val tts = TextToSpeech(app) { status -> initialized.complete(status) }
                     try {
                         check(withTimeoutOrNull(8_000L) { initialized.await() } == TextToSpeech.SUCCESS) { "Android speech engine initialization failed" }
-                        val locale = if (languageTag.startsWith("te", true)) Locale("te", "IN") else Locale("en", "IN")
+                        val locale = if (languageTag.startsWith("te", true)) Locale.forLanguageTag("te-IN") else Locale.forLanguageTag("en-IN")
                         val voices = tts.voices.orEmpty().filter { !it.isNetworkConnectionRequired &&
                             "notInstalled" !in it.features.orEmpty() &&
                             VoiceSpeechPolicy.offlineVoiceRank(it.locale.language, it.locale.country, it.name, locale.language) >= 0 }

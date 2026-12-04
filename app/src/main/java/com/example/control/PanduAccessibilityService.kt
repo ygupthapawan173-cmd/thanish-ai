@@ -477,7 +477,7 @@ class PanduAccessibilityService : AccessibilityService() {
             withTimeoutOrNull(7_000L) {
                 while (available()) {
                     val root = rootInActiveWindow
-                    if (root?.packageName?.toString() == pkg && root != null) {
+                    if (root != null && root.packageName?.toString() == pkg) {
                         val headers = listOf("conversation_contact_name","conversation_contact","conversation_contact_name_text")
                             .flatMap { root.findAccessibilityNodeInfosByViewId(pkg+":id/"+it).orEmpty() }
                         val matchedHeader = headers.any { node ->

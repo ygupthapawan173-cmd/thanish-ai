@@ -32,7 +32,7 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.Public
-import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -242,7 +242,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.conversationItems(
                         .clip(RoundedCornerShape(12.dp))
                         .background(OmegaColors.NeonBlue)
                 ) {
-                    Icon(Icons.Rounded.Send, contentDescription = "Send", tint = OmegaColors.IceWhite)
+                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send", tint = OmegaColors.IceWhite)
                 }
             }
         }
@@ -361,7 +361,7 @@ fun DashboardTabScreen(uiState: PanduUiState, viewModel: PanduViewModel) {
             }
             if (calibration.isNotBlank()) Text(calibration, color = OmegaColors.MutedSlate, fontSize = 12.sp)
         }
-        item { CoreDirectoryRow("Autonomous Evolution Hub", "Signed update check • Cloud factory not connected") { viewModel.openSettingsPage(SettingsSearchPolicy.UPDATE_PAGE) } }
+        item { CoreDirectoryRow("Autonomous Evolution Hub", "Signed updates • Owner-reviewed CI") { viewModel.openSettingsPage(SettingsSearchPolicy.UPDATE_PAGE) } }
         item { CoreDirectoryRow("Engine diagnostics", "Measured health and redacted logs") { viewModel.openSettingsPage(11) } }
         item { CoreDirectoryRow("Model status", "Free-only discovery and quota usage") { viewModel.openSettingsPage(2) } }
         item {
@@ -397,7 +397,7 @@ fun DashboardTabScreen(uiState: PanduUiState, viewModel: PanduViewModel) {
                         "Cyber safety" -> com.example.ai.OmegaSupremeOrchestrator.localAnswer("check scam: urgent OTP request", "en-IN", false, false).orEmpty()
                         "Utilities" -> com.example.ai.OmegaSupremeOrchestrator.localAnswer("what features do you have", "en-IN", false, false)?.lineSequence()?.firstOrNull().orEmpty()
                         "Voice" -> "Microphone permission: ${uiState.micPermGranted}; inspect wake diagnostics for a live test."
-                        "Evolution" -> "Verified release check available; autonomous cloud coding not connected."
+                        "Evolution" -> "Verified release checks and owner-reviewed CI are available. Autonomous AI code generation is not connected."
                         "Public web" -> "Web search: ${if (uiState.settings.webSearchGrounding) "enabled" else "disabled"}; network retrieval requires a real query."
                         "Intelligence" -> "Compute budget: ${core.budget.label}; model discovery and inference require configuration."
                         "Device control" -> "Open Control to test an explicit device action. No action dispatched."

@@ -984,13 +984,11 @@ class GeminiLiveDuplexEngine(
     // mic backpressure and stale socket checks remain shared with existing Live tools.
     private fun startDeviceCall(token: Long, ws: WebSocket, call: LiveSearchProtocol.Call) {
         val executor = deviceTool
-        val rejected = !deviceAllowed() || executor == null || turnUsedSearch || turnDeviceClaimed ||
-            turnDeviceAttempted || liveToolCallsThisTurn > 0 || turnHasNativeAudio || searchPending || call.query.isBlank()
-        if (rejected) {
+        if (executor == null || !deviceAllowed() || turnUsedSearch || turnDeviceClaimed ||
+            turnDeviceAttempted || liveToolCallsThisTurn > 0 || turnHasNativeAudio || searchPending || call.query.isBlank()) {
             if (!ws.send(LiveSearchProtocol.deviceResponse(call, null, "Device command unavailable or not authorized").toString())) fail(token, "Device tool response send failed")
             return
         }
-        if (executor == null) return
         turnDeviceClaimed = true
         searchPending = true
         lastVoiceAt = SystemClock.elapsedRealtime()
@@ -1046,16 +1044,14 @@ class GeminiLiveDuplexEngine(
      */
     private fun startLiveToolCall(token: Long, ws: WebSocket, call: LiveSearchProtocol.Call) {
         val executor = liveTool
-        val rejected = !liveToolAllowed() || executor == null || searchPending || turnDeviceClaimed ||
+        if (executor == null || !liveToolAllowed() || searchPending || turnDeviceClaimed ||
             turnDeviceAttempted || turnUsedSearch || confirmedDeviceInput.isBlank() ||
-            turnHasNativeAudio || liveToolCallsThisTurn >= 6 || call.args.toString().length > 8000
-        if (rejected) {
+            turnHasNativeAudio || liveToolCallsThisTurn >= 6 || call.args.toString().length > 8000) {
             if (!ws.send(LiveSearchProtocol.deviceResponse(call, null,
                     "Tool unavailable or not authorized for this turn").toString()))
                 fail(token, "Live tool response send failed")
             return
         }
-        if (executor == null) return
         // An accepted Live tool owns this utterance. Do not also route the same
         // transcript through the legacy confirmed-command path after it returns.
         liveToolCallsThisTurn++

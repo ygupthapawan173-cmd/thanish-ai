@@ -30,11 +30,11 @@ object SelfUpgradeManager {
         return if (telugu) {
             val evidence = if (hasRecordedIssue) "డయాగ్నస్టిక్స్‌లో గతంలో నమోదైన సమస్య ఉంది. " else
                 "చివరి exception నమోదు కాలేదు; అన్ని సమస్యలు పరిష్కారమయ్యాయని దీని అర్థం కాదు. "
-            evidence + "సోర్స్ కోడ్ మార్చడానికి లేదా GitHubకి పుష్ చేయడానికి అనుమతించిన backend లేదు. ఏ కోడ్ మార్పూ జరగలేదు. Settingsలో Diagnostics మరియు Update చూడండి."
+            evidence + "సోర్స్ కోడ్ మార్చడానికి లేదా GitHubకి పుష్ చేయడానికి అనుమతించిన backend లేదు. ఏ కోడ్ మార్పూ జరగలేదు. Settingsలో Diagnostics లేదా Updateలో owner-reviewed Evolution CI తెరవండి."
         } else {
             val evidence = if (hasRecordedIssue) "Diagnostics contains a previously recorded issue. " else
                 "No last exception is recorded; this does not prove the app is bug-free. "
-            evidence + "No authorized source-repair backend is configured. No code was changed or pushed. Open Diagnostics and Update in Settings."
+            evidence + "No authorized source-repair backend is configured. No code was changed or pushed. Open Diagnostics or the owner-reviewed Evolution CI in Settings > Update."
         }
     }
 

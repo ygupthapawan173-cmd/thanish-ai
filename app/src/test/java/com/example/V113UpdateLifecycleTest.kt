@@ -5,6 +5,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class V113UpdateLifecycleTest {
+    @Test fun workflowStatusDoesNotReportAnOldSuccessAsCurrentOrUnknownAsGreen() {
+        val summary = com.example.autonomous.SecureSelfUpdater.Companion::workflowRunSummary
+        assertEquals("#392 · running", summary(392, "in_progress", ""))
+        assertEquals("#393 · failure", summary(393, "completed", "failure"))
+        assertEquals("#394 · success", summary(394, "completed", "success"))
+        assertEquals("#395 · completed; outcome unknown", summary(395, "completed", ""))
+        assertEquals("#396 · queued", summary(396, "queued", ""))
+        assertNull(summary(0, "completed", "success"))
+    }
     @Test fun updateTagsRespectActualInstalledVersionCode() {
         val name = "V113 PREMIUM VOICE INTELLIGENCE"
         val policy = com.example.autonomous.ReleaseVersionPolicy

@@ -21,7 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -128,7 +128,7 @@ fun SettingsTabScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     IconButton(onClick = { viewModel.navigateBack() }) {
-                        Icon(Icons.Rounded.ArrowBack, contentDescription = "Back to previous screen", tint = OmegaColors.NeonCyan)
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to previous screen", tint = OmegaColors.NeonCyan)
                     }
                     Text(
                         text = SETTINGS_SECTIONS[page].title,
@@ -644,6 +644,8 @@ private fun PrivacySecuritySection(uiState: PanduUiState, viewModel: PanduViewMo
 
 @Composable
 private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewModel) {
+    val context = LocalContext.current
+    var workflowNotice by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.fillMaxWidth().omegaGlassCard(22.dp).padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Installed version", color = OmegaColors.MutedSlate, fontSize = 12.sp)
@@ -672,8 +674,20 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
                 colors = omegaTextFieldColors())
             Text("Stored encrypted • used only for GitHub update metadata; public releases need no token.",
                 color = OmegaColors.MutedSlate, fontSize = 11.sp)
-            Text("CLOUD FACTORY: Not connected. Cloud coding and build stages are unavailable.",
+            Text("Owner-reviewed Evolution CI: baseline QA or approved candidate patches. Core voice, signing and build files stay locked.",
                 color = OmegaColors.MutedSlate, fontSize = 12.sp)
+            Text("AI source generation is not connected. No repository write token is requested by JARVIS.",
+                color = OmegaColors.MutedSlate, fontSize = 11.sp)
+            OutlinedButton(onClick = {
+                workflowNotice = runCatching {
+                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                        android.net.Uri.parse("https://github.com/ygupthapawan173-cmd/thanish-ai/actions/workflows/autonomous-self-upgrade.yml")))
+                    ""
+                }.getOrElse { "Open GitHub Actions in your browser to run Evolution QA." }
+            }, modifier = Modifier.fillMaxWidth()) { Text("OPEN EVOLUTION CI") }
+            OutlinedButton(onClick = { viewModel.checkSignedUpdates() },
+                enabled = !uiState.isCheckingUpdate, modifier = Modifier.fillMaxWidth()) { Text("REFRESH CI & RELEASE STATUS") }
+            if (workflowNotice.isNotBlank()) Text(workflowNotice, color = OmegaColors.MutedSlate, fontSize = 11.sp)
             if (uiState.isCheckingUpdate) {
                 androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = OmegaColors.NeonCyan)
                 Text("Checking or verifying the release", color = OmegaColors.MutedSlate, fontSize = 11.sp)

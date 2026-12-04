@@ -1009,6 +1009,9 @@ class OnlineBackgroundVoiceService : Service() {
             }
         } else com.example.ai.OmegaSupremeOrchestrator.notificationStatus(message)
 
+        // Pre-channel Android versions still require explicit silent notification defaults.
+        @Suppress("DEPRECATION")
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) builder.setDefaults(0)
         return builder
             .setSmallIcon(com.example.R.drawable.mic_ic_jarvis_helmet)
             .setContentTitle("JARVIS V1000 • OMEGA CORE")
@@ -1018,7 +1021,6 @@ class OnlineBackgroundVoiceService : Service() {
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setDefaults(0)
             .setContentIntent(open)
             .addAction(Notification.Action.Builder(null, "Ask Now", ask).build())
             .addAction(Notification.Action.Builder(null, "Evolution Hub", evolution).build())

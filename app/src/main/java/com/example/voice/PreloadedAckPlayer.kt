@@ -347,6 +347,7 @@ object PreloadedAckPlayer {
                 prepareTimer?.let { main.removeCallbacks(it) }
                 completionTimer?.let { main.removeCallbacks(it) }
                 runCatching { player.release() }
+                @Suppress("DEPRECATION") // Required for API 24–25.
                 if (Build.VERSION.SDK_INT >= 26) focusRequest?.let { runCatching { audio.abandonAudioFocusRequest(it) } }
                 else legacyListener?.let { runCatching { audio.abandonAudioFocus(it) } }
                 focusRequest = null
@@ -444,6 +445,7 @@ object PreloadedAckPlayer {
                     runCatching { t.release() }
                     com.example.control.AgentHudBus.setTtsBusy(t, false, applyEchoCooldown = false)
                 }
+                @Suppress("DEPRECATION") // Required for API 24–25.
                 if (Build.VERSION.SDK_INT >= 26) request?.let { runCatching { audio.abandonAudioFocusRequest(it) } }
                 else listener?.let { runCatching { audio.abandonAudioFocus(it) } }
                 onDone()
