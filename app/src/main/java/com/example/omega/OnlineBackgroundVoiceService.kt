@@ -464,9 +464,9 @@ class OnlineBackgroundVoiceService : Service() {
         liveLanguageAtStart = settings.languageTag
         liveVoiceAtStart = settings.geminiTtsVoice
         listenDeadline = 0L
-        // Respect the saved conversation mode. Single-shot replies rearm the offline wake.
-        // The existing idle watchdog, privacy gate and stop command remain in effect.
-        val continuous = settings.continuousConversation
+        // An explicit wake opens a multi-turn session, including consented lock-screen voice.
+        // The existing idle watchdog, privacy gate and stop command return it to Vosk.
+        val continuous = true
         replyDeadline = if (continuous) 0L else SystemClock.elapsedRealtime() + HandsFreeWakePolicy.REPLY_DEADLINE_MS
         _serviceLiveState.value = LiveDuplexState(isConnecting = true, statusText = "Connecting Gemini Live")
         publish("Connecting Gemini Live native audio")
@@ -528,7 +528,7 @@ class OnlineBackgroundVoiceService : Service() {
                     main.postDelayed({
                         if (started && !closed && phase == "Speaking" && token == responseGeneration) {
                             input.stopListening()
-                            if (!prefs.settings.value.continuousConversation || !startNativeLiveIfAllowed()) returnToWake("Listening for Hey JARVIS")
+                            if (!startNativeLiveIfAllowed()) returnToWake("Listening for Hey JARVIS")
                         }
                     }, com.example.voice.AntiGhostWakePolicy.POST_TTS_COOLDOWN_MS)
                 } else returnToWake(if (tts.lastSpeechSucceeded) "Listening for Hey JARVIS" else "Voice reply unavailable — wake rearmed")
@@ -544,7 +544,7 @@ class OnlineBackgroundVoiceService : Service() {
                 prefs.settings.value.useLiveSessionAudio && prefs.settings.value.autoSpeak &&
                 slotManager.slots.value.any { it.provider == com.example.data.SlotProvider.GEMINI && it.enabled && it.apiKey == liveKey && it.status != com.example.data.SlotStatus.INVALID_AUTH } },
             captureStartAllowed = { !ackPlaying },
-            requireConfirmedWakeCommand = { true }, // Confirm the utterance before any native reply or action.
+            requireConfirmedWakeCommand = { false }, // Direct native voice trial; action authorization unchanged.
             playbackGainProvider = { com.example.voice.VocalStressRadar.currentNightGain(prefs.settings.value.nightWhisperEnabled) },
             voiceNameProvider = { prefs.settings.value.geminiTtsVoice },
             languageProvider = { prefs.settings.value.languageTag },
