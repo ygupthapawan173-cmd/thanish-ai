@@ -49,11 +49,19 @@ class SecureSelfUpdater(
 
     /** Owner-initiated proposal only; no patch, push, APK install or release token reuse. */
     suspend fun requestEvolutionProposal(actionToken: String, task: String, source: String): String =
+        dispatchEvolution(actionToken, evolutionProposalInputs(task, source))
+
+    suspend fun requestBuildDiagnosis(actionToken: String, runId: String): String =
+        dispatchEvolution(actionToken, evolutionDiagnosisInputs(runId))
+
+    suspend fun requestBaselineQa(actionToken: String): String =
+        dispatchEvolution(actionToken, JSONObject().put("patches", "[]"))
+
+    private suspend fun dispatchEvolution(actionToken: String, inputs: JSONObject?): String =
         withContext(Dispatchers.IO) {
             val token = actionToken.trim()
-            val inputs = evolutionProposalInputs(task, source)
             if (!com.example.data.OmegaSettings.validEvolutionToken(token) || inputs == null) {
-                return@withContext "Invalid Actions token, task or Kotlin source path."
+                return@withContext "Invalid Actions token or Evolution inputs."
             }
             try {
                 val request = Request.Builder()
@@ -68,7 +76,7 @@ class SecureSelfUpdater(
                     .callTimeout(15, TimeUnit.SECONDS).build()
                 proposalClient.newCall(request).awaitParsed { response ->
                     when (response.code) {
-                        200, 201, 204 -> "Evolution request accepted by GitHub. Open Evolution CI to review the actual result; no code has been applied."
+                        200, 201, 204 -> "Evolution request accepted by GitHub. Check the actual run result. No candidate patch has been applied."
                         401, 403, 404 -> "GitHub rejected the request. Check owner authentication, Actions write access and workflow availability."
                         422 -> "GitHub rejected the workflow inputs or branch."
                         else -> "GitHub returned HTTP ${response.code}. Check Evolution CI before submitting again."
@@ -125,6 +133,12 @@ class SecureSelfUpdater(
         }
 
     companion object {
+        internal fun evolutionDiagnosisInputs(raw: String): JSONObject? {
+            val id = raw.trim()
+            if (!id.matches(Regex("[1-9][0-9]{0,19}"))) return null
+            return JSONObject().put("failed_run_id", id)
+        }
+
         internal fun evolutionProposalInputs(task: String, source: String): JSONObject? {
             val cleanTask = task.trim()
             val cleanSource = source.trim()
@@ -295,8 +309,15 @@ class SecureSelfUpdater(
             onProgress("Creating encrypted pre-update backup...")
             val backupDir = File(context.filesDir, "backups").apply { mkdirs() }
             val backupFile = File.createTempFile("pre_update_", ".enc", backupDir)
-            try { backupFile.writeText(preferences.exportEncryptedBackupJson()) }
-            catch (e: Exception) { backupFile.delete(); throw e }
+            try {
+                val snapshot = preferences.exportEncryptedBackupJson()
+                check(snapshot.startsWith("ENC1:")) { "Encrypted backup unavailable" }
+                backupFile.writeText(snapshot)
+                check(backupFile.readText() == snapshot) { "Backup verification failed" }
+            } catch (e: Exception) { backupFile.delete(); throw e }
+            // Keep only the three newest owned encrypted settings snapshots.
+            backupDir.listFiles()?.filter { it.isFile && it.name.startsWith("pre_update_") && it.name.endsWith(".enc") }
+                ?.filter { it != backupFile }?.sortedByDescending { it.lastModified() }?.drop(2)?.forEach { it.delete() }
 
             // 2. Mandatory SHA-256 presence check
             val expectedHash = release.expectedSha256

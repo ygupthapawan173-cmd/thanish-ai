@@ -727,7 +727,8 @@ private fun PrivateVaultDialog(onClose: () -> Unit) {
     var status by remember { mutableStateOf("") }
     var generation by remember { mutableStateOf(0) }
     var revealed by remember { mutableStateOf(false) }
-    fun lock() { started = -1L; note = ""; revealed = false; generation++ }
+    var referenceQuery by remember { mutableStateOf("") }
+    fun lock() { started = -1L; note = ""; revealed = false; referenceQuery = ""; generation++ }
     fun authorized(): Boolean = vault.sessionValid(started, android.os.SystemClock.elapsedRealtime(),
         lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED), vault.deviceUnlocked(context))
     androidx.compose.runtime.DisposableEffect(lifecycle) {
@@ -789,7 +790,17 @@ private fun PrivateVaultDialog(onClose: () -> Unit) {
                     OutlinedButton(enabled = !busy, onClick = { revealed = !revealed }) {
                         Text(if (revealed) "Hide note" else "Reveal note")
                     }
-                    if (revealed) Text(note, fontSize = 12.sp)
+                    if (revealed && authorized()) {
+                        Text(note, fontSize = 12.sp)
+                        OutlinedTextField(value = referenceQuery, onValueChange = { referenceQuery = it.take(160) },
+                            label = { Text("Find words in this local note or code") }, singleLine = true,
+                            enabled = !busy, modifier = Modifier.fillMaxWidth())
+                        if (referenceQuery.isNotBlank()) {
+                            val matches = vault.findReferenceLines(note, referenceQuery)
+                            Text(if (matches.isEmpty()) "No matching lines." else matches.joinToString("\n"),
+                                fontSize = 12.sp)
+                        }
+                    }
                     OutlinedButton(enabled = !busy, onClick = {
                         val value = note
                         busy = true
@@ -819,6 +830,7 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
     var rememberEvolutionToken by remember { mutableStateOf(uiState.settings.evolutionActionsToken.isNotBlank()) }
     var evolutionTask by remember { mutableStateOf("") }
     var evolutionSource by remember { mutableStateOf("") }
+    var failedRunId by remember { mutableStateOf("") }
     var evolutionBusy by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.fillMaxWidth().omegaGlassCard(22.dp).padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -900,6 +912,48 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
                 modifier = Modifier.fillMaxWidth()) {
                 Text(if (evolutionBusy) "SUBMITTING…" else if (evolutionSource.isBlank()) "REQUEST UTILITY PATCH PROPOSAL" else "REQUEST READ-ONLY SOURCE REVIEW")
             }
+            Text("BUILD DIAGNOSIS & BASELINE QA", color = OmegaColors.NeonCyan, fontSize = 12.sp)
+            Text("Use a failed GitHub APK run ID from the current source. Diagnosis can retry eligible infrastructure failures once. Baseline QA does not publish patches or install an APK.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+            OutlinedTextField(value = failedRunId, onValueChange = { failedRunId = it.filter { c -> c in '0'..'9' }.take(20) },
+                label = { Text("Failed GitHub run ID") }, singleLine = true, enabled = !evolutionBusy,
+                modifier = Modifier.fillMaxWidth(), colors = omegaTextFieldColors())
+            OutlinedButton(onClick = {
+                val token = evolutionToken.trim().ifBlank { uiState.settings.evolutionActionsToken }
+                val id = failedRunId
+                evolutionToken = ""; evolutionBusy = true
+                val persist = rememberEvolutionToken
+                evolutionScope.launch {
+                    try {
+                        workflowNotice = viewModel.requestBuildDiagnosis(token, id)
+                        if (persist && rememberEvolutionToken && workflowNotice.startsWith("Evolution request accepted")) {
+                            runCatching { viewModel.updateSettings { it.copy(evolutionActionsToken = token) } }
+                                .onFailure { workflowNotice += " Secure token storage failed." }
+                        }
+                    } finally { evolutionBusy = false }
+                }
+            }, enabled = !evolutionBusy && failedRunId.matches(Regex("[1-9][0-9]{0,19}")) &&
+                com.example.data.OmegaSettings.validEvolutionToken(evolutionToken.trim().ifBlank { uiState.settings.evolutionActionsToken }),
+                modifier = Modifier.fillMaxWidth()) { Text("DIAGNOSE FAILED BUILD") }
+            OutlinedButton(onClick = {
+                val token = evolutionToken.trim().ifBlank { uiState.settings.evolutionActionsToken }
+                evolutionToken = ""; evolutionBusy = true
+                val persist = rememberEvolutionToken
+                evolutionScope.launch {
+                    try {
+                        workflowNotice = viewModel.requestBaselineQa(token)
+                        if (persist && rememberEvolutionToken && workflowNotice.startsWith("Evolution request accepted")) {
+                            runCatching { viewModel.updateSettings { it.copy(evolutionActionsToken = token) } }
+                                .onFailure { workflowNotice += " Secure token storage failed." }
+                        }
+                    } finally { evolutionBusy = false }
+                }
+            }, enabled = !evolutionBusy &&
+                com.example.data.OmegaSettings.validEvolutionToken(evolutionToken.trim().ifBlank { uiState.settings.evolutionActionsToken }),
+                modifier = Modifier.fillMaxWidth()) { Text("RUN BASELINE QA") }
+            OutlinedButton(onClick = {
+                evolutionTask = com.example.ai.SelfUpgradeManager.diagnosticBrief(CrashRecoveryHandler.lastException.value).take(1200)
+                workflowNotice = "Local redacted diagnostic prepared. Review before submitting."
+            }, enabled = !evolutionBusy, modifier = Modifier.fillMaxWidth()) { Text("PREPARE LOCAL DIAGNOSTIC") }
             OutlinedButton(onClick = {
                 workflowNotice = runCatching {
                     context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,

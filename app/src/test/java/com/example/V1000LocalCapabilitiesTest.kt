@@ -7,11 +7,11 @@ class V1000LocalCapabilitiesTest {
     @Test fun inventoryReportsReadinessHonestlyAndRecognizesRequests() {
         val manifest = JarvisCapabilityManifest
         assertEquals(10, manifest.modules.size)
-        manifest.modules.forEach { assertEquals(10, it.capabilities.size) }
+        assertEquals(listOf(10, 11, 10, 10, 10, 11, 10, 10, 12, 10), manifest.modules.map { it.capabilities.size })
         val all = manifest.modules.flatMap { it.capabilities }
-        assertEquals(100, all.size)
-        assertEquals(32, all.count { it.status == JarvisCapabilityManifest.Status.IMPLEMENTED })
-        assertEquals(58, all.count { it.status == JarvisCapabilityManifest.Status.CONDITIONAL })
+        assertEquals(104, all.size)
+        assertEquals(33, all.count { it.status == JarvisCapabilityManifest.Status.IMPLEMENTED })
+        assertEquals(61, all.count { it.status == JarvisCapabilityManifest.Status.CONDITIONAL })
         assertEquals(10, all.count { it.status == JarvisCapabilityManifest.Status.PLANNED })
         listOf("what features do you have", "list your capabilities", "నీలో ఏమేమి ఫీచర్లు ఉన్నాయి",
             "నువ్వు ఏమేమి చేయగలవు", "Hey Jarvis, what can you do?", "nee features cheppu").forEach {
@@ -337,4 +337,12 @@ class V1000LocalCapabilitiesTest {
         assertNull(r.localUtilityAnswer("today gold price", "en-IN", true, true))
         assertNull(r.localUtilityAnswer("call Ravi", "en-IN", true, true))
     }
+    @Test fun privateReferenceLookupUsesMatchingNumberedLines() {
+        val vault = com.example.security.PrivateNoteVault
+        val results = vault.findReferenceLines("alpha beta\nalpha\nother", "alpha beta")
+        org.junit.Assert.assertEquals(listOf("Line 1: alpha beta", "Line 2: alpha"), results)
+        org.junit.Assert.assertTrue(vault.findReferenceLines("alpha", "missing").isEmpty())
+        org.junit.Assert.assertTrue(vault.findReferenceLines("alpha", "").isEmpty())
+    }
+
 }

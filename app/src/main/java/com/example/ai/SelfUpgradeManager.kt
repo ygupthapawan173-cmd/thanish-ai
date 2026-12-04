@@ -31,11 +31,11 @@ object SelfUpgradeManager {
         return if (telugu) {
             val evidence = if (hasRecordedIssue) "డయాగ్నస్టిక్స్‌లో గతంలో నమోదైన సమస్య ఉంది. " else
                 "చివరి exception నమోదు కాలేదు; అన్ని సమస్యలు పరిష్కారమయ్యాయని దీని అర్థం కాదు. "
-            evidence + "ఈ voice request సోర్స్ కోడ్ మార్చదు లేదా GitHubకి పుష్ చేయదు. ఏ కోడ్ మార్పూ జరగలేదు. Settings > Updateలో owner-reviewed Evolution CI తెరవండి. Configured Gemini secret తో proposal తయారు చేయవచ్చు; review, compile, tests తర్వాతే publish. FRIDAY branch QA APK మాత్రమే ఇస్తుంది."
+            evidence + "ఈ voice request సోర్స్ కోడ్ మార్చదు లేదా GitHubకి పుష్ చేయదు. ఏ కోడ్ మార్పూ జరగలేదు. Settings > Updateలో owner-reviewed Evolution CI తెరవండి. Configured Gemini లేదా LLM Gateway secret తో proposal తయారు చేయవచ్చు; review, compile, tests తర్వాతే publish. FRIDAY branch QA APK మాత్రమే ఇస్తుంది."
         } else {
             val evidence = if (hasRecordedIssue) "Diagnostics contains a previously recorded issue. " else
                 "No last exception is recorded; this does not prove the app is bug-free. "
-            evidence + "No code was changed or pushed. Open the owner-reviewed Evolution CI in Settings > Update. A configured Gemini project can propose a patch for approved offline utilities. Select the intended branch; eligible transient infrastructure failures may retry once. Review, compilation and regression checks are required before publishing. FRIDAY builds remain isolated QA APKs."
+            evidence + "No code was changed or pushed. Open the owner-reviewed Evolution CI in Settings > Update. A configured free Gemini or LLM Gateway credential can propose a patch for approved offline utilities. Select the intended branch; eligible transient infrastructure failures may retry once. Review, compilation and regression checks are required before publishing. FRIDAY builds remain isolated QA APKs."
         }
     }
 
@@ -43,10 +43,14 @@ object SelfUpgradeManager {
         if (entry == null) return "No recorded runtime exception. This is not a clean-bill-of-health result."
         val signal = (entry.summary + "\n" + entry.stackTrace.take(8192)).lowercase(Locale.ROOT)
         val category = when {
-            Regex("""\b(?:401|402|403|429)\b""").containsMatchIn(signal) -> "PROVIDER_AUTH_OR_QUOTA"
+            Regex("""\b429\b""").containsMatchIn(signal) || "resource_exhausted" in signal -> "PROVIDER_QUOTA"
+            Regex("""\b(?:401|403)\b""").containsMatchIn(signal) -> "PROVIDER_AUTH"
+            Regex("""\b402\b""").containsMatchIn(signal) -> "PROVIDER_PAYMENT_BLOCK"
             "securityexception" in signal || "permission" in signal -> "PERMISSION_OR_SECURITY"
             "outofmemoryerror" in signal -> "RESOURCE_PRESSURE"
-            "timeout" in signal -> "TIMEOUT"
+            "timeout" in signal || "timed out" in signal -> "TIMEOUT"
+            "unknownhostexception" in signal || "unable to resolve host" in signal -> "NETWORK_DNS"
+            "sslhandshakeexception" in signal -> "TLS_HANDSHAKE"
             "nullpointerexception" in signal || "illegalstateexception" in signal -> "RUNTIME_STATE"
             else -> "REVIEW_REQUIRED"
         }
@@ -54,10 +58,16 @@ object SelfUpgradeManager {
             .findAll(entry.stackTrace.take(16384)).take(5).map {
                 it.groupValues[2] + ":" + it.groupValues[3]
             }.distinct().toList()
-        val severity = if (category == "PERMISSION_OR_SECURITY" || category == "RESOURCE_PRESSURE") "HIGH" else "REVIEW"
+        val severity = if (category in setOf("PERMISSION_OR_SECURITY", "RESOURCE_PRESSURE", "PROVIDER_PAYMENT_BLOCK", "TLS_HANDSHAKE")) "HIGH" else "REVIEW"
+        val next = when (category) {
+            "PROVIDER_PAYMENT_BLOCK" -> "Check free-only entitlement; do not enable paid fallback."
+            "TLS_HANDSHAKE" -> "Check clock and certificate trust; never disable TLS verification."
+            "NETWORK_DNS" -> "Check validated network and DNS before retrying."
+            else -> GuardianPolicy.recommendedCheck(signal)
+        }
         return "Runtime diagnosis: $category; priority: $severity; locations: " +
             frames.ifEmpty { listOf("unavailable") }.joinToString(", ") +
-            ". Root cause not confirmed; no patch applied."
+            ". Suggested check: $next Root cause not confirmed; no patch applied."
     }
 
     fun runtimeReply(command: String): String {

@@ -26,6 +26,11 @@ data class ScheduledTaskNode(
  * Dependency-aware task scheduler with bounded parallelism and cancellation propagation.
  */
 object AutomationTaskGraph {
+    internal fun failureResult(value: String): Boolean {
+        val normalized = value.trim().lowercase(java.util.Locale.ROOT)
+        return normalized.isEmpty() || listOf("error:", "failed:", "blocked:", "skipped:", "unverified:", "pending confirmation", "not completed:").any { normalized.startsWith(it) }
+    }
+
     suspend fun execute(
         nodes: List<ScheduledTaskNode>,
         maxParallel: Int = MasterIntelligenceCore.currentBudget().maxParallelTasks
@@ -64,7 +69,7 @@ object AutomationTaskGraph {
                             try {
                                 val value = node.action()
                                 results[node.id] = value
-                                if (value.startsWith("Error:", ignoreCase = true)) failed.add(node.id)
+                                if (failureResult(value)) failed.add(node.id)
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {

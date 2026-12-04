@@ -1472,6 +1472,12 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun requestEvolutionProposal(actionToken: String, task: String, source: String): String =
         updater.requestEvolutionProposal(actionToken, task, source)
 
+    suspend fun requestBuildDiagnosis(actionToken: String, runId: String): String =
+        updater.requestBuildDiagnosis(actionToken, runId)
+
+    suspend fun requestBaselineQa(actionToken: String): String =
+        updater.requestBaselineQa(actionToken)
+
     fun checkSignedUpdates(autoInstallIfNewer: Boolean = false, automatic: Boolean = false) {
         if ((automatic && !preferences.settings.value.autoCheckVerifiedUpdates) || _uiState.value.isCheckingUpdate || updateDownloadRunning) return
         _uiState.update { it.copy(isCheckingUpdate = true, availableRelease = null, updateStatusMessage = "Checking verified release...") }

@@ -32,6 +32,16 @@ class V113UpdateLifecycleTest {
         assertNull(input("AIza" + "A".repeat(35), ""))
     }
 
+    @Test fun diagnosticDispatchOnlyAcceptsNumericRunIds() {
+        val input = com.example.autonomous.SecureSelfUpdater.Companion::evolutionDiagnosisInputs
+        assertEquals("47346922567", input("47346922567")!!.getString("failed_run_id"))
+        assertFalse(input("47346922567")!!.has("patches"))
+        assertNull(input("0"))
+        assertNull(input("1/../../"))
+        assertNull(input("a".repeat(20)))
+        assertNull(input("1".repeat(21)))
+    }
+
     @Test fun isolatedQaStatusIsSeparateFromReleaseStatus() {
         val eligible = com.example.autonomous.SecureSelfUpdater.Companion::qaWorkflowRunEligible
         assertTrue(eligible("build-apk.yml", "friday-ultimate-integration-398", "push"))

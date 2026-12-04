@@ -77,6 +77,18 @@ object KeystoreCryptoManager {
 internal object PrivateNoteVault {
     private fun file(context: android.content.Context) =
         android.util.AtomicFile(java.io.File(context.noBackupFilesDir, "private-note.enc"))
+
+    /** Explicit local lexical retrieval; never uploads text, retains no index or query history. */
+    internal fun findReferenceLines(note: String, query: String): List<String> {
+        val tokens = query.trim().lowercase(java.util.Locale.ROOT)
+            .split(Regex("\\s+")).filter { it.isNotBlank() }.distinct().take(12)
+        if (tokens.isEmpty()) return emptyList()
+        return note.take(4000).lineSequence().mapIndexed { index, line ->
+            val lower = line.lowercase(java.util.Locale.ROOT)
+            Triple(index + 1, line, tokens.count { lower.contains(it) })
+        }.filter { it.third > 0 }.sortedWith(compareByDescending<Triple<Int, String, Int>> { it.third }.thenBy { it.first })
+            .take(5).map { "Line ${it.first}: ${it.second.take(360)}" }.toList()
+    }
     private var deniedCount = 0
     private var blockedUntil = 0L
 
