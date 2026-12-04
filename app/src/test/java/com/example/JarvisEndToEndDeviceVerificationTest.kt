@@ -267,6 +267,152 @@ class JarvisEndToEndDeviceVerificationTest {
         assertNull(DirectDeviceCommand.parsePlan("how to open WhatsApp"))
     }
 
+    @Test fun fridayModePreservesSelectedJarvisVoice() {
+        val original = com.example.data.OmegaSettings(geminiTtsVoice = "Fenrir")
+        val friday = original.selectAssistant(com.example.cognitive.AssistantSelection.FRIDAY)
+        assertEquals("Aoede", friday.geminiTtsVoice)
+        assertEquals("Fenrir", friday.selectAssistant(com.example.cognitive.AssistantSelection.JARVIS).geminiTtsVoice)
+        val auto = original.selectAssistant(com.example.cognitive.AssistantSelection.AUTO)
+        assertEquals("Aoede", auto.selectTaskPersona("compare these two architectures").geminiTtsVoice)
+        assertEquals("Fenrir", auto.selectTaskPersona("compare these two architectures").selectTaskPersona("open WhatsApp").geminiTtsVoice)
+        assertNull(com.example.cognitive.AssistantSelection.parseCommand("do not switch to friday"))
+        assertEquals(com.example.cognitive.AssistantSelection.FRIDAY, com.example.cognitive.AssistantSelection.parseCommand("ఫ్రైడే మోడ్"))
+    }
+
+    @Test fun fridayCannotBypassQuotaOrClaimFakeSearch() {
+        val core = source("cognitive/FridayCognitiveCore.kt")
+        assertFalse(core.contains("generativelanguage.googleapis.com"))
+        assertTrue(core.contains("checkNotNull(sharedGenerate)"))
+        assertTrue(source("cognitive/FreeTriSourceSearchRouter.kt").contains("UNAVAILABLE"))
+        assertTrue(source("ai/PanduAiRepository.kt").contains("postGeminiWithFallback"))
+        val wake = source("omega/OnlineBackgroundVoiceService.kt")
+        assertTrue(wake.contains("requireConfirmedWakeCommand = { false }"))
+        assertTrue(wake.contains("val continuous = true"))
+    }
+
+    @Test fun fridayLocalPlannerAndStatsAreBounded() {
+        val engine = com.example.cognitive.FridayTaskEngines
+        assertEquals(com.example.cognitive.FridayTaskEngines.Role.ENGINEER, engine.plan("fix Kotlin build bug").roles.first())
+        assertEquals(com.example.cognitive.FridayTaskEngines.Role.RESEARCHER, engine.plan("research current news").roles.first())
+        assertEquals("10", requireNotNull(engine.stats("1,2,3,4")).sum.toPlainString())
+        assertEquals("2.5", requireNotNull(engine.stats("1,2,3,4")).median.toPlainString())
+        assertNull(engine.stats("1, invalid"))
+        assertNull(engine.stats(List(129) { "1" }.joinToString(",")))
+        assertNull(engine.localReply("do not friday stats 1 2", false))
+        assertTrue(requireNotNull(engine.localReply("friday plan fix code", false)).contains("nothing executed"))
+    }
+
+    @Test fun fridayEvidenceIndexDoesNotCountDuplicateLinks() {
+        val engine = com.example.cognitive.FridayTaskEngines
+        val links = listOf(
+            com.example.cognitive.SearchCitation("A", "https://example.com/a#x", "", ""),
+            com.example.cognitive.SearchCitation("A", "https://example.com/a#y", "", ""),
+            com.example.cognitive.SearchCitation("B", "https://example.org/b", "", ""),
+            com.example.cognitive.SearchCitation("Invalid", "file:///tmp/a", "", "")
+        )
+        val graph = engine.evidenceGraph(links)
+        assertEquals(2, graph.sourceCount)
+        assertEquals(2, graph.hostCount)
+    }
+
+    @Test fun masterSearchFallbackRespectsAuthorizedProvidersAndRefresh() {
+        for (query in listOf("latest news", "today gold price", "weather in Vijayawada", "history of India")) {
+            assertEquals(listOf("Google News RSS"), WebResearchClient.authorizedSearchGroups(query).flatten())
+        }
+        assertTrue(SmartAiTaskRouter.isExplicitSearchRefresh("check again latest news"))
+        assertTrue(SmartAiTaskRouter.isExplicitSearchRefresh("మళ్లీ చెక్ చేయి"))
+        assertFalse(SmartAiTaskRouter.isExplicitSearchRefresh("latest news"))
+    }
+
+    @Test fun masterPatchPreservesNativeVoiceAndCommandOutcomeBoundaries() {
+        val service = source("omega/OnlineBackgroundVoiceService.kt")
+        assertTrue(service.contains("requireConfirmedWakeCommand = { false }"))
+        assertTrue(service.contains("val continuous = true"))
+        assertTrue(service.contains("captureStartAllowed = { !ackPlaying }"))
+        val router = source("ai/LocalCommandRouter.kt")
+        assertTrue(router.contains("executor.explicitCommunicationAllowed()"))
+        assertTrue(router.contains("pendingContact.compareAndSet(null, contact)"))
+        val repository = source("ai/PanduAiRepository.kt")
+        assertTrue(repository.contains("Command result unavailable; not retrying automatically."))
+        assertTrue(repository.contains("GeminiModelSelectionPolicy.isFreeTextModel(model)"))
+    }
+
+    @Test fun fridayScenarioAnalogyAndPanelBudget() {
+        val engine = com.example.cognitive.FridayTaskEngines
+        assertEquals(0, requireNotNull(engine.scenario("100 10 2")).result.compareTo("121".toBigDecimal()))
+        assertNull(engine.scenario("100 10 61"))
+        assertNull(engine.scenario("100 -101 2"))
+        assertEquals(33, requireNotNull(engine.analogy("blue sky | blue sea")).overlapPercent)
+        assertNull(engine.analogy("missing delimiter"))
+        assertEquals("compare two designs", engine.panelQuestion("friday panel compare two designs"))
+        assertNull(engine.panelQuestion("do not friday panel compare two designs"))
+        val budget = com.example.cognitive.FridayTaskEngines.AttemptBudget(4)
+        repeat(4) { assertTrue(budget.acquire()) }
+        assertFalse(budget.acquire())
+        assertEquals(4, budget.used)
+    }
+
+    @Test fun fridayForecastAndGroundedGraphRejectUnprovenInput() {
+        val e = com.example.cognitive.FridayTaskEngines
+        val f = requireNotNull(e.forecast("2 4 6 8"))
+        assertEquals(10.0, f.next, 0.00001)
+        assertEquals(0.0, f.lastPointError, 0.00001)
+        assertNull(e.forecast("1 2 3"))
+        val text = "Kotlin uses JVM. Kotlin supports Android."
+        val graph = e.groundedClaims(text, "Kotlin | uses | JVM | Kotlin uses JVM.\nKotlin | hates | Android | Kotlin supports Android.")
+        assertEquals(1, graph.size)
+        assertEquals("JVM", graph.single().target)
+        assertNull(e.panelQuestion("friday transcript https://youtube.com/watch?v=abc"))
+        assertTrue(e.isSourceAnalysis(requireNotNull(e.panelQuestion("friday graph $text"))))
+    }
+
+    @Test fun fridayRouteExperienceIsBoundedAndDoesNotStoreText() {
+        val e = com.example.cognitive.FridayTaskEngines
+        e.clearExperience()
+        try {
+            val engineer = com.example.cognitive.FridayTaskEngines.Role.ENGINEER
+            val analyst = com.example.cognitive.FridayTaskEngines.Role.ANALYST
+            val researcher = com.example.cognitive.FridayTaskEngines.Role.RESEARCHER
+            repeat(3) { e.recordOutcome(analyst, true, 10) }
+            assertEquals(engineer, e.learnedRole(engineer)) // unrelated stage telemetry is ignored
+            repeat(3) { e.recordRoute(engineer, engineer, false) }
+            assertEquals(analyst, e.learnedRole(engineer)) // bounded exploration
+            repeat(3) { e.recordRoute(engineer, analyst, true) }
+            assertEquals(analyst, e.learnedRole(engineer))
+            assertEquals(researcher, e.learnedRole(researcher)) // no cross-category transfer
+            repeat(40) { e.recordOutcome(com.example.cognitive.FridayTaskEngines.Role.REVIEWER, true, 100) }
+            assertEquals(32, e.replay().size)
+        } finally { e.clearExperience() }
+    }
+
+    @Test fun fridaySourceFeedbackIsConsumedExactlyOnce() = kotlinx.coroutines.runBlocking {
+        val e = com.example.cognitive.FridayTaskEngines
+        e.clearExperience()
+        try {
+            val query = requireNotNull(e.panelQuestion("friday transcript A permitted transcript with enough characters to summarize."))
+            assertNotNull(e.panel(query) { _, _ -> "Summary" })
+            assertTrue(e.recordFeedback(true))
+            assertFalse(e.recordFeedback(true))
+            assertNull(e.panel(query) { _, _ -> null })
+            assertFalse(e.recordFeedback(true))
+        } finally { e.clearExperience() }
+    }
+
+    @Test fun fridayFeedbackDetectionAndAuthorizedSubtitleImport() {
+        val e = com.example.cognitive.FridayTaskEngines
+        assertEquals(true, e.feedbackCommand("friday feedback helpful"))
+        assertEquals(false, e.feedbackCommand("friday feedback unhelpful"))
+        assertNull(e.feedbackCommand("do not friday feedback helpful"))
+        e.clearExperience()
+        assertFalse(e.recordFeedback(true))
+        val vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nKotlin supports the Android platform.\n\n00:00:05.000 --> 00:00:08.000\nIt can run on the JVM."
+        val cleaned = requireNotNull(e.captionText(vtt))
+        assertFalse(cleaned.contains("-->"))
+        assertTrue(cleaned.contains("Kotlin supports the Android platform."))
+        assertTrue(cleaned.contains("It can run on the JVM."))
+        assertNull(e.captionText("WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nshort"))
+    }
+
     private fun root(): File = generateSequence(File(requireNotNull(System.getProperty("user.dir"))).absoluteFile) { it.parentFile }
         .first { File(it, "ci/check-v113-master-source.py").isFile }
     private fun source(path: String): String = File(root(), "app/src/main/java/com/example/$path").readText()

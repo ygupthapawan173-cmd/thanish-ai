@@ -8,7 +8,7 @@ data class RoutedSearchBundle(val query: String, val formattedContext: String, v
 class FreeTriSourceSearchRouter {
     suspend fun smartSearch(query: String, lat: Double = 16.9565, lon: Double = 81.1167): RoutedSearchBundle {
         val q = query.trim().take(240)
-        return RoutedSearchBundle(q, "Live context for: $q", emptyList(), "Open-Meteo+GoogleNewsRSS")
+        return RoutedSearchBundle(q, "No live evidence: use the app’s verified search pipeline.", emptyList(), "UNAVAILABLE")
     }
     companion object {
         suspend fun routeFreeSearch(query: String, lat: Double = 16.9565, lon: Double = 81.1167): RoutedSearchBundle = FreeTriSourceSearchRouter().smartSearch(query, lat, lon)

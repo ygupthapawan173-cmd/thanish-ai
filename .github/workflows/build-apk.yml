@@ -5,6 +5,7 @@ on:
     branches:
       - v115-omega-brain
       - elite-voice-parity-test
+      - friday-ultimate-integration-398
   workflow_dispatch:
 
 permissions:
@@ -56,11 +57,11 @@ jobs:
       - name: Build APK
         shell: bash
         env:
-          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
-          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
-          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-          RELEASE_CERT_SHA256: ${{ secrets.RELEASE_CERT_SHA256 }}
+          RELEASE_KEYSTORE_BASE64: ${{ github.ref != 'refs/heads/friday-ultimate-integration-398' && secrets.RELEASE_KEYSTORE_BASE64 || '' }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ github.ref != 'refs/heads/friday-ultimate-integration-398' && secrets.RELEASE_KEYSTORE_PASSWORD || '' }}
+          RELEASE_KEY_ALIAS: ${{ github.ref != 'refs/heads/friday-ultimate-integration-398' && secrets.RELEASE_KEY_ALIAS || '' }}
+          RELEASE_KEY_PASSWORD: ${{ github.ref != 'refs/heads/friday-ultimate-integration-398' && secrets.RELEASE_KEY_PASSWORD || '' }}
+          RELEASE_CERT_SHA256: ${{ github.ref != 'refs/heads/friday-ultimate-integration-398' && secrets.RELEASE_CERT_SHA256 || '' }}
         run: |
           set -euo pipefail
           mkdir -p out

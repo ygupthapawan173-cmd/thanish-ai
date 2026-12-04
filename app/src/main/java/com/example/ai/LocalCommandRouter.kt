@@ -15,6 +15,7 @@ class LocalCommandRouter(
         val pending = pendingContact.get() ?: return false
         return android.os.SystemClock.elapsedRealtime() < pending.expiresAt &&
             (
+                DirectDeviceCommand.confirmation(raw) == false ||
                 selectContact(raw,pending.choices) != null ||
                 isContactChoiceReply(raw) ||
                 pending.choices.any {
@@ -59,8 +60,8 @@ class LocalCommandRouter(
             choice.action.tool,status="pending_confirmation")
     }
     private fun contactActionAllowed(tool: String): Boolean =
-        if (tool in DirectDeviceCommand.explicitCommunicationTools) true
-        else true
+        if (tool in DirectDeviceCommand.explicitCommunicationTools) executor.explicitCommunicationAllowed()
+        else executor.foregroundActionAllowed()
 
     private suspend fun routeContact(action: DirectDeviceCommand.Action, recipient: com.example.control.ContactMatch, allowed: () -> Boolean, ambiguousLabel: Boolean = false): LocalRouteResult {
         if (!allowed() || !contactActionAllowed(action.tool)) return LocalRouteResult("Open JARVIS for this command.",action.tool,status="blocked")
@@ -154,7 +155,7 @@ class LocalCommandRouter(
     /** Shared foreground explicit direct command path; no model output executes here. */
     suspend fun executeExplicit(rawPrompt: String, allowed: () -> Boolean = { true }): LocalRouteResult? {
         val contact = pendingContact.getAndSet(null)
-        if (contact != null && android.os.SystemClock.elapsedRealtime() < contact.expiresAt && allowed() && true) {
+        if (contact != null && android.os.SystemClock.elapsedRealtime() < contact.expiresAt && allowed()) {
             if (DirectDeviceCommand.confirmation(rawPrompt) == false)
                 return LocalRouteResult("Contact selection cancelled.",contact.action.tool,status="cancelled")
             val recipient = selectContact(rawPrompt,contact.choices)
@@ -165,8 +166,8 @@ class LocalCommandRouter(
                 isContactChoiceReply(rawPrompt) ||
                 choiceText.startsWith("option ") || choiceText.startsWith("number ") ||
                 contact.choices.any { it.displayName.equals(choiceText,true) }) {
-                pendingContact.set(contact)
-                return choicePrompt(contact)
+                if (pendingContact.compareAndSet(null, contact)) return choicePrompt(contact)
+                return LocalRouteResult("Contact selection changed. Repeat the intended command.", contact.action.tool, status = "cancelled")
             }
         }
         val plan = DirectDeviceCommand.parsePlan(rawPrompt) ?: return null

@@ -214,6 +214,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             runCatching { appContext.getSystemService(PowerManager::class.java).isInteractive &&
                 !appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked }.getOrDefault(false) },
         voiceNameProvider = { preferences.settings.value.geminiTtsVoice },
+        personaProvider = { preferences.settings.value.activePersona },
         languageProvider = { preferences.settings.value.languageTag },
         onTurnFinished = { OnlineBackgroundVoiceService.foregroundReleased() },
         shouldRouteConfirmedInput = { repository.requiresCommandRouting(it) },
@@ -251,6 +252,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     private var ackPrepareJob: Job? = null
     private val ackAutoAttempts = mutableMapOf<String, Long>()
     private var querySpeechGeneration = 0L
+    private var preparedAutoVoice: Pair<com.example.cognitive.AssistantPersonaMode, String>? = null
     private var followUpTurns = 0
     private var followUpAfterReply = false
     private var followUpGeneration = 0L
@@ -313,6 +315,10 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(engineHandler) {
             preferences.settings.collect { s ->
                 val previous = _uiState.value.settings
+                val prepared = preparedAutoVoice
+                val ownAutoChange = prepared != null && s.assistantSelection == com.example.cognitive.AssistantSelection.AUTO &&
+                    prepared == (s.activePersona to s.geminiTtsVoice)
+                preparedAutoVoice = null // Consume exactly one settings emission; never retain stale authorization.
                 if (previous.geminiEnabled && !s.geminiEnabled) {
                     connectionJob?.cancel()
                     catalogJob?.cancel()
@@ -322,7 +328,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                 if ((previous.geminiApiKey != s.geminiApiKey && previous.geminiApiKey.isNotBlank()) ||
                     (!previous.micPrivacyMuted && s.micPrivacyMuted) ||
                     (previous.cloudAudioConsentGranted && !s.cloudAudioConsentGranted) ||
-                    previous.languageTag != s.languageTag || previous.geminiTtsVoice != s.geminiTtsVoice) releaseForegroundVoice()
+                    previous.languageTag != s.languageTag || (previous.geminiTtsVoice != s.geminiTtsVoice && !ownAutoChange)) releaseForegroundVoice()
                 PreloadedAckPlayer.selectVoice(appContext, s.geminiTtsVoice)
                 _uiState.update { it.copy(settings = s) }
                 if (previous.geminiTtsVoice != s.geminiTtsVoice) {
@@ -751,6 +757,28 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         followUpGeneration++
         val text = rawPrompt.trim()
         if (text.isBlank()) return
+        val mode = com.example.cognitive.AssistantSelection.parseCommand(text)
+        if (mode != null) {
+            preparedAutoVoice = null
+            activeQueryJob?.cancel()
+            ttsController.stop()
+            voiceInputController.stopListening()
+            releaseForegroundVoice()
+            updateSettings { it.selectAssistant(mode) }
+            _uiState.update { it.copy(statusBanner = "${mode.name} mode selected") }
+            return
+        }
+        if (preferences.settings.value.assistantSelection == com.example.cognitive.AssistantSelection.AUTO) {
+            val current = preferences.settings.value
+            val next = current.selectTaskPersona(text)
+            if (next != current) {
+                activeQueryJob?.cancel()
+                releaseForegroundVoice() // Old session/audio first; no new recorder.
+                preparedAutoVoice = next.activePersona to next.geminiTtsVoice
+                preferences.update { it.selectTaskPersona(text) }
+                PreloadedAckPlayer.selectVoice(appContext, preferences.settings.value.geminiTtsVoice)
+            }
+        }
         val s = preferences.settings.value
         val imgBitmap = overrideBitmap ?: _uiState.value.visionBitmap
         val imgBase64 = imgBitmap?.let { runCatching { VisionHelper.bitmapToBase64Jpeg(it) }.getOrNull() }

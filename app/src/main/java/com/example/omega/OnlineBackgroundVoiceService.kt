@@ -547,6 +547,7 @@ class OnlineBackgroundVoiceService : Service() {
             requireConfirmedWakeCommand = { false }, // Direct native voice trial; action authorization unchanged.
             playbackGainProvider = { com.example.voice.VocalStressRadar.currentNightGain(prefs.settings.value.nightWhisperEnabled) },
             voiceNameProvider = { prefs.settings.value.geminiTtsVoice },
+            personaProvider = { prefs.settings.value.activePersona },
             languageProvider = { prefs.settings.value.languageTag },
             singleTurn = true,
             onTurnFinished = {
@@ -870,7 +871,10 @@ class OnlineBackgroundVoiceService : Service() {
             return
         }
         val command = HandsFreeWakePolicy.commandAfterWake(text)
-        val explicit = com.example.ai.SelfUpgradeManager.isUpgradeTrigger(command) ||
+        val selection = com.example.cognitive.AssistantSelection.parseCommand(command)
+        val explicit = selection != null || com.example.cognitive.FridayTaskEngines.feedbackCommand(command) != null ||
+            com.example.cognitive.FridayTaskEngines.panelQuestion(command) != null ||
+            com.example.ai.SelfUpgradeManager.isUpgradeTrigger(command) ||
             com.example.autonomous.VoiceUpgradeIntentParser.parse(command) != null ||
             com.example.ai.DirectDeviceCommand.parsePlan(command) != null ||
             com.example.ai.JarvisCapabilityManifest.isRequest(command) ||
@@ -897,6 +901,14 @@ class OnlineBackgroundVoiceService : Service() {
             } else returnToWake("Listening for Hey JARVIS")
             return
         }
+        if (selection != null) {
+            prefs.update { it.selectAssistant(selection) }
+            PreloadedAckPlayer.selectVoice(this, prefs.settings.value.geminiTtsVoice)
+            returnToWake("${selection.name} mode selected")
+            return
+        }
+        val current = prefs.settings.value
+        if (current.selectTaskPersona(command) != current) prefs.update { it.selectTaskPersona(command) }
         validatedStage?.let(::voiceStage)
         com.example.ai.OmegaSupremeOrchestrator.recordVoiceInput()
         voiceStage("Command transcript captured; AI request started")

@@ -1,31 +1,18 @@
 package com.example.cognitive
 
 import kotlinx.coroutines.*
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 
-/**
- * Unified Dual-Core Cognitive Brain for JARVIS (System 1) & FRIDAY (System 2).
- * Implements F.R.I.D.A.Y.'s 7-Stage Cognitive Cycle natively on Android with
- * zero-billing model fallback (gemini-3.1-flash-lite -> gemma-4-26b-a4b).
- */
+/** A bounded task-local cognitive helper. All model requests must use an injected shared quota route. */
+@Suppress("UNUSED_PARAMETER")
 class FridayCognitiveCore(
-    private val geminiApiKey: String,
+    geminiApiKey: String,
     private val searchRouter: FreeTriSourceSearchRouter,
-    private val primaryModel: String = "gemini-3.1-flash-lite",
-    private val fallbackModel: String = "gemma-4-26b-a4b"
+    primaryModel: String = "gemini-3.1-flash-lite",
+    fallbackModel: String = "gemma-4-26b-a4b",
+    private val sharedGenerate: (suspend (String, String) -> String)? = null
 ) {
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .build()
-
     private val associativeMemory = ConcurrentHashMap<String, CognitiveMemoryNode>()
 
     fun seedMemory(key: String, value: String) {
@@ -64,6 +51,8 @@ class FridayCognitiveCore(
         onStageUpdate: (String) -> Unit = {}
     ): CognitiveTrace = withContext(Dispatchers.IO) {
         val startMs = System.currentTimeMillis()
+        checkNotNull(sharedGenerate) { "FRIDAY shared quota route is not configured; use the app's existing AI repository." }
+        associativeMemory.clear()
 
         // Stage 1: Associative Memory Recall
         onStageUpdate("Recalling associative memory...")
@@ -93,7 +82,7 @@ class FridayCognitiveCore(
                 systemPath = "SYSTEM_1_FAST",
                 subGoalsExecuted = listOf("Direct ${bundle.engineUsed} Lookup"),
                 citations = bundle.citations,
-                confidenceScore = 0.92,
+                confidenceScore = 0.0, // No measured calibration; zero denotes unknown.
                 finalAnswer = answer,
                 latencyMs = System.currentTimeMillis() - startMs
             )
@@ -152,7 +141,7 @@ class FridayCognitiveCore(
             systemPath = "SYSTEM_2_COGNITIVE",
             subGoalsExecuted = subQueries,
             citations = allCitations.distinctBy { it.url }.take(6),
-            confidenceScore = confidence,
+            confidenceScore = 0.0, // Model self-rating is not measured confidence.
             finalAnswer = verifiedAnswer,
             latencyMs = System.currentTimeMillis() - startMs
         )
@@ -179,43 +168,11 @@ class FridayCognitiveCore(
         return parsed.ifEmpty { listOf(query) }
     }
 
-    private suspend fun generateWithQuotaFallback(systemInstruction: String, userPrompt: String): String =
-        withContext(Dispatchers.IO) {
-            callGenerateContent(primaryModel, systemInstruction, userPrompt)
-                ?: callGenerateContent(fallbackModel, systemInstruction, userPrompt)
-                ?: "క్షమించండి, ప్రస్తుతం AI మోడల్స్ అందుబాటులో లేవు. దయచేసి కొద్దిసేపటి తర్వాత మళ్లీ ప్రయత్నించండి."
-        }
-
-    private fun callGenerateContent(modelId: String, systemInstruction: String, userPrompt: String): String? =
-        runCatching {
-            val url = "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$geminiApiKey"
-            val payload = JSONObject().apply {
-                put("systemInstruction", JSONObject().apply {
-                    put("parts", JSONArray().put(JSONObject().put("text", systemInstruction)))
-                })
-                put("contents", JSONArray().put(JSONObject().apply {
-                    put("role", "user")
-                    put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
-                }))
-            }.toString()
-
-            val request = Request.Builder()
-                .url(url)
-                .post(payload.toRequestBody("application/json".toMediaType()))
-                .build()
-
-            httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return null
-                val body = response.body?.string() ?: return null
-                JSONObject(body)
-                    .getJSONArray("candidates")
-                    .getJSONObject(0)
-                    .getJSONObject("content")
-                    .getJSONArray("parts")
-                    .getJSONObject(0)
-                    .getString("text")
-            }
-        }.getOrNull()
+    private suspend fun generateWithQuotaFallback(systemInstruction: String, userPrompt: String): String {
+        val generate = checkNotNull(sharedGenerate) { "Shared quota-governed model route required" }
+        return generate(systemInstruction, userPrompt).takeIf { it.isNotBlank() }
+            ?: error("Shared model route returned no response")
+    }
 
     private fun parseVerificationJson(raw: String, fallback: String): Pair<Double, String> = runCatching {
         val jsonSlice = raw.substringAfter("{").substringBeforeLast("}")
@@ -226,7 +183,8 @@ class FridayCognitiveCore(
     }.getOrElse { 0.85 to fallback }
 
     private fun consolidateMemory(query: String, response: String) {
-        seedMemory(query.take(45), response.take(240))
+        // Do not retain personal utterances or answers across tasks.
+        associativeMemory.clear()
     }
 
     private fun buildSystemPrompt(mode: AssistantPersonaMode, memory: String): String {

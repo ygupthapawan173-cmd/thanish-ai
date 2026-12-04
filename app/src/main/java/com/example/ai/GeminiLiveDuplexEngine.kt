@@ -255,7 +255,8 @@ class GeminiLiveDuplexEngine(
     private val liveTool: (suspend (String, JSONObject, () -> Boolean) -> LocalRouteResult?)? = null,
     private val requireConfirmedWakeCommand: () -> Boolean = { false },
     private val playbackGainProvider: () -> Float = { 1f },
-    private val onBufferedCommand: ((ByteArray) -> Unit)? = null
+    private val onBufferedCommand: ((ByteArray) -> Unit)? = null,
+    private val personaProvider: () -> com.example.cognitive.AssistantPersonaMode = { com.example.cognitive.AssistantPersonaMode.JARVIS }
 ) {
     private val appContext = context.applicationContext
     private val httpClient = OkHttpClient.Builder()
@@ -431,6 +432,7 @@ class GeminiLiveDuplexEngine(
         runCatching { liveToolEnabledProvider() }.getOrDefault(false)
 
     private fun liveInstruction(): String = CreatorIdentity.SYSTEM_CONTEXT +
+        com.example.cognitive.FridayInteractionPolicy.instruction(personaProvider()).let { if (it.isBlank()) "" else "\n$it" } +
         "\n" + com.example.voice.VoiceSpeechPolicy.liveLanguageInstruction(languageProvider()) +
         " " + com.example.voice.VoiceSpeechPolicy.transcriptionInstruction(languageProvider()) +
         " The local wake acknowledgement is already spoken. Listen for the user's actual command immediately; never require the user to say speak or talk first. Do not answer silence or echo. Preserve names, numbers and action order. Answer ordinary conversation directly in the user's language without device tools. " +

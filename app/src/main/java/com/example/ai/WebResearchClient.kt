@@ -617,28 +617,25 @@ internal class WebResearchClient(private val context: Context? = null) {
         val key = java.security.MessageDigest.getInstance("SHA-256")
             .digest((cleanQuery + "|" + original + "|" + allowUnlinkedSnippets + "|" + multiSource + "|" + tinyFishKey.isNotBlank()).toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
         val now = android.os.SystemClock.elapsedRealtime()
+        val refresh = SmartAiTaskRouter.isExplicitSearchRefresh(original.ifBlank { cleanQuery })
         synchronized(keylessCache) {
             keylessCache.entries.removeAll { it.value.expiresAt <= now }
             if (MasterIntelligenceCore.currentResources().lowMemory) {
                 while (keylessCache.size > 4) keylessCache.remove(keylessCache.keys.first())
             }
-            keylessCache[key]?.let { return@withContext Result.success(it.value) }
+            if (!refresh) keylessCache[key]?.let { return@withContext Result.success(it.value) }
         }
         val indexQuery = SmartAiTaskRouter.englishIndexSearchQuery(original.ifBlank { cleanQuery })
             ?: SmartAiTaskRouter.englishIndexSearchQuery(cleanQuery)
         val scopeQuery = indexQuery ?: cleanQuery
-        val englishOnly = setOf("GDELT", "Wikipedia")
         // Google News accepts Unicode queries. Preserve the safe original Telugu query.
-        val order = authorizedSearchEngineOrder(indexQuery ?: cleanQuery)
-            .filter { it !in englishOnly || indexQuery != null }
+        val groups = authorizedSearchGroups(indexQuery ?: cleanQuery)
         val unicodeQuery = if (indexQuery == null && SmartAiTaskRouter.safeAutomaticVoiceSearch(original))
             original else cleanQuery
         val marketDate = currentMarketDate()
         val gathered = mutableListOf<WebResearchResult>()
         var last: Throwable = IOException("Search returned no grounding sources")
         val result = withTimeoutOrNull(if (multiSource) 23_000L else 17_000L) {
-            val groups = (if (tinyFishKey.isNotBlank() && SmartAiTaskRouter.safeAutomaticVoiceSearch(original.ifBlank { cleanQuery }))
-                listOf(listOf("TinySearch")) else emptyList()) + order.chunked(3) + listOf(searchEngineOrder(indexQuery ?: cleanQuery).filter { it != "Google WebView" && it != "Google News RSS" && (it !in englishOnly || indexQuery != null) }.take(2)).filter { it.isNotEmpty() }
             for (group in groups) {
                 coroutineScope {
                     val results = Channel<Pair<String, Result<WebResearchResult>>>(group.size)
@@ -729,7 +726,7 @@ internal class WebResearchClient(private val context: Context? = null) {
             sources, chosen.joinToString(" + ") { it.engineUsed },
             evidenceSufficient = !insufficient
         )
-        if (sources.isNotEmpty() && !insufficient) synchronized(keylessCache) {
+        if (!refresh && sources.isNotEmpty() && !insufficient) synchronized(keylessCache) {
             val ttl = searchCacheTtlMs(scopeQuery, sources)
             keylessCache[key] = CachedSearch(android.os.SystemClock.elapsedRealtime() + ttl, combined)
             val limit = if (MasterIntelligenceCore.currentResources().lowMemory) 4 else 24
@@ -969,6 +966,10 @@ internal class WebResearchClient(private val context: Context? = null) {
         // browser command; public RSS and supported grounding are separate paths.
         internal fun authorizedSearchEngineOrder(query: String): List<String> =
             searchEngineOrder(query).filter { it == "Google News RSS" }.ifEmpty { listOf("Google News RSS") }
+
+        // Google-only automatic public search: no unauthorized browser scraping or alternate provider fallback.
+        internal fun authorizedSearchGroups(query: String): List<List<String>> =
+            authorizedSearchEngineOrder(query).distinct().chunked(3)
 
         internal fun searchEngineOrder(query: String): List<String> {
             val q = query.lowercase(java.util.Locale.ROOT)

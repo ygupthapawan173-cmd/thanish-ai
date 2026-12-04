@@ -65,8 +65,32 @@ data class OmegaSettings(
     val privatePriorityAlerts: Boolean = false,
     val silentExecution: Boolean = false,
     val nightWhisperEnabled: Boolean = false,
-    val tinyFishApiKey: String = ""
+    val tinyFishApiKey: String = "",
+    val assistantSelection: com.example.cognitive.AssistantSelection = com.example.cognitive.AssistantSelection.JARVIS,
+    val activePersona: com.example.cognitive.AssistantPersonaMode = com.example.cognitive.AssistantPersonaMode.JARVIS,
+    val savedJarvisVoice: String = ""
 ) {
+    fun selectAssistant(selection: com.example.cognitive.AssistantSelection): OmegaSettings {
+        val target = when (selection) {
+            com.example.cognitive.AssistantSelection.JARVIS -> com.example.cognitive.AssistantPersonaMode.JARVIS
+            com.example.cognitive.AssistantSelection.FRIDAY -> com.example.cognitive.AssistantPersonaMode.FRIDAY
+            com.example.cognitive.AssistantSelection.AUTO -> activePersona
+        }
+        return withPersona(target).copy(assistantSelection = selection)
+    }
+
+    fun selectTaskPersona(text: String): OmegaSettings =
+        if (assistantSelection == com.example.cognitive.AssistantSelection.AUTO)
+            withPersona(com.example.cognitive.FridayInteractionPolicy.personaForTask(text)) else this
+
+    private fun withPersona(target: com.example.cognitive.AssistantPersonaMode): OmegaSettings {
+        if (target == activePersona) return this
+        val jarvis = if (activePersona == com.example.cognitive.AssistantPersonaMode.JARVIS)
+            geminiTtsVoice else savedJarvisVoice.ifBlank { "Puck" }
+        return copy(activePersona = target, savedJarvisVoice = jarvis,
+            geminiTtsVoice = if (target == com.example.cognitive.AssistantPersonaMode.FRIDAY) "Aoede" else jarvis)
+    }
+
     fun effectiveGeminiKey(): String = if (geminiEnabled) geminiApiKey.trim() else ""
 
     fun activeChatModel(): String = geminiChatModel.trim().ifEmpty { AiProvider.GEMINI.defaultChatModel }
@@ -118,7 +142,17 @@ class OmegaPreferences(context: Context) {
             autoSpeak = prefs.getBoolean(KEY_AUTO_SPEAK, true),
             voicePlaybackSpeed = prefs.getFloat("voice_playback_speed", 1f).takeIf { it.isFinite() }?.coerceIn(0.8f, 1.2f) ?: 1f,
             continuousConversation = prefs.getBoolean("v113_continuous_conversation", false),
-            geminiTtsVoice = com.example.voice.VoiceSpeechPolicy.geminiVoice(prefs.getString("gemini_tts_voice", "Puck").orEmpty()),
+            geminiTtsVoice = if (prefs.getString("assistant_selection_v115", null) == "FRIDAY" ||
+                (prefs.getString("assistant_selection_v115", null) == "AUTO" && prefs.getString("active_persona_v115", null) == "FRIDAY")) "Aoede"
+            else com.example.voice.VoiceSpeechPolicy.geminiVoice(prefs.getString("gemini_tts_voice", "Puck").orEmpty()),
+            assistantSelection = com.example.cognitive.AssistantSelection.fromStored(prefs.getString("assistant_selection_v115", null)),
+            activePersona = when (prefs.getString("assistant_selection_v115", null)) {
+                "FRIDAY" -> com.example.cognitive.AssistantPersonaMode.FRIDAY
+                "AUTO" -> com.example.cognitive.AssistantPersonaMode.entries.firstOrNull { it.name == prefs.getString("active_persona_v115", null) }
+                    ?: com.example.cognitive.AssistantPersonaMode.JARVIS
+                else -> com.example.cognitive.AssistantPersonaMode.JARVIS
+            },
+            savedJarvisVoice = prefs.getString("jarvis_voice_before_friday_v115", "").orEmpty(),
             offlineVoicePreferred = prefs.getBoolean("offline_voice_preferred", false),
 
             languageTag = prefs.getString(KEY_LANGUAGE, "auto") ?: "auto",
@@ -177,6 +211,7 @@ class OmegaPreferences(context: Context) {
         val requested = transform(old)
         val u = requested.copy(assistantName = "JARVIS V1000 • OMEGA CORE", activeProvider = AiProvider.GEMINI,
             freeModelPriority = true, allowPaidModels = false, tinyFishApiKey = old.tinyFishApiKey,
+            geminiTtsVoice = if (requested.activePersona == com.example.cognitive.AssistantPersonaMode.FRIDAY) "Aoede" else requested.geminiTtsVoice,
             customWakePhrase = com.example.voice.AudioCapturePolicy.normalizeCustomWake(requested.customWakePhrase))
         val geminiEnc = keepOrProtect(u.geminiApiKey, old.geminiApiKey, KEY_GEMINI_KEY)
         val releaseTokEnc = keepOrProtect(u.releaseAuthToken, old.releaseAuthToken, KEY_RELEASE_TOKEN)
@@ -201,6 +236,9 @@ class OmegaPreferences(context: Context) {
             .putFloat("voice_playback_speed", u.voicePlaybackSpeed.takeIf { it.isFinite() }?.coerceIn(0.8f, 1.2f) ?: 1f)
             .putBoolean("v113_continuous_conversation", u.continuousConversation)
             .putString("gemini_tts_voice", u.geminiTtsVoice)
+            .putString("assistant_selection_v115", u.assistantSelection.name)
+            .putString("active_persona_v115", u.activePersona.name)
+            .putString("jarvis_voice_before_friday_v115", u.savedJarvisVoice)
             .putBoolean("offline_voice_preferred", u.offlineVoicePreferred)
             .remove("english_voice_pack")
             .remove("offline_english_speaker")

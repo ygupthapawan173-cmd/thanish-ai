@@ -40,6 +40,7 @@ object SmartAiTaskRouter {
     internal fun localUtilityAnswer(raw: String, configuredLanguage: String, webEnabled: Boolean, geminiEnabled: Boolean): String? {
         val q = raw.trim().replace(searchWakePrefix, "").trim()
         val locale = MasterAiBrain.detectResponseLanguage(q, configuredLanguage)
+        com.example.cognitive.FridayTaskEngines.localReply(q, locale == "te-IN")?.let { return it }
         return OmegaSupremeOrchestrator.localAnswer(q, locale, webEnabled, geminiEnabled)
     }
 
@@ -90,6 +91,9 @@ object SmartAiTaskRouter {
         explicitPublicSearchQuery(raw) ?: raw.trim().replace(searchWakePrefix, "")
             .replace(Regex("(?i)^(?:please search (?:the web )?for|search (?:the web )?for|google search for|వెబ్‌లో వెతుకు|సెర్చ్ చేయి)\\s+"), "")
             .replace(Regex("\\s+"), " ").trim().take(400)
+
+    internal fun isExplicitSearchRefresh(query: String): Boolean =
+        Regex("""(?i)\b(?:refresh|recheck|check again|right now|live now)\b|మళ్లీ|మళ్ళీ|ఇప్పుడే|మరలా""").containsMatchIn(query)
 
     // A voice lookup is public information, not a request to inspect the user's phone.
     internal fun safeAutomaticVoiceSearch(raw: String): Boolean {
@@ -211,7 +215,7 @@ object SmartAiTaskRouter {
                 target = RouteTarget.ANDROID_DIRECT_EXECUTION,
                 preferredModel = "android-direct",
                 fallbackModels = emptyList(),
-                reason = "Explicit Android device control executed directly"
+                reason = "Explicit Android device control selected; execution outcome not yet verified"
             )
         }
 
@@ -230,7 +234,8 @@ object SmartAiTaskRouter {
                 else -> RouteTarget.OFFICIAL_GEMINI_FREE_TIER
             }
             val models = if (plan.requiresWebSearch || plan.prefersDeepResearch) {
-                (if (allowPaidModels) policy.requestedSearchOrder else policy.freeSearchOrder).filter { policy.runtimeEligible(it) }
+                // The execution pipeline explicitly restricts grounding to free models.
+                policy.freeSearchOrder.filter { policy.runtimeEligible(it) }
             } else policy.rankForTask(plan, available, publish = false)
             return SmartRouteResult(target, models.firstOrNull().orEmpty(), models.drop(1),
                 "Gemini capability and free-quota routing; authenticated discovery required")

@@ -11,7 +11,7 @@ import org.json.JSONObject
 class DualCoreVoiceBridge(
     val cognitiveCore: FridayCognitiveCore,
     private val onDeviceHardwareCommand: suspend (action: String, target: String) -> String = { _, _ ->
-        "Device action routed."
+        "Device action unavailable: no executor configured; nothing was executed."
     }
 ) {
     private val _activeMode = MutableStateFlow(AssistantPersonaMode.JARVIS)
@@ -125,7 +125,7 @@ class DualCoreVoiceBridge(
                     onStageUpdate = { status -> _stageStatus.value = status }
                 )
                 _latestCitations.value = trace.citations
-                _stageStatus.value = "${trace.systemPath} • ${(trace.confidenceScore * 100).toInt()}% • ${trace.latencyMs}ms"
+                _stageStatus.value = "${trace.systemPath} • confidence not calibrated • ${trace.latencyMs}ms"
                 trace.finalAnswer
             }
             "android_device_control" -> {

@@ -129,6 +129,8 @@ object ApiSlotSelectionPolicy {
 class ApiSlotManager(context: Context, private val preferences: OmegaPreferences) {
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private data class RoutingSnapshot(val raw: String, val slots: List<ApiSlot>, val atMs: Long)
+    private var routingSnapshot: RoutingSnapshot? = null
     private val _slots = MutableStateFlow(loadSlots())
     private val slotListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == KEY_SLOTS_JSON) _slots.value = loadSlots()
@@ -147,7 +149,10 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
         prefs.registerOnSharedPreferenceChangeListener(slotListener)
     }
 
-    fun close() { prefs.unregisterOnSharedPreferenceChangeListener(slotListener) }
+    fun close() {
+        prefs.unregisterOnSharedPreferenceChangeListener(slotListener)
+        synchronized(SLOT_LOCK) { routingSnapshot = null }
+    }
 
     @Synchronized
     fun reloadFromSettingsIfNeeded() {
@@ -261,9 +266,22 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
         }
     }
 
+    // Reuse a recent decoded snapshot only while the persisted encrypted JSON is identical.
+    // Every mutation continues to read current storage; failed/empty decryptions are never cached.
+    private fun loadSlotsForRouting(): List<ApiSlot> = synchronized(SLOT_LOCK) {
+        val raw = prefs.getString(KEY_SLOTS_JSON, "").orEmpty()
+        val now = android.os.SystemClock.elapsedRealtime()
+        routingSnapshot?.takeIf { it.raw == raw && now - it.atMs in 0L until 2_000L }
+            ?.let { return@synchronized it.slots }
+        val decoded = loadSlots(raw)
+        routingSnapshot = if (decoded.isNotEmpty() && decoded.all { it.apiKey.isNotBlank() })
+            RoutingSnapshot(raw, decoded, now) else null
+        decoded
+    }
+
     fun getOrderedChatSlots(): List<ApiSlot> {
         val s = preferences.settings.value
-        val baseList = loadSlots().also { _slots.value = it }
+        val baseList = loadSlotsForRouting().also { _slots.value = it }
         if (!s.geminiEnabled) return emptyList()
         return ApiSlotSelectionPolicy.selectChatSlots(
             slots = baseList.filter { it.provider == SlotProvider.GEMINI },
@@ -302,8 +320,7 @@ class ApiSlotManager(context: Context, private val preferences: OmegaPreferences
         _slots.value = list.toList()
     }
 
-    private fun loadSlots(): List<ApiSlot> {
-        val raw = prefs.getString(KEY_SLOTS_JSON, "").orEmpty()
+    private fun loadSlots(raw: String = prefs.getString(KEY_SLOTS_JSON, "").orEmpty()): List<ApiSlot> {
         if (raw.isBlank()) return emptyList()
         return runCatching {
             val arr = JSONArray(raw)

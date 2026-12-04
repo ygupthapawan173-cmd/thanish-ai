@@ -148,6 +148,14 @@ fun SettingsTabScreen(
             item {
                 val s = uiState.settings
                 Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(horizontal = 14.dp, vertical = 6.dp)) {
+                    Text("Assistant mode • ${s.activePersona.displayName}", color = OmegaColors.IceWhite, fontSize = 14.sp)
+                    com.example.cognitive.AssistantSelection.entries.forEach { mode ->
+                        FilterChip(selected = s.assistantSelection == mode,
+                            onClick = { viewModel.updateSettings { it.selectAssistant(mode) } },
+                            label = { Text(mode.name) })
+                    }
+                    Text("Existing Hey JARVIS wake • AUTO selects on routed tasks",
+                        color = OmegaColors.MutedSlate, fontSize = 11.sp)
                     BrainToggleRow("Gemini API", s.geminiEnabled) { enabled -> viewModel.setGeminiEnabled(enabled) }
                     BrainToggleRow("Smart AI Intelligence", s.webSearchGrounding && s.deepResearchEnabled) { enabled ->
                         viewModel.updateSettings { it.copy(webSearchGrounding = enabled, deepResearchEnabled = enabled) }
