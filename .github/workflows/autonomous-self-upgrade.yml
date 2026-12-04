@@ -144,12 +144,15 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+    outputs:
+      base_sha: ${{ steps.proposal.outputs.base_sha }}
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ needs.diagnose.outputs.base_sha || (github.ref == 'refs/heads/main' && 'v115-omega-brain' || github.sha) }}
           persist-credentials: false
       - name: FRIDAY reviewed proposal or read-only source analysis (no execution or push)
+        id: proposal
         env:
           GEMINI_FREE_API_KEY: ${{ secrets.GEMINI_FREE_API_KEY }}
           LLM_GATEWAY_API_KEY: ${{ secrets.LLM_GATEWAY_API_KEY }}
@@ -361,6 +364,7 @@ jobs:
           PYTHON
           if [[ -f "$RUNNER_TEMP/friday-candidate.diff" ]]; then
             git apply --check --index "$RUNNER_TEMP/friday-candidate.diff"
+            echo "base_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           fi
           # The generated code is never applied, executed, committed, or pushed in this job.
       - uses: actions/upload-artifact@v6
@@ -381,6 +385,106 @@ jobs:
           path: ${{ runner.temp }}/friday-source-review.json
           retention-days: 3
           if-no-files-found: error
+
+  proposal_preflight:
+    needs: propose
+    if: needs.propose.result == 'success' && inputs.review_source == '' && needs.propose.outputs.base_sha != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.propose.outputs.base_sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: FRIDAY-owner-review-candidate
+          path: ${{ runner.temp }}/friday-preflight
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '8.11.1'
+          cache-disabled: true
+      - name: Provision Android and offline wake assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-36' 'build-tools;35.0.0' 'platform-tools'
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y ffmpeg; }
+          bash ci/provision-neural-wake.sh
+      - name: Verify proposed code without publish permissions or provider secrets
+        id: preflight
+        env:
+          BASE_SHA: ${{ needs.propose.outputs.base_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$BASE_SHA" =~ ^[a-f0-9]{40}$ && "$(git rev-parse HEAD)" == "$BASE_SHA" ]]
+          python3 - <<'PYTHON'
+          import hashlib, json, os, re
+          from pathlib import Path
+          root = Path(os.environ['RUNNER_TEMP']) / 'friday-preflight'
+          diff = root / 'friday-candidate.diff'
+          receipt = root / 'friday-proposal-receipt.json'
+          if not 0 < diff.stat().st_size <= 30000 or not 0 < receipt.stat().st_size <= 16000:
+              raise SystemExit('Candidate artifact size rejected.')
+          data = json.loads(receipt.read_text(encoding='utf-8'))
+          if (data.get('base_sha') != os.environ['BASE_SHA'] or
+                  data.get('patch_sha256') != hashlib.sha256(diff.read_bytes()).hexdigest()):
+              raise SystemExit('Candidate receipt mismatch.')
+          PYTHON
+          git show "$BASE_SHA:ci/qa-recovery-policy.py" > "$RUNNER_TEMP/trusted-preflight-policy.py"
+          git apply --check --index "$RUNNER_TEMP/friday-preflight/friday-candidate.diff"
+          git apply --index "$RUNNER_TEMP/friday-preflight/friday-candidate.diff"
+          JARVIS_VALIDATE_STAGED=1 python3 -I "$RUNNER_TEMP/trusted-preflight-policy.py"
+          expected_tree=$(git write-tree)
+          python3 ci/check-v113-master-source.py
+          python3 ci/check-level6-sql.py
+          python3 -m unittest discover -s ci -p 'test_*.py'
+          result=0
+          gradle :app:compileDebugKotlin :app:testDebugUnitTest :app:assembleDebugAndroidTest --no-daemon --stacktrace > "$RUNNER_TEMP/friday-preflight-gradle.log" 2>&1 || result=$?
+          JARVIS_VALIDATE_STAGED=1 python3 -I "$RUNNER_TEMP/trusted-preflight-policy.py"
+          git diff --quiet -- app/src/main/java app/src/test ci .github app/build.gradle.kts gradle/libs.versions.toml
+          [[ "$(git write-tree)" == "$expected_tree" ]]
+          PREFLIGHT_EXIT="$result" VERIFIED_TREE="$expected_tree" python3 - <<'PYTHON'
+          import hashlib, json, os, runpy
+          from pathlib import Path
+          root = Path(os.environ['RUNNER_TEMP'])
+          policy = runpy.run_path(str(root / 'trusted-preflight-policy.py'))
+          with (root / 'friday-preflight-gradle.log').open('rb') as log:
+              log.seek(max(0, log.seek(0, 2) - 2_000_000))
+              locations = policy['compiler_locations'](log.read().decode('utf-8', errors='replace'))
+          code = int(os.environ['PREFLIGHT_EXIT'])
+          report = {'base_sha': os.environ['BASE_SHA'],
+                    'patch_sha256': hashlib.sha256((root / 'friday-preflight/friday-candidate.diff').read_bytes()).hexdigest(),
+                    'candidate_tree': os.environ['VERIFIED_TREE'],
+                    'gradle_exit_code': code, 'compiler_locations': locations,
+                    'verification': 'compile_and_unit_tests_passed' if code == 0 else 'gradle_failed',
+                    'device_tests_executed': False, 'published': False}
+          (root / 'friday-preflight-report.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
+              summary.write('## FRIDAY proposal preflight\n\n' + report['verification'] +
+                            '\n\nOwner review and separate release verification remain required. No code pushed.\n')
+          PYTHON
+          if (( result != 0 )); then
+            echo '::error::Candidate compile or unit tests failed; see bounded preflight report.'
+            exit "$result"
+          fi
+      - uses: actions/upload-artifact@v6
+        if: always() && steps.preflight.outcome != 'skipped'
+        with:
+          name: FRIDAY-proposal-preflight-report
+          path: ${{ runner.temp }}/friday-preflight-report.json
+          retention-days: 3
+          if-no-files-found: ignore
 
   authorized_captions:
     if: github.event_name == 'workflow_dispatch' && inputs.failed_run_id == '' && inputs.review_source == '' && inputs.caption_track != '' && github.ref == 'refs/heads/v115-omega-brain'
