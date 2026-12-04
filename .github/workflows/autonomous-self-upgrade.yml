@@ -225,6 +225,7 @@ jobs:
     outputs:
       base: ${{ steps.base.outputs.sha }}
       selected: ${{ steps.verify.outputs.selected }}
+      verified_tree: ${{ steps.verify.outputs.verified_tree }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -315,6 +316,7 @@ jobs:
               fi
               git diff --cached --check
             fi
+            expected_tree=$(git write-tree)
             echo "Round $round of 3: compile and regressions"
             if python3 ci/check-v113-master-source.py &&
                python3 ci/check-level6-sql.py &&
@@ -323,6 +325,8 @@ jobs:
               if [[ "$index" != 0 && "$(git diff --cached --name-only)" != "$allowed" ]]; then
                 exit 1
               fi
+              [[ "$(git write-tree)" == "$expected_tree" ]] || { echo "::error::Candidate index changed during verification"; exit 1; }
+              echo "verified_tree=$expected_tree" >> "$GITHUB_OUTPUT"
               echo "selected=$index" >> "$GITHUB_OUTPUT"
               exit 0
             fi
@@ -348,37 +352,65 @@ jobs:
         env:
           BASE_SHA: ${{ needs.verify.outputs.base }}
           SELECTED: ${{ needs.verify.outputs.selected }}
+          VERIFIED_TREE: ${{ needs.verify.outputs.verified_tree }}
+          REVIEWED_BASE: ${{ inputs.reviewed_base || github.event.client_payload.reviewed_base || '' }}
+          REVIEWED_PATCH_SHA256: ${{ inputs.reviewed_patch_sha256 || github.event.client_payload.reviewed_patch_sha256 || '' }}
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$BASE_SHA" =~ ^[a-f0-9]{40}$ && "$(git rev-parse HEAD)" == "$BASE_SHA" ]]
+          [[ "$BASE_SHA" =~ ^[a-f0-9]{40}$ && "$(git rev-parse HEAD)" == "$BASE_SHA" && "$REVIEWED_BASE" == "$BASE_SHA" && "$VERIFIED_TREE" =~ ^[a-f0-9]{40}$ ]]
           python3 - <<'PY'
-          import json, os
+          import hashlib, json, os
           from pathlib import Path
           event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
           raw = event.get("inputs", {}).get("patches") or event.get("client_payload", {}).get("patches") or []
           patches = json.loads(raw) if isinstance(raw, str) else raw
           selected = int(os.environ["SELECTED"])
-          assert isinstance(patches, list) and 1 <= selected <= len(patches) <= 3
+          assert isinstance(patches, list) and selected == 1 and len(patches) == 1
           patch = patches[selected - 1]
           assert isinstance(patch, str) and 0 < len(patch.encode()) <= 30000
-          (Path(os.environ["RUNNER_TEMP"]) / "verified.diff").write_text(patch)
+          assert hashlib.sha256(patch.encode()).hexdigest() == os.environ["REVIEWED_PATCH_SHA256"]
+          (Path(os.environ["RUNNER_TEMP"]) / "verified.diff").write_text(patch, encoding="utf-8")
           PY
           git apply --check --index "$RUNNER_TEMP/verified.diff"
           git apply --index "$RUNNER_TEMP/verified.diff"
           [[ "$(git diff --cached --name-only)" == app/src/main/java/com/example/ai/FinancialPulseEngine.kt ]]
           [[ -z "$(git diff --cached --summary)" ]]
           git diff --cached --check
-      - name: Commit verified change and dispatch APK build
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+          [[ "$(git write-tree)" == "$VERIFIED_TREE" ]]
+      - name: Commit verified change and prepare reviewed rollback
         shell: bash
         run: |
           set -euo pipefail
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git commit -m 'fix: verified autonomous evolution'
+          python3 - <<'PYTHON'
+          import hashlib, json, os, subprocess
+          from pathlib import Path
+          rel = "app/src/main/java/com/example/ai/FinancialPulseEngine.kt"
+          patch = subprocess.check_output(["git", "diff", "--no-ext-diff", "HEAD", "HEAD^", "--", rel], text=True)
+          if not patch or len(patch.encode()) > 30000:
+              raise SystemExit("Rollback candidate invalid; nothing pushed.")
+          root = Path(os.environ["RUNNER_TEMP"])
+          (root / "friday-rollback.json").write_text(json.dumps([patch]), encoding="utf-8")
+          (root / "friday-rollback-receipt.json").write_text(json.dumps({"base_sha": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(), "patch_sha256": hashlib.sha256(patch.encode()).hexdigest(), "path": rel}, indent=2), encoding="utf-8")
+          PYTHON
+      - uses: actions/upload-artifact@v6
+        with:
+          name: FRIDAY-reviewed-rollback
+          path: |
+            ${{ runner.temp }}/friday-rollback.json
+            ${{ runner.temp }}/friday-rollback-receipt.json
+          retention-days: 30
+          if-no-files-found: error
+      - name: Push verified change and dispatch APK build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
           gh auth setup-git
           git push origin HEAD:refs/heads/v115-omega-brain
           # Token-authenticated pushes do not trigger ordinary push workflows.

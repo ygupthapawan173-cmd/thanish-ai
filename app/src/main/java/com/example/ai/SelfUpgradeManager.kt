@@ -7,8 +7,8 @@ import java.util.Locale
 
 /**
  * Source repair and signed release installation are distinct capabilities.
- * APKs have no source checkout or authorized code-writing backend. Keep this
- * request read-only until such a backend is explicitly provisioned.
+ * APKs have no source checkout or repository write credential. Source repair
+ * uses a separate owner-reviewed Evolution workflow; voice requests stay read-only.
  */
 object SelfUpgradeManager {
     fun isUpgradeTrigger(text: String): Boolean {
@@ -30,11 +30,11 @@ object SelfUpgradeManager {
         return if (telugu) {
             val evidence = if (hasRecordedIssue) "డయాగ్నస్టిక్స్‌లో గతంలో నమోదైన సమస్య ఉంది. " else
                 "చివరి exception నమోదు కాలేదు; అన్ని సమస్యలు పరిష్కారమయ్యాయని దీని అర్థం కాదు. "
-            evidence + "సోర్స్ కోడ్ మార్చడానికి లేదా GitHubకి పుష్ చేయడానికి అనుమతించిన backend లేదు. ఏ కోడ్ మార్పూ జరగలేదు. Settingsలో Diagnostics లేదా Updateలో owner-reviewed Evolution CI తెరవండి."
+            evidence + "ఈ voice request సోర్స్ కోడ్ మార్చదు లేదా GitHubకి పుష్ చేయదు. ఏ కోడ్ మార్పూ జరగలేదు. Settings > Updateలో owner-reviewed Evolution CI తెరవండి. Free Gemini secret configure చేసి proposal తయారు చేయవచ్చు; review, compile, tests తర్వాతే publish."
         } else {
             val evidence = if (hasRecordedIssue) "Diagnostics contains a previously recorded issue. " else
                 "No last exception is recorded; this does not prove the app is bug-free. "
-            evidence + "No authorized source-repair backend is configured. No code was changed or pushed. Open Diagnostics or the owner-reviewed Evolution CI in Settings > Update."
+            evidence + "No code was changed or pushed. Open the owner-reviewed Evolution CI in Settings > Update. A configured free Gemini project can propose a calculator patch; review, compilation and regression checks are required before publishing."
         }
     }
 
