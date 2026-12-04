@@ -16,6 +16,15 @@ class V113UpdateLifecycleTest {
         assertFalse(eligible("other.yml", "main", "workflow_dispatch"))
     }
 
+    @Test fun isolatedQaStatusIsSeparateFromReleaseStatus() {
+        val eligible = com.example.autonomous.SecureSelfUpdater.Companion::qaWorkflowRunEligible
+        assertTrue(eligible("build-apk.yml", "friday-ultimate-integration-398", "push"))
+        assertTrue(eligible("autonomous-self-upgrade.yml", "friday-ultimate-integration-398", "workflow_dispatch"))
+        assertFalse(eligible("build-apk.yml", "v115-omega-brain", "push"))
+        assertFalse(eligible("autonomous-self-upgrade.yml", "main", "repository_dispatch"))
+        assertFalse(eligible("other.yml", "friday-ultimate-integration-398", "push"))
+    }
+
     @Test fun workflowStatusDoesNotReportAnOldSuccessAsCurrentOrUnknownAsGreen() {
         val summary = com.example.autonomous.SecureSelfUpdater.Companion::workflowRunSummary
         assertEquals("#392 · running", summary(392, "in_progress", ""))

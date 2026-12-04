@@ -46,13 +46,17 @@ class SecureSelfUpdater(
         .build()
 
     /** Latest observed workflow status, not a prediction and not proof of device behavior. */
-    suspend fun latestWorkflowStatus(repoSlug: String, workflow: String, token: String): String? =
+    suspend fun latestWorkflowStatus(repoSlug: String, workflow: String, token: String, isolatedQa: Boolean = false): String? =
         withContext(Dispatchers.IO) {
             if (!UpdateTransferPolicy.validRepo(repoSlug) ||
                 workflow !in setOf("build-apk.yml", "autonomous-self-upgrade.yml")) return@withContext null
             kotlinx.coroutines.withTimeoutOrNull(5_000L) {
                 try {
-                    val query = if (workflow == "build-apk.yml") "?branch=v115-omega-brain&per_page=10" else "?per_page=20"
+                    val query = when {
+                        isolatedQa -> "?branch=friday-ultimate-integration-398&per_page=20"
+                        workflow == "build-apk.yml" -> "?branch=v115-omega-brain&per_page=10"
+                        else -> "?per_page=20"
+                    }
                     val req = Request.Builder()
                         .url("https://api.github.com/repos/$repoSlug/actions/workflows/$workflow/runs$query")
                         .addHeader("Accept", "application/vnd.github+json")
@@ -64,7 +68,12 @@ class SecureSelfUpdater(
                         // Skip isolated QA and unrelated runs rather than letting them mask the owner workflow.
                         val row = (0 until minOf(rows.length(), 20)).asSequence()
                             .mapNotNull { rows.optJSONObject(it) }
-                            .firstOrNull { workflowRunEligible(workflow, it.optString("head_branch"), it.optString("event")) }
+                            .firstOrNull {
+                                val branch = it.optString("head_branch")
+                                val event = it.optString("event")
+                                if (isolatedQa) qaWorkflowRunEligible(workflow, branch, event)
+                                else workflowRunEligible(workflow, branch, event)
+                            }
                             ?: return@awaitParsed null
                         val summary = workflowRunSummary(row.optInt("run_number"), row.optString("status"), row.optString("conclusion"))
                             ?: return@awaitParsed null
@@ -84,6 +93,11 @@ class SecureSelfUpdater(
                     event in setOf("workflow_dispatch", "repository_dispatch")
                 else -> false
             }
+
+        internal fun qaWorkflowRunEligible(workflow: String, branch: String, event: String): Boolean =
+            branch == "friday-ultimate-integration-398" &&
+                workflow in setOf("build-apk.yml", "autonomous-self-upgrade.yml") &&
+                event in setOf("push", "workflow_dispatch")
 
         internal fun workflowRunSummary(number: Int, status: String, conclusion: String): String? {
             if (number <= 0) return null

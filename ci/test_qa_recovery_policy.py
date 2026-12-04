@@ -55,6 +55,18 @@ class RecoveryPolicyTest(unittest.TestCase):
         self.assertEqual(m.repair_task([{"category": "bounded_source_repair", "locations": []}]), "")
         self.assertEqual(m.classify("build", "HTTP 429"), "provider_credentials_billing_or_quota")
 
+    def test_read_only_diagnosis_includes_test_and_protected_sources(self):
+        protected = "app/src/main/java/com/example/voice/MicLease.kt"
+        test = "app/src/test/java/com/example/ExampleTest.kt"
+        log = f"e: file:///runner/{protected}:12:4 private message\ne: file:///runner/{test}:9: more private text"
+        locations = m.compiler_locations(log)
+        self.assertEqual(locations, [(protected, 12, 4), (test, 9, 0)])
+        rows = [{"category": m.classify("build", log), "locations": locations}]
+        self.assertEqual(m.repair_disposition(rows), "protected_or_out_of_scope_source_review")
+        self.assertEqual(m.repair_task(rows), "")
+        self.assertEqual(m.repair_disposition([{"category": "bounded_source_repair", "locations": [(m.REPAIR_FILE, 3, 0)]}]), "insufficient_or_mixed_source_evidence")
+        self.assertEqual(m.repair_disposition([{"category": "bounded_source_repair", "locations": [(m.REPAIR_FILE, 3, 1)]}]), "owner_reviewed_utility_proposal")
+
     def test_multi_file_scope_and_candidate(self):
         second = "app/src/main/java/com/example/ai/OfflineUnitConverter.kt"
         self.assertTrue(m.checked_paths([m.REPAIR_FILE, second]))

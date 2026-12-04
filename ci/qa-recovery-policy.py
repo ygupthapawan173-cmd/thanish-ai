@@ -66,8 +66,9 @@ def severity(category):
 def compiler_locations(log):
     log = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", log)
     found = set()
-    for match in re.finditer(r"(?m)\be:\s+file://[^\n]*?\b(app/src/main/java/com/example/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.kt):(\d{1,7}):(\d{1,7})", log):
-        found.add((match[1], int(match[2]), int(match[3])))
+    pattern = r"(?m)\be:\s+file://[^\n]*?\b(app/src/(?:main|test|androidTest)/(?:java|kotlin)/com/example/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.kt):(\d{1,7})(?::(\d{1,7}))?"
+    for match in re.finditer(pattern, log):
+        found.add((match[1], int(match[2]), int(match[3] or 0)))
         if len(found) > 30:
             return []
     return sorted(found)
@@ -79,6 +80,15 @@ def repair_task(rows):
     if not locs or len(locs) > 8 or any(loc[0] not in REPAIR_FILES or loc[1] < 1 or loc[2] < 1 for loc in locs):
         return ""
     return "Inspect only these evidenced Kotlin compiler errors: " + ", ".join(f"{path}:{line}:{col}" for path, line, col in locs) + ". Preserve offline utility behavior. Return no changes if uncertain."
+
+def repair_disposition(rows):
+    if repair_task(rows):
+        return "owner_reviewed_utility_proposal"
+    if any(loc[0] not in REPAIR_FILES for row in rows for loc in row.get("locations", [])):
+        return "protected_or_out_of_scope_source_review"
+    if any(row.get("category") == "bounded_source_repair" for row in rows):
+        return "insufficient_or_mixed_source_evidence"
+    return "no_source_repair"
 
 def retry_eligible(rows, run_attempt):
     # Never retry a source, security, provider, mixed or unknown failure.
@@ -106,14 +116,15 @@ def diagnose_run():
         try:
             log = gh(f"repos/{repo}/actions/jobs/{job['id']}/logs")
             category = classify(name, log)
-            locations = compiler_locations(log) if category == "bounded_source_repair" else []
+            locations = compiler_locations(log)
         except (OSError, subprocess.SubprocessError, ValueError):
             category, locations = "logs_unavailable", []
         rows.append({"job": name, "category": category, "severity": severity(category), "locations": locations})
     task = repair_task(rows)
     retry = retry_eligible(rows, meta.get("run_attempt"))
     report = {"run": run, "base_sha": head, "failures": rows, "proposal_eligible": bool(task),
-              "retry_eligible": retry, "run_attempt": meta.get("run_attempt")}
+              "retry_eligible": retry, "run_attempt": meta.get("run_attempt"),
+              "repair_disposition": repair_disposition(rows)}
     path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "friday-bug-diagnosis.json"
     path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     with open(os.environ["GITHUB_OUTPUT"], "a") as out:
@@ -122,6 +133,7 @@ def diagnose_run():
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
         out.write("## FRIDAY bug diagnosis\n\n" + ("Bounded offline utility proposal eligible." if task else "No eligible automatic patch; inspect diagnosis artifact.") + "\n")
         out.write("One unchanged-source infrastructure retry eligible.\n" if retry else "No automatic retry eligible.\n")
+        out.write("Repair disposition: " + repair_disposition(rows) + "\n")
 def classify(name, log):
     log = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", log)
     low = log.lower()
@@ -136,7 +148,7 @@ def classify(name, log):
     if name in TECH:
         if any(x in low for x in ("signature mismatch", "signing certificate mismatch", "certificate sha256 mismatch", "keystore password was incorrect", "signer mismatch", "missing owner keystore")):
             return "signing_or_security_blocker"
-        if re.search(r"(?m)^.*?e:\s+file://[^\n]*app/src/main/java/com/example/[^\n]+\.kt:", log) or "Ack playback did not start or took more than 2 seconds" in log:
+        if re.search(r"(?m)^.*?e:\s+file://[^\n]*app/src/(?:main|test|androidTest)/(?:java|kotlin)/com/example/[^\n]+\.kt:", log) or "Ack playback did not start or took more than 2 seconds" in log:
             return "bounded_source_repair"
         # Never treat assertion failures, explicit test failures, or crashes as flaky infrastructure.
         if re.search(r"assertionerror|failures!!!|\bFAIL\b|app crashed|process crashed|compilation error|test failed", log, re.I):

@@ -66,6 +66,7 @@ import com.example.voice.VoiceEngineSelector
 import com.example.voice.VoiceInputController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.collectLatest
@@ -1444,11 +1445,15 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             val repo = "ygupthapawan173-cmd/thanish-ai"
             val token = preferences.settings.value.releaseAuthToken
             if (!automatic) {
-                val v115 = updater.latestWorkflowStatus(repo, "build-apk.yml", token)
-                val evolution = updater.latestWorkflowStatus(repo, "autonomous-self-upgrade.yml", token)
-                _uiState.update { it.copy(updateBuildSummary =
-                    "V115 APK CI: " + (v115 ?: "unavailable") +
-                    " • Evolution CI: " + (evolution ?: "no accessible run")) }
+                val v115 = async { updater.latestWorkflowStatus(repo, "build-apk.yml", token) }
+                val evolution = async { updater.latestWorkflowStatus(repo, "autonomous-self-upgrade.yml", token) }
+                val qaApk = async { updater.latestWorkflowStatus(repo, "build-apk.yml", token, isolatedQa = true) }
+                val qaEvolution = async { updater.latestWorkflowStatus(repo, "autonomous-self-upgrade.yml", token, isolatedQa = true) }
+                val summary = "V115 APK CI: " + (v115.await() ?: "unavailable") +
+                    " • Evolution CI: " + (evolution.await() ?: "no accessible run") +
+                    "\nFRIDAY QA APK (not a signed release): " + (qaApk.await() ?: "unavailable") +
+                    "\nFRIDAY Evolution QA: " + (qaEvolution.await() ?: "no accessible run")
+                _uiState.update { it.copy(updateBuildSummary = summary) }
             }
             val res = updater.checkLatestRelease(repo, token)
             res.onSuccess { info ->
