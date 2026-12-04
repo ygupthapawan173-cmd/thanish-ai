@@ -385,8 +385,14 @@ class EliteCamVoiceRestoreTest {
 
     @Test fun exactShortPublicQueriesDoNotRelaxAmbiguousDeviceCommands() {
         val p = com.example.voice.AntiGhostWakePolicy
-        for (query in listOf("weather", "news", "time", "date", "వాతావరణం", "వార్తలు", "సమయం"))
-            assertNull(p.rejectionReason(query))
+        for (query in listOf("weather", "news", "time", "date", "వాతావరణం", "వార్తలు", "సమయం")) {
+            assertEquals("too_few_meaningful_words", p.rejectionReason(query))
+            assertFalse(p.acceptsCommand(query))
+            assertFalse(p.acceptsCapturedCommand(query, explicitIntent = false, nearFieldSeen = true))
+            assertNull(p.confirmedSpeechRejectionReason(query))
+        }
+        assertNotNull(p.confirmedSpeechRejectionReason("yes boss"))
+        assertNotNull(p.confirmedSpeechRejectionReason("no speech"))
         for (query in listOf("send", "call", "delete", "open", "boss", "noise"))
             assertNotNull(p.rejectionReason(query))
     }
