@@ -244,6 +244,16 @@ class JarvisEndToEndDeviceVerificationTest {
         assertFalse(LiveSearchProtocol.canHandoffConfirmedInput(command, true, true, false, false, false, false))
     }
 
+    @Test fun selfRepairBriefContainsOnlyBoundedEvidence() {
+        val entry = com.example.security.CrashLogEntry("now", "worker",
+            "IllegalStateException private-message", "at com.example.ai.OfflineUnitConverter.answer(OfflineUnitConverter.kt:12)\nprivate-message")
+        val brief = SelfUpgradeManager.diagnosticBrief(entry)
+        assertTrue(brief.contains("RUNTIME_STATE"))
+        assertTrue(brief.contains("OfflineUnitConverter.kt:12"))
+        assertFalse(brief.contains("private-message"))
+        assertTrue(SelfUpgradeManager.diagnosticBrief(null).contains("No recorded runtime exception"))
+    }
+
     @Test fun sourceRepairIsExplicitAndCannotClaimAnUnconfiguredPush() {
         assertTrue(SelfUpgradeManager.isUpgradeTrigger("repair your code"))
         assertTrue(SelfUpgradeManager.isUpgradeTrigger("హే జార్విస్, నీ కోడ్ ఫిక్స్ చేసుకో"))

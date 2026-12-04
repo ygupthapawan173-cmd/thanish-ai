@@ -10,6 +10,50 @@ import subprocess
 
 TECH = {"build", "build-and-verify", "code-security"}
 REPAIR_FILE = "app/src/main/java/com/example/ai/FinancialPulseEngine.kt"
+REPAIR_FILES = frozenset({REPAIR_FILE, "app/src/main/java/com/example/ai/OfflineUnitConverter.kt"})
+
+def checked_paths(paths):
+    return bool(paths) and len(paths) == len(set(paths)) and set(paths) <= REPAIR_FILES
+
+def validate_staged():
+    rows = subprocess.check_output(["git", "diff", "--cached", "--name-status", "--no-renames", "-z"]).decode("utf-8").split("\0")
+    if rows[-1] != "":
+        raise SystemExit("Invalid staged diff")
+    rows = rows[:-1]
+    if len(rows) % 2 or any(status != "M" for status in rows[::2]) or not checked_paths(rows[1::2]):
+        raise SystemExit("Immutable Core Lock: only existing approved offline utility files may be modified.")
+    if subprocess.check_output(["git", "diff", "--cached", "--summary"]).strip():
+        raise SystemExit("File mode or structural change rejected.")
+    if subprocess.run(["git", "diff", "--cached", "--check"], check=False).returncode:
+        raise SystemExit("Patch whitespace validation failed.")
+    return rows[1::2]
+
+def candidate_sources(value, sources):
+    if not isinstance(value, dict) or set(value) != {"files"} or not isinstance(value["files"], dict):
+        raise ValueError("Expected files object")
+    changed = value["files"]
+    if not checked_paths(list(changed)) or not set(changed) <= set(sources):
+        raise ValueError("Unexpected source target")
+    result = {}
+    for path, code in changed.items():
+        if not isinstance(code, str) or not code.startswith("package com.example.ai\n") or len(code.encode()) > 24000 or "\x00" in code or chr(96)*3 in code:
+            raise ValueError("Invalid Kotlin source")
+        old = sources[path]
+        if re.findall(r"(?m)^\s*import\s+.*$", old) != re.findall(r"(?m)^\s*import\s+.*$", code):
+            raise ValueError("Import changes require manual repair")
+        code = code.rstrip() + "\n"
+        if code != old:
+            result[path] = code
+    if not result:
+        raise ValueError("No source change")
+    return result
+
+def severity(category):
+    if category in {"signing_or_security_blocker", "provenance_or_integrity_blocker", "review_or_security_blocker"}:
+        return "critical"
+    if category in {"bounded_source_repair", "technical_failure_needs_diagnosis", "regression_needs_diagnosis"}:
+        return "high"
+    return "blocked" if category in {"provider_credentials_billing_or_quota", "logs_unavailable", "acceptance_evidence_required"} else "review"
 
 # Report source locations only, never raw compiler messages or credentials.
 def compiler_locations(log):
@@ -25,9 +69,9 @@ def repair_task(rows):
     if not rows or any(r["category"] != "bounded_source_repair" or not r["locations"] for r in rows):
         return ""
     locs = sorted({tuple(loc) for row in rows for loc in row["locations"]})
-    if not locs or len(locs) > 8 or any(loc[0] != REPAIR_FILE or loc[1] < 1 or loc[2] < 1 for loc in locs):
+    if not locs or len(locs) > 8 or any(loc[0] not in REPAIR_FILES or loc[1] < 1 or loc[2] < 1 for loc in locs):
         return ""
-    return "Inspect and fix only evidenced Kotlin compiler errors in FinancialPulseEngine.kt at " + ", ".join(f"{line}:{col}" for _, line, col in locs) + ". Preserve all calculator behavior. Return unchanged source if uncertain."
+    return "Inspect only these evidenced Kotlin compiler errors: " + ", ".join(f"{path}:{line}:{col}" for path, line, col in locs) + ". Preserve offline utility behavior. Return no changes if uncertain."
 
 def diagnose_run():
     repo = os.environ["GITHUB_REPOSITORY"]
@@ -52,7 +96,7 @@ def diagnose_run():
             locations = compiler_locations(log) if category == "bounded_source_repair" else []
         except (OSError, subprocess.SubprocessError, ValueError):
             category, locations = "logs_unavailable", []
-        rows.append({"job": name, "category": category, "locations": locations})
+        rows.append({"job": name, "category": category, "severity": severity(category), "locations": locations})
     task = repair_task(rows)
     report = {"run": run, "base_sha": head, "failures": rows, "proposal_eligible": bool(task)}
     path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "friday-bug-diagnosis.json"
@@ -60,7 +104,7 @@ def diagnose_run():
     with open(os.environ["GITHUB_OUTPUT"], "a") as out:
         out.write("proposal_task=" + task + "\n")
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
-        out.write("## FRIDAY bug diagnosis\n\n" + ("Bounded calculator proposal eligible." if task else "No eligible automatic patch; inspect diagnosis artifact.") + "\n")
+        out.write("## FRIDAY bug diagnosis\n\n" + ("Bounded offline utility proposal eligible." if task else "No eligible automatic patch; inspect diagnosis artifact.") + "\n")
 def classify(name, log):
     log = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", log)
     low = log.lower()
@@ -118,7 +162,9 @@ def main():
         f.write("Recovery action: "+action+". Unverified acceptance remains blocked.\n")
     with open(os.environ["GITHUB_OUTPUT"],"a") as f: f.write("action="+action+"\n")
 if __name__=="__main__":
-    if os.environ.get("JARVIS_DIAGNOSE_RUN_ID"):
+    if os.environ.get("JARVIS_VALIDATE_STAGED") == "1":
+        validate_staged()
+    elif os.environ.get("JARVIS_DIAGNOSE_RUN_ID"):
         diagnose_run()
     else:
         main()

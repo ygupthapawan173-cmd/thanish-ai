@@ -1,6 +1,7 @@
 package com.example.ai
 
 import com.example.security.CrashRecoveryHandler
+import com.example.security.CrashLogEntry
 import com.example.voice.HandsFreeWakePolicy
 import com.example.voice.VoiceSpeechPolicy
 import java.util.Locale
@@ -34,13 +35,36 @@ object SelfUpgradeManager {
         } else {
             val evidence = if (hasRecordedIssue) "Diagnostics contains a previously recorded issue. " else
                 "No last exception is recorded; this does not prove the app is bug-free. "
-            evidence + "No code was changed or pushed. Open the owner-reviewed Evolution CI in Settings > Update. A configured free Gemini project can propose a calculator patch; review, compilation and regression checks are required before publishing."
+            evidence + "No code was changed or pushed. Open the owner-reviewed Evolution CI in Settings > Update. A configured free Gemini project can propose a patch for approved offline utilities; review, compilation and regression checks are required before publishing."
         }
     }
 
-    fun runtimeReply(command: String): String =
-        diagnosticReply(CrashRecoveryHandler.lastException.value != null,
-            VoiceSpeechPolicy.recognizedLocale(command) == "te-IN")
+    internal fun diagnosticBrief(entry: CrashLogEntry?): String {
+        if (entry == null) return "No recorded runtime exception. This is not a clean-bill-of-health result."
+        val signal = (entry.summary + "\n" + entry.stackTrace.take(8192)).lowercase(Locale.ROOT)
+        val category = when {
+            Regex("""\b(?:401|402|403|429)\b""").containsMatchIn(signal) -> "PROVIDER_AUTH_OR_QUOTA"
+            "securityexception" in signal || "permission" in signal -> "PERMISSION_OR_SECURITY"
+            "outofmemoryerror" in signal -> "RESOURCE_PRESSURE"
+            "timeout" in signal -> "TIMEOUT"
+            "nullpointerexception" in signal || "illegalstateexception" in signal -> "RUNTIME_STATE"
+            else -> "REVIEW_REQUIRED"
+        }
+        val frames = Regex("""\bat (com\.example\.[A-Za-z0-9_.$]+)\(([A-Za-z0-9_]+\.kt):(\d{1,7})\)""")
+            .findAll(entry.stackTrace.take(16384)).take(5).map {
+                it.groupValues[2] + ":" + it.groupValues[3]
+            }.distinct().toList()
+        val severity = if (category == "PERMISSION_OR_SECURITY" || category == "RESOURCE_PRESSURE") "HIGH" else "REVIEW"
+        return "Runtime diagnosis: $category; priority: $severity; locations: " +
+            frames.ifEmpty { listOf("unavailable") }.joinToString(", ") +
+            ". Root cause not confirmed; no patch applied."
+    }
+
+    fun runtimeReply(command: String): String {
+        val issue = CrashRecoveryHandler.lastException.value
+        return diagnosticReply(issue != null, VoiceSpeechPolicy.recognizedLocale(command) == "te-IN") +
+            if (issue == null) "" else "\n" + diagnosticBrief(issue)
+    }
 
     fun backgroundUpdateReply(command: String): String =
         if (VoiceSpeechPolicy.recognizedLocale(command) == "te-IN")

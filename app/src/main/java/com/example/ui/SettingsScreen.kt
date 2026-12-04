@@ -684,7 +684,7 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
                 color = OmegaColors.MutedSlate, fontSize = 11.sp)
             Text("Owner-reviewed Evolution CI: baseline QA or approved candidate patches. Core voice, signing and build files stay locked.",
                 color = OmegaColors.MutedSlate, fontSize = 12.sp)
-            Text("AI repair: configure a free Gemini project in GitHub Secrets. Enter failed_run_id for diagnosis or proposal_task for a calculator correction. Review the candidate receipt before verification. Protected source and APK write credentials stay locked.",
+            Text("AI repair: configure a free Gemini project in GitHub Secrets. Enter failed_run_id for diagnosis or proposal_task for an approved offline utility correction. Review the candidate receipt before verification. Protected source and APK write credentials stay locked.",
                 color = OmegaColors.MutedSlate, fontSize = 11.sp)
             OutlinedButton(onClick = {
                 workflowNotice = runCatching {
@@ -693,6 +693,15 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
                     ""
                 }.getOrElse { "Open GitHub Actions in your browser to run Evolution QA." }
             }, modifier = Modifier.fillMaxWidth()) { Text("OPEN EVOLUTION CI") }
+            OutlinedButton(onClick = {
+                workflowNotice = runCatching {
+                    val brief = com.example.ai.SelfUpgradeManager.diagnosticBrief(CrashRecoveryHandler.lastException.value)
+                    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                        ?: error("Clipboard unavailable")
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("JARVIS repair brief", brief))
+                    "Local diagnostic brief copied; no logs uploaded."
+                }.getOrElse { "Could not copy diagnostic brief." }
+            }, modifier = Modifier.fillMaxWidth()) { Text("COPY REPAIR BRIEF") }
             OutlinedButton(onClick = { viewModel.checkSignedUpdates() },
                 enabled = !uiState.isCheckingUpdate, modifier = Modifier.fillMaxWidth()) { Text("REFRESH CI & RELEASE STATUS") }
             if (workflowNotice.isNotBlank()) Text(workflowNotice, color = OmegaColors.MutedSlate, fontSize = 11.sp)

@@ -37,3 +37,23 @@ class RecoveryPolicyTest(unittest.TestCase):
         self.assertEqual(m.repair_task([good, {"category": "provider_credentials_billing_or_quota", "locations": []}]), "")
         self.assertEqual(m.repair_task([{"category": "bounded_source_repair", "locations": []}]), "")
         self.assertEqual(m.classify("build", "HTTP 429"), "provider_credentials_billing_or_quota")
+
+    def test_multi_file_scope_and_candidate(self):
+        second = "app/src/main/java/com/example/ai/OfflineUnitConverter.kt"
+        self.assertTrue(m.checked_paths([m.REPAIR_FILE, second]))
+        self.assertFalse(m.checked_paths([m.REPAIR_FILE, m.REPAIR_FILE]))
+        self.assertFalse(m.checked_paths(["app/src/main/java/com/example/voice/MicLease.kt"]))
+        rows = [{"category": "bounded_source_repair", "locations": [(m.REPAIR_FILE, 2, 1), (second, 3, 1)]}]
+        self.assertIn("OfflineUnitConverter.kt:3:1", m.repair_task(rows))
+        old = "package com.example.ai\n\ninternal object Example { val x = 1 }\n"
+        new = old.replace("= 1", "= 2")
+        sources = {m.REPAIR_FILE: old, second: old}
+        self.assertEqual(m.candidate_sources({"files": {m.REPAIR_FILE: new, second: new}}, sources), {m.REPAIR_FILE: new, second: new})
+        with self.assertRaises(ValueError):
+            m.candidate_sources({"files": {"MicLease.kt": new}}, sources)
+        with self.assertRaises(ValueError):
+            m.candidate_sources({"files": {m.REPAIR_FILE: old}}, sources)
+        with self.assertRaises(ValueError):
+            m.candidate_sources({"files": {m.REPAIR_FILE: new.replace("internal object", "import java.io.File\ninternal object")}}, sources)
+        self.assertEqual(m.severity("signing_or_security_blocker"), "critical")
+        self.assertEqual(m.severity("bounded_source_repair"), "high")
