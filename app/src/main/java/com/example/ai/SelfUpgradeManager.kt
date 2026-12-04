@@ -41,7 +41,7 @@ object SelfUpgradeManager {
 
     fun detectIssues(projectDir: File? = null): List<String> {
         val issues = mutableListOf<String>()
-        val root = projectDir ?: File("/data/data/com.termux/files/home/thanish-ai")
+        val root = projectDir ?: File(System.getProperty("user.home") ?: ".", "thanish-ai")
         if (!File(root, "app/src/main/java/com/example/ai/SelfUpgradeManager.kt").exists()) issues += "SelfUpgradeManager.kt మిస్ అవుతోంది"
         val r = File(root, "app/src/main/java/com/example/ai/LocalCommandRouter.kt")
         if (r.exists() && !r.readText().contains("SelfUpgradeManager")) issues += "LocalCommandRouter లో SelfUpgradeManager కలవలేదు"
