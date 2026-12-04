@@ -407,6 +407,7 @@ class PanduAiRepository(
     private suspend fun fridayResearch(raw: String, fromVoice: Boolean,
         onActivityChange: (AiActivityState, String) -> Unit = { _, _ -> }): Result<WebResearchResult> {
         val s = settingsProvider()
+        if (SmartAiTaskRouter.fridayCompareRequest(raw)) return fridayCompareResearch(raw, fromVoice, onActivityChange)
         val query = SmartAiTaskRouter.fridayResearchQuery(raw)
             ?: return Result.failure(IOException("FRIDAY research requires a safe public query."))
         if (!s.webSearchGrounding) return Result.failure(IOException("Web search is off in Settings."))
@@ -421,6 +422,50 @@ class PanduAiRepository(
         return evidence.map { result ->
             WebResearchClient.publicationTimeline(result, plan.responseLanguage == "te-IN")
         }
+    }
+
+    /** Two explicitly supplied public queries; reuse existing retrieval only, no Gemini calls. */
+    private suspend fun fridayCompareResearch(raw: String, fromVoice: Boolean,
+        onActivityChange: (AiActivityState, String) -> Unit): Result<WebResearchResult> {
+        val queries = SmartAiTaskRouter.fridayCompareQueries(raw)
+            ?: return Result.failure(IOException("Use FRIDAY compare research: two safe public queries separated by | (omit colon)."))
+        val started = settingsProvider()
+        fun allowed(settings: OmegaSettings): Boolean = settings.webSearchGrounding &&
+            (!fromVoice || (settings.cloudAudioConsentGranted && !settings.micPrivacyMuted))
+        if (!allowed(started)) return Result.failure(IOException("Public web search or voice consent is off."))
+        if (!MasterIntelligenceCore.currentBudget().allowDeepThinking)
+            return Result.failure(IOException("FRIDAY comparison is resource-limited."))
+        val telugu = MasterAiBrain.detectResponseLanguage(raw, started.languageTag) == "te-IN"
+        val rows = mutableListOf<Pair<String, WebResearchResult?>>()
+        for (query in queries) {
+            coroutineContext.ensureActive()
+            val current = settingsProvider()
+            if (!allowed(current)) return Result.failure(IOException("Web search permission changed; comparison stopped."))
+            val settings = current.copy(zeroQuotaWebSearch = true, tinyFishApiKey = "")
+            val plan = MasterAiBrain.classifyAndPlan(query, IntelligenceMode.DEEP,
+                configuredLanguage = settings.languageTag, webSearchEnabled = true,
+                deepResearchEnabled = settings.deepResearchEnabled, voicePublicSearch = true)
+            val result = kotlinx.coroutines.withTimeoutOrNull(18_000L) {
+                runSearchPipeline(emptyList(), query, plan, settings, onActivityChange).getOrNull()
+            }
+            rows.add(query to result?.takeIf { it.sources.isNotEmpty() })
+        }
+        if (!allowed(settingsProvider())) return Result.failure(IOException("Web search permission changed; comparison stopped."))
+        if (rows.none { it.second != null }) return Result.failure(IOException("No public evidence returned for either query."))
+        val sections = rows.mapIndexed { index, (query, result) ->
+            val header = (index + 1).toString() + ". " + query
+            val excerpt = result?.sources?.take(3)?.joinToString("\n") { source ->
+                com.example.security.DiagnosticRedaction.clean(source.title + ": " + source.excerpt).take(650) +
+                    " [" + source.url + "]"
+            }
+            header + "\n" + (excerpt ?: if (telugu) "ఆధారాలు దొరకలేదు." else "No evidence returned.")
+        }
+        val sources = rows.flatMap { (_, result) -> result?.sources?.take(3).orEmpty() }.distinctBy { it.url }
+        val note = if (telugu) "రెండు ప్రశ్నల పబ్లిక్ ఆధారాలు; సమానమైన తేదీ, ప్రదేశం, యూనిట్ తనిఖీ చేయండి. వాస్తవాల ధృవీకరణ లేదా ధరల ర్యాంకింగ్ జరగలేదు."
+            else "Public excerpts for two queries. Check dates, locations and units before comparing. No factual verification or price ranking performed."
+        return Result.success(WebResearchResult(note + "\n\n" + sections.joinToString("\n\n"), sources,
+            "FRIDAY bounded public comparison", usedDeepResearch = false,
+            evidenceSufficient = rows.all { it.second?.evidenceSufficient == true }))
     }
 
     suspend fun answerBackgroundQuestion(prompt: String, allowExplicitLocal: () -> Boolean = { false }, onSpeechPartial: (String) -> Unit = {}): Result<BackgroundSearchReply> = withContext(Dispatchers.IO) {
@@ -1505,20 +1550,21 @@ class PanduAiRepository(
 
     /** Explicit read-only panel. All generation attempts use the shared free-model transport. */
     private suspend fun fridayPanel(question: String, settings: OmegaSettings): Result<AgentReplyResult> {
-        val telugu = MasterAiBrain.detectResponseLanguage(question, settings.languageTag) == "te-IN"
+        val taskText = com.example.cognitive.FridayTaskEngines.panelTaskText(question)
+        val telugu = MasterAiBrain.detectResponseLanguage(taskText, settings.languageTag) == "te-IN"
         fun unavailable(en: String, te: String) = Result.failure<AgentReplyResult>(IOException(if (telugu) te else en))
         if (!settings.geminiEnabled || !settings.deepResearchEnabled || !MasterIntelligenceCore.currentBudget().allowDeepThinking)
             return unavailable("FRIDAY panel unavailable: Gemini or deep reasoning is disabled or resource-limited.", "FRIDAY ప్యానెల్ అందుబాటులో లేదు: Gemini లేదా Deep Thinking ఆఫ్‌లో ఉంది లేదా resources తక్కువగా ఉన్నాయి.")
         if (com.example.security.DiagnosticRedaction.clean(question) != question)
             return unavailable("Remove credentials or private identifiers from the panel request.", "ప్యానెల్ ప్రశ్నలో credentials లేదా private identifiers తొలగించండి.")
-        if (!com.example.cognitive.FridayTaskEngines.isSourceAnalysis(question) && SmartAiTaskRouter.isPublicVoiceLookup(question))
+        if (!com.example.cognitive.FridayTaskEngines.isSourceAnalysis(question) && SmartAiTaskRouter.isPublicVoiceLookup(taskText))
             return unavailable("For current facts, use the existing Google search route first; the panel does not browse.", "తాజా సమాచారం కోసం ముందుగా Google search వాడండి; ఈ ప్యానెల్ web search చేయదు.")
         return try {
             val started = System.currentTimeMillis()
             val outcome = kotlinx.coroutines.withTimeoutOrNull(35_000L) {
                 val slot = slotManager.getOrderedChatSlots().firstOrNull { it.provider == SlotProvider.GEMINI && !it.isPaidTier }
                     ?: return@withTimeoutOrNull null
-                val plan = MasterAiBrain.classifyAndPlan(question, IntelligenceMode.DEEP,
+                val plan = MasterAiBrain.classifyAndPlan(taskText, IntelligenceMode.DEEP,
                     configuredLanguage = settings.languageTag, webSearchEnabled = false, deepResearchEnabled = true)
                 val policy = GeminiModelSelectionPolicy
                 val models = policy.rankForTask(plan, geminiQueue(slot, settings.geminiChatModel, true))

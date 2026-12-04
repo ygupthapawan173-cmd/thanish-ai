@@ -37,16 +37,30 @@ object SmartAiTaskRouter {
         raw.trim().replace(searchWakePrefix, "").trim().takeIf(VoiceExpenseLedger::isRequest)
 
     // Explicit user request only. Do not generate or expand private search queries.
-    private val fridayResearchPrefix = Regex("(?i)^(?:friday research|ఫ్రైడే పరిశోధన|friday news timeline|ఫ్రైడే వార్తల క్రమం)\\s+")
+    private val fridayResearchPrefix = Regex("(?i)^(?:friday compare research|ఫ్రైడే పరిశోధన పోలిక|friday research|ఫ్రైడే పరిశోధన|friday news timeline|ఫ్రైడే వార్తల క్రమం)\\s+")
+    private val fridayComparePrefix = Regex("(?i)^(?:friday compare research|ఫ్రైడే పరిశోధన పోలిక)\\s+")
     private val fridayTimelinePrefix = Regex("(?i)^(?:friday news timeline|ఫ్రైడే వార్తల క్రమం)\\s+")
     internal fun fridayTimelineRequest(raw: String): Boolean =
         fridayTimelinePrefix.containsMatchIn(raw.trim().replace(searchWakePrefix, "").trim())
     internal fun fridayResearchRequest(raw: String): Boolean =
         fridayResearchPrefix.containsMatchIn(raw.trim().replace(searchWakePrefix, "").trim())
 
+    internal fun fridayCompareRequest(raw: String): Boolean =
+        fridayComparePrefix.containsMatchIn(raw.trim().replace(searchWakePrefix, "").trim())
+
+    internal fun fridayCompareQueries(raw: String): List<String>? {
+        val text = raw.trim().replace(searchWakePrefix, "").trim()
+        if (text.length > 440 || !fridayCompareRequest(text)) return null
+        val queries = text.replaceFirst(fridayComparePrefix, "").split('|').map { it.trim() }
+        if (queries.size != 2 || queries.distinctBy { it.lowercase(java.util.Locale.ROOT) }.size != 2 ||
+            queries.any { it.length !in 3..200 || !safeAutomaticVoiceSearch(it) ||
+                com.example.security.DiagnosticRedaction.clean(it) != it }) return null
+        return queries
+    }
+
     internal fun fridayResearchQuery(raw: String): String? {
         val text = raw.trim().replace(searchWakePrefix, "").trim()
-        if (!fridayResearchPrefix.containsMatchIn(text)) return null
+        if (!fridayResearchPrefix.containsMatchIn(text) || fridayCompareRequest(text)) return null
         val q = text.replaceFirst(fridayResearchPrefix, "").trim()
         return q.takeIf { it.length in 3..400 && safeAutomaticVoiceSearch(it) &&
             com.example.security.DiagnosticRedaction.clean(it) == it }

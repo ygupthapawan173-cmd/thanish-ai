@@ -11,8 +11,8 @@ class V1000LocalCapabilitiesTest {
         val all = manifest.modules.flatMap { it.capabilities }
         assertEquals(100, all.size)
         assertEquals(32, all.count { it.status == JarvisCapabilityManifest.Status.IMPLEMENTED })
-        assertEquals(56, all.count { it.status == JarvisCapabilityManifest.Status.CONDITIONAL })
-        assertEquals(12, all.count { it.status == JarvisCapabilityManifest.Status.PLANNED })
+        assertEquals(57, all.count { it.status == JarvisCapabilityManifest.Status.CONDITIONAL })
+        assertEquals(11, all.count { it.status == JarvisCapabilityManifest.Status.PLANNED })
         listOf("what features do you have", "list your capabilities", "నీలో ఏమేమి ఫీచర్లు ఉన్నాయి",
             "నువ్వు ఏమేమి చేయగలవు", "Hey Jarvis, what can you do?", "nee features cheppu").forEach {
             assertTrue(it, manifest.isRequest(it))
@@ -66,6 +66,42 @@ class V1000LocalCapabilitiesTest {
         assertTrue(f.answer("gst 1000 101")!!.contains("Use gst"))
         assertNull(f.answer("gold price today"))
         assertNull(f.answer("send SMS to Ravi: gst 1000 18"))
+    }
+
+    @Test fun expertCouncilUsesSeparatePromptsAndAtMostFourStages() = kotlinx.coroutines.runBlocking {
+        val engine = com.example.cognitive.FridayTaskEngines
+        val task = requireNotNull(engine.panelQuestion("FRIDAY experts plan a Kotlin architecture"))
+        assertEquals("plan a Kotlin architecture", engine.panelTaskText(task))
+        val prompts = mutableListOf<Pair<String, String>>()
+        val result = requireNotNull(engine.panel(task) { instruction, input ->
+            prompts.add(instruction to input)
+            "Draft " + prompts.size
+        })
+        assertEquals(4, result.completedStages)
+        assertEquals(4, result.expectedStages)
+        assertEquals(4, prompts.size)
+        assertTrue(prompts.take(3).all { it.second == "plan a Kotlin architecture" })
+        assertEquals(3, prompts.take(3).map { it.first }.distinct().size)
+        assertTrue(prompts.last().second.contains("Draft 1"))
+        val partial = requireNotNull(engine.panel(task) { _, _ -> if (prompts.size == 4) { prompts.add("x" to "x"); "Only one draft" } else null })
+        assertEquals(1, partial.completedStages)
+        assertEquals(4, partial.expectedStages)
+        assertNull(engine.panelQuestion("don't FRIDAY experts plan a Kotlin architecture"))
+        engine.clearExperience()
+    }
+
+    @Test fun researchComparisonRequiresExactlyTwoSafeExplicitQueries() {
+        val r = SmartAiTaskRouter
+        assertEquals(listOf("gold price India", "silver price India"),
+            r.fridayCompareQueries("FRIDAY compare research gold price India | silver price India"))
+        assertEquals(listOf("బంగారం ధర", "వెండి ధర"),
+            r.fridayCompareQueries("ఫ్రైడే పరిశోధన పోలిక బంగారం ధర | వెండి ధర"))
+        assertTrue(r.fridayResearchRequest("FRIDAY compare research gold price India | silver price India"))
+        assertNull(r.fridayResearchQuery("FRIDAY compare research gold price India | silver price India"))
+        assertNull(r.fridayCompareQueries("FRIDAY compare research gold price | my bank account"))
+        assertNull(r.fridayCompareQueries("FRIDAY compare research gold price | turn on flashlight"))
+        assertNull(r.fridayCompareQueries("FRIDAY compare research gold price | GOLD PRICE"))
+        assertNull(r.fridayCompareQueries("FRIDAY compare research gold price | silver price | fuel price"))
     }
 
     @Test fun explicitFridayResearchDoesNotInventPrivateQueriesOrExecuteActions() {

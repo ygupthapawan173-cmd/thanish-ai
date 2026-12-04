@@ -13,7 +13,7 @@ internal object JarvisCapabilityManifest {
     }
     val modules = listOf(
         module("Voice", "వాయిస్", "Cached wake acknowledgement|Sentence queue", "Offline wake|Locked wake|Gemini Live|Telugu recognition|English recognition|Local TTS|Robotic voice", "Verified sub-second reply"),
-        module("Intelligence", "మేధస్సు", "Task classification|Language selection|Four-perspective council|Session context", "Gemini text|Deep reasoning|Image analysis|Model discovery", "Independent expert agents|Guaranteed factual accuracy"),
+        module("Intelligence", "మేధస్సు", "Task classification|Language selection|Four-perspective council|Session context", "Gemini text|Deep reasoning|Image analysis|Model discovery|Separate expert-role model calls", "Guaranteed factual accuracy"),
         module("Public web", "వెబ్ శోధన", "Public query privacy filter|Query normalization|Evidence cache", "Keyless retrieval|Cited excerpts|Multi-source retrieval|Website extraction|News publication timeline", "Guaranteed truth verification|Automatic price comparison"),
         module("Device control", "ఫోన్ నియంత్రణ", "Explicit command parsing", "Torch|Volume|Brightness|App launch|Settings launch|Phone call|SMS|WhatsApp|Timer", ""),
         module("Finance", "ఆర్థిక లెక్కలు", "GST calculator|Gold wastage calculator|EMI calculator|SIP estimator", "Public rate lookup|Encrypted daily expense ledger|Gold headline alerts|Silver headline alerts|Fuel headline alerts|USD headline alerts", ""),
