@@ -8,6 +8,36 @@ spec=importlib.util.spec_from_file_location("qa_recovery",pathlib.Path(__file__)
 m=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 class RecoveryPolicyTest(unittest.TestCase):
+    def test_discovery_restricts_models_and_generation_methods(self):
+        catalog = {"models": [
+            {"name": "models/gemini-2.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-3.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-2.5-pro", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-3.1-flash-lite", "supportedGenerationMethods": ["embedContent"]},
+            None]}
+        self.assertEqual(m.proposal_model_queue(catalog), ("gemini-3.5-flash-lite", "gemini-2.5-flash-lite"))
+        self.assertEqual(m.proposal_model_queue({"models": []}), ())
+        with self.assertRaises(ValueError):
+            m.proposal_model_queue({"models": "invalid"})
+
+    def test_provider_response_is_complete_structured_and_cost_checked(self):
+        gateway = {"choices": [{"finish_reason": "stop", "message": {"content": '{"review":"ok"}'}}], "usage": {"cost": 0}}
+        self.assertEqual(m.parse_proposal_response(gateway, True), {"review": "ok"})
+        gateway["usage"]["cost"] = 0.01
+        with self.assertRaises(RuntimeError):
+            m.parse_proposal_response(gateway, True)
+        self.assertIsNone(m.parse_proposal_response({"choices": []}, True))
+        gemini = {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"thought": True, "text": "hidden"}, {"text": '{"review":"ok"}'}]}}]}
+        self.assertEqual(m.parse_proposal_response(gemini, False), {"review": "ok"})
+        gemini["candidates"][0]["finishReason"] = "MAX_TOKENS"
+        self.assertIsNone(m.parse_proposal_response(gemini, False))
+        self.assertIsNone(m.parse_proposal_response(None, False))
+
+    def test_proposal_queue_cannot_select_unapproved_model(self):
+        source = {m.REPAIR_FILE: "package com.example.ai\n"}
+        with self.assertRaises(ValueError):
+            m.refine_proposal(source, lambda *args: None, lambda patch: True, models=("gemini-2.5-pro",))
+
     def test_provider_failure_actions_are_bounded(self):
         for status in (400, 401, 403, 404, 408, 422, 429, 500, 502, 503, 504, 0):
             self.assertEqual(m.proposal_failure_action("Gemini", status, True), "gateway")

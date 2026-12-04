@@ -72,11 +72,53 @@ def proposal_patch(value, sources):
         raise ValueError("Invalid candidate size")
     return patch, sorted(changed)
 
-def refine_proposal(sources, request, check_patch):
+PROPOSAL_MODELS = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash")
+
+def proposal_model_queue(catalog):
+    """Discovery establishes availability, not billing entitlement."""
+    if not isinstance(catalog, dict) or not isinstance(catalog.get("models"), list):
+        raise ValueError("Invalid model catalog")
+    available = set()
+    for model in catalog["models"][:500]:
+        if not isinstance(model, dict):
+            continue
+        name = model.get("name")
+        methods = model.get("supportedGenerationMethods")
+        if isinstance(name, str) and name.startswith("models/") and isinstance(methods, list) and "generateContent" in methods:
+            available.add(name.removeprefix("models/"))
+    return tuple(model for model in PROPOSAL_MODELS if model in available)
+
+def parse_proposal_response(result, gateway):
+    """Only completed structured responses are candidates; do not expose raw provider data."""
+    if not isinstance(result, dict):
+        return None
+    try:
+        if gateway:
+            usage = result.get("usage") or {}
+            if not isinstance(usage, dict) or usage.get("cost", 0) not in (0, 0.0, None):
+                raise RuntimeError("Gateway cost policy rejected response")
+            choice = result["choices"][0]
+            if choice.get("finish_reason") != "stop":
+                return None
+            raw = choice["message"]["content"]
+        else:
+            choice = result["candidates"][0]
+            if choice.get("finishReason") != "STOP":
+                return None
+            parts = choice["content"]["parts"]
+            raw = "".join(part.get("text", "") for part in parts if not part.get("thought"))
+        if not isinstance(raw, str) or len(raw.encode()) > 180000:
+            return None
+        return json.loads(raw)
+    except (KeyError, IndexError, AttributeError, ValueError, TypeError):
+        return None
+
+def refine_proposal(sources, request, check_patch, models=PROPOSAL_MODELS[:2]):
     """At most 3 provider calls; no source writes or candidate execution."""
     if not sources or not checked_paths(list(sources)) or any(SECRET_LIKE.search(code) for code in sources.values()):
         raise ValueError("Invalid or sensitive source scope")
-    models = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
+    if not models or len(models) > 4 or len(set(models)) != len(models) or not set(models) <= set(PROPOSAL_MODELS):
+        raise ValueError("Invalid proposal model queue")
     model_index = 0
     feedback = ""
     seen = set()
@@ -84,9 +126,9 @@ def refine_proposal(sources, request, check_patch):
         try:
             value = request(models[model_index], feedback)
         except ProposalUnavailable:
-            if model_index == 1 or attempt == 3:
+            if model_index + 1 >= len(models) or attempt == 3:
                 raise ValueError("No available proposal model") from None
-            model_index = 1
+            model_index += 1
             continue
         if value == {"files": {}}:
             raise ValueError("Model abstained; no candidate")

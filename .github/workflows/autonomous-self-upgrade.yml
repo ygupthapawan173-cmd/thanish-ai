@@ -147,7 +147,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ needs.diagnose.outputs.base_sha || (github.ref == 'refs/heads/friday-ultimate-integration-398' && github.sha || 'v115-omega-brain') }}
+          ref: ${{ needs.diagnose.outputs.base_sha || (github.ref == 'refs/heads/main' && 'v115-omega-brain' || github.sha) }}
           persist-credentials: false
       - name: FRIDAY reviewed proposal or read-only source analysis (no execution or push)
         env:
@@ -227,8 +227,40 @@ jobs:
               def redirect_request(self, req, fp, code, msg, headers, newurl):
                   return None
           opener = urllib.request.build_opener(NoRedirect())
+          model_queue = policy['PROPOSAL_MODELS'][:2]  # placeholders only when gateway is selected
+          discovered = ()
+          if not use_gateway:
+              try:
+                  catalog_request = urllib.request.Request(
+                      'https://generativelanguage.googleapis.com/v1beta/models?pageSize=100',
+                      headers={'x-goog-api-key': key, 'Accept': 'application/json'})
+                  with opener.open(catalog_request, timeout=12) as response:
+                      catalog = json.loads(response.read(512000))
+                  discovered = policy['proposal_model_queue'](catalog)
+                  if not discovered:
+                      raise ValueError('No approved generateContent model discovered')
+                  model_queue = discovered[:2]
+                  print('Gemini approved model availability: ' + ', '.join(model_queue), flush=True)
+              except urllib.error.HTTPError as exc:
+                  record_failure('Gemini discovery', exc.code, 'gateway' if gateway_key else 'stop')
+                  if not gateway_key:
+                      raise SystemExit('Gemini model discovery failed; no candidate published.') from None
+                  use_gateway = True
+              except (urllib.error.URLError, TimeoutError, ValueError, TypeError):
+                  record_failure('Gemini discovery', 0, 'gateway' if gateway_key else 'stop')
+                  if not gateway_key:
+                      raise SystemExit('Gemini model discovery unavailable; no candidate published.') from None
+                  use_gateway = True
+          # Reserve a second bounded attempt for the independent free gateway, if only one Gemini model exists.
+          if len(model_queue) == 1 and gateway_key:
+              model_queue += tuple(m for m in policy['PROPOSAL_MODELS'] if m != model_queue[0])[:1]
+          discovered_models = set(discovered) if not use_gateway else set()
           def request_model(model, feedback):
               global use_gateway, actual_model
+              if not use_gateway and model not in discovered_models:
+                  if not gateway_key:
+                      raise policy['ProposalUnavailable']()
+                  use_gateway = True
               body = json.loads(payload)
               if feedback:
                   body['systemInstruction']['parts'].append({'text': feedback})
@@ -247,25 +279,22 @@ jobs:
                       data=json.dumps(body).encode(), headers={'Content-Type': 'application/json', 'x-goog-api-key': key})
               try:
                   with opener.open(request, timeout=35) as response:
-                      result = json.loads(response.read(200000))
-                      if use_gateway:
-                          choice = result['choices'][0]
-                          if choice.get('finish_reason') != 'stop':
-                              raise SystemExit('Incomplete gateway proposal; no candidate published.')
-                          cost = (result.get('usage') or {}).get('cost', 0)
-                          if cost not in (0, 0.0, None):
-                              raise SystemExit('Gateway reported non-zero cost; inspect free IAM policy.')
-                          actual_model = 'LLM Gateway / ' + str(result.get('model', 'auto'))[:100]
-                          raw = choice['message']['content'].strip()
-                      else:
-                          choice = result['candidates'][0]
-                          if choice.get('finishReason') != 'STOP':
-                              raise SystemExit('Incomplete proposal; no candidate published.')
-                          raw = ''.join(p.get('text', '') for p in choice['content']['parts'] if not p.get('thought')).strip()
                       try:
-                          return json.loads(raw)
+                          result = json.loads(response.read(200000))
+                          value = policy['parse_proposal_response'](result, use_gateway)
                       except (ValueError, TypeError):
+                          value = None
+                      except RuntimeError:
+                          raise SystemExit('Gateway reported non-zero or invalid cost; inspect free IAM policy.') from None
+                      if value is None:
+                          record_failure('LLM Gateway' if use_gateway else 'Gemini', 200, 'invalid or incomplete structured response')
                           return None
+                      if use_gateway:
+                          # Do not include arbitrary provider-returned text in diagnostic model names.
+                          reported = result.get('model', 'auto')
+                          if isinstance(reported, str) and len(reported) <= 100 and all(c.isalnum() or c in '._/-:' for c in reported):
+                              actual_model = 'LLM Gateway / ' + reported
+                      return value
               except urllib.error.HTTPError as exc:
                   provider = 'LLM Gateway' if use_gateway else 'Gemini'
                   action = policy['proposal_failure_action'](provider, exc.code, bool(gateway_key))
@@ -285,7 +314,10 @@ jobs:
                   raise SystemExit(provider + ' connection failed; no candidate published.') from None
           if review_spec:
               feedback = ''
-              for model in ('gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.1-flash-lite'):
+              unavailable = set()
+              for model in (model_queue + (model_queue[-1],))[:3]:
+                  if model in unavailable and not use_gateway:
+                      continue
                   try:
                       candidate = request_model(model, feedback)
                       try:
@@ -294,13 +326,15 @@ jobs:
                       except (ValueError, TypeError):
                           feedback = 'Return exactly one JSON object with a nonempty review string and no Markdown fences.'
                   except policy['ProposalUnavailable']:
+                      candidate = None
+                      unavailable.add(model)
                       continue
           else:
               def check_patch(patch):
                   return subprocess.run(['git', 'apply', '--check', '--index', '-'],
                                         input=patch, text=True, capture_output=True, timeout=15).returncode == 0
               try:
-                  proposal = policy['refine_proposal'](sources, request_model, check_patch)
+                  proposal = policy['refine_proposal'](sources, request_model, check_patch, models=model_queue)
               except (ValueError, TypeError, subprocess.SubprocessError):
                   raise SystemExit('No acceptable bounded Kotlin proposal; no candidate published.') from None
           if review_spec:
