@@ -68,9 +68,9 @@ data class OmegaSettings(
     val assistantSelection: com.example.cognitive.AssistantSelection = com.example.cognitive.AssistantSelection.JARVIS,
     val activePersona: com.example.cognitive.AssistantPersonaMode = com.example.cognitive.AssistantPersonaMode.JARVIS,
     val savedJarvisVoice: String = "",
-    val omniRouteUrl: String = "",
-    val omniRouteKey: String = "",
-    val omniRouteEnabled: Boolean = false
+    val llmGatewayKey: String = "",
+    val llmGatewayEnabled: Boolean = false,
+    val evolutionActionsToken: String = ""
 ) {
     fun selectAssistant(selection: com.example.cognitive.AssistantSelection): OmegaSettings {
         val target = when (selection) {
@@ -93,16 +93,14 @@ data class OmegaSettings(
             geminiTtsVoice = if (target == com.example.cognitive.AssistantPersonaMode.FRIDAY) "Aoede" else jarvis)
     }
 
-    fun omniRouteConfigured(): Boolean = omniRouteEnabled && omniRouteKey.isNotBlank() &&
-        validOmniRouteUrl(omniRouteUrl)
+    fun llmGatewayConfigured(): Boolean = llmGatewayEnabled && validGatewayKey(llmGatewayKey)
 
     companion object {
-        fun validOmniRouteUrl(raw: String): Boolean = runCatching {
-            val uri = java.net.URI(raw.trim().trimEnd('/'))
-            uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null &&
-                uri.rawQuery == null && uri.rawFragment == null && uri.rawPath == "/v1" &&
-                (uri.port == -1 || uri.port in 1..65535)
-        }.getOrDefault(false)
+        const val LLM_GATEWAY_BASE = "https://api.llmgateway.io/v1"
+        fun validGatewayKey(key: String): Boolean =
+            key.length in 16..512 && key.all { it.code in 33..126 }
+        fun validEvolutionToken(token: String): Boolean =
+            token.length in 20..512 && token.all { it.code in 33..126 }
     }
 
     fun effectiveGeminiKey(): String = if (geminiEnabled) geminiApiKey.trim() else ""
@@ -112,7 +110,19 @@ data class OmegaSettings(
 
 class OmegaPreferences(context: Context) {
 
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).also { store ->
+        // Do not forward credentials from arbitrary former gateways. Only migrate an exact LLM Gateway URL.
+        if (store.contains("omniroute_https_v1") || store.contains("enc_omniroute_key")) {
+            val oldKey = store.getString("enc_omniroute_key", "").orEmpty()
+            val editor = store.edit()
+            if (!store.contains("enc_llm_gateway_key") &&
+                store.getString("omniroute_https_v1", "").orEmpty().trim().trimEnd('/') == OmegaSettings.LLM_GATEWAY_BASE &&
+                oldKey.startsWith("ENC1:")) {
+                editor.putString("enc_llm_gateway_key", oldKey).putBoolean("llm_gateway_enabled", false)
+            }
+            editor.remove("omniroute_https_v1").remove("enc_omniroute_key").remove("omniroute_enabled").commit()
+        }
+    }
     private val _settings = MutableStateFlow(load())
     val settings: StateFlow<OmegaSettings> = _settings.asStateFlow()
 
@@ -167,9 +177,9 @@ class OmegaPreferences(context: Context) {
                 else -> com.example.cognitive.AssistantPersonaMode.JARVIS
             },
             savedJarvisVoice = prefs.getString("jarvis_voice_before_friday_v115", "").orEmpty(),
-            omniRouteUrl = prefs.getString("omniroute_https_v1", "").orEmpty(),
-            omniRouteKey = KeystoreCryptoManager.decrypt(prefs.getString("enc_omniroute_key", "").orEmpty()),
-            omniRouteEnabled = prefs.getBoolean("omniroute_enabled", false),
+            llmGatewayKey = KeystoreCryptoManager.decrypt(prefs.getString("enc_llm_gateway_key", "").orEmpty()),
+            llmGatewayEnabled = prefs.getBoolean("llm_gateway_enabled", false),
+            evolutionActionsToken = KeystoreCryptoManager.decrypt(prefs.getString("enc_evolution_actions_token", "").orEmpty()),
             offlineVoicePreferred = prefs.getBoolean("offline_voice_preferred", false),
 
             languageTag = prefs.getString(KEY_LANGUAGE, "auto") ?: "auto",
@@ -222,15 +232,16 @@ class OmegaPreferences(context: Context) {
             customWakePhrase = "")
         val geminiEnc = keepOrProtect(u.geminiApiKey, old.geminiApiKey, KEY_GEMINI_KEY)
         val releaseTokEnc = keepOrProtect(u.releaseAuthToken, old.releaseAuthToken, KEY_RELEASE_TOKEN)
-        val omniEnc = keepOrProtect(u.omniRouteKey, old.omniRouteKey, "enc_omniroute_key")
+        val gatewayEnc = keepOrProtect(u.llmGatewayKey, old.llmGatewayKey, "enc_llm_gateway_key")
+        val evolutionEnc = keepOrProtect(u.evolutionActionsToken, old.evolutionActionsToken, "enc_evolution_actions_token")
 
         val editor = prefs.edit()
             .putString(KEY_USER_NAME, u.userName.trim().ifEmpty { "Boss" })
             .putString(KEY_PROVIDER, u.activeProvider.name)
             .putString(KEY_GEMINI_KEY, geminiEnc)
-            .putString("enc_omniroute_key", omniEnc)
-            .putString("omniroute_https_v1", u.omniRouteUrl)
-            .putBoolean("omniroute_enabled", u.omniRouteEnabled)
+            .putString("enc_llm_gateway_key", gatewayEnc)
+            .putBoolean("llm_gateway_enabled", u.llmGatewayEnabled)
+            .putString("enc_evolution_actions_token", evolutionEnc)
             .remove(KEY_SARVAM_KEY)
             .remove(KEY_SARVAM_SPEAKER)
             .remove(KEY_SARVAM_MODEL)
@@ -293,7 +304,7 @@ class OmegaPreferences(context: Context) {
             .remove("orb_color")
             .remove("local_brain_mode")
             .remove("local_llm_url")
-        editor.commit()
+        check(editor.commit()) { "Settings persistence failed" }
         _settings.value = u
     }
 

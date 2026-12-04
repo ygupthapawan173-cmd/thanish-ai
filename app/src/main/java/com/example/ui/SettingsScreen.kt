@@ -81,7 +81,7 @@ import androidx.compose.foundation.layout.Box
 private data class SettingsSectionMeta(val index: Int, val title: String, val subtitle: String, val aliases: String)
 
 private val SETTINGS_SECTIONS = listOf(
-    SettingsSectionMeta(0, "API Connections", "Gemini + optional OmniRoute free gateway", "api key gemini google search"),
+    SettingsSectionMeta(0, "API Connections", "Gemini + optional LLM Gateway free text", "api key gemini google search"),
     SettingsSectionMeta(1, "Voice & Language", "Tenglish (TE + EN) · natural voice", "voice offline wake lock telugu english tenglish live audio"),
     SettingsSectionMeta(2, "AI Model Management", "Free-only catalog discovery", "models discover health free paid"),
     SettingsSectionMeta(3, "Background Service", "Foreground microphone service & battery optimization", "battery background service ram"),
@@ -483,7 +483,7 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
             Text("Keys are encrypted. Model and project quotas still apply; fallback never bypasses shared quota limits.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
             if (keyError.isNotBlank()) Text(keyError, color = OmegaColors.CrimsonErr, fontSize = 12.sp)
         }
-        OmniRouteSlotSection(uiState, viewModel)
+        LlmGatewaySlotSection(uiState, viewModel)
         removeId?.let { id ->
             androidx.compose.material3.AlertDialog(onDismissRequest = { removeId = null }, title = { Text("Remove API slot?") },
                 text = { Text("Only the selected credential is removed. Offline wake remains available.") },
@@ -497,48 +497,46 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
 }
 
 @Composable
-private fun OmniRouteSlotSection(uiState: PanduUiState, viewModel: PanduViewModel) {
+private fun LlmGatewaySlotSection(uiState: PanduUiState, viewModel: PanduViewModel) {
     val s = uiState.settings
-    var url by remember(s.omniRouteUrl) { mutableStateOf(s.omniRouteUrl) }
     var key by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("OmniRoute · Free AI fallback", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
-        Text(if (s.omniRouteConfigured()) "Configured · strict policy checked before dispatch" else "Not enabled",
+        Text("LLM Gateway · Free AI fallback", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
+        Text(if (s.llmGatewayConfigured()) "Configured · free-only auto routing" else "Not enabled",
             color = OmegaColors.MutedSlate, fontSize = 12.sp)
-        OutlinedTextField(value = url, onValueChange = { url = it.take(512); error = "" },
-            label = { Text("HTTPS gateway URL ending in /v1") }, singleLine = true,
+        Text(com.example.data.OmegaSettings.LLM_GATEWAY_BASE, color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        OutlinedTextField(value = key, onValueChange = { key = it.take(512); status = "" },
+            label = { Text(if (s.llmGatewayKey.isBlank()) "LLM Gateway API key" else "New key (blank keeps existing)") },
+            enabled = !busy, singleLine = true, visualTransformation = PasswordVisualTransformation(),
             colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = key, onValueChange = { key = it.take(512); error = "" },
-            label = { Text(if (s.omniRouteKey.isBlank()) "Gateway API key" else "New key (blank keeps existing)") },
-            singleLine = true, visualTransformation = PasswordVisualTransformation(),
-            colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
-        Text("Free models only · auto/best-free · no paid fallback. Enable strict freeAccessPolicy on your own gateway. Key must allow chat and read-only settings verification. Enabling sends eligible text questions to your gateway and its free upstreams.",
+        Text("Free models only · auto routing · no paid fallback. Verify your email and keep Free allow / Paid deny IAM rules. Eligible text only; no device tools, audio or images. Test uses one free request.",
             color = OmegaColors.MutedSlate, fontSize = 12.sp)
         Button(onClick = {
-            val endpoint = url.trim().trimEnd('/')
-            val credential = key.trim().ifBlank { s.omniRouteKey }
-            if (!com.example.data.OmegaSettings.validOmniRouteUrl(endpoint) || credential.isBlank() ||
-                credential.any { it.code !in 33..126 }) {
-                error = "Enter a valid HTTPS /v1 URL and API key."
-            } else {
-                runCatching {
-                    viewModel.updateSettings { it.copy(omniRouteUrl = endpoint, omniRouteKey = credential, omniRouteEnabled = true) }
-                }.onSuccess { key = ""; error = "" }.onFailure { error = "Secure storage unavailable." }
+            val credential = key.trim().ifBlank { s.llmGatewayKey }
+            if (!com.example.data.OmegaSettings.validGatewayKey(credential)) status = "Enter a valid API key."
+            else {
+                runCatching { viewModel.updateSettings { it.copy(llmGatewayKey = credential, llmGatewayEnabled = true) } }
+                    .onSuccess {
+                        key = ""; busy = true; status = "Testing free connection…"
+                        scope.launch { try { status = viewModel.testLlmGateway() } finally { busy = false } }
+                    }.onFailure { status = "Secure storage unavailable." }
             }
-        }, modifier = Modifier.fillMaxWidth()) { Text("Apply OmniRoute slot") }
-        BrainToggleRow("OmniRoute enabled", s.omniRouteEnabled) { enabled ->
-            if (!enabled || (s.omniRouteKey.isNotBlank() && com.example.data.OmegaSettings.validOmniRouteUrl(s.omniRouteUrl))) {
-                runCatching { viewModel.updateSettings { it.copy(omniRouteEnabled = enabled) } }
-                    .onFailure { error = "Could not update slot." }
-            } else error = "Configure the gateway first."
+        }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Save & test free connection") }
+        BrainToggleRow("LLM Gateway enabled", s.llmGatewayEnabled) { enabled ->
+            if (!enabled || com.example.data.OmegaSettings.validGatewayKey(s.llmGatewayKey)) {
+                runCatching { viewModel.updateSettings { it.copy(llmGatewayEnabled = enabled) } }
+                    .onFailure { status = "Could not update slot." }
+            } else status = "Save the key first."
         }
-        if (s.omniRouteKey.isNotBlank()) OutlinedButton(onClick = {
-            runCatching { viewModel.updateSettings { it.copy(omniRouteUrl = "", omniRouteKey = "", omniRouteEnabled = false) } }
-                .onSuccess { key = ""; error = "" }.onFailure { error = "Could not remove slot." }
-        }) { Text("Remove OmniRoute") }
-        if (error.isNotBlank()) Text(error, color = OmegaColors.CrimsonErr, fontSize = 12.sp)
+        if (s.llmGatewayKey.isNotBlank()) OutlinedButton(enabled = !busy, onClick = {
+            runCatching { viewModel.updateSettings { it.copy(llmGatewayKey = "", llmGatewayEnabled = false) } }
+                .onSuccess { key = ""; status = "Removed" }.onFailure { status = "Could not remove key." }
+        }) { Text("Remove LLM Gateway key") }
+        if (status.isNotBlank()) Text(status, color = OmegaColors.MutedSlate, fontSize = 12.sp)
     }
 }
 
@@ -818,6 +816,7 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
     var workflowNotice by remember { mutableStateOf("") }
     val evolutionScope = rememberCoroutineScope()
     var evolutionToken by remember { mutableStateOf("") }
+    var rememberEvolutionToken by remember { mutableStateOf(uiState.settings.evolutionActionsToken.isNotBlank()) }
     var evolutionTask by remember { mutableStateOf("") }
     var evolutionSource by remember { mutableStateOf("") }
     var evolutionBusy by remember { mutableStateOf(false) }
@@ -851,15 +850,25 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
                 color = OmegaColors.MutedSlate, fontSize = 11.sp)
             Text("Owner-reviewed Evolution CI: baseline QA or approved candidate patches. Core voice, signing and build files stay locked.",
                 color = OmegaColors.MutedSlate, fontSize = 12.sp)
-            Text("AI repair: use your configured GitHub Gemini secret. Select the correct branch in Evolution CI; enter failed_run_id to diagnose or proposal_task for an approved offline utility correction. Eligible transient failures can retry once. Utility proposals use up to three bounded model requests for structural validation, not automatic compilation or publishing. Review the patch receipt before verification and publishing. FRIDAY branch builds are isolated QA APKs; signed releases remain separate.",
+            Text("AI repair: configure a dedicated free GitHub Gemini or LLM Gateway secret. Select the correct branch in Evolution CI; enter failed_run_id to diagnose or proposal_task for an approved offline utility correction. Eligible transient failures can retry once. Utility proposals use up to three bounded model requests for structural validation, not automatic compilation or publishing. Review the patch receipt before verification and publishing. FRIDAY branch builds are isolated QA APKs; signed releases remain separate.",
                 color = OmegaColors.MutedSlate, fontSize = 11.sp)
-            Text("DIRECT EVOLUTION REQUEST • FRIDAY QA only", color = OmegaColors.NeonCyan, fontSize = 12.sp)
-            Text("Use a temporary owner GitHub token with Actions write access for this repository. It is not saved. Your existing Gemini secret stays on GitHub. Tasks and selected source excerpts are sent for AI analysis; do not enter private logs or secrets.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+            Text("DIRECT EVOLUTION REQUEST • owner-reviewed proposal", color = OmegaColors.NeonCyan, fontSize = 12.sp)
+            Text("Use a repository-scoped owner GitHub token with Actions write access. Optional encrypted storage is separate from release credentials. GitHub uses repository secrets GEMINI_FREE_API_KEY or LLM_GATEWAY_API_KEY. Proposals do not apply or publish code. Do not enter private logs or secrets.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
             OutlinedTextField(value = evolutionToken,
                 onValueChange = { evolutionToken = it.take(512) },
-                label = { Text("Temporary GitHub Actions token") }, singleLine = true,
+                label = { Text(if (uiState.settings.evolutionActionsToken.isBlank()) "GitHub Actions token" else "New token (blank uses saved)") }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation(), enabled = !evolutionBusy,
                 modifier = Modifier.fillMaxWidth(), colors = omegaTextFieldColors())
+            BrainToggleRow("Remember Actions token (encrypted)", rememberEvolutionToken) { enabled ->
+                rememberEvolutionToken = enabled
+                if (!enabled) runCatching { viewModel.updateSettings { it.copy(evolutionActionsToken = "") } }
+                    .onFailure { workflowNotice = "Could not remove saved token." }
+            }
+            if (uiState.settings.evolutionActionsToken.isNotBlank()) OutlinedButton(enabled = !evolutionBusy, onClick = {
+                runCatching { viewModel.updateSettings { it.copy(evolutionActionsToken = "") } }
+                    .onSuccess { evolutionToken = ""; rememberEvolutionToken = false; workflowNotice = "Saved token removed." }
+                    .onFailure { workflowNotice = "Could not remove saved token." }
+            }) { Text("Remove saved Actions token") }
             OutlinedTextField(value = evolutionTask,
                 onValueChange = { evolutionTask = it.take(1200) },
                 label = { Text("Describe the bug or requested review") }, enabled = !evolutionBusy,
@@ -869,7 +878,8 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
                 label = { Text("Optional Kotlin path:line (read-only review)") }, singleLine = true,
                 enabled = !evolutionBusy, modifier = Modifier.fillMaxWidth(), colors = omegaTextFieldColors())
             OutlinedButton(onClick = {
-                val token = evolutionToken
+                val token = evolutionToken.trim().ifBlank { uiState.settings.evolutionActionsToken }
+                val persistToken = rememberEvolutionToken
                 val task = evolutionTask
                 val source = evolutionSource
                 evolutionToken = ""
@@ -878,11 +888,15 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
                 evolutionScope.launch {
                     try {
                         workflowNotice = viewModel.requestEvolutionProposal(token, task, source)
+                        if (persistToken && workflowNotice.startsWith("Evolution request accepted") && rememberEvolutionToken) {
+                            runCatching { viewModel.updateSettings { it.copy(evolutionActionsToken = token) } }
+                                .onFailure { workflowNotice += " Secure token storage failed." }
+                        }
                     } finally {
                         evolutionBusy = false
                     }
                 }
-            }, enabled = !evolutionBusy && evolutionToken.isNotBlank() && evolutionTask.isNotBlank(),
+            }, enabled = !evolutionBusy && com.example.data.OmegaSettings.validEvolutionToken(evolutionToken.trim().ifBlank { uiState.settings.evolutionActionsToken }) && evolutionTask.isNotBlank(),
                 modifier = Modifier.fillMaxWidth()) {
                 Text(if (evolutionBusy) "SUBMITTING…" else if (evolutionSource.isBlank()) "REQUEST UTILITY PATCH PROPOSAL" else "REQUEST READ-ONLY SOURCE REVIEW")
             }

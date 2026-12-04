@@ -461,7 +461,7 @@ class OnlineBackgroundVoiceService : Service() {
         val settings = prefs.settings.value
         if (!wakeMode || !allowedOnlineAction() || !settings.useLiveSessionAudio || !settings.autoSpeak) return false
         // FRIDAY gateway uses confirmed text and Gemini speech, never two microphone owners.
-        if (settings.activePersona == com.example.cognitive.AssistantPersonaMode.FRIDAY && settings.omniRouteConfigured()) return false
+        if (settings.activePersona == com.example.cognitive.AssistantPersonaMode.FRIDAY && settings.llmGatewayConfigured()) return false
         liveKey = slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty()
         if (liveKey.isBlank()) return false
         phase = "Live"

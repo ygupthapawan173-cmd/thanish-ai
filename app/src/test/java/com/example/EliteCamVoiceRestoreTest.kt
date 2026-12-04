@@ -81,12 +81,14 @@ class EliteCamVoiceRestoreTest {
         assertFalse(p.acceptsFridayWake(true, "hey jarvis", listOf("hey" to 0.95, "jarvis" to 0.95)))
     }
 
-    @Test fun omniRouteOnlyAcceptsHttpsV1WithoutEmbeddedCredentials() {
-        assertTrue(com.example.data.OmegaSettings.validOmniRouteUrl("https://gateway.example/v1"))
-        assertFalse(com.example.data.OmegaSettings.validOmniRouteUrl("http://gateway.example/v1"))
-        assertFalse(com.example.data.OmegaSettings.validOmniRouteUrl("https://user:secret@gateway.example/v1"))
-        assertFalse(com.example.data.OmegaSettings.validOmniRouteUrl("https://gateway.example/v1?key=secret"))
-        assertFalse(com.example.data.OmegaSettings.validOmniRouteUrl("https://gateway.example/v1/chat/completions"))
+    @Test fun hostedGatewayUsesFixedEndpointAndRejectsInvalidCredentials() {
+        assertEquals("https://api.llmgateway.io/v1", com.example.data.OmegaSettings.LLM_GATEWAY_BASE)
+        assertFalse(com.example.data.OmegaSettings.validGatewayKey(""))
+        assertFalse(com.example.data.OmegaSettings.validGatewayKey("invalid key with spaces"))
+        assertFalse(com.example.data.OmegaSettings.validGatewayKey("a".repeat(513)))
+        assertTrue(com.example.data.OmegaSettings.validGatewayKey("a".repeat(32)))
+        assertFalse(com.example.data.OmegaSettings(llmGatewayKey = "a".repeat(32)).llmGatewayConfigured())
+        assertTrue(com.example.data.OmegaSettings(llmGatewayKey = "a".repeat(32), llmGatewayEnabled = true).llmGatewayConfigured())
     }
 
     @Test fun continuousWakeOnlyRecoversActualPcmStall() {

@@ -52,7 +52,7 @@ class SecureSelfUpdater(
         withContext(Dispatchers.IO) {
             val token = actionToken.trim()
             val inputs = evolutionProposalInputs(task, source)
-            if (token.length !in 20..512 || token.any { it.isWhitespace() || it.isISOControl() } || inputs == null) {
+            if (!com.example.data.OmegaSettings.validEvolutionToken(token) || inputs == null) {
                 return@withContext "Invalid Actions token, task or Kotlin source path."
             }
             try {
@@ -60,7 +60,7 @@ class SecureSelfUpdater(
                     .url("https://api.github.com/repos/ygupthapawan173-cmd/thanish-ai/actions/workflows/autonomous-self-upgrade.yml/dispatches")
                     .addHeader("Accept", "application/vnd.github+json")
                     .addHeader("Authorization", "Bearer $token")
-                    .post(JSONObject().put("ref", "friday-ultimate-integration-398").put("inputs", inputs)
+                    .post(JSONObject().put("ref", "v115-omega-brain").put("inputs", inputs)
                         .toString().toRequestBody("application/json".toMediaType()))
                     .build()
                 val proposalClient = client.newBuilder().followRedirects(false)

@@ -1467,6 +1467,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             catch (_: Exception) { false }
         }
 
+    suspend fun testLlmGateway(): String = repository.testLlmGateway()
+
     suspend fun requestEvolutionProposal(actionToken: String, task: String, source: String): String =
         updater.requestEvolutionProposal(actionToken, task, source)
 

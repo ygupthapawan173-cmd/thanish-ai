@@ -123,17 +123,19 @@ class PanduAiRepository(
         .build()
 
     // Separate text-only transport; never supplies device tools, audio or images.
-    private val omniHttp = OkHttpClient.Builder()
+    private val gatewayHttp = OkHttpClient.Builder()
         .connectTimeout(5, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS)
-        .callTimeout(15, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build()
-    private val omniCooldowns = java.util.concurrent.ConcurrentHashMap<String, Long>()
+        .callTimeout(15, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false)
+        .retryOnConnectionFailure(false).build()
+    private val gatewayCooldowns = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
-    private fun omniTextEligible(s: OmegaSettings, prompt: String, plan: BrainTaskPlan): Boolean =
-        s.omniRouteConfigured() && !plan.requiresWebSearch && plan.extractedUrl == null &&
+    private fun gatewayTextEligible(s: OmegaSettings, prompt: String, plan: BrainTaskPlan): Boolean =
+        s.llmGatewayConfigured() && !plan.requiresWebSearch && plan.extractedUrl == null &&
             plan.releaseAction == null && DirectDeviceCommand.parsePlan(prompt) == null &&
-            !localRouter.handlesFollowUp(prompt) && !SelfUpgradeManager.isUpgradeTrigger(prompt)
+            !localRouter.handlesFollowUp(prompt) && !SelfUpgradeManager.isUpgradeTrigger(prompt) &&
+            com.example.security.DiagnosticRedaction.clean(prompt) == prompt
 
-    private fun omniFallbackAllowed(error: Throwable?): Boolean {
+    private fun gatewayFallbackAllowed(error: Throwable?): Boolean {
         if (error is CancellationException) throw error
         val message = error?.message.orEmpty()
         return parseHttpCode(message) in setOf(429, 500, 502, 503, 504) ||
@@ -141,66 +143,89 @@ class PanduAiRepository(
             message.contains("No available AI slot", true) || message.contains("No eligible Gemini", true)
     }
 
-    private suspend fun omniTextReply(s: OmegaSettings, prompt: String, plan: BrainTaskPlan,
+    private suspend fun gatewayTextReply(s: OmegaSettings, prompt: String, plan: BrainTaskPlan,
         fromVoice: Boolean): Result<AgentReplyResult> = runCatching {
-        check(omniTextEligible(s, prompt, plan)) { "OmniRoute text route unavailable" }
-        val url = s.omniRouteUrl.trim().trimEnd('/')
-        val key = s.omniRouteKey.trim()
+        check(gatewayTextEligible(s, prompt, plan)) { "LLM Gateway text route unavailable" }
+        val url = OmegaSettings.LLM_GATEWAY_BASE
+        val key = s.llmGatewayKey.trim()
         val identity = geminiKeyId(url + "|" + key)
         val started = System.currentTimeMillis()
-        check((omniCooldowns[identity] ?: 0L) <= started) { "OmniRoute cooling down" }
+        check((gatewayCooldowns[identity] ?: 0L) <= started) { "LLM Gateway cooling down" }
         fun stillAllowed(): Boolean {
             val current = settingsProvider()
-            return current.omniRouteConfigured() && current.omniRouteUrl == s.omniRouteUrl &&
-                current.omniRouteKey == s.omniRouteKey &&
+            return current.llmGatewayConfigured() && current.llmGatewayKey == s.llmGatewayKey &&
                 (!fromVoice || (current.cloudAudioConsentGranted && !current.micPrivacyMuted))
         }
         suspend fun request(endpoint: String, payload: JSONObject? = null): JSONObject {
             coroutineContext.ensureActive()
-            check(stillAllowed()) { "OmniRoute authorization changed" }
+            check(stillAllowed()) { "LLM Gateway authorization changed" }
             val builder = Request.Builder().url(endpoint).header("Authorization", "Bearer " + key)
                 .header("Cache-Control", "no-store")
             val request = if (payload == null) builder.get().build() else builder
                 .post(payload.toString().toRequestBody("application/json".toMediaType())).build()
-            return omniHttp.newCall(request).awaitParsed { response ->
+            return gatewayHttp.newCall(request).awaitParsed { response ->
                 if (!response.isSuccessful) {
                     if (response.code in setOf(402, 429, 503)) {
-                        val delay = (response.header("Retry-After")?.toLongOrNull() ?: 60L).coerceIn(60L, 86_400L)
-                        if (omniCooldowns.size > 16) omniCooldowns.clear()
-                        omniCooldowns[identity] = System.currentTimeMillis() + delay * 1000L
+                        val delay = (response.header("Retry-After")?.toLongOrNull() ?: if (response.code == 429) 600L else 60L).coerceIn(60L, 86_400L)
+                        if (gatewayCooldowns.size > 16) gatewayCooldowns.clear()
+                        gatewayCooldowns[identity] = System.currentTimeMillis() + delay * 1000L
                     }
-                    throw IOException("OmniRoute HTTP " + response.code)
+                    throw IOException("LLM Gateway HTTP " + response.code)
                 }
                 JSONObject(response.boundedJsonText(2L * 1024L * 1024L))
             }
         }
-        // The free alias alone does not guarantee exhausted-account hard stops.
-        // Read the gateway policy, fail closed if it cannot be verified, never change it.
-        val config = request(url.removeSuffix("/v1") + "/api/settings")
-        check(config.optString("freeAccessPolicy") == "strict") { "OmniRoute strict free policy not verified" }
-        val route = "auto/best-free"
-        val catalog = request(url + "/models").optJSONArray("data") ?: throw IOException("OmniRoute catalog missing")
-        check((0 until catalog.length()).any { catalog.optJSONObject(it)?.optString("id") == route }) {
-            "OmniRoute free auto route unavailable"
-        }
+        val route = "auto"
         val messages = JSONArray()
             .put(JSONObject().put("role", "system").put("content",
                 plan.workflowInstruction + personaInstruction(s, prompt) +
                     " Answer in the requested language. No tools or device actions. Do not claim to have performed actions or live searches."))
             .put(JSONObject().put("role", "user").put("content", prompt.take(12_000)))
-        val result = request(url + "/chat/completions", JSONObject().put("model", route)
+        val result = request(url + "/chat/completions", JSONObject().put("model", route).put("free_models_only", true)
             .put("messages", messages).put("stream", false).put("max_tokens", 1024))
-        check(stillAllowed()) { "OmniRoute authorization changed" }
+        check(stillAllowed()) { "LLM Gateway authorization changed" }
+        val cost = result.optJSONObject("usage")?.optDouble("cost", 0.0) ?: 0.0
+        check(cost == 0.0) { "LLM Gateway reported a non-zero cost; disable the slot and inspect IAM rules" }
         val answer = result.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
             ?.optString("content").orEmpty().trim()
-        if (answer.isBlank()) throw IOException("OmniRoute returned no text")
-        val model = "OmniRoute / " + result.optString("model", route).take(100)
+        if (answer.isBlank()) throw IOException("LLM Gateway returned no text")
+        val model = "LLM Gateway / " + result.optString("model", route).take(100)
         activateModel(model, quotaShift = true)
         MasterIntelligenceCore.recordVerified(EngineId.AI_BRAIN)
-        AgentReplyResult(replyText = answer, usedModel = model, providerUsed = "OmniRoute strict free",
+        AgentReplyResult(replyText = answer, usedModel = model, providerUsed = "LLM Gateway strict free",
             domain = plan.domain, intelligenceMode = plan.intelligenceMode,
             latencyMs = (System.currentTimeMillis() - started).coerceAtLeast(1L))
     }.onFailure { if (it is CancellationException) throw it }
+
+    suspend fun testLlmGateway(): String = withContext(Dispatchers.IO) {
+        val s = settingsProvider()
+        if (!s.llmGatewayConfigured()) return@withContext "Enable and save the LLM Gateway key first."
+        try {
+            val body = JSONObject().put("model", "auto").put("free_models_only", true)
+                .put("stream", false).put("max_tokens", 32)
+                .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "Reply with OK.")))
+            val req = Request.Builder().url(OmegaSettings.LLM_GATEWAY_BASE + "/chat/completions")
+                .header("Authorization", "Bearer " + s.llmGatewayKey.trim())
+                .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+            gatewayHttp.newCall(req).awaitParsed { response ->
+                if (!response.isSuccessful) return@awaitParsed when (response.code) {
+                    401, 403 -> "Key rejected. Verify email, API key and free-only IAM rules."
+                    429 -> "Free quota limited. Wait for the provider reset."
+                    else -> "Gateway test HTTP ${response.code}. No paid fallback."
+                }
+                val result = JSONObject(response.boundedJsonText(2L * 1024L * 1024L))
+                val current = settingsProvider()
+                if (!current.llmGatewayConfigured() || current.llmGatewayKey != s.llmGatewayKey)
+                    return@awaitParsed "Gateway settings changed; test discarded."
+                val answer = result.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content").orEmpty()
+                val cost = result.optJSONObject("usage")?.optDouble("cost", 0.0) ?: 0.0
+                if (cost != 0.0) "Unexpected non-zero usage cost; disable the slot and review IAM."
+                else if (answer.isBlank()) "Gateway returned no text."
+                else "Free-only request succeeded: " + com.example.security.DiagnosticRedaction.clean(result.optString("model", "auto").take(100))
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { "Gateway connection test failed." }
+    }
 
     // Temporary live-session context only (explicitly permitted & cleared on exit per Section 16)
     private val liveSessionHistory = mutableListOf<Pair<String, String>>()
@@ -416,7 +441,7 @@ class PanduAiRepository(
         if (SelfUpgradeManager.isUpgradeTrigger(prompt) ||
             com.example.autonomous.VoiceUpgradeIntentParser.parse(prompt) != null ||
             DirectDeviceCommand.parsePlan(prompt) != null || localRouter.handlesFollowUp(prompt)) return true
-        if (s.omniRouteConfigured() && effectivePersona(s, prompt) == com.example.cognitive.AssistantPersonaMode.FRIDAY &&
+        if (s.llmGatewayConfigured() && effectivePersona(s, prompt) == com.example.cognitive.AssistantPersonaMode.FRIDAY &&
             !SmartAiTaskRouter.isPublicVoiceLookup(prompt)) return true
         if (SmartAiTaskRouter.isCasualConversation(prompt)) return false
         val plan = MasterAiBrain.classifyAndPlan(prompt, cognitiveMode(s, prompt), configuredLanguage = s.languageTag,
@@ -623,10 +648,10 @@ class PanduAiRepository(
         }
         val slots = if (s.geminiEnabled) slotManager.getOrderedChatSlots() else emptyList()
         // Public web evidence can be retrieved without a configured model or API key.
-        val omniEligible = omniTextEligible(s, prompt, plan)
-        val omniFirst = omniEligible && (effectivePersona(s, prompt) == com.example.cognitive.AssistantPersonaMode.FRIDAY || slots.isEmpty())
-        if (omniFirst) {
-            val gateway = omniTextReply(s, prompt, plan, true)
+        val gatewayEligible = gatewayTextEligible(s, prompt, plan)
+        val gatewayFirst = gatewayEligible && (effectivePersona(s, prompt) == com.example.cognitive.AssistantPersonaMode.FRIDAY || slots.isEmpty())
+        if (gatewayFirst) {
+            val gateway = gatewayTextReply(s, prompt, plan, true)
             if (gateway.isSuccess) {
                 val reply = gateway.getOrThrow().replyText
                 rememberSessionTurn(prompt, reply)
@@ -668,7 +693,7 @@ class PanduAiRepository(
                 throw failure
             }
         }.recoverCatching { error ->
-            if (!omniFirst && omniEligible && omniFallbackAllowed(error)) BackgroundSearchReply(omniTextReply(s, prompt, plan, true).getOrThrow().replyText)
+            if (!gatewayFirst && gatewayEligible && gatewayFallbackAllowed(error)) BackgroundSearchReply(gatewayTextReply(s, prompt, plan, true).getOrThrow().replyText)
             else throw error
         }.onFailure { if (it is CancellationException) throw it }
             .onSuccess { rememberSessionTurn(prompt, it.text) }
@@ -847,11 +872,11 @@ class PanduAiRepository(
         }
 
         val orderedSlots = if (costGuard.allowed && s.geminiEnabled) slotManager.getOrderedChatSlots() else emptyList()
-        val omniEligible = attachedImageBase64.isNullOrBlank() && !isDirect && omniTextEligible(s, userMessage, plan)
-        val omniFirst = omniEligible && (effectivePersona(s, userMessage) == com.example.cognitive.AssistantPersonaMode.FRIDAY || orderedSlots.isEmpty())
-        if (omniFirst) {
-            onActivityChange(AiActivityState.THINKING, "OmniRoute strict free")
-            val gateway = omniTextReply(s, userMessage, plan, fastVoice)
+        val gatewayEligible = attachedImageBase64.isNullOrBlank() && !isDirect && gatewayTextEligible(s, userMessage, plan)
+        val gatewayFirst = gatewayEligible && (effectivePersona(s, userMessage) == com.example.cognitive.AssistantPersonaMode.FRIDAY || orderedSlots.isEmpty())
+        if (gatewayFirst) {
+            onActivityChange(AiActivityState.THINKING, "LLM Gateway strict free")
+            val gateway = gatewayTextReply(s, userMessage, plan, fastVoice)
             if (gateway.isSuccess) {
                 rememberSessionTurn(userMessage, gateway.getOrThrow().replyText)
                 return@withContext gateway
@@ -913,8 +938,8 @@ class PanduAiRepository(
         if (fastVoice && attachedImageBase64.isNullOrBlank() && SmartAiTaskRouter.isFastVoiceQuestion(userMessage, plan)) {
             onActivityChange(AiActivityState.THINKING, "Fast voice response")
             val fast = fastVoiceReply(orderedSlots, effectivePrompt, plan, s, onPartialReply, onSpeechPartial)
-            val reply = if (!omniFirst && omniEligible && fast.isFailure && omniFallbackAllowed(fast.exceptionOrNull()))
-                omniTextReply(s, effectivePrompt, plan, true) else fast
+            val reply = if (!gatewayFirst && gatewayEligible && fast.isFailure && gatewayFallbackAllowed(fast.exceptionOrNull()))
+                gatewayTextReply(s, effectivePrompt, plan, true) else fast
             reply.onSuccess { rememberSessionTurn(userMessage, it.replyText) }
             return@withContext reply
         }
@@ -974,8 +999,8 @@ class PanduAiRepository(
                 continue
             }
         }
-        if (!omniFirst && omniEligible && omniFallbackAllowed(lastErr)) {
-            val gateway = omniTextReply(s, effectivePrompt, plan, fastVoice)
+        if (!gatewayFirst && gatewayEligible && gatewayFallbackAllowed(lastErr)) {
+            val gateway = gatewayTextReply(s, effectivePrompt, plan, fastVoice)
             gateway.onSuccess { rememberSessionTurn(userMessage, it.replyText) }
             return@withContext gateway
         }
