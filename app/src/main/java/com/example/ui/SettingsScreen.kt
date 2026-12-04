@@ -859,7 +859,7 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
                 color = OmegaColors.MutedSlate, fontSize = 11.sp)
             Text("Owner-reviewed Evolution CI: baseline QA or approved candidate patches. Core voice, signing and build files stay locked.",
                 color = OmegaColors.MutedSlate, fontSize = 12.sp)
-            Text("AI repair: use your configured GitHub Gemini secret. Select the correct branch in Evolution CI; enter failed_run_id to diagnose or proposal_task for an approved offline utility correction. Eligible transient failures can retry once. Review the patch receipt before verification and publishing. FRIDAY branch builds are isolated QA APKs; signed releases remain separate.",
+            Text("AI repair: use your configured GitHub Gemini secret. Select the correct branch in Evolution CI; enter failed_run_id to diagnose or proposal_task for an approved offline utility correction. Eligible transient failures can retry once. Utility proposals use up to three bounded model requests for structural validation, not automatic compilation or publishing. Review the patch receipt before verification and publishing. FRIDAY branch builds are isolated QA APKs; signed releases remain separate.",
                 color = OmegaColors.MutedSlate, fontSize = 11.sp)
             Text("DIRECT EVOLUTION REQUEST • FRIDAY QA only", color = OmegaColors.NeonCyan, fontSize = 12.sp)
             Text("Use a temporary owner GitHub token with Actions write access for this repository. It is not saved. Your existing Gemini secret stays on GitHub. Tasks and selected source excerpts are sent for AI analysis; do not enter private logs or secrets.", color = OmegaColors.MutedSlate, fontSize = 11.sp)

@@ -11,8 +11,8 @@ class V1000LocalCapabilitiesTest {
         val all = manifest.modules.flatMap { it.capabilities }
         assertEquals(100, all.size)
         assertEquals(32, all.count { it.status == JarvisCapabilityManifest.Status.IMPLEMENTED })
-        assertEquals(55, all.count { it.status == JarvisCapabilityManifest.Status.CONDITIONAL })
-        assertEquals(13, all.count { it.status == JarvisCapabilityManifest.Status.PLANNED })
+        assertEquals(56, all.count { it.status == JarvisCapabilityManifest.Status.CONDITIONAL })
+        assertEquals(12, all.count { it.status == JarvisCapabilityManifest.Status.PLANNED })
         listOf("what features do you have", "list your capabilities", "నీలో ఏమేమి ఫీచర్లు ఉన్నాయి",
             "నువ్వు ఏమేమి చేయగలవు", "Hey Jarvis, what can you do?", "nee features cheppu").forEach {
             assertTrue(it, manifest.isRequest(it))

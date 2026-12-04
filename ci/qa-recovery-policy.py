@@ -2,6 +2,8 @@
 Only explicitly transient infrastructure failures may cause an unchanged-source retry.
 No model output, raw logs, or secret values are written to the recovery report.
 """
+import difflib
+import hashlib
 import json
 import os
 import pathlib
@@ -54,6 +56,56 @@ def candidate_sources(value, sources):
     if not result:
         raise ValueError("No source change")
     return result
+
+class ProposalUnavailable(Exception):
+    """Provider explicitly unavailable; eligible for one bounded model fallback."""
+
+def proposal_patch(value, sources):
+    changed = candidate_sources(value, sources)
+    if any(SECRET_LIKE.search(code) for code in changed.values()):
+        raise ValueError("Sensitive source")
+    patch = "".join("diff --git a/" + path + " b/" + path + "\n" +
+                    "".join(difflib.unified_diff(sources[path].splitlines(True),
+                        changed[path].splitlines(True), fromfile="a/" + path, tofile="b/" + path))
+                    for path in sorted(changed))
+    if not patch or len(patch.encode()) > 30000:
+        raise ValueError("Invalid candidate size")
+    return patch, sorted(changed)
+
+def refine_proposal(sources, request, check_patch):
+    """At most 3 provider calls; no source writes or candidate execution."""
+    if not sources or not checked_paths(list(sources)) or any(SECRET_LIKE.search(code) for code in sources.values()):
+        raise ValueError("Invalid or sensitive source scope")
+    models = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
+    model_index = 0
+    feedback = ""
+    seen = set()
+    for attempt in range(1, 4):
+        try:
+            value = request(models[model_index], feedback)
+        except ProposalUnavailable:
+            if model_index == 1 or attempt == 3:
+                raise ValueError("No available proposal model") from None
+            model_index = 1
+            continue
+        if value == {"files": {}}:
+            raise ValueError("Model abstained; no candidate")
+        try:
+            patch, paths = proposal_patch(value, sources)
+            digest = hashlib.sha256(patch.encode()).hexdigest()
+            if digest in seen:
+                raise ValueError("Repeated candidate")
+            seen.add(digest)
+            if not check_patch(patch):
+                raise ValueError("Patch context rejected")
+        except (ValueError, TypeError):
+            feedback = ("Previous response failed structural or patch-context validation. "
+                        "Return a different, minimal valid files object or abstain. "
+                        "Keep exact paths, package and imports. Do not modify tests or protected files.")
+            continue
+        return {"patch": patch, "paths": paths, "patch_sha256": digest,
+                "attempts": attempt, "model": models[model_index]}
+    raise ValueError("Proposal validation exhausted; no candidate")
 
 # Review-only mode reads one tracked Kotlin source excerpt, never writes a file.
 REVIEW_SPEC = re.compile(r"(app/src/(?:main|test|androidTest)/(?:java|kotlin)/com/example/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.kt)(?::([1-9][0-9]{0,5}))?")

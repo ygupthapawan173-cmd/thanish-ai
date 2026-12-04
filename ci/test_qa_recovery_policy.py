@@ -87,6 +87,55 @@ class RecoveryPolicyTest(unittest.TestCase):
         self.assertEqual(m.severity("signing_or_security_blocker"), "critical")
         self.assertEqual(m.severity("bounded_source_repair"), "high")
 
+    def test_bounded_proposal_refinement_and_receipt(self):
+        old = "package com.example.ai\n\ninternal object Example { val x = 1 }\n"
+        new = old.replace("= 1", "= 2")
+        source = {m.REPAIR_FILE: old}
+        candidate = {"files": {m.REPAIR_FILE: new}}
+        calls = []
+        def request(model, feedback):
+            calls.append((model, feedback))
+            return None if len(calls) == 1 else candidate
+        result = m.refine_proposal(source, request, lambda patch: True)
+        self.assertEqual(result["attempts"], 2)
+        self.assertEqual(result["paths"], [m.REPAIR_FILE])
+        self.assertEqual(result["patch_sha256"], m.hashlib.sha256(result["patch"].encode()).hexdigest())
+        self.assertTrue(calls[1][1])
+        self.assertEqual(source[m.REPAIR_FILE], old)
+
+    def test_refinement_stops_on_abstention_quota_or_invalid_candidate(self):
+        from unittest.mock import Mock
+        old = "package com.example.ai\n\ninternal object Example { val x = 1 }\n"
+        source = {m.REPAIR_FILE: old}
+        request = Mock(return_value={"files": {m.REPAIR_FILE: "bad"}})
+        with self.assertRaises(ValueError):
+            m.refine_proposal(source, request, lambda patch: True)
+        self.assertEqual(request.call_count, 3)
+        request = Mock(return_value={"files": {}})
+        with self.assertRaises(ValueError):
+            m.refine_proposal(source, request, lambda patch: True)
+        self.assertEqual(request.call_count, 1)
+        request = Mock(side_effect=RuntimeError("quota"))
+        with self.assertRaises(RuntimeError):
+            m.refine_proposal(source, request, lambda patch: True)
+        self.assertEqual(request.call_count, 1)
+
+    def test_refinement_fallback_is_bounded_and_check_only(self):
+        from unittest.mock import Mock
+        old = "package com.example.ai\n\ninternal object Example { val x = 1 }\n"
+        source = {m.REPAIR_FILE: old}
+        candidate = {"files": {m.REPAIR_FILE: old.replace("= 1", "= 2")}}
+        request = Mock(side_effect=[m.ProposalUnavailable(), candidate])
+        check = Mock(return_value=True)
+        result = m.refine_proposal(source, request, check)
+        self.assertEqual(result["attempts"], 2)
+        self.assertEqual(result["model"], "gemini-3.1-flash-lite")
+        check.assert_called_once()
+        request = Mock(side_effect=m.ProposalUnavailable())
+        with self.assertRaises(ValueError):
+            m.refine_proposal(source, request, check)
+        self.assertEqual(request.call_count, 2)
+
     def test_read_only_review_scope_and_response(self):
         path = "app/src/main/java/com/example/voice/MicLease.kt"
         listing = ("100644 blob " + "a"*40 + "\t" + path + "\0").encode()
