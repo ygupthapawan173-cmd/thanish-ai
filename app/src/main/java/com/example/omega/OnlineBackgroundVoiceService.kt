@@ -870,6 +870,25 @@ class OnlineBackgroundVoiceService : Service() {
             return
         }
         val command = HandsFreeWakePolicy.commandAfterWake(text)
+        val upgradeStage = com.example.ai.SelfUpgradeManager.currentState().stage
+        if (upgradeStage != com.example.ai.SelfUpgradeManager.Stage.IDLE || com.example.ai.SelfUpgradeManager.isUpgradeTrigger(command)) {
+            val detected = com.example.ai.SelfUpgradeManager.detectIssues()
+            val summary = if (detected.isNotEmpty()) detected.joinToString("; ") else ""
+            val voiceReply = if (upgradeStage == com.example.ai.SelfUpgradeManager.Stage.IDLE && com.example.ai.SelfUpgradeManager.isUpgradeTrigger(command)) {
+                com.example.ai.SelfUpgradeManager.onTriggerDetected(summary)
+            } else {
+                com.example.ai.SelfUpgradeManager.onUserResponse(command, {}, {})
+            }
+            listenDeadline = 0L
+            awaitingFinalReply = false
+            phase = "Speaking"
+            replyDeadline = SystemClock.elapsedRealtime() + 20_000L
+            publish(voiceReply)
+            val locale = com.example.voice.VoiceSpeechPolicy.recognizedLocale(command)
+            tts.configure(locale)
+            tts.speak(voiceReply)
+            return
+        }
         val explicit = com.example.ai.DirectDeviceCommand.parsePlan(command) != null ||
             com.example.ai.JarvisCapabilityManifest.isRequest(command) ||
             com.example.ai.VoiceExpenseLedger.isRequest(command) ||
