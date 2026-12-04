@@ -684,7 +684,7 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
                 color = OmegaColors.MutedSlate, fontSize = 11.sp)
             Text("Owner-reviewed Evolution CI: baseline QA or approved candidate patches. Core voice, signing and build files stay locked.",
                 color = OmegaColors.MutedSlate, fontSize = 12.sp)
-            Text("AI proposal: configure a free Gemini project in GitHub Secrets, submit proposal_task, review the receipt and patch, then run verification. Rollback receipt is generated before push. No write token in the APK.",
+            Text("AI repair: configure a free Gemini project in GitHub Secrets. Enter failed_run_id for diagnosis or proposal_task for a calculator correction. Review the candidate receipt before verification. Protected source and APK write credentials stay locked.",
                 color = OmegaColors.MutedSlate, fontSize = 11.sp)
             OutlinedButton(onClick = {
                 workflowNotice = runCatching {

@@ -5,6 +5,11 @@ on:
     types: [jarvis-self-upgrade]
   workflow_dispatch:
     inputs:
+      failed_run_id:
+        description: 'Failed APK run ID on current source; diagnose and propose eligible calculator fixes only'
+        required: false
+        default: ''
+        type: string
       proposal_task:
         description: 'Optional FRIDAY proposal for FinancialPulseEngine only; review artifact before publishing'
         required: false
@@ -38,8 +43,42 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  diagnose:
+    if: github.event_name == 'workflow_dispatch' && inputs.failed_run_id != '' && inputs.proposal_task == '' && inputs.caption_track == '' && (inputs.patches == '' || inputs.patches == '[]') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v115-omega-brain' || github.ref == 'refs/heads/friday-ultimate-integration-398')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      proposal_task: ${{ steps.diagnosis.outputs.proposal_task }}
+      base_sha: ${{ steps.diagnosis.outputs.base_sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.ref == 'refs/heads/friday-ultimate-integration-398' && github.sha || 'v115-omega-brain' }}
+          persist-credentials: false
+      - name: Diagnose exact failed APK run
+        id: diagnosis
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JARVIS_DIAGNOSE_RUN_ID: ${{ inputs.failed_run_id }}
+          JARVIS_TARGET_BRANCH: ${{ github.ref == 'refs/heads/friday-ultimate-integration-398' && 'friday-ultimate-integration-398' || 'v115-omega-brain' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 ci/qa-recovery-policy.py
+          echo "base_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: FRIDAY-bug-diagnosis
+          path: ${{ runner.temp }}/friday-bug-diagnosis.json
+          retention-days: 3
+          if-no-files-found: error
+
   propose:
-    if: github.event_name == 'workflow_dispatch' && inputs.caption_track == '' && inputs.proposal_task != '' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v115-omega-brain')
+    needs: diagnose
+    if: always() && !cancelled() && github.event_name == 'workflow_dispatch' && inputs.caption_track == '' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v115-omega-brain' || github.ref == 'refs/heads/friday-ultimate-integration-398') && ((inputs.failed_run_id == '' && inputs.proposal_task != '') || (needs.diagnose.result == 'success' && needs.diagnose.outputs.proposal_task != ''))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -47,11 +86,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: v115-omega-brain
+          ref: ${{ needs.diagnose.outputs.base_sha || (github.ref == 'refs/heads/friday-ultimate-integration-398' && github.sha || 'v115-omega-brain') }}
           persist-credentials: false
       - name: FRIDAY bounded code proposal (no execution or push)
         env:
           GEMINI_FREE_API_KEY: ${{ secrets.GEMINI_FREE_API_KEY }}
+          DIAGNOSED_TASK: ${{ needs.diagnose.outputs.proposal_task || '' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -60,7 +100,7 @@ jobs:
           from pathlib import Path
           event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
           inputs = event.get('inputs', {})
-          task = inputs.get('proposal_task', '').strip()
+          task = (os.environ.get('DIAGNOSED_TASK') or inputs.get('proposal_task', '')).strip()
           if not task or len(task) > 1200 or json.loads(inputs.get('patches') or '[]') != []:
               raise SystemExit('Supply one bounded proposal task, without candidate patches.')
           key = os.environ.get('GEMINI_FREE_API_KEY', '').strip()
@@ -122,7 +162,7 @@ jobs:
           if-no-files-found: error
 
   authorized_captions:
-    if: github.event_name == 'workflow_dispatch' && inputs.caption_track != '' && github.ref == 'refs/heads/v115-omega-brain'
+    if: github.event_name == 'workflow_dispatch' && inputs.failed_run_id == '' && inputs.caption_track != '' && github.ref == 'refs/heads/v115-omega-brain'
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions: {}
@@ -217,7 +257,7 @@ jobs:
           if-no-files-found: error
 
   verify:
-    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v115-omega-brain') && (github.event_name != 'workflow_dispatch' || (inputs.proposal_task == '' && inputs.caption_track == ''))
+    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v115-omega-brain' || github.ref == 'refs/heads/friday-ultimate-integration-398') && (github.event_name != 'workflow_dispatch' || (inputs.failed_run_id == '' && inputs.proposal_task == '' && inputs.caption_track == ''))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -229,7 +269,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: v115-omega-brain
+          ref: ${{ github.ref == 'refs/heads/friday-ultimate-integration-398' && github.sha || 'v115-omega-brain' }}
           persist-credentials: false
       - id: base
         env:
@@ -337,7 +377,7 @@ jobs:
 
   publish:
     needs: verify
-    if: needs.verify.result == 'success' && needs.verify.outputs.selected != '0' && needs.verify.outputs.selected != ''
+    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v115-omega-brain') && needs.verify.result == 'success' && needs.verify.outputs.selected != '0' && needs.verify.outputs.selected != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

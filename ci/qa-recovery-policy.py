@@ -8,7 +8,59 @@ import pathlib
 import re
 import subprocess
 
-TECH = {"build-and-verify", "code-security"}
+TECH = {"build", "build-and-verify", "code-security"}
+REPAIR_FILE = "app/src/main/java/com/example/ai/FinancialPulseEngine.kt"
+
+# Report source locations only, never raw compiler messages or credentials.
+def compiler_locations(log):
+    log = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", log)
+    found = set()
+    for match in re.finditer(r"(?m)\be:\s+file://[^\n]*?\b(app/src/main/java/com/example/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.kt):(\d{1,7}):(\d{1,7})", log):
+        found.add((match[1], int(match[2]), int(match[3])))
+        if len(found) > 30:
+            return []
+    return sorted(found)
+
+def repair_task(rows):
+    if not rows or any(r["category"] != "bounded_source_repair" or not r["locations"] for r in rows):
+        return ""
+    locs = sorted({tuple(loc) for row in rows for loc in row["locations"]})
+    if not locs or len(locs) > 8 or any(loc[0] != REPAIR_FILE or loc[1] < 1 or loc[2] < 1 for loc in locs):
+        return ""
+    return "Inspect and fix only evidenced Kotlin compiler errors in FinancialPulseEngine.kt at " + ", ".join(f"{line}:{col}" for _, line, col in locs) + ". Preserve all calculator behavior. Return unchanged source if uncertain."
+
+def diagnose_run():
+    repo = os.environ["GITHUB_REPOSITORY"]
+    run = os.environ["JARVIS_DIAGNOSE_RUN_ID"]
+    if not re.fullmatch(r"[1-9][0-9]{0,19}", run):
+        raise SystemExit("Invalid failed APK run ID")
+    meta = json.loads(gh(f"repos/{repo}/actions/runs/{run}"))
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    if (meta.get("path", "").split("@", 1)[0] != ".github/workflows/build-apk.yml" or meta.get("conclusion") != "failure"
+            or meta.get("status") != "completed" or meta.get("head_sha") != head
+            or meta.get("head_branch") != os.environ["JARVIS_TARGET_BRANCH"]):
+        raise SystemExit("Select a failed APK workflow run on this exact source SHA and branch.")
+    jobs = json.loads(gh(f"repos/{repo}/actions/runs/{run}/jobs?per_page=100"))["jobs"]
+    rows = []
+    for job in jobs:
+        if job.get("conclusion") != "failure":
+            continue
+        name = job["name"]
+        try:
+            log = gh(f"repos/{repo}/actions/jobs/{job['id']}/logs")
+            category = classify(name, log)
+            locations = compiler_locations(log) if category == "bounded_source_repair" else []
+        except (OSError, subprocess.SubprocessError, ValueError):
+            category, locations = "logs_unavailable", []
+        rows.append({"job": name, "category": category, "locations": locations})
+    task = repair_task(rows)
+    report = {"run": run, "base_sha": head, "failures": rows, "proposal_eligible": bool(task)}
+    path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "friday-bug-diagnosis.json"
+    path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+        out.write("proposal_task=" + task + "\n")
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+        out.write("## FRIDAY bug diagnosis\n\n" + ("Bounded calculator proposal eligible." if task else "No eligible automatic patch; inspect diagnosis artifact.") + "\n")
 def classify(name, log):
     log = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", log)
     low = log.lower()
@@ -65,4 +117,8 @@ def main():
         for row in rows: f.write(row["job"]+": "+row["category"]+"\n\n")
         f.write("Recovery action: "+action+". Unverified acceptance remains blocked.\n")
     with open(os.environ["GITHUB_OUTPUT"],"a") as f: f.write("action="+action+"\n")
-if __name__=="__main__": main()
+if __name__=="__main__":
+    if os.environ.get("JARVIS_DIAGNOSE_RUN_ID"):
+        diagnose_run()
+    else:
+        main()
