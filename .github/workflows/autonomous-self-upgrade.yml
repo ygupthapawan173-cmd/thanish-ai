@@ -1,6 +1,12 @@
 name: Autonomous Evolution (verified, core locked)
 
 on:
+  push:
+    branches: [friday-ultimate-integration-398]
+    paths:
+      - '.github/workflows/autonomous-self-upgrade.yml'
+      - 'ci/qa-recovery-policy.py'
+      - 'ci/test_qa_recovery_policy.py'
   repository_dispatch:
     types: [jarvis-self-upgrade]
   workflow_dispatch:
@@ -43,6 +49,22 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  repair_contract_test:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/friday-ultimate-integration-398'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Test repair and rollback contracts without secrets
+        run: python3 -m unittest discover -s ci -p 'test_qa_recovery_policy.py'
+
   diagnose:
     if: github.event_name == 'workflow_dispatch' && inputs.failed_run_id != '' && inputs.proposal_task == '' && inputs.caption_track == '' && (inputs.patches == '' || inputs.patches == '[]') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v115-omega-brain' || github.ref == 'refs/heads/friday-ultimate-integration-398')
     runs-on: ubuntu-latest
@@ -259,7 +281,7 @@ jobs:
           if-no-files-found: error
 
   verify:
-    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v115-omega-brain' || github.ref == 'refs/heads/friday-ultimate-integration-398') && (github.event_name != 'workflow_dispatch' || (inputs.failed_run_id == '' && inputs.proposal_task == '' && inputs.caption_track == ''))
+    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v115-omega-brain' || github.ref == 'refs/heads/friday-ultimate-integration-398') && (github.event_name == 'repository_dispatch' || (github.event_name == 'workflow_dispatch' && inputs.failed_run_id == '' && inputs.proposal_task == '' && inputs.caption_track == ''))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -316,7 +338,7 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-36' 'build-tools;35.0.0' 'platform-tools'
           command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y ffmpeg; }
           bash ci/provision-neural-wake.sh
-      - name: Three-round bounded verification
+      - name: Reviewed candidate verification
         id: verify
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}
@@ -339,39 +361,28 @@ jobs:
           (root / "candidate-count").write_text(str(len(patches)))
           PY
           count=$(cat "$RUNNER_TEMP/candidate-count")
-          echo '::notice::GitHub Models retired; using quota-free QA and supplied candidate fallback.'
-          # Default deny: only the explicitly approved offline utility files may be changed.
-          # All voice, orb, quota, lease, manifest, build, CI and test files are locked.
-          for round in 1 2 3; do
-            git reset --hard "$BASE_SHA"
-            index=0
-            if (( count > 0 )); then
-              index=$(( round < count ? round : count ))
-              if ! git apply --check --index "$RUNNER_TEMP/candidate-$index.diff" || ! git apply --index "$RUNNER_TEMP/candidate-$index.diff"; then
-                echo "::warning::Round $round: candidate could not be applied"
-                continue
-              fi
-              JARVIS_VALIDATE_STAGED=1 python3 ci/qa-recovery-policy.py
-            fi
-            expected_tree=$(git write-tree)
-            echo "Round $round of 3: compile and regressions"
-            if python3 ci/check-v113-master-source.py &&
-               python3 ci/check-level6-sql.py &&
-               python3 -m unittest discover -s ci -p 'test_*.py' &&
-               gradle :app:compileDebugKotlin :app:testDebugUnitTest :app:assembleDebugAndroidTest --no-daemon --stacktrace; then
-              if [[ "$index" != 0 ]]; then
-                JARVIS_VALIDATE_STAGED=1 python3 ci/qa-recovery-policy.py
-              fi
-              git diff --quiet -- app/src/main/java || { echo "::error::Source changed during verification"; exit 1; }
-              [[ "$(git write-tree)" == "$expected_tree" ]] || { echo "::error::Candidate index changed during verification"; exit 1; }
-              echo "verified_tree=$expected_tree" >> "$GITHUB_OUTPUT"
-              echo "selected=$index" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            echo "::warning::Round $round failed; retrying cleanly with next candidate if available"
-          done
-          echo "::error::All three verification rounds failed; nothing published"
-          exit 1
+          # Capture trusted policy before applying untrusted diffs. Never execute a candidate's CI script.
+          git show "$BASE_SHA:ci/qa-recovery-policy.py" > "$RUNNER_TEMP/trusted-repair-policy.py"
+          index=0
+          if (( count > 0 )); then
+            index=1
+            git apply --check --index "$RUNNER_TEMP/candidate-1.diff"
+            git apply --index "$RUNNER_TEMP/candidate-1.diff"
+            JARVIS_VALIDATE_STAGED=1 python3 -I "$RUNNER_TEMP/trusted-repair-policy.py"
+          fi
+          expected_tree=$(git write-tree)
+          # A deterministic source failure requires a new reviewed proposal, not repeated identical builds.
+          python3 ci/check-v113-master-source.py
+          python3 ci/check-level6-sql.py
+          python3 -m unittest discover -s ci -p 'test_*.py'
+          gradle :app:compileDebugKotlin :app:testDebugUnitTest :app:assembleDebugAndroidTest --no-daemon --stacktrace
+          if [[ "$index" != 0 ]]; then
+            JARVIS_VALIDATE_STAGED=1 python3 -I "$RUNNER_TEMP/trusted-repair-policy.py"
+          fi
+          git diff --quiet -- app/src/main/java app/src/test ci .github app/build.gradle.kts gradle/libs.versions.toml || { echo "::error::Protected source changed during verification"; exit 1; }
+          [[ "$(git write-tree)" == "$expected_tree" ]] || { echo "::error::Candidate index changed during verification"; exit 1; }
+          echo "verified_tree=$expected_tree" >> "$GITHUB_OUTPUT"
+          echo "selected=$index" >> "$GITHUB_OUTPUT"
 
   publish:
     needs: verify
@@ -410,9 +421,10 @@ jobs:
           assert hashlib.sha256(patch.encode()).hexdigest() == os.environ["REVIEWED_PATCH_SHA256"]
           (Path(os.environ["RUNNER_TEMP"]) / "verified.diff").write_text(patch, encoding="utf-8")
           PY
+          git show "$BASE_SHA:ci/qa-recovery-policy.py" > "$RUNNER_TEMP/trusted-repair-policy.py"
           git apply --check --index "$RUNNER_TEMP/verified.diff"
           git apply --index "$RUNNER_TEMP/verified.diff"
-          JARVIS_VALIDATE_STAGED=1 python3 ci/qa-recovery-policy.py
+          JARVIS_VALIDATE_STAGED=1 python3 -I "$RUNNER_TEMP/trusted-repair-policy.py"
           [[ "$(git write-tree)" == "$VERIFIED_TREE" ]]
       - name: Commit verified change and prepare reviewed rollback
         shell: bash
@@ -425,7 +437,7 @@ jobs:
           import hashlib, json, os, subprocess
           from pathlib import Path
           import runpy
-          policy = runpy.run_path("ci/qa-recovery-policy.py")
+          policy = runpy.run_path(str(Path(os.environ["RUNNER_TEMP"]) / "trusted-repair-policy.py"))
           changed = subprocess.check_output(["git", "diff", "--name-only", "HEAD^", "HEAD"], text=True).splitlines()
           if not policy["checked_paths"](changed):
               raise SystemExit("Rollback scope rejected.")

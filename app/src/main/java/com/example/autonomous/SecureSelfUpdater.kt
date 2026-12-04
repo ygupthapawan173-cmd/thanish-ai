@@ -52,17 +52,24 @@ class SecureSelfUpdater(
                 workflow !in setOf("build-apk.yml", "autonomous-self-upgrade.yml")) return@withContext null
             kotlinx.coroutines.withTimeoutOrNull(5_000L) {
                 try {
-                    val query = if (workflow == "build-apk.yml") "?branch=v115-omega-brain&per_page=1" else "?per_page=1"
+                    val query = if (workflow == "build-apk.yml") "?branch=v115-omega-brain&per_page=10" else "?per_page=20"
                     val req = Request.Builder()
                         .url("https://api.github.com/repos/$repoSlug/actions/workflows/$workflow/runs$query")
                         .addHeader("Accept", "application/vnd.github+json")
                         .apply { if (token.isNotBlank()) addHeader("Authorization", "Bearer ${token.trim()}") }.build()
                     client.newCall(req).awaitParsed { response ->
                         if (!response.isSuccessful) return@awaitParsed null
-                        val row = JSONObject(response.boundedJsonText(2L * 1024L * 1024L))
-                            .optJSONArray("workflow_runs")?.optJSONObject(0) ?: return@awaitParsed null
-                        if (row.optString("head_branch") !in setOf("main", "v115-omega-brain")) return@awaitParsed null
-                        workflowRunSummary(row.optInt("run_number"), row.optString("status"), row.optString("conclusion"))
+                        val rows = JSONObject(response.boundedJsonText(2L * 1024L * 1024L))
+                            .optJSONArray("workflow_runs") ?: return@awaitParsed null
+                        // Skip isolated QA and unrelated runs rather than letting them mask the owner workflow.
+                        val row = (0 until minOf(rows.length(), 20)).asSequence()
+                            .mapNotNull { rows.optJSONObject(it) }
+                            .firstOrNull { workflowRunEligible(workflow, it.optString("head_branch"), it.optString("event")) }
+                            ?: return@awaitParsed null
+                        val summary = workflowRunSummary(row.optInt("run_number"), row.optString("status"), row.optString("conclusion"))
+                            ?: return@awaitParsed null
+                        val sha = row.optString("head_sha").takeIf { it.matches(Regex("[a-f0-9]{40}")) }
+                        if (sha == null) summary else "$summary · ${sha.take(7)}"
                     }
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { null }
@@ -70,6 +77,14 @@ class SecureSelfUpdater(
         }
 
     companion object {
+        internal fun workflowRunEligible(workflow: String, branch: String, event: String): Boolean =
+            when (workflow) {
+                "build-apk.yml" -> branch == "v115-omega-brain" && event in setOf("push", "workflow_dispatch")
+                "autonomous-self-upgrade.yml" -> branch in setOf("main", "v115-omega-brain") &&
+                    event in setOf("workflow_dispatch", "repository_dispatch")
+                else -> false
+            }
+
         internal fun workflowRunSummary(number: Int, status: String, conclusion: String): String? {
             if (number <= 0) return null
             val label = when (status) {

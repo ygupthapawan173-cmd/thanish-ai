@@ -26,7 +26,14 @@ def validate_staged():
         raise SystemExit("File mode or structural change rejected.")
     if subprocess.run(["git", "diff", "--cached", "--check"], check=False).returncode:
         raise SystemExit("Patch whitespace validation failed.")
-    return rows[1::2]
+    paths = rows[1::2]
+    sources = {path: subprocess.check_output(["git", "show", "HEAD:" + path]).decode("utf-8") for path in paths}
+    staged = {path: subprocess.check_output(["git", "show", ":" + path]).decode("utf-8") for path in paths}
+    try:
+        candidate_sources({"files": staged}, sources)
+    except (ValueError, UnicodeError):
+        raise SystemExit("Staged Kotlin source contract rejected.") from None
+    return paths
 
 def candidate_sources(value, sources):
     if not isinstance(value, dict) or set(value) != {"files"} or not isinstance(value["files"], dict):

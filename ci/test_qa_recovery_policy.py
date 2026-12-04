@@ -1,6 +1,9 @@
 import importlib.util
 import pathlib
 import unittest
+import subprocess
+import tempfile
+from unittest.mock import patch
 spec=importlib.util.spec_from_file_location("qa_recovery",pathlib.Path(__file__).with_name("qa-recovery-policy.py"))
 m=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
@@ -57,3 +60,57 @@ class RecoveryPolicyTest(unittest.TestCase):
             m.candidate_sources({"files": {m.REPAIR_FILE: new.replace("internal object", "import java.io.File\ninternal object")}}, sources)
         self.assertEqual(m.severity("signing_or_security_blocker"), "critical")
         self.assertEqual(m.severity("bounded_source_repair"), "high")
+
+    def test_real_git_patch_and_reverse_contract(self):
+        # No provider, credentials, network, or production checkout required.
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            def git(*args):
+                return subprocess.check_output(["git", "-C", directory, *args], stderr=subprocess.STDOUT)
+            git("init", "-q")
+            git("config", "user.name", "QA fixture")
+            git("config", "user.email", "qa@example.invalid")
+            old = "package com.example.ai\n\ninternal object Example { val x = 1 }\n"
+            allowed = sorted(m.REPAIR_FILES)
+            for rel in allowed + ["ci/qa-recovery-policy.py"]:
+                path = root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(old, encoding="utf-8")
+            git("add", ".")
+            git("commit", "-qm", "fixture")
+            baseline = git("rev-parse", "HEAD").strip()
+            for rel in allowed:
+                (root / rel).write_text(old.replace("= 1", "= 2"), encoding="utf-8")
+            git("add", *allowed)
+            diff = git("diff", "--cached", "--binary")
+            git("reset", "--hard", baseline.decode())
+            patch_file = root / "candidate.diff"
+            patch_file.write_bytes(diff)
+            git("apply", "--check", "--index", str(patch_file))
+            git("apply", "--index", str(patch_file))
+            original = subprocess.check_output
+            original_run = subprocess.run
+            def scoped_out(args, **kwargs):
+                return original(args, cwd=directory, **kwargs)
+            def scoped_run(args, **kwargs):
+                kwargs.setdefault("cwd", directory)
+                return original_run(args, **kwargs)
+            with patch.object(m.subprocess, "check_output", scoped_out), patch.object(m.subprocess, "run", scoped_run):
+                self.assertEqual(sorted(m.validate_staged()), allowed)
+                (root / "ci/qa-recovery-policy.py").write_text("tampered\n", encoding="utf-8")
+                original(["git", "-C", directory, "add", "ci/qa-recovery-policy.py"])
+                with self.assertRaises(SystemExit):
+                    m.validate_staged()
+                original(["git", "-C", directory, "restore", "--staged", "--worktree", "ci/qa-recovery-policy.py"])
+                (root / allowed[0]).write_text(old.replace("internal object", "import java.io.File\ninternal object"), encoding="utf-8")
+                original(["git", "-C", directory, "add", allowed[0]])
+                with self.assertRaises(SystemExit):
+                    m.validate_staged()
+            git("reset", "--hard", baseline.decode())
+            git("apply", "--index", str(patch_file))
+            git("commit", "-qm", "verified fixture")
+            reverse = git("diff", "HEAD", "HEAD^", "--", *allowed)
+            patch_file.write_bytes(reverse)
+            git("apply", "--check", "--index", str(patch_file))
+            git("apply", "--index", str(patch_file))
+            self.assertEqual(git("write-tree").strip(), git("rev-parse", baseline.decode() + "^{tree}").strip())
