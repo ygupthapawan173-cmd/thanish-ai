@@ -337,7 +337,8 @@ class PanduAiRepository(
     }
 
     internal fun requiresCommandRouting(prompt: String, preferNativeSearch: Boolean = false): Boolean {
-        if (com.example.cognitive.AssistantSelection.parseCommand(prompt) != null ||
+        if (SmartAiTaskRouter.fridayResearchRequest(prompt) ||
+            com.example.cognitive.AssistantSelection.parseCommand(prompt) != null ||
             com.example.cognitive.FridayTaskEngines.panelQuestion(prompt) != null ||
             com.example.cognitive.FridayTaskEngines.feedbackCommand(prompt) != null) return true
         val s = settingsProvider()
@@ -402,8 +403,27 @@ class PanduAiRepository(
         return runSearchPipeline(slots, query, plan, current) { _, _ -> }
     }
 
+    /** Explicit FRIDAY research reuses the existing authorized search route and quota policy. */
+    private suspend fun fridayResearch(raw: String, fromVoice: Boolean,
+        onActivityChange: (AiActivityState, String) -> Unit = { _, _ -> }): Result<WebResearchResult> {
+        val s = settingsProvider()
+        val query = SmartAiTaskRouter.fridayResearchQuery(raw)
+            ?: return Result.failure(IOException("FRIDAY research requires a safe public query."))
+        if (!s.webSearchGrounding) return Result.failure(IOException("Web search is off in Settings."))
+        if (fromVoice && (!s.cloudAudioConsentGranted || s.micPrivacyMuted))
+            return Result.failure(IOException("Cloud voice session unavailable."))
+        val plan = MasterAiBrain.classifyAndPlan(query, IntelligenceMode.DEEP,
+            configuredLanguage = s.languageTag, webSearchEnabled = true,
+            deepResearchEnabled = s.deepResearchEnabled, voicePublicSearch = true)
+        val slots = if (s.geminiEnabled) slotManager.getOrderedChatSlots() else emptyList()
+        return runSearchPipeline(slots, query, plan, s, onActivityChange)
+    }
+
     suspend fun answerBackgroundQuestion(prompt: String, allowExplicitLocal: () -> Boolean = { false }, onSpeechPartial: (String) -> Unit = {}): Result<BackgroundSearchReply> = withContext(Dispatchers.IO) {
         val localSettings = settingsProvider()
+        if (SmartAiTaskRouter.fridayResearchRequest(prompt)) {
+            return@withContext fridayResearch(prompt, true).map { BackgroundSearchReply(it.answerText, nativeWebReply = true) }
+        }
         if (SelfUpgradeManager.isUpgradeTrigger(prompt)) {
             return@withContext Result.success(BackgroundSearchReply(SelfUpgradeManager.runtimeReply(prompt)))
         }
@@ -540,6 +560,14 @@ class PanduAiRepository(
         if (fastVoice) OmegaSupremeOrchestrator.recordVoiceInput() else OmegaSupremeOrchestrator.recordTextInput()
         val s = settingsProvider()
         val started = System.currentTimeMillis()
+        if (attachedImageBase64.isNullOrBlank() && SmartAiTaskRouter.fridayResearchRequest(userMessage)) {
+            return@withContext fridayResearch(userMessage, fastVoice, onActivityChange).map { result ->
+                AgentReplyResult(replyText = result.answerText, sources = result.sources,
+                    usedModel = result.engineUsed, providerUsed = result.engineUsed,
+                    latencyMs = (System.currentTimeMillis() - started).coerceAtLeast(1L),
+                    nativeWebReply = true, intelligenceMode = IntelligenceMode.DEEP)
+            }
+        }
         if (attachedImageBase64.isNullOrBlank()) {
             SmartAiTaskRouter.explicitExpenseQuery(userMessage)?.let { query ->
                 val requestJob = coroutineContext[kotlinx.coroutines.Job]

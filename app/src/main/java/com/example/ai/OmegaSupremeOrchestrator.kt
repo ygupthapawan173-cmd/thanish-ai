@@ -62,6 +62,9 @@ internal object OmegaSupremeOrchestrator {
         CyberSentinelEngine.answer(q, locale)?.let {
             publish(Pillar.CYBER, "Local safety check"); return it
         }
+        FinancialPulseEngine.compareQuotes(q, locale == "te-IN")?.let {
+            publish(Pillar.COGNITIVE, "Local supplied quote comparison"); return it
+        }
         FinancialPulseEngine.answer(q)?.let {
             publish(Pillar.COGNITIVE, "Local calculator"); return it
         }

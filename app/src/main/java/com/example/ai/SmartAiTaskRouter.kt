@@ -36,6 +36,19 @@ object SmartAiTaskRouter {
     internal fun explicitExpenseQuery(raw: String): String? =
         raw.trim().replace(searchWakePrefix, "").trim().takeIf(VoiceExpenseLedger::isRequest)
 
+    // Explicit user request only. Do not generate or expand private search queries.
+    private val fridayResearchPrefix = Regex("(?i)^(?:friday research|ఫ్రైడే పరిశోధన)\\s+")
+    internal fun fridayResearchRequest(raw: String): Boolean =
+        fridayResearchPrefix.containsMatchIn(raw.trim().replace(searchWakePrefix, "").trim())
+
+    internal fun fridayResearchQuery(raw: String): String? {
+        val text = raw.trim().replace(searchWakePrefix, "").trim()
+        if (!fridayResearchPrefix.containsMatchIn(text)) return null
+        val q = text.replaceFirst(fridayResearchPrefix, "").trim()
+        return q.takeIf { it.length in 3..400 && safeAutomaticVoiceSearch(it) &&
+            com.example.security.DiagnosticRedaction.clean(it) == it }
+    }
+
     /** Local explicit utilities take precedence over model routing; no credential or web access. */
     internal fun localUtilityAnswer(raw: String, configuredLanguage: String, webEnabled: Boolean, geminiEnabled: Boolean): String? {
         val q = raw.trim().replace(searchWakePrefix, "").trim()

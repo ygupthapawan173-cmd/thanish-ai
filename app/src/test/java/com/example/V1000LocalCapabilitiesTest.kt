@@ -36,6 +36,27 @@ class V1000LocalCapabilitiesTest {
         assertNull(f.answer("send SMS to Ravi: gst 1000 18"))
     }
 
+    @Test fun explicitFridayResearchDoesNotInventPrivateQueriesOrExecuteActions() {
+        val r = SmartAiTaskRouter
+        assertTrue(r.fridayResearchRequest("FRIDAY research gold price today"))
+        assertEquals("gold price today", r.fridayResearchQuery("FRIDAY research gold price today"))
+        assertEquals("విజయవాడ వాతావరణం", r.fridayResearchQuery("ఫ్రైడే పరిశోధన విజయవాడ వాతావరణం"))
+        assertNull(r.fridayResearchQuery("FRIDAY research my bank account"))
+        assertNull(r.fridayResearchQuery("FRIDAY research turn on flashlight"))
+        assertNull(r.fridayResearchQuery("do not friday research gold price"))
+        assertNull(r.fridayResearchQuery("FRIDAY research " + "x".repeat(401)))
+    }
+
+    @Test fun suppliedQuoteComparisonUsesExactDecimalsAndNeverClaimsLiveRates() {
+        val f = FinancialPulseEngine
+        val answer = f.compareQuotes("compare quotes: 120.50, 99.99, 99.990", false)!!
+        assertTrue(answer.contains("99.99 (option 2, 3)"))
+        assertTrue(answer.contains("20.51"))
+        assertTrue(answer.contains("No live prices checked"))
+        assertTrue(f.compareQuotes("compare quotes: 1, -2", false)!!.contains("Supply"))
+        assertNull(f.compareQuotes("compare gold price today", false))
+    }
+
     @Test fun scamHeuristicDoesNotFetchUrlsEchoSecretsOrClaimSafety() {
         val c = CyberSentinelEngine
         val result = c.answer("check scam: urgent OTP 123456", "en-IN")!!

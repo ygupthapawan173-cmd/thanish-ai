@@ -7,6 +7,26 @@ import kotlin.math.pow
 internal object FinancialPulseEngine {
     private val command = Regex("""^(gst|gold cost|emi|sip)\s+([0-9]{1,10}(?:\.[0-9]{1,4})?)\s+([0-9]{1,10}(?:\.[0-9]{1,4})?)(?:\s+([0-9]{1,10}(?:\.[0-9]{1,4})?))?(?:\s+([0-9]{1,10}(?:\.[0-9]{1,4})?))?$""")
     private fun money(value: Double) = String.format(Locale.ROOT, "₹%.2f", value)
+    /** Compare user-supplied quotes of the same item, currency and unit; never invent market rates. */
+    internal fun compareQuotes(raw: String, telugu: Boolean): String? {
+        val q = raw.trim()
+        val prefix = Regex("(?i)^(?:compare quotes|ధరల పోలిక)\\s*:\\s*")
+        if (!prefix.containsMatchIn(q)) return null
+        val help = if (telugu) "ఒకే వస్తువు, యూనిట్, కరెన్సీలో 2–10 ధరలు ఇవ్వండి: compare quotes: 100, 120, 95"
+            else "Supply 2–10 prices for the same item, unit and currency: compare quotes: 100, 120, 95"
+        if (q.length > 250) return help
+        val fields = q.replaceFirst(prefix, "").split(',').map { it.trim() }
+        if (fields.size !in 2..10 || fields.any { !it.matches(Regex("[0-9]{1,10}(?:\\.[0-9]{1,4})?")) }) return help
+        val amounts = fields.map { it.toBigDecimal() }
+        if (amounts.any { it.signum() <= 0 }) return help
+        val minimum = amounts.minOrNull() ?: return help
+        val maximum = amounts.maxOrNull() ?: return help
+        val best = amounts.mapIndexedNotNull { i, value -> (i+1).takeIf { value.compareTo(minimum) == 0 } }.joinToString(", ")
+        fun fmt(value: java.math.BigDecimal) = value.stripTrailingZeros().toPlainString()
+        return if (telugu) "మీరు ఇచ్చిన ధరల్లో తక్కువ: " + fmt(minimum) + " (ఎంపిక $best); ఎక్కువ: " + fmt(maximum) + "; తేడా: " + fmt(maximum.subtract(minimum)) + ". లైవ్ ధరలు తనిఖీ చేయలేదు."
+            else "Lowest supplied quote: " + fmt(minimum) + " (option $best); highest: " + fmt(maximum) + "; spread: " + fmt(maximum.subtract(minimum)) + ". No live prices checked."
+    }
+
     fun answer(raw: String): String? {
         if (raw.length > 150) return null
         val q = raw.trim().lowercase(Locale.ROOT).replace(Regex("^(?:calculate|compute)\\s+"), "").trimEnd('?').trim()
