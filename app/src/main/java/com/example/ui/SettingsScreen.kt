@@ -684,7 +684,7 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
                 color = OmegaColors.MutedSlate, fontSize = 11.sp)
             Text("Owner-reviewed Evolution CI: baseline QA or approved candidate patches. Core voice, signing and build files stay locked.",
                 color = OmegaColors.MutedSlate, fontSize = 12.sp)
-            Text("AI repair: configure a free Gemini project in GitHub Secrets. Enter failed_run_id for diagnosis or proposal_task for an approved offline utility correction. Review the candidate receipt before verification. Protected source and APK write credentials stay locked.",
+            Text("AI repair: use your configured GitHub Gemini secret. Select the correct branch in Evolution CI; enter failed_run_id to diagnose or proposal_task for an approved offline utility correction. Eligible transient failures can retry once. Review the patch receipt before verification and publishing. FRIDAY branch builds are isolated QA APKs; signed releases remain separate.",
                 color = OmegaColors.MutedSlate, fontSize = 11.sp)
             OutlinedButton(onClick = {
                 workflowNotice = runCatching {

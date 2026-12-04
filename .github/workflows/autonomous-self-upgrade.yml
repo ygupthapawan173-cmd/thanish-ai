@@ -75,6 +75,7 @@ jobs:
     outputs:
       proposal_task: ${{ steps.diagnosis.outputs.proposal_task }}
       base_sha: ${{ steps.diagnosis.outputs.base_sha }}
+      retry_eligible: ${{ steps.diagnosis.outputs.retry_eligible }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -97,6 +98,39 @@ jobs:
           path: ${{ runner.temp }}/friday-bug-diagnosis.json
           retention-days: 3
           if-no-files-found: error
+
+  retry_transient:
+    needs: diagnose
+    if: needs.diagnose.result == 'success' && needs.diagnose.outputs.retry_eligible == 'true' && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: write
+    steps:
+      - name: Retry only failed infrastructure jobs once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FAILED_RUN: ${{ inputs.failed_run_id }}
+          EXPECTED_SHA: ${{ needs.diagnose.outputs.base_sha }}
+          TARGET_BRANCH: ${{ github.ref == 'refs/heads/friday-ultimate-integration-398' && 'friday-ultimate-integration-398' || 'v115-omega-brain' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$FAILED_RUN" =~ ^[1-9][0-9]{0,19}$ && "$EXPECTED_SHA" =~ ^[a-f0-9]{40}$ ]]
+          gh api "repos/$GH_REPO/actions/runs/$FAILED_RUN" > "$RUNNER_TEMP/retry-run.json"
+          python3 - <<'PYTHON'
+          import json, os
+          from pathlib import Path
+          run = json.loads((Path(os.environ['RUNNER_TEMP']) / 'retry-run.json').read_text())
+          if (run.get('status') != 'completed' or run.get('conclusion') != 'failure'
+                  or run.get('run_attempt') != 1 or run.get('head_sha') != os.environ['EXPECTED_SHA']
+                  or run.get('head_branch') != os.environ['TARGET_BRANCH']
+                  or run.get('path', '').split('@', 1)[0] != '.github/workflows/build-apk.yml'):
+              raise SystemExit('Retry is stale, already attempted or ineligible; no retry requested.')
+          PYTHON
+          gh api --method POST "repos/$GH_REPO/actions/runs/$FAILED_RUN/rerun-failed-jobs"
+          echo "Requested one unchanged-source infrastructure retry for run $FAILED_RUN." >> "$GITHUB_STEP_SUMMARY"
 
   propose:
     needs: diagnose
@@ -386,7 +420,7 @@ jobs:
 
   publish:
     needs: verify
-    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v115-omega-brain') && needs.verify.result == 'success' && needs.verify.outputs.selected != '0' && needs.verify.outputs.selected != ''
+    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v115-omega-brain' || (github.ref == 'refs/heads/friday-ultimate-integration-398' && github.event_name == 'workflow_dispatch')) && github.actor == github.repository_owner && needs.verify.result == 'success' && needs.verify.outputs.selected != '0' && needs.verify.outputs.selected != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -395,7 +429,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: v115-omega-brain
+          ref: ${{ github.ref == 'refs/heads/friday-ultimate-integration-398' && 'friday-ultimate-integration-398' || 'v115-omega-brain' }}
           persist-credentials: false
       - name: Reconstruct verified candidate and enforce immutable core
         env:
@@ -460,10 +494,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          TARGET_BRANCH: ${{ github.ref == 'refs/heads/friday-ultimate-integration-398' && 'friday-ultimate-integration-398' || 'v115-omega-brain' }}
         shell: bash
         run: |
           set -euo pipefail
+          case "$TARGET_BRANCH" in
+            friday-ultimate-integration-398|v115-omega-brain) ;;
+            *) exit 1 ;;
+          esac
           gh auth setup-git
-          git push origin HEAD:refs/heads/v115-omega-brain
+          git push origin "HEAD:refs/heads/$TARGET_BRANCH"
+          echo "Verified source committed to $TARGET_BRANCH at $(git rev-parse HEAD)." >> "$GITHUB_STEP_SUMMARY"
           # Token-authenticated pushes do not trigger ordinary push workflows.
-          gh workflow run build-apk.yml --ref v115-omega-brain
+          # The isolated FRIDAY branch produces QA APK artifacts only, never signed releases.
+          if ! gh workflow run build-apk.yml --ref "$TARGET_BRANCH"; then
+            echo "::error::Source was committed, but APK dispatch failed. Run build-apk.yml manually on the same branch; do not reapply the patch."
+            exit 1
+          fi

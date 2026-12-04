@@ -80,6 +80,12 @@ def repair_task(rows):
         return ""
     return "Inspect only these evidenced Kotlin compiler errors: " + ", ".join(f"{path}:{line}:{col}" for path, line, col in locs) + ". Preserve offline utility behavior. Return no changes if uncertain."
 
+def retry_eligible(rows, run_attempt):
+    # Never retry a source, security, provider, mixed or unknown failure.
+    return run_attempt == 1 and bool(rows) and all(
+        row.get("category") == "transient_infrastructure" for row in rows
+    )
+
 def diagnose_run():
     repo = os.environ["GITHUB_REPOSITORY"]
     run = os.environ["JARVIS_DIAGNOSE_RUN_ID"]
@@ -105,13 +111,17 @@ def diagnose_run():
             category, locations = "logs_unavailable", []
         rows.append({"job": name, "category": category, "severity": severity(category), "locations": locations})
     task = repair_task(rows)
-    report = {"run": run, "base_sha": head, "failures": rows, "proposal_eligible": bool(task)}
+    retry = retry_eligible(rows, meta.get("run_attempt"))
+    report = {"run": run, "base_sha": head, "failures": rows, "proposal_eligible": bool(task),
+              "retry_eligible": retry, "run_attempt": meta.get("run_attempt")}
     path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "friday-bug-diagnosis.json"
     path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     with open(os.environ["GITHUB_OUTPUT"], "a") as out:
         out.write("proposal_task=" + task + "\n")
+        out.write("retry_eligible=" + str(retry).lower() + "\n")
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
         out.write("## FRIDAY bug diagnosis\n\n" + ("Bounded offline utility proposal eligible." if task else "No eligible automatic patch; inspect diagnosis artifact.") + "\n")
+        out.write("One unchanged-source infrastructure retry eligible.\n" if retry else "No automatic retry eligible.\n")
 def classify(name, log):
     log = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", log)
     low = log.lower()
@@ -124,10 +134,10 @@ def classify(name, log):
             return "transient_infrastructure"
         return "provider_contract_or_unverified"
     if name in TECH:
-        if re.search(r"(?m)^.*?e:\s+file://[^\n]*app/src/main/java/com/example/[^\n]+\.kt:", log) or "Ack playback did not start or took more than 2 seconds" in log:
-            return "bounded_source_repair"
         if any(x in low for x in ("signature mismatch", "signing certificate mismatch", "certificate sha256 mismatch", "keystore password was incorrect", "signer mismatch", "missing owner keystore")):
             return "signing_or_security_blocker"
+        if re.search(r"(?m)^.*?e:\s+file://[^\n]*app/src/main/java/com/example/[^\n]+\.kt:", log) or "Ack playback did not start or took more than 2 seconds" in log:
+            return "bounded_source_repair"
         # Never treat assertion failures, explicit test failures, or crashes as flaky infrastructure.
         if re.search(r"assertionerror|failures!!!|\bFAIL\b|app crashed|process crashed|compilation error|test failed", log, re.I):
             return "technical_failure_needs_diagnosis"

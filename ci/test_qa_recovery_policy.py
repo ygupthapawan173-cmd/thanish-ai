@@ -16,6 +16,20 @@ class RecoveryPolicyTest(unittest.TestCase):
         self.assertEqual(m.classify("build-and-verify","temporary failure in name resolution"),"transient_infrastructure")
         self.assertEqual(m.decision([{"category":"transient_infrastructure"}]),"retry")
         self.assertEqual(m.decision([{"category":"transient_infrastructure"},{"category":"regression_needs_diagnosis"}]),"report")
+    def test_retry_is_single_attempt_and_strictly_transient(self):
+        transient = {"category": "transient_infrastructure"}
+        self.assertTrue(m.retry_eligible([transient], 1))
+        self.assertFalse(m.retry_eligible([transient], 2))
+        self.assertFalse(m.retry_eligible([transient], None))
+        self.assertFalse(m.retry_eligible([], 1))
+        for category in ("bounded_source_repair", "provider_credentials_billing_or_quota",
+                         "signing_or_security_blocker", "logs_unavailable", "acceptance_evidence_required"):
+            self.assertFalse(m.retry_eligible([transient, {"category": category}], 1))
+
+    def test_security_failure_precedes_compiler_proposal(self):
+        log = "e: file:///runner/app/src/main/java/com/example/ai/FinancialPulseEngine.kt:12:4 error\nSigning certificate mismatch"
+        self.assertEqual(m.classify("build", log), "signing_or_security_blocker")
+
     def test_assertion_not_transient(self):
         self.assertEqual(m.classify("build-and-verify","AssertionError: device offline"),"technical_failure_needs_diagnosis")
     def test_explicit_compiler_failure(self):
