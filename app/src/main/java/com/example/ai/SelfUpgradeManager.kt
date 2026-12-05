@@ -35,12 +35,20 @@ object SelfUpgradeManager {
     private data class Snapshot(val commit: String, val files: List<SourceFile>, val checkedAt: Long)
     internal data class Excerpt(val path: String, val first: Int, val last: Int, val total: Int,
         val code: String, val symbols: List<String>, val imports: List<String>)
+    internal data class SourceFact(val path: String, val line: Int, val kind: String, val value: String)
     internal data class SourceReview(val commit: String, val installed: Boolean, val requestedLatest: Boolean,
-        val fileCount: Int, val packages: List<String>, val excerpts: List<Excerpt>) {
-        fun references(): List<WebSourceReference> = excerpts.map {
-            WebSourceReference(it.path.substringAfterLast('/'), "https://github.com/" + REPO +
-                "/blob/" + commit + "/" + it.path + "#L" + it.first + "-L" + it.last,
-                "GitHub source", it.path + ":" + it.first + "-" + it.last)
+        val fileCount: Int, val packages: List<String>, val excerpts: List<Excerpt>,
+        val packageCounts: Map<String, Int>, val facts: List<SourceFact>, val unavailable: List<String>) {
+        fun references(): List<WebSourceReference> {
+            val base = "https://github.com/" + REPO + "/blob/" + commit + "/"
+            val read = excerpts.map {
+                WebSourceReference(it.path.substringAfterLast('/'), base + it.path + "#L" + it.first + "-L" + it.last,
+                    "GitHub source", it.path + ":" + it.first + "-" + it.last)
+            }
+            return (read + facts.take(6).map {
+                WebSourceReference(it.path.substringAfterLast('/') + ":" + it.line, base + it.path + "#L" + it.line,
+                    "GitHub source declaration", it.kind + ": " + it.value)
+            }).distinctBy { it.url }
         }
     }
     private var installedSnapshot: Snapshot? = null
@@ -93,6 +101,53 @@ object SelfUpgradeManager {
         }
         val preferred = named + focus.mapNotNull { path -> available.firstOrNull { it.path == path } }
         return preferred.distinctBy { it.path }.take(3)
+    }
+
+    /** File-path-derived package inventory; not a runtime engine count or resolved call graph. */
+    internal fun packageInventory(indexed: List<SourceFile>): Map<String, Int> = indexed.asSequence()
+        .map { it.path }.filter { allowedSourcePath(it) && it.endsWith(".kt") }.distinct()
+        .map { it.substringAfter("/com/example/").substringBeforeLast('/', "").replace('/', '.') }
+        .map { if (it.isBlank()) "com.example" else "com.example." + it }
+        .groupingBy { it }.eachCount().toSortedMap()
+
+    private val localImport = Regex("^\\s*import\\s+(com\\.example\\.[A-Za-z0-9_.]+)(?:\\s+as\\s+[A-Za-z0-9_]+)?\\s*$")
+    private fun importCandidate(imported: String, indexed: List<SourceFile>): SourceFile? =
+        indexed.asSequence().filter { allowedSourcePath(it.path) && it.path.endsWith(".kt") }
+            .map { file -> file to ("com.example." + file.path.substringAfter("/com/example/").removeSuffix(".kt").replace('/', '.')) }
+            .filter { (_, name) -> imported == name || imported.startsWith(name + ".") }
+            .maxByOrNull { it.second.length }?.first
+
+    internal fun relatedSourceFiles(code: String, indexed: List<SourceFile>): List<SourceFile> =
+        code.lineSequence().mapNotNull { localImport.matchEntire(it)?.groupValues?.get(1) }
+            .mapNotNull { importCandidate(it, indexed) }.distinctBy { it.path }.take(12).toList()
+
+    /** Conservative lexical facts, not semantic dependency resolution or compiler output. */
+    internal fun sourceFacts(path: String, code: String, indexed: List<SourceFile>): List<SourceFact> {
+        val result = mutableListOf<SourceFact>()
+        val dependency = Regex("""^\s*(implementation|api|testImplementation|androidTestImplementation|coreLibraryDesugaring|runtimeOnly|compileOnly)\s*\(\s*(?:platform\s*\(\s*)?"([A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+(?::[A-Za-z0-9_.+-]+)?(?:@[A-Za-z0-9_.-]+)?)""" + "\"")
+        val sdk = Regex("""^\s*(compileSdk|minSdk|targetSdk)\s*=\s*([0-9]{1,3})\s*$""")
+        val version = Regex("""^\s*(agp|kotlin|composeBom)\s*=\s*"([A-Za-z0-9_.+-]+)"\s*$""")
+        val bom = Regex("""^\s*val\s+composeBom\s*=\s*platform\("([A-Za-z0-9_.:-]+)"\)""")
+        for ((n, line) in code.lineSequence().withIndex()) {
+            if (result.size >= 32) break
+            if (path == "app/build.gradle.kts") {
+                val d = dependency.find(line)
+                val s = sdk.matchEntire(line)
+                val b = bom.find(line)
+                when {
+                    d != null -> result.add(SourceFact(path, n + 1, "declared dependency", d.groupValues[1] + ": " + d.groupValues[2]))
+                    s != null -> result.add(SourceFact(path, n + 1, "SDK", s.groupValues[1] + "=" + s.groupValues[2]))
+                    b != null -> result.add(SourceFact(path, n + 1, "declared platform", b.groupValues[1]))
+                }
+            } else if (path == "gradle/libs.versions.toml") {
+                version.matchEntire(line)?.let { result.add(SourceFact(path, n + 1, "declared version", it.groupValues[1] + "=" + it.groupValues[2])) }
+            } else if (path.endsWith(".kt")) {
+                val imported = localImport.matchEntire(line)?.groupValues?.get(1) ?: continue
+                val target = importCandidate(imported, indexed) ?: continue
+                if (target.path != path) result.add(SourceFact(path, n + 1, "local import candidate", imported + " -> " + target.path))
+            }
+        }
+        return result
     }
 
     private suspend fun readPublic(url: String, limit: Long): String =
@@ -180,11 +235,41 @@ object SelfUpgradeManager {
         val latest = listOf("latest", "current branch", "లేటెస్ట్", "తాజా").any { q.contains(it) }
         val state = snapshot(latest)
         val selected = chooseSourceFiles(command, state.files)
-        val excerpts = selected.map { file -> excerpt(file.path, source(state, file), command) }.filter { it.code.isNotBlank() }
+        val excerpts = mutableListOf<Excerpt>()
+        val facts = mutableListOf<SourceFact>()
+        val unavailable = mutableListOf<String>()
+        val attempted = mutableSetOf<String>()
+        val related = mutableListOf<SourceFile>()
+        suspend fun inspect(file: SourceFile) {
+            if (!attempted.add(file.path)) return
+            val code = try {
+                kotlinx.coroutines.withTimeoutOrNull(5_000L) { source(state, file) }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { null }
+            if (code == null) {
+                unavailable.add(file.path)
+                return
+            }
+            val part = excerpt(file.path, code, command)
+            if (part.code.isBlank()) {
+                unavailable.add(file.path)
+                return
+            }
+            excerpts.add(part)
+            facts.addAll(sourceFacts(file.path, code, state.files))
+            related.addAll(relatedSourceFiles(code, state.files))
+        }
+        // Prefer the two most relevant roots; for architecture requests follow one actual import.
+        for (file in selected.take(2)) inspect(file)
+        val followImports = listOf("architecture", "relationship", "connections", "ఆర్కిటెక్చర్", "సంబంధం").any { q.contains(it) }
+        val explicitlyNamed = selected.drop(2).firstOrNull { q.contains(it.path.substringAfterLast('/').lowercase(Locale.ROOT)) }
+        val next = explicitlyNamed ?: (if (followImports) related.firstOrNull { it.path !in attempted } else null)
+            ?: selected.firstOrNull { it.path !in attempted }
+        if (next != null) inspect(next)
         require(excerpts.isNotEmpty())
+        val counts = packageInventory(state.files)
         SourceReview(state.commit, state.commit == BuildConfig.SOURCE_COMMIT, latest, state.files.size,
-            state.files.filter { it.path.endsWith(".kt") }.map { it.path.substringBeforeLast('/').substringAfterLast('/') }.distinct().sorted(),
-            excerpts)
+            counts.keys.toList(), excerpts, counts, facts.distinct().take(64), unavailable)
     }
 
     fun isUpgradeTrigger(text: String): Boolean {

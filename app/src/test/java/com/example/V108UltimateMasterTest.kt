@@ -146,6 +146,35 @@ class V108UltimateMasterTest {
     }
 
     @Test
+    fun sourceArchitectureFactsAreBoundedAndTraceable() {
+        val manager = com.example.ai.SelfUpgradeManager
+        val root = "app/src/main/java/com/example/"
+        val mic = root + "voice/MicLease.kt"
+        val core = root + "ai/PanduAiRepository.kt"
+        val index = listOf(
+            com.example.ai.SelfUpgradeManager.SourceFile(mic, "a".repeat(40)),
+            com.example.ai.SelfUpgradeManager.SourceFile(core, "b".repeat(40)),
+            com.example.ai.SelfUpgradeManager.SourceFile(root + "MainActivity.kt", "c".repeat(40)),
+            com.example.ai.SelfUpgradeManager.SourceFile("private.kt", "d".repeat(40)))
+        assertEquals(mapOf("com.example" to 1, "com.example.ai" to 1, "com.example.voice" to 1),
+            manager.packageInventory(index))
+        val code = "package com.example.ai\nimport com.example.voice.MicLease\nimport com.example.voice.Unknown\nimport java.io.File\n"
+        assertEquals(listOf(mic), manager.relatedSourceFiles(code, index).map { it.path })
+        val links = manager.sourceFacts(core, code, index)
+        assertEquals(1, links.size)
+        assertEquals(2, links.single().line)
+        assertTrue(links.single().value.endsWith(mic))
+        val gradle = "compileSdk = 36\nimplementation(\"com.squareup.okhttp3:okhttp:4.12.0\")\nimplementation(\"com.alphacephei:vosk-android:0.3.75@aar\")\n"
+        val deps = manager.sourceFacts("app/build.gradle.kts", gradle, index)
+        assertEquals(3, deps.size)
+        assertEquals("compileSdk=36", deps.first().value)
+        assertTrue(deps[1].value.endsWith("com.squareup.okhttp3:okhttp:4.12.0"))
+        assertTrue(deps[2].value.endsWith("0.3.75@aar"))
+        assertEquals("kotlin=2.0.21", manager.sourceFacts("gradle/libs.versions.toml", "kotlin = \"2.0.21\"", index).single().value)
+        assertTrue(manager.sourceFacts("app/build.gradle.kts", gradle.repeat(40), index).size <= 32)
+    }
+
+    @Test
     fun assistantModeCommandsRequireExplicitSelection() {
         val jarvis = com.example.cognitive.AssistantSelection.JARVIS
         val friday = com.example.cognitive.AssistantSelection.FRIDAY
