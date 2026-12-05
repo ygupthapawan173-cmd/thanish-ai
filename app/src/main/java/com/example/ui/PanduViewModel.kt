@@ -1373,6 +1373,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         if ((automatic && !preferences.settings.value.autoCheckVerifiedUpdates) || _uiState.value.isCheckingUpdate || updateDownloadRunning) return
         _uiState.update { it.copy(isCheckingUpdate = true, availableRelease = null, updateStatusMessage = "Checking verified release...") }
         viewModelScope.launch(engineHandler) {
+            try {
             val res = updater.checkLatestRelease("ygupthapawan173-cmd/thanish-ai", "")
             res.onSuccess { info ->
                 val ready = info.isNewerThanInstalled && !info.expectedSha256.isNullOrBlank() &&
@@ -1394,6 +1395,9 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(isCheckingUpdate = false, updateStatusMessage = err.message ?: "Release check failed") }
             }
             refreshDerivedMetrics()
+            } finally {
+                if (!updateDownloadRunning) _uiState.update { it.copy(isCheckingUpdate = false) }
+            }
         }
     }
 

@@ -153,10 +153,11 @@ class SecureSelfUpdater(
             patchFile = deltaFile
             val req = Request.Builder().url(deltaUrl).get().build()
             var downloaded = false
+            val transferContext = coroutineContext
             for (attempt in 1..3) {
                 coroutineContext.ensureActive()
                 try {
-            client.newCall(req).execute().use { resp ->
+            client.newCall(req).awaitParsed { resp ->
                 if (!resp.isSuccessful) throw IOException("Delta download failed HTTP ${resp.code}")
                 val body = resp.body ?: throw IOException("Empty delta stream.")
                 require(body.contentLength() < 0L || body.contentLength() == release.deltaBytes) { "Delta size mismatch" }
@@ -165,7 +166,7 @@ class SecureSelfUpdater(
                         val buffer = ByteArray(64 * 1024)
                         var total = 0L
                         while (true) {
-                            coroutineContext.ensureActive()
+                            transferContext.ensureActive()
                             val n = input.read(buffer)
                             if (n < 0) break
                             if (n == 0) throw IOException("APK stream made no progress")

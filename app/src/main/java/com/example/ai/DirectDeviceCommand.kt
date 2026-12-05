@@ -522,9 +522,9 @@ internal object DirectDeviceCommand {
         if (routine != null) return Action("run_routine", routine.groupValues[1].trim())
         val extra = parseEliteCommand(core.trimEnd('?').trim(), original)
         if (extra != null) return extra
-        val torch = "(?:flash[ -]?(?:light|lite)|flash|torch|light|batti|టార్చ్|ఫ్లాష్[‌ -]?లైట్|ఫ్లాష్[‌ -]?లైటు)"
+        val torch = "(?:flash[ -]?(?:light|lite)|flash|torch|light|batti|టార్చ్|ఫ్లాష్[‌ -]?లైట్(?:ని|ను)?|ఫ్లాష్[‌ -]?లైటు(?:ని|ను)?)"
         val on = "(?:on|ఆన్|chalu)"; val off = "(?:off|ఆఫ్|bandh|band)"
-        val suffix = "(?: (?:chey|cheyi|cheyyi|cheyu|chesey|cheyandi|karo|pannu|veyi|చేయి|చెయ్|చెయ్యి|చేయండి|వేయి|చెయ్యండి|చేసేయ్|పెట్టు))?"
+        val suffix = "(?: (?:chey|cheyi|cheyyi|cheyu|chesey|cheyandi|karo|pannu|veyi|చేయి|చేయ్|చెయ్|చెయ్యి|చేయండి|వేయి|చెయ్యండి|చేసేయ్|పెట్టు))?"
         val torchCommand = core.trimEnd('?').trim()
             .replace(Regex("^(?:సరే|okay|ok|sare)\\s*[, ]\\s*"), "")
         if (Regex("^(?:open|enable) (?:the )?$torch$suffix$").matches(torchCommand)) return Action("toggle_flashlight", true)
@@ -557,7 +557,7 @@ internal object DirectDeviceCommand {
             return null
         }
         val label = "[\\p{L}\\p{N}][\\p{L}\\p{M}\\p{N} ._-]{0,59}"
-        val openWord = "(?:open|launch|ఓపెన్ చెయ్|ఓపెన్ చేయి|ఓపెన్|తెరువు|తెరవండి|తెరుచు)"
+        val openWord = "(?:open|launch|ఓపెన్ చెయ్|ఓపెన్ చేయ్|ఓపెన్ చేయి|ఓపెన్ చెయ్యి|ఓపెన్|తెరువు|తెరవండి|తెరుచు)"
         val appCommand = core.trimEnd('?').trim()
             .replace(Regex("^(?:సరే|okay|ok|sare)\\s*[, ]\\s*"), "")
         val app = (Regex("^$openWord (?:the )?($label)$").matchEntire(appCommand)?.groupValues?.get(1)
