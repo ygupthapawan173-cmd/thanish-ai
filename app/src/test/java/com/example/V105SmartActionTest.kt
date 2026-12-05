@@ -5,6 +5,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class V105SmartActionTest {
+    @Test fun hostedGatewayRetainsFixedFreeTextSlot() {
+        val key = "a".repeat(32)
+        assertEquals("https://api.llmgateway.io/v1", com.example.data.OmegaSettings.LLM_GATEWAY_BASE)
+        assertFalse(com.example.data.OmegaSettings.validGatewayKey(""))
+        assertFalse(com.example.data.OmegaSettings.validGatewayKey("invalid key with spaces"))
+        assertFalse(com.example.data.OmegaSettings.validGatewayKey("a".repeat(513)))
+        assertTrue(com.example.data.OmegaSettings.validGatewayKey(key))
+        assertFalse(com.example.data.OmegaSettings(llmGatewayKey = key).llmGatewayConfigured())
+        assertTrue(com.example.data.OmegaSettings(llmGatewayKey = key, llmGatewayEnabled = true).llmGatewayConfigured())
+    }
+
     @Test fun explicitPublicSearchRoutesWithoutDeviceCommand() {
         val router = com.example.ai.SmartAiTaskRouter
         assertEquals("Android release history", router.explicitPublicSearchQuery("Jarvis, search online for Android release history"))
