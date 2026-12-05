@@ -334,16 +334,11 @@ class PanduAiRepository(
         return result
     }
 
-    suspend fun answerBackgroundQuestion(prompt: String, allowExplicitLocal: () -> Boolean = { false }, allowLockedTorch: () -> Boolean = { false }, onSpeechPartial: (String) -> Unit = {}): Result<BackgroundSearchReply> = withContext(Dispatchers.IO) {
+    suspend fun answerBackgroundQuestion(prompt: String, allowExplicitLocal: () -> Boolean = { false }, onSpeechPartial: (String) -> Unit = {}): Result<BackgroundSearchReply> = withContext(Dispatchers.IO) {
         CreatorIdentity.reply(prompt)?.let { return@withContext Result.success(BackgroundSearchReply(it)) }
         OfflineUnitConverter.answer(prompt)?.let { return@withContext Result.success(BackgroundSearchReply(it, nativeWebReply = true)) }
         val explicit = DirectDeviceCommand.parsePlan(prompt)
         if (explicit != null) {
-            val torch = explicit.singleOrNull()?.takeIf { it.tool == "toggle_flashlight" }?.argument as? Boolean
-            if (torch != null && allowLockedTorch()) {
-                val out = actionExecutor.executeLockedTorch(torch, allowLockedTorch)
-                return@withContext Result.success(BackgroundSearchReply(out.responseJson.optString("result")))
-            }
             if (explicit.any { it.tool !in DirectDeviceCommand.ordinaryTools } || !allowExplicitLocal()) {
                 return@withContext Result.success(BackgroundSearchReply("Unlock and open JARVIS for this command."))
             }
@@ -995,7 +990,6 @@ class PanduAiRepository(
 
         val systemText = buildSystemPrompt(settings, plan)
         var finalText = ""
-        var lastDeviceOutcome: JSONObject? = null
 
         for (hop in 0 until 6) {
             onActivityChange(AiActivityState.THINKING, "Thinking (${activeModel})...")
@@ -1069,9 +1063,6 @@ class PanduAiRepository(
                         sr.fold(onSuccess = { it.answerText }, onFailure = { "Live search unavailable: " + WebResearchClient.searchFailureDetail(it) })
                     }
                 )
-                if (toolName !in setOf("live_web_search", "builtin_chrome_search", "task_completed", "inspect_screen", "capture_screen_vision", "read_notifications")) {
-                    lastDeviceOutcome = out.responseJson
-                }
                 if (out.capturedImageBase64 != null) pendingScreenB64 = out.capturedImageBase64
                 respParts.put(JSONObject().put("functionResponse", JSONObject().put("name", toolName).put("response", out.responseJson)))
             }
@@ -1088,12 +1079,6 @@ class PanduAiRepository(
             }
         }
 
-        // Never let a generated success statement replace a real unverified device outcome.
-        lastDeviceOutcome?.let { outcome ->
-            if (!outcome.optBoolean("verified")) finalText = outcome.optString("result").ifBlank { "Device action outcome not verified." }
-        }
-        if (lastDeviceOutcome == null && "task_completed" in executedTools)
-            finalText = "No device action was verified."
         if (finalText.isBlank()) throw IOException("Empty Gemini response from $activeModel")
         val reviewed = if (executedTools.isEmpty() && imageBase64.isNullOrBlank() && collectedSources.isEmpty()) {
             reviewDeepAnswer(slot, activeModel, chain, plan, originalUserRequest, finalText)

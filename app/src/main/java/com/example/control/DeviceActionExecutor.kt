@@ -61,8 +61,6 @@ class DeviceActionExecutor(
                 return executeToolInternal(toolName, JSONObject().put("query", query), webSearchRunner = webSearchRunner)
             }
         }
-        // A model completion claim is not an action and must not launch an approval popup.
-        if (toolName == "task_completed") return blocked("Completion summary alone does not verify a device action.")
         if (!AgentExecutionPolicy.modelProposalAllowed(userRequest, name) || !foregroundActionAllowed())
             return blocked("Action blocked: no eligible unlocked foreground request.")
         val explicit = com.example.ai.DirectDeviceCommand.parsePlan(userRequest)?.singleOrNull()
@@ -145,7 +143,6 @@ class DeviceActionExecutor(
         if (!com.example.ai.EliteCamTools.isElite(name) || !allowed()) return null
         val (tool, toolArgs) = com.example.ai.EliteCamTools.normalize(name, args)
         if (tool !in com.example.ai.DirectDeviceCommand.explicitAllowedTools) return null
-        if (tool == "task_completed") return blocked("Completion summary alone does not verify a device action.")
         // Recipient and call actions always require the foreground app.
         if ((tool in com.example.ai.DirectDeviceCommand.sensitiveTools ||
                 tool in com.example.ai.DirectDeviceCommand.foregroundScreenTools) && !foregroundActionAllowed())
@@ -204,19 +201,6 @@ class DeviceActionExecutor(
         val verified = message.startsWith("Automation '${routine.name}' completed:")
         return ToolExecutionOutput(JSONObject().put("result", message).put("verified", verified)
             .put("status", if (verified) "verified" else "unverified"))
-    }
-
-    /** Only a consented, locally parsed locked wake transcript may operate the torch. */
-    internal suspend fun executeLockedTorch(enabled: Boolean, allowed: () -> Boolean): ToolExecutionOutput {
-        val s = preferences.settings.value
-        if (!allowed() || s.biometricSafetyLock || !s.wakeWordEnabled || !s.screenLockWakeEnabled ||
-            !s.lockedVoiceConversationEnabled || !s.cloudAudioConsentGranted || !s.onlineWakePriority ||
-            s.micPrivacyMuted || !s.nativeLiveDeviceControl) return blocked("Locked flashlight command not authorized.")
-        coroutineContext.ensureActive()
-        if (!allowed()) return blocked("Locked flashlight authorization expired.")
-        val message = phoneControl.setFlashlightVerified(enabled)
-        val status = AgentExecutionPolicy.resultStatus("toggle_flashlight", message)
-        return ToolExecutionOutput(JSONObject().put("result", message).put("verified", status == "verified").put("status", status))
     }
 
     /** Local parsed command: preserve background hardware access only when biometric lock is off. */

@@ -802,10 +802,7 @@ class OnlineBackgroundVoiceService : Service() {
             var streamStarted = false
             var streamFinalized = false
             val reply = withTimeoutOrNull(45_000L) {
-                repository.answerBackgroundQuestion(command.take(1_000),
-                    allowExplicitLocal = { allowedOnlineAction() && HandsFreeWakePolicy.localActionAllowed(screenReady(), lockedVoiceSession, prefs.settings.value.biometricSafetyLock) },
-                    allowLockedTorch = { lockedVoiceSession && !screenReady() && lockedConversationAllowed() && allowedOnlineAction() &&
-                        !prefs.settings.value.biometricSafetyLock && prefs.settings.value.nativeLiveDeviceControl }) { partial ->
+                repository.answerBackgroundQuestion(command.take(1_000), allowExplicitLocal = { allowedOnlineAction() && HandsFreeWakePolicy.localActionAllowed(screenReady(), lockedVoiceSession, prefs.settings.value.biometricSafetyLock) }) { partial ->
                     main.post {
                         if (responseToken == responseGeneration && !streamFinalized && allowedOnlineAction() &&
                             prefs.settings.value.autoSpeak && phase in listOf("Thinking", "Speaking")) {
