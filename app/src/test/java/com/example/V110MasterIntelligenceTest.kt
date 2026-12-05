@@ -34,6 +34,24 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class V110MasterIntelligenceTest {
+    @Test fun rssRedirectAllowsOnlyOneOriginAndUnchangedSearchParameters() {
+        val original = okhttp3.Request.Builder()
+            .url("https://news.google.com/rss/search?q=Telugu+news&hl=en-IN&gl=IN&ceid=IN%3Aen")
+            .build().url
+        val safe = "/rss/search/?hl=en-IN&gl=IN&ceid=IN%3Aen&q=Telugu%20news"
+        assertNotNull(WebResearchClient.safeNewsRedirect(original, safe))
+        assertNull(WebResearchClient.safeNewsRedirect(original, original.toString()))
+        assertNull(WebResearchClient.safeNewsRedirect(original, "https://consent.google.com/"))
+        assertNull(WebResearchClient.safeNewsRedirect(original, "https://evil.example" + safe))
+        assertNull(WebResearchClient.safeNewsRedirect(original, "http://news.google.com" + safe))
+        assertNull(WebResearchClient.safeNewsRedirect(original, "https://news.google.com:444" + safe))
+        assertNull(WebResearchClient.safeNewsRedirect(original, safe.replace("Telugu%20news", "other")))
+        assertNull(WebResearchClient.safeNewsRedirect(original, safe + "&q=other"))
+        assertNull(WebResearchClient.safeNewsRedirect(original, safe + "&extra=value"))
+        assertNull(WebResearchClient.safeNewsRedirect(original, safe + "#fragment"))
+        assertNull(WebResearchClient.safeNewsRedirect(original, null))
+    }
+
 
     @Test
     fun geminiMasterSwitchPreservesStoredCredential() {

@@ -276,17 +276,34 @@ internal class WebResearchClient(private val context: Context? = null) {
                 throw IOException("HTTP ${blocked.httpCode}: search source cooling down")
             }
             searchBlockedUntil.remove(provider)
-            val request = Request.Builder().url(url).header("User-Agent", searchAgent)
-                .header("Accept", accept).get().build()
-            builtInSearchClient.newCall(request).awaitParsed { response ->
-                if (response.code == 403 || response.code == 429) {
-                    val delayMs = publicSearchCooldownMs(response.header("Retry-After"), System.currentTimeMillis())
-                    searchBlockedUntil[provider] = PublicSearchBackoff(
-                        android.os.SystemClock.elapsedRealtime() + delayMs, response.code)
+            var current = url
+            for (hop in 0..1) {
+                val request = Request.Builder().url(current).header("User-Agent", searchAgent)
+                    .header("Accept", accept).get().build()
+                val result: Pair<String?, okhttp3.HttpUrl?> = builtInSearchClient.newCall(request).awaitParsed { response ->
+                    if (response.code in setOf(301, 302, 303, 307, 308)) {
+                        val next = if (hop == 0 && provider == "Google News RSS")
+                            safeNewsRedirect(current, response.header("Location")) else null
+                        if (next == null) {
+                            searchBlockedUntil[provider] = PublicSearchBackoff(
+                                android.os.SystemClock.elapsedRealtime() + 60_000L, response.code)
+                            throw IOException("HTTP " + response.code + ": Google News RSS redirect rejected")
+                        }
+                        null to next
+                    } else {
+                        if (response.code == 403 || response.code == 429) {
+                            val delayMs = publicSearchCooldownMs(response.header("Retry-After"), System.currentTimeMillis())
+                            searchBlockedUntil[provider] = PublicSearchBackoff(
+                                android.os.SystemClock.elapsedRealtime() + delayMs, response.code)
+                        }
+                        if (!response.isSuccessful) throw IOException("HTTP " + response.code + ": search unavailable")
+                        response.boundedJsonText(512L * 1024L) to null
+                    }
                 }
-                if (!response.isSuccessful) throw IOException("HTTP " + response.code + ": search unavailable")
-                response.boundedJsonText(512L * 1024L)
+                result.first?.let { return@withLock it }
+                current = requireNotNull(result.second)
             }
+            throw IOException("Google News RSS redirect limit reached")
         }
 
     private fun publicUrl(base: String, vararg parameters: Pair<String, String>): okhttp3.HttpUrl =
@@ -458,6 +475,22 @@ internal class WebResearchClient(private val context: Context? = null) {
                 }.parse(raw)?.time
             }.getOrNull()
             return if (date == null) 300_000L else (date - nowWallMs).coerceIn(60_000L, 86_400_000L)
+        }
+
+        /** One same-origin RSS canonicalization hop only. Never follow consent, login,
+         * verification, external hosts, or a changed search/edition. */
+        internal fun safeNewsRedirect(original: okhttp3.HttpUrl, location: String?): okhttp3.HttpUrl? {
+            if (location.isNullOrBlank() || location.length > 2048 || location.any { it.isISOControl() }) return null
+            val next = original.resolve(location) ?: return null
+            fun allowed(url: okhttp3.HttpUrl): Boolean =
+                url.isHttps && url.host == "news.google.com" && url.port == 443 &&
+                    url.username.isEmpty() && url.password.isEmpty() && url.fragment == null &&
+                    url.encodedPath in setOf("/rss/search", "/rss/search/") &&
+                    url.queryParameterNames == setOf("q", "hl", "gl", "ceid") &&
+                    url.queryParameterNames.all { url.queryParameterValues(it).size == 1 && !url.queryParameter(it).isNullOrBlank() }
+            if (!allowed(original) || !allowed(next) || original == next) return null
+            if (original.queryParameterNames.any { original.queryParameter(it) != next.queryParameter(it) }) return null
+            return next
         }
 
         internal fun isGoogleSearchPage(raw: String): Boolean {
@@ -902,6 +935,8 @@ internal class WebResearchClient(private val context: Context? = null) {
                 code == "429" -> "HTTP 429: Search quota or billing limit"
                 code == "404" -> "HTTP 404: Search model or endpoint unavailable"
                 code == "400" -> "HTTP 400: Search request or model unsupported"
+                code in setOf("301", "302", "303", "307", "308") ->
+                    "HTTP $code: Google News RSS redirect unavailable or blocked by safety policy"
                 code != null -> "HTTP $code: Search provider failed"
                 message.contains("Google WebView returned no paired grounding sources", true) -> "Google WebView: no paired results after DOM checks"
                 message.contains("Google Search verification required", true) || message.contains("Google Search navigation or verification required", true) -> "Google Search requires browser verification"
