@@ -13,17 +13,23 @@ import java.util.Locale
  */
 object SelfUpgradeManager {
     fun isUpgradeTrigger(text: String): Boolean {
+        if (!SmartActionPolicy.permits(text)) return false
         val command = HandsFreeWakePolicy.commandAfterWake(text)
             .lowercase(Locale.ROOT)
             .replace(Regex("[\\u200C\\u200D]"), "")
             .trim().trimEnd('.', '!', '?').trim()
+            .replace(Regex("^(?:jarvis(?:\\s+infinity)?|friday|జార్విస్|ఫ్రైడే)[,:\\s]+"), "")
+            .removePrefix("please ").removeSuffix(" please").trim()
             .replace(Regex("\\s+"), " ")
         return command in setOf(
             "self repair", "repair yourself", "repair your code", "fix your own code",
             "self upgrade code", "detect your bugs", "detect issues in jarvis",
-            "జార్విస్ కోడ్ ఫిక్స్ చేయి", "నీ కోడ్ ఫిక్స్ చేసుకో",
+            "self coding", "self-coding", "review your code", "diagnose your code",
+            "automatic bug repair", "auto repair your code",
+            "జార్విస్ కోడ్ ఫిక్స్ చేయి", "కోడ్ ఫిక్స్ చేయి", "నీ కోడ్ ఫిక్స్ చేసుకో",
             "నిన్ను నువ్వు ఫిక్స్ చేసుకో", "నీ సమస్యలు గుర్తించు",
-            "సెల్ఫ్ రిపేర్", "సెల్ఫ్ అప్ గ్రేడ్ కోడ్"
+            "సెల్ఫ్ రిపేర్", "సెల్ఫ్ అప్ గ్రేడ్ కోడ్", "సెల్ఫ్ కోడింగ్",
+            "నీ కోడ్ చెక్ చేసుకో", "నీ కోడ్ పరిశీలించు"
         )
     }
 

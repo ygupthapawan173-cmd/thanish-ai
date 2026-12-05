@@ -97,6 +97,25 @@ class V108UltimateMasterTest {
         assertEquals(ReleaseVoiceAction.CHECK_FOR_UPDATES, VoiceUpgradeIntentParser.parse("Hey JARVIS check for updates"))
         assertEquals(ReleaseVoiceAction.UPGRADE_SELF, VoiceUpgradeIntentParser.parse("Hey JARVIS, upgrade yourself"))
         assertNull(VoiceUpgradeIntentParser.parse("What is the weather today?"))
+        assertEquals(ReleaseVoiceAction.UPGRADE_SELF, VoiceUpgradeIntentParser.parse("Hey FRIDAY, upgrade yourself!"))
+        assertEquals(ReleaseVoiceAction.CHECK_FOR_UPDATES, VoiceUpgradeIntentParser.parse("FRIDAY, check for updates"))
+        assertEquals(ReleaseVoiceAction.UPGRADE_SELF, VoiceUpgradeIntentParser.parse("జార్విస్, అప్గ్రేడ్ చేసుకో"))
+        assertNull(VoiceUpgradeIntentParser.parse("upgrade yourself code"))
+        assertNull(VoiceUpgradeIntentParser.parse("Hey FRIDAY, do not upgrade yourself"))
+        assertNull(VoiceUpgradeIntentParser.parse("self upgrade code"))
+    }
+
+    @Test
+    fun sourceRepairVoiceCommandsStaySeparateFromReleaseInstallation() {
+        val manager = com.example.ai.SelfUpgradeManager
+        assertEquals(true, manager.isUpgradeTrigger("Hey FRIDAY, review your code"))
+        assertEquals(true, manager.isUpgradeTrigger("JARVIS, self coding"))
+        assertEquals(true, manager.isUpgradeTrigger("నీ కోడ్ చెక్ చేసుకో"))
+        assertEquals(true, manager.isUpgradeTrigger("జార్విస్ కోడ్ ఫిక్స్ చేయి"))
+        assertEquals(false, manager.isUpgradeTrigger("do not repair yourself"))
+        assertEquals(false, manager.isUpgradeTrigger("upgrade yourself"))
+        assertNull(VoiceUpgradeIntentParser.parse("Hey FRIDAY, self upgrade code"))
+        assertEquals(true, manager.diagnosticReply(false, false).contains("No code was changed or pushed"))
     }
 
     @Test

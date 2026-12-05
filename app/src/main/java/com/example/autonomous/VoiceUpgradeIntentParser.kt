@@ -24,7 +24,7 @@ object VoiceUpgradeIntentParser {
         RegexOption.IGNORE_CASE
     )
     private val UPGRADE_SELF = Regex(
-        "^(?:hey\\s+)?(?:jarvis(?:\\s+infinity)?[,:\\s]+)?(?:please\\s+)?(?:upgrade\\s+yourself|self[-\\s]?upgrade|update\\s+yourself|install\\s+(?:the\\s+)?(?:latest\\s+)?update)\\b.*$",
+        "^(?:hey\\s+)?(?:jarvis(?:\\s+infinity)?[,:\\s]+)?(?:please\\s+)?(?:upgrade\\s+yourself|self[-\\s]?upgrade|update\\s+yourself|install\\s+(?:the\\s+)?(?:latest\\s+)?update)(?:\\s+please)?$",
         RegexOption.IGNORE_CASE
     )
 
@@ -34,13 +34,14 @@ object VoiceUpgradeIntentParser {
         val lower = clean.lowercase(Locale.ROOT)
         if (!com.example.ai.SmartActionPolicy.permits(lower)) return null
         val command = com.example.voice.HandsFreeWakePolicy.commandAfterWake(lower)
+            .replace(Regex("^(?:jarvis(?:\\s+infinity)?|friday|జార్విస్|ఫ్రైడే)[,:\\s]+", RegexOption.IGNORE_CASE), "")
             .trimEnd('.', '!', '?').trim()
         return when {
             command in setOf("అప్గ్రేడ్ చేసుకో", "అప్‌గ్రేడ్ చేసుకో", "అప్ గ్రేడ్ చేసుకో",
                 "నిన్ను నువ్వు అప్డేట్ చేసుకో", "నిన్ను నువ్వు అప్‌డేట్ చేసుకో", "సెల్ఫ్ అప్గ్రేడ్",
                 "సెల్ఫ్ అప్‌గ్రేడ్", "సెల్ఫ్ అప్ గ్రేడ్") -> ReleaseVoiceAction.UPGRADE_SELF
-            UPGRADE_SELF.matches(clean) && !com.example.ai.SelfUpgradeManager.isUpgradeTrigger(clean) -> ReleaseVoiceAction.UPGRADE_SELF
-            CHECK_UPDATES.matches(clean) || TELUGU_UPDATE_QUERY.containsMatchIn(lower) ->
+            (UPGRADE_SELF.matches(command) || UPGRADE_SELF.matches(clean.trimEnd('.', '!', '?'))) && !com.example.ai.SelfUpgradeManager.isUpgradeTrigger(clean) -> ReleaseVoiceAction.UPGRADE_SELF
+            CHECK_UPDATES.matches(command) || CHECK_UPDATES.matches(clean) || TELUGU_UPDATE_QUERY.containsMatchIn(lower) ->
                 ReleaseVoiceAction.CHECK_FOR_UPDATES
             else -> null
         }
