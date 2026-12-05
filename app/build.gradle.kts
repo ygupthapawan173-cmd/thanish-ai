@@ -12,6 +12,8 @@ val finalRunNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: System.getenv("JARVI
     raw.toLong().also { require(it <= 2099999000L) { "Android version code limit exceeded" } }
 }
 val jarvisVersionCode = (1000L + finalRunNumber).toInt()
+// Only a validated commit ID is embedded; no repository credentials.
+val sourceCommit = System.getenv("GITHUB_SHA").orEmpty().takeIf { it.matches(Regex("[a-f0-9]{40}")) }.orEmpty()
 
 android {
     namespace = "com.example"
@@ -29,6 +31,7 @@ android {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
 
+        buildConfigField("String", "SOURCE_COMMIT", "\"$sourceCommit\"")
         buildConfigField("String", "GEMINI_API_KEY", "\"$geminiApiKey\"")
     }
 

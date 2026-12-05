@@ -119,6 +119,33 @@ class V108UltimateMasterTest {
     }
 
     @Test
+    fun ownSourceReadingIsExplicitReadOnlyAndBounded() {
+        val manager = com.example.ai.SelfUpgradeManager
+        assertTrue(manager.isSourceReviewRequest("Hey JARVIS, read your own code"))
+        assertTrue(manager.isSourceReviewRequest("నీ కోడ్ ని రీడ్ చేసి ప్రాబ్లమ్స్ ఏమన్నా చూడండి"))
+        assertTrue(manager.isSourceReviewRequest("Hey FRIDAY, explain your voice architecture"))
+        assertFalse(manager.isSourceReviewRequest("Do not read your code"))
+        assertFalse(manager.isSourceReviewRequest("fix your own code"))
+        assertFalse(manager.isSourceReviewRequest("upgrade yourself"))
+        assertFalse(manager.isSourceReviewRequest("read my private file"))
+        assertFalse(manager.allowedSourcePath("../secret.kt"))
+        assertFalse(manager.allowedSourcePath(".github/workflows/build-apk.yml"))
+        assertFalse(manager.allowedSourcePath("app/src/main/java/com/example/../Secret.kt"))
+        val path = "app/src/main/java/com/example/voice/MicLease.kt"
+        assertTrue(manager.allowedSourcePath(path))
+        val files = listOf(com.example.ai.SelfUpgradeManager.SourceFile(path, "a".repeat(40)),
+            com.example.ai.SelfUpgradeManager.SourceFile("app/src/main/java/com/example/ai/PanduAiRepository.kt", "b".repeat(40)),
+            com.example.ai.SelfUpgradeManager.SourceFile("private.txt", "c".repeat(40)))
+        assertEquals(path, manager.chooseSourceFiles("review your code MicLease.kt", files).first().path)
+        val code = (1..200).joinToString("\n") { "fun item" + it + "() = Unit" }
+        val excerpt = manager.excerpt(path, code, "read your code MicLease.kt:150")
+        assertTrue(excerpt.first <= 150 && excerpt.last >= 150)
+        assertTrue(excerpt.code.length <= 6000)
+        assertTrue(excerpt.last - excerpt.first < 90)
+        assertEquals(200, excerpt.total)
+    }
+
+    @Test
     fun assistantModeCommandsRequireExplicitSelection() {
         val jarvis = com.example.cognitive.AssistantSelection.JARVIS
         val friday = com.example.cognitive.AssistantSelection.FRIDAY

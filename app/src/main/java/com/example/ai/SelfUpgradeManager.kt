@@ -5,6 +5,14 @@ import com.example.security.CrashLogEntry
 import com.example.voice.HandsFreeWakePolicy
 import com.example.voice.VoiceSpeechPolicy
 import java.util.Locale
+import com.example.BuildConfig
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 /**
  * Source repair and signed release installation are distinct capabilities.
@@ -12,6 +20,173 @@ import java.util.Locale
  * uses a separate owner-reviewed Evolution workflow; voice requests stay read-only.
  */
 object SelfUpgradeManager {
+    private const val REPO = "ygupthapawan173-cmd/thanish-ai"
+    private const val BRANCH = "v115-omega-brain"
+    private const val ROOT = "app/src/main/java/com/example/"
+    private val shaPattern = Regex("[a-f0-9]{40}")
+    private val sourcePath = Regex("app/src/main/(?:java|kotlin)/com/example/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\\.kt")
+    private val http by lazy {
+        OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(10, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false)
+            .retryOnConnectionFailure(false).build()
+    }
+    private val sourceMutex = Mutex()
+    internal data class SourceFile(val path: String, val blob: String)
+    private data class Snapshot(val commit: String, val files: List<SourceFile>, val checkedAt: Long)
+    internal data class Excerpt(val path: String, val first: Int, val last: Int, val total: Int,
+        val code: String, val symbols: List<String>, val imports: List<String>)
+    internal data class SourceReview(val commit: String, val installed: Boolean, val requestedLatest: Boolean,
+        val fileCount: Int, val packages: List<String>, val excerpts: List<Excerpt>) {
+        fun references(): List<WebSourceReference> = excerpts.map {
+            WebSourceReference(it.path.substringAfterLast('/'), "https://github.com/" + REPO +
+                "/blob/" + commit + "/" + it.path + "#L" + it.first + "-L" + it.last,
+                "GitHub source", it.path + ":" + it.first + "-" + it.last)
+        }
+    }
+    private var installedSnapshot: Snapshot? = null
+    private var latestSnapshot: Snapshot? = null
+    private val codeCache = LinkedHashMap<String, String>(8, 0.75f, true)
+
+    private fun normalizedReview(raw: String): String = HandsFreeWakePolicy.commandAfterWake(raw)
+        .lowercase(Locale.ROOT).replace(Regex("[\\u200C\\u200D]"), "").trim()
+        .replace(Regex("^(?:jarvis|friday|జార్విస్|ఫ్రైడే)[,:\\s]+"), "")
+        .replace(Regex("\\s+"), " ").trimEnd('.', '!', '?').trim()
+
+    internal fun isSourceReviewRequest(raw: String): Boolean {
+        if (!SmartActionPolicy.permits(raw) || raw.length > 400 ||
+            com.example.security.DiagnosticRedaction.clean(raw) != raw) return false
+        val q = normalizedReview(raw)
+        val own = listOf("your code", "your own code", "your source", "your own source", "your codebase",
+            "your repository", "your architecture", "your voice", "your latest code", "your installed code",
+            "your engines", "your dependencies", "నీ కోడ్", "నీ సొంత కోడ్", "నీ సోర్స్", "నీ లేటెస్ట్ కోడ్", "నీ వాయిస్",
+            "నీ ఆర్కిటెక్చర్", "నీ ఇంజిన్లు", "నీ ఇంజిన్స్", "నీ డిపెండెన్సీలు", "నీలో ఎన్ని ఇంజిన్లు",
+            "నీ కోడ్‌బేస్", "నీ కోడ్బేస్", "నీ రిపోజిటరీ", "నీ సోర్స్ కోడ్").any { q.contains(it) }
+        val read = listOf("read", "review", "audit", "inspect", "check", "explain", "analyze", "analyse",
+            "list", "how", "చదువు", "చదివి", "రీడ్", "చెక్", "పరిశీలించు", "పరిశీలించి", "చెప్పు",
+            "చూడండి", "చూడు", "ఎలా", "సమస్య", "ప్రాబ్లమ్", "ఎన్ని", "వివరించు").any { q.contains(it) }
+        return (own && read) || q in setOf("self code review", "self code audit", "self code reading",
+            "సెల్ఫ్ కోడ్ రివ్యూ", "సెల్ఫ్ కోడ్ ఆడిట్")
+    }
+
+    internal fun allowedSourcePath(path: String): Boolean = path.length <= 240 &&
+        (sourcePath.matches(path) || path in setOf("app/build.gradle.kts", "gradle/libs.versions.toml", "app/src/main/AndroidManifest.xml"))
+
+    internal fun chooseSourceFiles(command: String, indexed: List<SourceFile>): List<SourceFile> {
+        val q = normalizedReview(command)
+        val available = indexed.filter { allowedSourcePath(it.path) }
+        val named = available.filter {
+            val name = it.path.substringAfterLast('/').lowercase(Locale.ROOT)
+            q.contains(name) || (name.endsWith(".kt") && name.length > 8 && q.contains(name.removeSuffix(".kt")))
+        }
+        val focus = when {
+            listOf("wake", "mic", "voice", "speech", "lock", "వాయిస్", "మైక్", "వేక్", "లాక్").any { q.contains(it) } ->
+                listOf(ROOT + "omega/OnlineBackgroundVoiceService.kt", ROOT + "ai/GeminiLiveDuplexEngine.kt", ROOT + "voice/MicLease.kt")
+            listOf("search", "rss", "web", "సెర్చ్", "శోధన", "ఇంటర్నెట్").any { q.contains(it) } ->
+                listOf(ROOT + "ai/WebResearchClient.kt", ROOT + "ai/PanduAiRepository.kt", ROOT + "ai/SmartAiTaskRouter.kt")
+            listOf("dependenc", "gradle", "sdk", "డిపెండెన్సీ", "డిపెండెన్సీలు").any { q.contains(it) } ->
+                listOf("app/build.gradle.kts", "gradle/libs.versions.toml", "app/src/main/AndroidManifest.xml")
+            listOf("update", "upgrade", "evolution", "అప్డేట్", "అప్‌గ్రేడ్", "అప్గ్రేడ్").any { q.contains(it) } ->
+                listOf(ROOT + "ai/SelfUpgradeManager.kt", ROOT + "autonomous/SecureSelfUpdater.kt", ROOT + "security/VerifiedApkUpdater.kt")
+            listOf("torch", "flashlight", "device", "టార్చ్", "ఫ్లాష్").any { q.contains(it) } ->
+                listOf(ROOT + "control/DeviceActionExecutor.kt", ROOT + "ai/DirectDeviceCommand.kt", ROOT + "ai/LocalCommandRouter.kt")
+            else -> listOf(ROOT + "ai/PanduAiRepository.kt", ROOT + "ai/MasterAiBrain.kt", ROOT + "ai/SmartAiTaskRouter.kt")
+        }
+        val preferred = named + focus.mapNotNull { path -> available.firstOrNull { it.path == path } }
+        return preferred.distinctBy { it.path }.take(3)
+    }
+
+    private suspend fun readPublic(url: String, limit: Long): String =
+        http.newCall(Request.Builder().url(url).header("User-Agent", "JARVIS-ReadOnly-Source")
+            .header("Accept", "*/*").get().build()).awaitParsed { response ->
+            if (!response.isSuccessful) throw IOException("GitHub source HTTP " + response.code)
+            response.boundedJsonText(limit)
+        }
+
+    private suspend fun snapshot(latest: Boolean): Snapshot {
+        val pinned = BuildConfig.SOURCE_COMMIT.takeIf { shaPattern.matches(it) }
+        val useLatest = latest || pinned == null
+        val cached = if (useLatest) latestSnapshot else installedSnapshot
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (cached != null && (!useLatest || now - cached.checkedAt in 0L..300_000L)) return cached
+        val api = "https://api.github.com/repos/" + REPO
+        val revision = if (useLatest) BRANCH else requireNotNull(pinned)
+        val commit = JSONObject(readPublic(api + "/commits/" + revision, 1_048_576L))
+        val id = commit.optString("sha")
+        val tree = commit.optJSONObject("commit")?.optJSONObject("tree")?.optString("sha").orEmpty()
+        require(shaPattern.matches(id) && shaPattern.matches(tree) && (useLatest || id == pinned))
+        val body = JSONObject(readPublic(api + "/git/trees/" + tree + "?recursive=1", 1_048_576L))
+        require(!body.optBoolean("truncated", true))
+        val rows = body.getJSONArray("tree")
+        require(rows.length() <= 4000)
+        val files = (0 until rows.length()).mapNotNull { n ->
+            val row = rows.optJSONObject(n) ?: return@mapNotNull null
+            val path = row.optString("path")
+            val blob = row.optString("sha")
+            if (row.optString("type") == "blob" && row.optString("mode") == "100644" &&
+                allowedSourcePath(path) && shaPattern.matches(blob) && row.optLong("size", -1L) in 1L..262_144L)
+                SourceFile(path, blob) else null
+        }
+        require(files.isNotEmpty())
+        return Snapshot(id, files, now).also {
+            if (useLatest) latestSnapshot = it else installedSnapshot = it
+        }
+    }
+
+    private suspend fun source(snapshot: Snapshot, file: SourceFile): String {
+        val cacheKey = snapshot.commit + ":" + file.path
+        codeCache[cacheKey]?.let { return it }
+        val value = readPublic("https://raw.githubusercontent.com/" + REPO + "/" + snapshot.commit + "/" + file.path, 262_144L)
+        val bytes = value.toByteArray(Charsets.UTF_8)
+        val digest = java.security.MessageDigest.getInstance("SHA-1")
+        digest.update(("blob " + bytes.size + "\u0000").toByteArray(Charsets.UTF_8))
+        val hash = digest.digest(bytes).joinToString("") { "%02x".format(it) }
+        require(hash == file.blob) { "Source blob identity mismatch" }
+        // Source is public but do not pass credential-like literals to the model.
+        require(!Regex("AIza[0-9A-Za-z_-]{30,}|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----").containsMatchIn(value))
+        codeCache[cacheKey] = value
+        while (codeCache.size > 6) codeCache.remove(codeCache.keys.first())
+        return value
+    }
+
+    internal fun excerpt(path: String, code: String, command: String): Excerpt {
+        val lines = code.lines()
+        val anchor = Regex("(?i)\\b" + Regex.escape(path.substringAfterLast('/')) + ":([1-9][0-9]{0,5})")
+            .find(command)?.groupValues?.get(1)?.toIntOrNull()
+        val terms = normalizedReview(command).split(Regex("[^a-z0-9_]+")).filter {
+            it.length >= 4 && it !in setOf("your", "source", "code", "read", "review", "check", "explain", "jarvis", "friday", "latest", "installed")
+        }.take(12)
+        val hit = lines.indices.filter { lines[it].contains("fun ") || lines[it].contains("class ") || lines[it].contains("object ") }
+            .maxByOrNull { n -> terms.count { lines[n].contains(it, true) } }
+        val center = (anchor?.minus(1) ?: hit ?: 0).coerceIn(0, lines.lastIndex)
+        val first = (center - 12).coerceAtLeast(0)
+        val out = StringBuilder()
+        var last = first
+        for (n in first until minOf(lines.size, first + 90)) {
+            val row = (n + 1).toString() + ": " + lines[n] + "\n"
+            if (out.length + row.length > 6000) break
+            out.append(row)
+            last = n
+        }
+        val symbols = Regex("\\b(?:fun|class|object|interface)\\s+([A-Za-z_][A-Za-z0-9_]*)")
+            .findAll(code).map { it.groupValues[1] }.distinct().take(24).toList()
+        val imports = lines.map { it.trim() }.filter { it.startsWith("import ") }
+            .map { it.removePrefix("import ") }.distinct().take(16)
+        return Excerpt(path, first + 1, last + 1, lines.size, out.toString(), symbols, imports)
+    }
+
+    internal suspend fun readOwnSource(command: String): SourceReview = sourceMutex.withLock {
+        require(isSourceReviewRequest(command))
+        val q = normalizedReview(command)
+        val latest = listOf("latest", "current branch", "లేటెస్ట్", "తాజా").any { q.contains(it) }
+        val state = snapshot(latest)
+        val selected = chooseSourceFiles(command, state.files)
+        val excerpts = selected.map { file -> excerpt(file.path, source(state, file), command) }.filter { it.code.isNotBlank() }
+        require(excerpts.isNotEmpty())
+        SourceReview(state.commit, state.commit == BuildConfig.SOURCE_COMMIT, latest, state.files.size,
+            state.files.filter { it.path.endsWith(".kt") }.map { it.path.substringBeforeLast('/').substringAfterLast('/') }.distinct().sorted(),
+            excerpts)
+    }
+
     fun isUpgradeTrigger(text: String): Boolean {
         if (!SmartActionPolicy.permits(text)) return false
         val command = HandsFreeWakePolicy.commandAfterWake(text)
