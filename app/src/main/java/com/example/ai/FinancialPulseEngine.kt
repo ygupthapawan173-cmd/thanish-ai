@@ -1,7 +1,9 @@
 package com.example.ai
 
 import java.util.Locale
-import kotlin.math.pow
+import java.math.BigDecimal
+import java.math.MathContext
+import java.math.RoundingMode
 
 /** Explicit local calculators; no live prices, predictions, transactions or network. */
 internal object FinancialPulseEngine {
