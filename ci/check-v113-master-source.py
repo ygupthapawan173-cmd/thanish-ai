@@ -93,6 +93,8 @@ for retired in ('cognitive/FridayCognitiveCore.kt', 'cognitive/FreeTriSourceSear
 for p in root.rglob('*.kt'):
     assert not re.search(r'\b(?:tinyFishApiKey|tinyFishKey|testTinySearch|testTinyFishConnection|setTinyFishKey|setTinyFishApiKey|CognitiveTrace|CognitiveMemoryNode|FreeTriSourceSearchRouter|DualCoreVoiceBridge|FridayCognitiveCore|RoutedSearchBundle|DualModeHudBar)\b', p.read_text()), f'Retired reference: {p}'
 assert not list(Path('.').glob('JARVIS*.zip')), 'Patch archives must not be tracked in the active checkout'
+assert not list(root.rglob('integration')), 'Duplicate integration folders must not be shipped'
+assert not list(root.rglob('JARVIS*.zip')), 'Patch archives must not be packaged in Android source'
 assert 'https://news.google.com/rss/search' in search_source
 assert 'searchKeyless' in (root / 'java/com/example/ai/WebResearchClient.kt').read_text()
 for p in root.rglob('*.kt'):
@@ -139,8 +141,27 @@ assert 'if (!ackPlaying) listen(forceTranscription = true)' in wake_source
 # The voice service must retain microphone ownership and declare its actual audio reply purpose.
 import xml.etree.ElementTree as ET
 ns = '{http://schemas.android.com/apk/res/android}'
-voice_service = next(n for n in ET.fromstring(manifest).iter('service')
+manifest_root = ET.fromstring(manifest)
+application = manifest_root.find('application')
+assert application is not None
+assert application.get(ns + 'allowBackup') == 'false', 'Android system backup must remain disabled'
+assert application.get(ns + 'usesCleartextTraffic') == 'false', 'Cleartext traffic must remain disabled'
+voice_service = next(n for n in application.iter('service')
                      if n.get(ns + 'name') == '.omega.OnlineBackgroundVoiceService')
+assert voice_service.get(ns + 'exported') == 'false', 'Voice service must not be externally callable'
+wake_activity = next(n for n in application.iter('activity') if n.get(ns + 'name') == '.WakeOrbActivity')
+assert wake_activity.get(ns + 'exported') == 'false'
+assert wake_activity.get(ns + 'showWhenLocked') == 'true' and wake_activity.get(ns + 'turnScreenOn') == 'true'
+provider = next(n for n in application.iter('provider') if n.get(ns + 'name') == 'androidx.core.content.FileProvider')
+assert provider.get(ns + 'exported') == 'false' and provider.get(ns + 'grantUriPermissions') == 'true'
+assert provider.get(ns + 'authorities') == '${applicationId}.fileprovider'
+paths_meta = next(n for n in provider.iter('meta-data') if n.get(ns + 'name') == 'android.support.FILE_PROVIDER_PATHS')
+assert paths_meta.get(ns + 'resource') == '@xml/file_provider_paths'
+provider_paths = ET.parse(root / 'res/xml/file_provider_paths.xml').getroot()
+assert len(provider_paths) == 2
+assert {(n.tag, n.get('name'), n.get('path')) for n in provider_paths} == {
+    ('cache-path', 'updates', 'updates/'), ('files-path', 'backups', 'backups/')
+}, 'FileProvider must expose only the narrow update and encrypted-backup directories'
 assert set(voice_service.get(ns + 'foregroundServiceType', '').split('|')) == {'microphone', 'mediaPlayback'}
 assert voice_service.get(ns + 'stopWithTask') == 'false'
 assert 'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK' in manifest

@@ -5,6 +5,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class V113UpdateLifecycleTest {
+    @Test fun diagnosticsRedactOAuthSecretsAndSignedUrlCredentials() {
+        val clean = com.example.security.DiagnosticRedaction::clean
+        val samples = listOf(
+            "refresh_token=sampleRefreshValue" to "sampleRefreshValue",
+            "{\"client_secret\":\"sampleClientValue\"}" to "sampleClientValue",
+            "ID_TOKEN: sampleIdentityValue" to "sampleIdentityValue",
+            "Authorization: Basic sampleBasicValue" to "sampleBasicValue",
+            "Cookie: session=sampleCookieValue" to "sampleCookieValue",
+            "https://example.com/file?X-Amz-Signature=sampleSignatureValue" to "sampleSignatureValue",
+            "https://example.com/file?X-Amz-Security-Token=sampleSignedToken" to "sampleSignedToken"
+        )
+        for ((input, credential) in samples) {
+            val output = clean(input)
+            assertFalse(output.contains(credential))
+            assertTrue(output.contains("[REDACTED]"))
+            assertEquals(output, clean(output))
+        }
+        assertEquals("HTTP 503 Service Unavailable", clean("HTTP 503 Service Unavailable"))
+    }
+
     @Test fun workflowStatusIgnoresIsolatedQaAndNonOwnerEvents() {
         val eligible = com.example.autonomous.SecureSelfUpdater.Companion::workflowRunEligible
         assertTrue(eligible("build-apk.yml", "v115-omega-brain", "push"))
