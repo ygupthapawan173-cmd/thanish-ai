@@ -56,6 +56,17 @@ class V1000LocalCapabilitiesTest {
         assertNull(FinancialPulseEngine.recentMarketHeadline(topic, listOf(stale, future, unrelated, wrongHost), now))
     }
 
+    @Test fun financialCalculationsPreserveDecimalPrecisionAndSmallRates() {
+        val f = FinancialPulseEngine
+        assertEquals("GST: ₹0.01; total: ₹0.06.", f.answer("gst 0.05 10"))
+        assertEquals("GST: ₹0.00; total: ₹9999999999.01.", f.answer("gst 9999999999.005 0"))
+        assertTrue(f.answer("emi 1000000000 0.0001 1")!!.contains("₹1000000083.33"))
+        assertTrue(f.answer("sip 1000000000 0.0001 2")!!.contains("₹2000000083.33"))
+        assertTrue(f.answer("emi 12000 0 12.0000")!!.contains("₹1000.00"))
+        assertTrue(f.answer("emi 12000 0 12.0001")!!.contains("Use emi"))
+        assertTrue(f.answer("gold cost 0.1 0.15 0 0")!!.contains("Metal: ₹0.02"))
+    }
+
     @Test fun calculationsAreBoundedAndDoNotInventCurrentPrices() {
         val f = FinancialPulseEngine
         assertTrue(f.answer("gst 1000 18")!!.contains("1180.00"))

@@ -33,7 +33,11 @@ internal object FinancialPulseEngine {
     }
 
     private val command = Regex("""^(gst|gold cost|emi|sip)\s+([0-9]{1,10}(?:\.[0-9]{1,4})?)\s+([0-9]{1,10}(?:\.[0-9]{1,4})?)(?:\s+([0-9]{1,10}(?:\.[0-9]{1,4})?))?(?:\s+([0-9]{1,10}(?:\.[0-9]{1,4})?))?$""")
-    private fun money(value: Double) = String.format(Locale.ROOT, "₹%.2f", value)
+    private val hundred = BigDecimal("100")
+    private val monthsPercent = BigDecimal("1200")
+    private val precision = MathContext.DECIMAL128
+    private fun money(value: BigDecimal) = "₹" + value.setScale(2, RoundingMode.HALF_UP).toPlainString()
+    private fun percentage(rate: BigDecimal) = rate.divide(hundred)
     /** Compare user-supplied quotes of the same item, currency and unit; never invent market rates. */
     internal fun compareQuotes(raw: String, telugu: Boolean): String? {
         val q = raw.trim()
@@ -59,33 +63,44 @@ internal object FinancialPulseEngine {
         val q = raw.trim().lowercase(Locale.ROOT).replace(Regex("^(?:calculate|compute)\\s+"), "").trimEnd('?').trim()
         val m = command.matchEntire(q) ?: return null
         val kind = m.groupValues[1]
-        val a = m.groupValues[2].toDoubleOrNull() ?: return null
-        val b = m.groupValues[3].toDoubleOrNull() ?: return null
-        val c = m.groupValues[4].toDoubleOrNull()
-        val d = m.groupValues[5].toDoubleOrNull()
-        if (a <= 0.0) return "Enter a positive amount."
+        val a = m.groupValues[2].toBigDecimalOrNull() ?: return null
+        val b = m.groupValues[3].toBigDecimalOrNull() ?: return null
+        val c = m.groupValues[4].toBigDecimalOrNull()
+        val d = m.groupValues[5].toBigDecimalOrNull()
+        if (a.signum() <= 0) return "Enter a positive amount."
         return when (kind) {
             "gst" -> {
-                if (c != null || d != null || b > 100.0) return "Use gst amount tax-percent (0–100)."
-                "GST: ${money(a * b / 100)}; total: ${money(a * (1 + b / 100))}."
+                if (c != null || d != null || b > hundred) return "Use gst amount tax-percent (0–100)."
+                val tax = a.multiply(percentage(b))
+                "GST: ${money(tax)}; total: ${money(a.add(tax))}."
             }
             "gold cost" -> {
-                if (c == null || d == null || c > 100 || d > 100 || a > 100000) return "Use gold cost grams price-per-gram wastage-percent tax-percent."
-                val base = a * b
-                val taxable = base * (1 + c / 100)
-                "Metal: ${money(base)}; wastage: ${money(taxable - base)}; tax: ${money(taxable * d / 100)}; total: ${money(taxable * (1 + d / 100))}. Assumes tax applies to metal plus wastage; excludes other fees."
+                if (c == null || d == null || c > hundred || d > hundred || a > BigDecimal("100000"))
+                    return "Use gold cost grams price-per-gram wastage-percent tax-percent."
+                val base = a.multiply(b)
+                val wastage = base.multiply(percentage(c))
+                val taxable = base.add(wastage)
+                val tax = taxable.multiply(percentage(d))
+                "Metal: ${money(base)}; wastage: ${money(wastage)}; tax: ${money(tax)}; total: ${money(taxable.add(tax))}. Assumes tax applies to metal plus wastage; excludes other fees."
             }
             else -> {
-                if (c == null || d != null || c !in 1.0..600.0 || c % 1 != 0.0 || b > 100.0) return "Use $kind amount annual-percent months (1–600)."
-                val r = b / 1200
+                if (c == null || d != null || c < BigDecimal.ONE || c > BigDecimal("600") ||
+                    c.stripTrailingZeros().scale() > 0 || b > hundred)
+                    return "Use $kind amount annual-percent months (1–600)."
+                val r = b.divide(monthsPercent, precision)
                 val n = c.toInt()
-                val factor = (1 + r).pow(n)
+                val months = BigDecimal.valueOf(n.toLong())
+                val factor = BigDecimal.ONE.add(r, precision).pow(n, precision)
+                val growth = factor.subtract(BigDecimal.ONE)
                 if (kind == "emi") {
-                    val monthly = if (r == 0.0) a / n else a * r / (1 - 1 / factor)
-                    "Monthly EMI: ${money(monthly)}; total interest: ${money((monthly * n - a).coerceAtLeast(0.0))}. Fixed rate, excluding fees."
+                    val monthly = if (r.signum() == 0) a.divide(months, precision)
+                        else a.multiply(r, precision).multiply(factor, precision).divide(growth, precision)
+                    val interest = monthly.multiply(months, precision).subtract(a).max(BigDecimal.ZERO)
+                    "Monthly EMI: ${money(monthly)}; total interest: ${money(interest)}. Fixed rate, excluding fees."
                 } else {
-                    val total = if (r == 0.0) a * n else a * (factor - 1) / r
-                    "Monthly contribution: ${money(a)}; estimated value: ${money(total)}; invested: ${money(a * n)}. End-of-month contributions, hypothetical constant return, not guaranteed."
+                    val total = if (r.signum() == 0) a.multiply(months)
+                        else a.multiply(growth, precision).divide(r, precision)
+                    "Monthly contribution: ${money(a)}; estimated value: ${money(total)}; invested: ${money(a.multiply(months))}. End-of-month contributions, hypothetical constant return, not guaranteed."
                 }
             }
         }
