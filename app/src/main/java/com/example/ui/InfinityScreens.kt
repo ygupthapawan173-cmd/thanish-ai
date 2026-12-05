@@ -334,11 +334,17 @@ fun DashboardTabScreen(uiState: PanduUiState, viewModel: PanduViewModel) {
     LazyColumn(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
-            Text("OMEGA SUPREME", color = OmegaColors.NeonCyan, fontSize = 23.sp, fontWeight = FontWeight.Bold)
-            Text("5 PILLARS • ${core.budget.label}", color = OmegaColors.AmberWarn, fontSize = 11.sp)
-            Text(decision?.let { "Last route: ${it.pillar.label} • ${it.stage}" } ?: "No routing event yet",
-                color = OmegaColors.MutedSlate, fontSize = 12.sp)
+            Column(Modifier.fillMaxWidth().omegaGlassCard(20.dp).padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text("OMEGA SUPREME", color = OmegaColors.NeonCyan, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                Text("5 PILLARS • ${core.budget.label}", color = OmegaColors.AmberWarn, fontSize = 11.sp)
+                Text(decision?.let { "Last route: ${it.pillar.label} • ${it.stage}" } ?: "No routing event yet",
+                    color = OmegaColors.MutedSlate, fontSize = 12.sp)
+                Text("Observed engines: ${core.engines.values.count { it.updatedAtMs > 0L }} / ${core.engines.size}",
+                    color = OmegaColors.IceWhite, fontSize = 12.sp)
+            }
         }
+        item { AssistantModeCard(uiState, viewModel) }
         items(scores, key = { it.pillar.name }) { score ->
             val selected = decision?.pillar == score.pillar
             Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp, highlighted = selected).padding(13.dp),
@@ -397,7 +403,7 @@ fun DashboardTabScreen(uiState: PanduUiState, viewModel: PanduViewModel) {
                         "Cyber safety" -> com.example.ai.OmegaSupremeOrchestrator.localAnswer("check scam: urgent OTP request", "en-IN", false, false).orEmpty()
                         "Utilities" -> com.example.ai.OmegaSupremeOrchestrator.localAnswer("what features do you have", "en-IN", false, false)?.lineSequence()?.firstOrNull().orEmpty()
                         "Voice" -> "Microphone permission: ${uiState.micPermGranted}; inspect wake diagnostics for a live test."
-                        "Evolution" -> "Verified release checks and owner-reviewed CI are available. Autonomous AI code generation is not connected."
+                        "Evolution" -> "Verified release checks and bounded owner-reviewed CI proposals are available. Automatic source publishing is not enabled."
                         "Public web" -> "Web search: ${if (uiState.settings.webSearchGrounding) "enabled" else "disabled"}; network retrieval requires a real query."
                         "Intelligence" -> "Compute budget: ${core.budget.label}; model discovery and inference require configuration."
                         "Device control" -> "Open Control to test an explicit device action. No action dispatched."
@@ -503,8 +509,9 @@ fun AiBrainTabScreen(
 @Composable
 fun VoiceTabScreen(uiState: PanduUiState, viewModel: PanduViewModel) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { AssistantModeCard(uiState, viewModel) }
         item { VoicePreferencesSection(uiState, viewModel) }
-        item { CoreDirectoryRow("Hey JARVIS & background", "Wake word, consent and screen-lock controls") { viewModel.openSettingsPage(8) } }
+        item { CoreDirectoryRow("JARVIS / FRIDAY & background", "Wake word, consent and screen-lock controls") { viewModel.openSettingsPage(8) } }
         item { Spacer(Modifier.height(10.dp)) }
     }
 }

@@ -147,16 +147,12 @@ fun SettingsTabScreen(
                 Text("Settings", color = OmegaColors.IceWhite, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             }
             item {
+                AssistantModeCard(uiState, viewModel)
+            }
+            item {
                 val s = uiState.settings
                 Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(horizontal = 14.dp, vertical = 6.dp)) {
-                    Text("Assistant mode • ${s.activePersona.displayName}", color = OmegaColors.IceWhite, fontSize = 14.sp)
-                    com.example.cognitive.AssistantSelection.entries.forEach { mode ->
-                        FilterChip(selected = s.assistantSelection == mode,
-                            onClick = { viewModel.updateSettings { it.selectAssistant(mode) } },
-                            label = { Text(mode.name) })
-                    }
-                    Text("Existing Hey JARVIS wake • AUTO selects on routed tasks",
-                        color = OmegaColors.MutedSlate, fontSize = 11.sp)
+                    Text("QUICK CONTROLS", color = OmegaColors.NeonCyan, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                     BrainToggleRow("Gemini API", s.geminiEnabled) { enabled -> viewModel.setGeminiEnabled(enabled) }
                     BrainToggleRow("Smart AI Intelligence", s.webSearchGrounding && s.deepResearchEnabled) { enabled ->
                         viewModel.updateSettings { it.copy(webSearchGrounding = enabled, deepResearchEnabled = enabled) }
@@ -247,6 +243,43 @@ fun SettingsTabScreen(
             }
         }
         item { Spacer(Modifier.height(10.dp)) }
+    }
+}
+
+@Composable
+internal fun AssistantModeCard(uiState: PanduUiState, viewModel: PanduViewModel) {
+    val settings = uiState.settings
+    val persona = settings.activePersona
+    val accent = Color(persona.hudPrimaryHex)
+    Column(Modifier.fillMaxWidth().omegaGlassCard(20.dp, highlighted = true).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("ASSISTANT MODE", color = OmegaColors.MutedSlate, fontSize = 11.sp, letterSpacing = 1.sp)
+        Text(persona.displayName, color = accent, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+        Text(persona.subtitle, color = OmegaColors.IceWhite, fontSize = 11.sp)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            com.example.cognitive.AssistantSelection.entries.forEach { mode ->
+                FilterChip(
+                    selected = settings.assistantSelection == mode,
+                    onClick = {
+                        if (settings.assistantSelection != mode) viewModel.updateSettings { it.selectAssistant(mode) }
+                    },
+                    modifier = Modifier.weight(1f),
+                    label = { Text(mode.name, fontSize = 11.sp, maxLines = 1) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = OmegaColors.SurfaceNavy,
+                        selectedLabelColor = OmegaColors.IceWhite,
+                        labelColor = OmegaColors.MutedSlate
+                    )
+                )
+            }
+        }
+        Text(when (settings.assistantSelection) {
+            com.example.cognitive.AssistantSelection.JARVIS -> "JARVIS • everyday assistance and device commands"
+            com.example.cognitive.AssistantSelection.FRIDAY -> "FRIDAY • analytical assistance and configured Aoede voice"
+            com.example.cognitive.AssistantSelection.AUTO -> "AUTO • FRIDAY for complex routed tasks, JARVIS for everyday commands"
+        }, color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        Text("Voice selection: ${settings.geminiTtsVoice} • provider availability required. Mode saves automatically.",
+            color = OmegaColors.MutedSlate, fontSize = 11.sp)
     }
 }
 

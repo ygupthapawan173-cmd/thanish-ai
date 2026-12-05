@@ -119,6 +119,21 @@ class V108UltimateMasterTest {
     }
 
     @Test
+    fun assistantModeCommandsRequireExplicitSelection() {
+        val jarvis = com.example.cognitive.AssistantSelection.JARVIS
+        val friday = com.example.cognitive.AssistantSelection.FRIDAY
+        val auto = com.example.cognitive.AssistantSelection.AUTO
+        assertEquals(friday, com.example.cognitive.AssistantSelection.parseCommand("Hey JARVIS, switch to FRIDAY!"))
+        assertEquals(jarvis, com.example.cognitive.AssistantSelection.parseCommand("Hey FRIDAY, switch to JARVIS"))
+        assertEquals(auto, com.example.cognitive.AssistantSelection.parseCommand("JARVIS, please enable auto mode"))
+        assertEquals(friday, com.example.cognitive.AssistantSelection.parseCommand("ఫ్రైడే మోడ్ ఆన్ చేయి"))
+        assertEquals(auto, com.example.cognitive.AssistantSelection.parseCommand("ఆటో మోడ్"))
+        assertNull(com.example.cognitive.AssistantSelection.parseCommand("Do not switch to FRIDAY"))
+        assertNull(com.example.cognitive.AssistantSelection.parseCommand("What is FRIDAY mode?"))
+        assertNull(com.example.cognitive.AssistantSelection.parseCommand("Hey JARVIS"))
+    }
+
+    @Test
     fun voiceResponseCacheStoresAndEvictsCleanly() {
         VoiceResponseCache.clear()
         val mp3 = byteArrayOf(1, 2, 3, 4)

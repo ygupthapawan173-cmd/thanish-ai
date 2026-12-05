@@ -155,14 +155,14 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                 Spacer(Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "J.A.R.V.I.S",
+                        text = uiState.settings.activePersona.displayName,
                         color = OmegaColors.IceWhite,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.8.sp
                     )
                     Text(
-                        text = "V1000 • OMEGA CORE",
+                        text = "${uiState.settings.assistantSelection.name} MODE • V1000",
                         color = OmegaColors.NeonCyan,
                         fontSize = 11.sp,
                         maxLines = 1,

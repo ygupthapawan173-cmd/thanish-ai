@@ -33,7 +33,12 @@ enum class AssistantSelection {
 
         /** Exact local control commands only; never infer a switch from ordinary questions. */
         fun parseCommand(text: String): AssistantSelection? = when (
-            text.trim().lowercase(java.util.Locale.ROOT).trimEnd('.', '!', '?').replace(Regex("\\s+"), " ")
+            com.example.voice.HandsFreeWakePolicy.commandAfterWake(text)
+                .trim().lowercase(java.util.Locale.ROOT)
+                .replace(Regex("\\s+"), " ")
+                .trimEnd('.', '!', '?').trim()
+                .replace(Regex("^(?:jarvis|friday|జార్విస్|ఫ్రైడే)[,:\\s]+(?=(?:switch|enable|please|auto mode|jarvis mode|friday mode|ఆటో మోడ్|జార్విస్ మోడ్|ఫ్రైడే మోడ్))"), "")
+                .removePrefix("please ").removeSuffix(" please").trim()
         ) {
             "switch to jarvis", "enable jarvis mode", "jarvis mode", "జార్విస్ మోడ్", "జార్విస్ మోడ్ ఆన్ చేయి" -> JARVIS
             "switch to friday", "enable friday mode", "friday mode", "ఫ్రైడే మోడ్", "ఫ్రైడే మోడ్ ఆన్ చేయి" -> FRIDAY
