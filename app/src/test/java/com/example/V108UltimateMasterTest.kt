@@ -175,6 +175,39 @@ class V108UltimateMasterTest {
     }
 
     @Test
+    fun sourceDiagnosisCorrelatesHistoricalSignalsWithoutExposingLogs() {
+        val manager = com.example.ai.SelfUpgradeManager
+        val root = "app/src/main/java/com/example/"
+        val search = root + "ai/WebResearchClient.kt"
+        val brain = root + "ai/PanduAiRepository.kt"
+        val index = listOf(
+            com.example.ai.SelfUpgradeManager.SourceFile(search, "a".repeat(40)),
+            com.example.ai.SelfUpgradeManager.SourceFile(brain, "b".repeat(40)))
+        assertTrue(manager.isDiagnosticReview("Hey JARVIS, detect your bugs"))
+        assertTrue(manager.isDiagnosticReview("నీ సమస్యలు గుర్తించు"))
+        assertFalse(manager.isDiagnosticReview("read your own code"))
+        assertFalse(manager.isSourceReviewRequest("do not detect your bugs"))
+        val log = com.example.security.CrashLogEntry("old", "Google News RSS",
+            "HTTP 302 search provider failed: private value", "at com.example.ai.WebResearchClient.search(WebResearchClient.kt:302)")
+        val signal = manager.runtimeSignal(log)!!
+        assertEquals("SEARCH_REDIRECT", signal.category)
+        assertEquals(listOf("WebResearchClient.kt" to 302), signal.frames)
+        assertFalse(signal.toString().contains("private value"))
+        assertEquals(search, manager.chooseSourceFiles("detect your bugs", index, signal).first().path)
+        assertEquals("LIVE_POLICY_CLOSE", manager.runtimeSignal(log.copy(threadName = "Gemini Live",
+            summary = "Live server closing (1008)", stackTrace = ""))!!.category)
+        assertEquals("TRANSCRIPTION_TIMEOUT", manager.runtimeSignal(log.copy(threadName = "Online STT",
+            summary = "Transcription final result timed out", stackTrace = ""))!!.category)
+        assertNull(manager.runtimeSignal(null))
+        val code = "// GlobalScope.launch\nval value = item!!.name\nrunBlocking { work() }\ncatch (e: Exception) { }\n"
+        val hints = manager.sourceRiskHints(brain, code)
+        assertEquals(listOf(2, 3, 4), hints.map { it.line })
+        assertTrue(hints.all { it.priority == "REVIEW" })
+        assertTrue(manager.sourceRiskHints(brain, code.repeat(50)).size <= 16)
+        assertTrue(manager.sourceRiskHints("../private.kt", code).isEmpty())
+    }
+
+    @Test
     fun assistantModeCommandsRequireExplicitSelection() {
         val jarvis = com.example.cognitive.AssistantSelection.JARVIS
         val friday = com.example.cognitive.AssistantSelection.FRIDAY

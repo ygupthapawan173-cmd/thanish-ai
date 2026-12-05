@@ -36,9 +36,13 @@ object SelfUpgradeManager {
     internal data class Excerpt(val path: String, val first: Int, val last: Int, val total: Int,
         val code: String, val symbols: List<String>, val imports: List<String>)
     internal data class SourceFact(val path: String, val line: Int, val kind: String, val value: String)
+    internal data class RuntimeSignal(val category: String, val priority: String, val candidates: List<String>,
+        val frames: List<Pair<String, Int>>)
+    internal data class RiskHint(val path: String, val line: Int, val kind: String, val priority: String, val check: String)
     internal data class SourceReview(val commit: String, val installed: Boolean, val requestedLatest: Boolean,
         val fileCount: Int, val packages: List<String>, val excerpts: List<Excerpt>,
-        val packageCounts: Map<String, Int>, val facts: List<SourceFact>, val unavailable: List<String>) {
+        val packageCounts: Map<String, Int>, val facts: List<SourceFact>, val unavailable: List<String>,
+        val risks: List<RiskHint>, val runtime: RuntimeSignal?) {
         fun references(): List<WebSourceReference> {
             val base = "https://github.com/" + REPO + "/blob/" + commit + "/"
             val read = excerpts.map {
@@ -48,6 +52,9 @@ object SelfUpgradeManager {
             return (read + facts.take(6).map {
                 WebSourceReference(it.path.substringAfterLast('/') + ":" + it.line, base + it.path + "#L" + it.line,
                     "GitHub source declaration", it.kind + ": " + it.value)
+            } + risks.take(5).map {
+                WebSourceReference(it.path.substringAfterLast('/') + ":" + it.line, base + it.path + "#L" + it.line,
+                    "Potential source risk", it.kind + ": " + it.check)
             }).distinctBy { it.url }
         }
     }
@@ -73,13 +80,20 @@ object SelfUpgradeManager {
             "list", "how", "చదువు", "చదివి", "రీడ్", "చెక్", "పరిశీలించు", "పరిశీలించి", "చెప్పు",
             "చూడండి", "చూడు", "ఎలా", "సమస్య", "ప్రాబ్లమ్", "ఎన్ని", "వివరించు").any { q.contains(it) }
         return (own && read) || q in setOf("self code review", "self code audit", "self code reading",
-            "సెల్ఫ్ కోడ్ రివ్యూ", "సెల్ఫ్ కోడ్ ఆడిట్")
+            "సెల్ఫ్ కోడ్ రివ్యూ", "సెల్ఫ్ కోడ్ ఆడిట్", "detect your bugs", "detect issues in jarvis",
+            "diagnose your bugs", "diagnose your runtime errors", "నీ సమస్యలు గుర్తించు", "నీ బగ్స్ గుర్తించు",
+            "నీ ఎర్రర్స్ చెక్ చేసుకో", "నీ ప్రాబ్లమ్స్ చెక్ చేసుకో")
     }
 
     internal fun allowedSourcePath(path: String): Boolean = path.length <= 240 &&
         (sourcePath.matches(path) || path in setOf("app/build.gradle.kts", "gradle/libs.versions.toml", "app/src/main/AndroidManifest.xml"))
 
-    internal fun chooseSourceFiles(command: String, indexed: List<SourceFile>): List<SourceFile> {
+    internal fun isDiagnosticReview(command: String): Boolean = isSourceReviewRequest(command) &&
+        listOf("bug", "problem", "issue", "error", "diagnos", "crash", "audit", "సమస్య", "ప్రాబ్లమ్",
+            "బగ్", "ఎర్రర్", "లోపం", "ఆడిట్").any { normalizedReview(command).contains(it) }
+
+    internal fun chooseSourceFiles(command: String, indexed: List<SourceFile>,
+        runtime: RuntimeSignal? = null): List<SourceFile> {
         val q = normalizedReview(command)
         val available = indexed.filter { allowedSourcePath(it.path) }
         val named = available.filter {
@@ -99,7 +113,13 @@ object SelfUpgradeManager {
                 listOf(ROOT + "control/DeviceActionExecutor.kt", ROOT + "ai/DirectDeviceCommand.kt", ROOT + "ai/LocalCommandRouter.kt")
             else -> listOf(ROOT + "ai/PanduAiRepository.kt", ROOT + "ai/MasterAiBrain.kt", ROOT + "ai/SmartAiTaskRouter.kt")
         }
-        val preferred = named + focus.mapNotNull { path -> available.firstOrNull { it.path == path } }
+        val observed = runtime?.let { evidence ->
+            val exact = evidence.frames.mapNotNull { (file, _) ->
+                available.singleOrNull { it.path.substringAfterLast('/') == file }
+            }
+            exact + evidence.candidates.mapNotNull { path -> available.firstOrNull { it.path == path } }
+        }.orEmpty()
+        val preferred = named + observed + focus.mapNotNull { path -> available.firstOrNull { it.path == path } }
         return preferred.distinctBy { it.path }.take(3)
     }
 
@@ -229,12 +249,79 @@ object SelfUpgradeManager {
         return Excerpt(path, first + 1, last + 1, lines.size, out.toString(), symbols, imports)
     }
 
-    internal suspend fun readOwnSource(command: String): SourceReview = sourceMutex.withLock {
+    /** Only fixed categories, known source paths and syntactically valid stack frames leave the log layer.
+     * Historical line numbers are hints, not proof that the current revision caused an error. */
+    internal fun runtimeSignal(entry: CrashLogEntry?): RuntimeSignal? {
+        if (entry == null) return null
+        val signal = (entry.threadName + "\n" + entry.summary + "\n" + entry.stackTrace.take(8192)).lowercase(Locale.ROOT)
+        val category = when {
+            "1008" in signal && ("live" in signal || "socket" in signal) -> "LIVE_POLICY_CLOSE"
+            Regex("""\b30[12378]\b""").containsMatchIn(signal) && ("search" in signal || "rss" in signal) -> "SEARCH_REDIRECT"
+            Regex("""\b429\b""").containsMatchIn(signal) || "resource_exhausted" in signal -> "PROVIDER_QUOTA"
+            Regex("""\b(?:401|403)\b""").containsMatchIn(signal) -> "PROVIDER_AUTH"
+            Regex("""\b402\b""").containsMatchIn(signal) -> "PROVIDER_PAYMENT_BLOCK"
+            "transcription" in signal && ("timeout" in signal || "timed out" in signal) -> "TRANSCRIPTION_TIMEOUT"
+            "securityexception" in signal || "permission" in signal -> "PERMISSION_OR_SECURITY"
+            "outofmemoryerror" in signal -> "RESOURCE_PRESSURE"
+            "sslhandshakeexception" in signal -> "TLS_HANDSHAKE"
+            "unknownhostexception" in signal || "unable to resolve host" in signal -> "NETWORK_DNS"
+            "nullpointerexception" in signal || "illegalstateexception" in signal -> "RUNTIME_STATE"
+            "timeout" in signal || "timed out" in signal -> "TIMEOUT"
+            else -> "REVIEW_REQUIRED"
+        }
+        val component = when {
+            "rss" in signal || "search" in signal -> listOf("ai/WebResearchClient.kt", "ai/PanduAiRepository.kt")
+            "transcription" in signal || "stt" in signal -> listOf("voice/CloudTranscribeClient.kt", "voice/VoiceInputController.kt")
+            "gemini live" in signal || "live session" in signal -> listOf("ai/GeminiLiveDuplexEngine.kt", "ai/LiveRetryPolicy.kt")
+            "microphone" in signal || "wake" in signal || "voice session" in signal -> listOf("omega/OnlineBackgroundVoiceService.kt", "voice/MicLease.kt")
+            "update" in signal || "installer" in signal -> listOf("autonomous/SecureSelfUpdater.kt", "autonomous/UpdateTransferPolicy.kt")
+            category == "PROVIDER_QUOTA" || category == "PROVIDER_AUTH" -> listOf("ai/GeminiModelSelectionPolicy.kt", "data/ApiQuotaTracker.kt")
+            category == "RESOURCE_PRESSURE" -> listOf("ai/MasterIntelligenceCore.kt")
+            else -> emptyList()
+        }
+        val frames = Regex("""\bat com\.example\.[A-Za-z0-9_.$]+\(([A-Za-z0-9_]+\.kt):([1-9][0-9]{0,5})\)""")
+            .findAll(entry.stackTrace.take(16384)).take(5).map { it.groupValues[1] to it.groupValues[2].toInt() }
+            .distinct().toList()
+        val priority = if (category in setOf("PERMISSION_OR_SECURITY", "RESOURCE_PRESSURE", "TLS_HANDSHAKE",
+                "PROVIDER_PAYMENT_BLOCK", "RUNTIME_STATE")) "HIGH" else "REVIEW"
+        return RuntimeSignal(category, priority, component.map { ROOT + it }, frames)
+    }
+
+    /** Lexical review cues only: no execution, no invented root cause, no source-line contents in hints. */
+    internal fun sourceRiskHints(path: String, code: String): List<RiskHint> {
+        if (!path.endsWith(".kt") || !allowedSourcePath(path)) return emptyList()
+        val rules = listOf(
+            Triple(Regex("""\bGlobalScope\s*\."""),
+                "UNSTRUCTURED_COROUTINE", "Check lifecycle ownership and cancellation."),
+            Triple(Regex("""\brunBlocking\s*(?:\(|\{)"""),
+                "BLOCKING_COROUTINE", "Check dispatcher and main-thread blocking."),
+            Triple(Regex("""(?:[A-Za-z0-9_)\]])!!(?:[.\s),;\[]|$)"""),
+                "NULL_ASSERTION", "Check the nullable value invariant and guarded callers."),
+            Triple(Regex("""catch\s*\([^)]*:\s*(?:Throwable|Exception)\s*\)"""),
+                "BROAD_CATCH", "Check cancellation propagation and cleanup."),
+            Triple(Regex("""\b(?:AudioRecord|AudioTrack)\s*\("""),
+                "AUDIO_RESOURCE", "Check release and exclusive ownership on every exit.")
+        )
+        val hints = mutableListOf<RiskHint>()
+        for ((n, raw) in code.lineSequence().withIndex()) {
+            val line = raw.trim()
+            if (line.startsWith("//") || line.startsWith("*") || line.startsWith("/*") || line.startsWith("import ")) continue
+            for ((pattern, kind, check) in rules) {
+                if (pattern.containsMatchIn(line)) hints.add(RiskHint(path, n + 1, kind, "REVIEW", check))
+                if (hints.size >= 16) return hints
+            }
+        }
+        return hints
+    }
+
+    internal suspend fun readOwnSource(command: String, entry: CrashLogEntry? = null): SourceReview = sourceMutex.withLock {
         require(isSourceReviewRequest(command))
         val q = normalizedReview(command)
         val latest = listOf("latest", "current branch", "లేటెస్ట్", "తాజా").any { q.contains(it) }
         val state = snapshot(latest)
-        val selected = chooseSourceFiles(command, state.files)
+        val runtime = if (isDiagnosticReview(command)) runtimeSignal(entry) else null
+        val selected = chooseSourceFiles(command, state.files, runtime)
+        val risks = mutableListOf<RiskHint>()
         val excerpts = mutableListOf<Excerpt>()
         val facts = mutableListOf<SourceFact>()
         val unavailable = mutableListOf<String>()
@@ -250,13 +337,20 @@ object SelfUpgradeManager {
                 unavailable.add(file.path)
                 return
             }
-            val part = excerpt(file.path, code, command)
+            // Stack frame locations are historical: use only an in-range line hint on a matching file.
+            val runtimeLine = runtime?.frames?.firstOrNull { it.first == file.path.substringAfterLast('/') }?.second
+                ?.takeIf { it in 1..code.lines().size }
+            val hasExplicitAnchor = Regex(":[1-9][0-9]{0,5}").containsMatchIn(command)
+            val anchorCommand = if (!hasExplicitAnchor && runtimeLine != null)
+                command + " " + file.path.substringAfterLast('/') + ":" + runtimeLine else command
+            val part = excerpt(file.path, code, anchorCommand)
             if (part.code.isBlank()) {
                 unavailable.add(file.path)
                 return
             }
             excerpts.add(part)
             facts.addAll(sourceFacts(file.path, code, state.files))
+            if (isDiagnosticReview(command)) risks.addAll(sourceRiskHints(file.path, code))
             related.addAll(relatedSourceFiles(code, state.files))
         }
         // Prefer the two most relevant roots; for architecture requests follow one actual import.
@@ -269,7 +363,8 @@ object SelfUpgradeManager {
         require(excerpts.isNotEmpty())
         val counts = packageInventory(state.files)
         SourceReview(state.commit, state.commit == BuildConfig.SOURCE_COMMIT, latest, state.files.size,
-            counts.keys.toList(), excerpts, counts, facts.distinct().take(64), unavailable)
+            counts.keys.toList(), excerpts, counts, facts.distinct().take(64), unavailable,
+            risks.distinctBy { Triple(it.path, it.line, it.kind) }.take(24), runtime)
     }
 
     fun isUpgradeTrigger(text: String): Boolean {
