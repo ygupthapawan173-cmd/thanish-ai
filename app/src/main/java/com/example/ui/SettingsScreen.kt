@@ -81,7 +81,7 @@ import androidx.compose.foundation.layout.Box
 private data class SettingsSectionMeta(val index: Int, val title: String, val subtitle: String, val aliases: String)
 
 private val SETTINGS_SECTIONS = listOf(
-    SettingsSectionMeta(0, "API Connections", "Two Gemini keys · built-in internet search", "api key gemini"),
+    SettingsSectionMeta(0, "API Connections", "Two Gemini keys · LLM Gateway free fallback", "api key gemini"),
     SettingsSectionMeta(1, "Voice & Language", "Telugu priority · natural voice", "voice offline wake lock telugu live audio"),
     SettingsSectionMeta(2, "AI Model Management", "Free-only catalog discovery", "models discover health free paid"),
     SettingsSectionMeta(3, "Background Service", "Foreground microphone service & battery optimization", "battery background service ram"),
@@ -234,7 +234,10 @@ fun SettingsTabScreen(
 
         // Stable page IDs preserve existing navigation deep links.
         when (page) {
-            0 -> item { ApiSlotManagerSection(uiState, viewModel) }
+            0 -> {
+                item { ApiSlotManagerSection(uiState, viewModel) }
+                item { LlmGatewaySlotSection(uiState, viewModel) }
+            }
             1 -> item { VoicePreferencesSection(uiState, viewModel) }
             2 -> item { ModelDiscoverySection(uiState, viewModel) }
             3 -> item { BackgroundBatterySection(uiState, viewModel) }
@@ -385,6 +388,50 @@ private fun LiveDiagnosticXRay(uiState: PanduUiState, viewModel: PanduViewModel)
             }
         }, modifier = Modifier.fillMaxWidth()) { Text("Copy Error Log") }
         if (copyStatus.isNotBlank()) Text(copyStatus, color = OmegaColors.MutedSlate, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun LlmGatewaySlotSection(uiState: PanduUiState, viewModel: PanduViewModel) {
+    val s = uiState.settings
+    var key by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("LLM Gateway · Free AI fallback", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
+        Text(if (s.llmGatewayConfigured()) "Configured · free-only auto routing" else "Not enabled",
+            color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        Text(com.example.data.OmegaSettings.LLM_GATEWAY_BASE, color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        OutlinedTextField(value = key, onValueChange = { key = it.take(512); status = "" },
+            label = { Text(if (s.llmGatewayKey.isBlank()) "LLM Gateway API key" else "New key (blank keeps existing)") },
+            enabled = !busy, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+            colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
+        Text("Free models only · auto routing · no paid fallback. Verify your email and keep Free allow / Paid deny IAM rules. Eligible text only; no device tools, audio or images. Test uses one free request.",
+            color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        Button(onClick = {
+            val credential = key.trim().ifBlank { s.llmGatewayKey }
+            if (!com.example.data.OmegaSettings.validGatewayKey(credential)) status = "Enter a valid API key."
+            else {
+                runCatching { viewModel.updateSettings { it.copy(llmGatewayKey = credential, llmGatewayEnabled = true) } }
+                    .onSuccess {
+                        key = ""; busy = true; status = "Testing free connection…"
+                        scope.launch { try { status = viewModel.testLlmGateway() } finally { busy = false } }
+                    }.onFailure { status = "Secure storage unavailable." }
+            }
+        }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Save & test free connection") }
+        BrainToggleRow("LLM Gateway enabled", s.llmGatewayEnabled) { enabled ->
+            if (!enabled || com.example.data.OmegaSettings.validGatewayKey(s.llmGatewayKey)) {
+                runCatching { viewModel.updateSettings { it.copy(llmGatewayEnabled = enabled) } }
+                    .onFailure { status = "Could not update slot." }
+            } else status = "Save the key first."
+        }
+        if (s.llmGatewayKey.isNotBlank()) OutlinedButton(enabled = !busy, onClick = {
+            runCatching { viewModel.updateSettings { it.copy(llmGatewayKey = "", llmGatewayEnabled = false) } }
+                .onSuccess { key = ""; status = "Removed" }.onFailure { status = "Could not remove key." }
+        }) { Text("Remove LLM Gateway key") }
+        if (status.isNotBlank()) Text(status, color = OmegaColors.MutedSlate, fontSize = 12.sp)
     }
 }
 

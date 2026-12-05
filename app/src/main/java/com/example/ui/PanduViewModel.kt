@@ -664,6 +664,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         slotManager.deleteSlot(id)
     }
 
+    suspend fun testLlmGateway(): String = repository.testLlmGateway()
+
     fun testSlotConnection(slot: ApiSlot) {
         if (!preferences.settings.value.geminiEnabled || connectionJob?.isActive == true) return
         connectionJob = viewModelScope.launch(engineHandler) {

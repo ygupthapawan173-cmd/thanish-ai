@@ -87,6 +87,110 @@ class PanduAiRepository(
         .followSslRedirects(false)
         .build()
 
+    private val gatewayHttp = OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS)
+        .callTimeout(15, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false)
+        .retryOnConnectionFailure(false).build()
+    private val gatewayCooldowns = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    private fun gatewayTextEligible(s: OmegaSettings, prompt: String, plan: BrainTaskPlan): Boolean =
+        s.llmGatewayConfigured() && !plan.requiresWebSearch && plan.extractedUrl == null &&
+            plan.releaseAction == null && DirectDeviceCommand.parsePlan(prompt) == null &&
+            !localRouter.handlesFollowUp(prompt) &&
+            com.example.security.DiagnosticRedaction.clean(prompt) == prompt
+
+    private fun gatewayFallbackAllowed(error: Throwable?): Boolean {
+        if (error is CancellationException) throw error
+        val message = error?.message.orEmpty()
+        return parseHttpCode(message) in setOf(429, 500, 502, 503, 504) ||
+            message.contains("quota", true) || message.contains("cooldown", true) ||
+            message.contains("No available AI slot", true) || message.contains("No eligible Gemini", true)
+    }
+
+    private suspend fun gatewayTextReply(s: OmegaSettings, prompt: String, plan: BrainTaskPlan,
+        fromVoice: Boolean): Result<AgentReplyResult> = runCatching {
+        check(gatewayTextEligible(s, prompt, plan)) { "LLM Gateway text route unavailable" }
+        val url = OmegaSettings.LLM_GATEWAY_BASE
+        val key = s.llmGatewayKey.trim()
+        val identity = geminiKeyId(url + "|" + key)
+        val started = System.currentTimeMillis()
+        check((gatewayCooldowns[identity] ?: 0L) <= started) { "LLM Gateway cooling down" }
+        fun stillAllowed(): Boolean {
+            val current = settingsProvider()
+            return current.llmGatewayConfigured() && current.llmGatewayKey == s.llmGatewayKey &&
+                (!fromVoice || (current.cloudAudioConsentGranted && !current.micPrivacyMuted))
+        }
+        suspend fun request(endpoint: String, payload: JSONObject? = null): JSONObject {
+            coroutineContext.ensureActive()
+            check(stillAllowed()) { "LLM Gateway authorization changed" }
+            val builder = Request.Builder().url(endpoint).header("Authorization", "Bearer " + key)
+                .header("Cache-Control", "no-store")
+            val request = if (payload == null) builder.get().build() else builder
+                .post(payload.toString().toRequestBody("application/json".toMediaType())).build()
+            return gatewayHttp.newCall(request).awaitParsed { response ->
+                if (!response.isSuccessful) {
+                    if (response.code in setOf(402, 429, 503)) {
+                        val delay = (response.header("Retry-After")?.toLongOrNull() ?: if (response.code == 429) 600L else 60L).coerceIn(60L, 86_400L)
+                        if (gatewayCooldowns.size > 16) gatewayCooldowns.clear()
+                        gatewayCooldowns[identity] = System.currentTimeMillis() + delay * 1000L
+                    }
+                    throw IOException("LLM Gateway HTTP " + response.code)
+                }
+                JSONObject(response.boundedJsonText(2L * 1024L * 1024L))
+            }
+        }
+        val route = "auto"
+        val messages = JSONArray()
+            .put(JSONObject().put("role", "system").put("content",
+                plan.workflowInstruction +
+                    " Answer in the requested language. No tools or device actions. Do not claim to have performed actions or live searches."))
+            .put(JSONObject().put("role", "user").put("content", prompt.take(12_000)))
+        val result = request(url + "/chat/completions", JSONObject().put("model", route).put("free_models_only", true)
+            .put("messages", messages).put("stream", false).put("max_tokens", 1024))
+        check(stillAllowed()) { "LLM Gateway authorization changed" }
+        val cost = result.optJSONObject("usage")?.optDouble("cost", 0.0) ?: 0.0
+        check(cost == 0.0) { "LLM Gateway reported a non-zero cost; disable the slot and inspect IAM rules" }
+        val answer = result.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+            ?.optString("content").orEmpty().trim()
+        if (answer.isBlank()) throw IOException("LLM Gateway returned no text")
+        val model = "LLM Gateway / " + result.optString("model", route).take(100)
+        activateModel(model, quotaShift = true)
+        MasterIntelligenceCore.recordVerified(EngineId.AI_BRAIN)
+        AgentReplyResult(replyText = answer, usedModel = model, providerUsed = "LLM Gateway strict free",
+            domain = plan.domain, intelligenceMode = plan.intelligenceMode,
+            latencyMs = (System.currentTimeMillis() - started).coerceAtLeast(1L))
+    }.onFailure { if (it is CancellationException) throw it }
+
+    suspend fun testLlmGateway(): String = withContext(Dispatchers.IO) {
+        val s = settingsProvider()
+        if (!s.llmGatewayConfigured()) return@withContext "Enable and save the LLM Gateway key first."
+        try {
+            val body = JSONObject().put("model", "auto").put("free_models_only", true)
+                .put("stream", false).put("max_tokens", 32)
+                .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "Reply with OK.")))
+            val req = Request.Builder().url(OmegaSettings.LLM_GATEWAY_BASE + "/chat/completions")
+                .header("Authorization", "Bearer " + s.llmGatewayKey.trim())
+                .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+            gatewayHttp.newCall(req).awaitParsed { response ->
+                if (!response.isSuccessful) return@awaitParsed when (response.code) {
+                    401, 403 -> "Key rejected. Verify email, API key and free-only IAM rules."
+                    429 -> "Free quota limited. Wait for the provider reset."
+                    else -> "Gateway test HTTP ${response.code}. No paid fallback."
+                }
+                val result = JSONObject(response.boundedJsonText(2L * 1024L * 1024L))
+                val current = settingsProvider()
+                if (!current.llmGatewayConfigured() || current.llmGatewayKey != s.llmGatewayKey)
+                    return@awaitParsed "Gateway settings changed; test discarded."
+                val answer = result.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content").orEmpty()
+                val cost = result.optJSONObject("usage")?.optDouble("cost", 0.0) ?: 0.0
+                if (cost != 0.0) "Unexpected non-zero usage cost; disable the slot and review IAM."
+                else if (answer.isBlank()) "Gateway returned no text."
+                else "Free-only request succeeded: " + com.example.security.DiagnosticRedaction.clean(result.optString("model", "auto").take(100))
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { "Gateway connection test failed." }
+    }
+
     // Temporary live-session context only (explicitly permitted & cleared on exit per Section 16)
     private val liveSessionHistory = mutableListOf<Pair<String, String>>()
 
@@ -362,7 +466,11 @@ class PanduAiRepository(
         }
         val slots = if (s.geminiEnabled) slotManager.getOrderedChatSlots() else emptyList()
         // Public web evidence can be retrieved without a configured model or API key.
-        if (slots.isEmpty() && !plan.requiresWebSearch) return@withContext Result.failure(IllegalStateException("Configure an eligible Gemini API key first."))
+        val gatewayEligible = gatewayTextEligible(s, prompt, plan)
+        if (slots.isEmpty() && !plan.requiresWebSearch) {
+            if (gatewayEligible) return@withContext gatewayTextReply(s, prompt, plan, true).map { BackgroundSearchReply(it.replyText) }
+            return@withContext Result.failure(IllegalStateException("Configure an eligible Gemini API key first."))
+        }
 
         val bgInstruction = "${plan.workflowInstruction} No model-generated mobile control tools or private actions run during background Q&A."
         return@withContext runCatching {
@@ -395,6 +503,9 @@ class PanduAiRepository(
                 }
                 throw failure
             }
+        }.recoverCatching { error ->
+            if (gatewayEligible && gatewayFallbackAllowed(error)) BackgroundSearchReply(gatewayTextReply(s, prompt, plan, true).getOrThrow().replyText)
+            else throw error
         }.onFailure { if (it is CancellationException) throw it }
     }
 
@@ -520,8 +631,14 @@ class PanduAiRepository(
             return@withContext Result.failure(IllegalStateException(costGuard.reason ?: "Request quota cap reached"))
         }
 
+        val gatewayEligible = attachedImageBase64.isNullOrBlank() && !isDirect && gatewayTextEligible(s, userMessage, plan)
         val orderedSlots = if (costGuard.allowed && s.geminiEnabled) slotManager.getOrderedChatSlots() else emptyList()
         if (orderedSlots.isEmpty() && !keylessSearch) {
+            if (gatewayEligible) {
+                val gateway = gatewayTextReply(s, userMessage, plan, fastVoice)
+                gateway.onSuccess { rememberSessionTurn(userMessage, it.replyText) }
+                return@withContext gateway
+            }
             return@withContext Result.failure(IllegalStateException("Configure an eligible Gemini API key in Settings. Check key status and quota."))
         }
 
@@ -576,8 +693,10 @@ class PanduAiRepository(
         if (fastVoice && attachedImageBase64.isNullOrBlank() && SmartAiTaskRouter.isFastVoiceQuestion(userMessage, plan)) {
             onActivityChange(AiActivityState.THINKING, "Fast voice response")
             val fast = fastVoiceReply(orderedSlots, effectivePrompt, plan, s, onPartialReply, onSpeechPartial)
-            fast.onSuccess { rememberSessionTurn(userMessage, it.replyText) }
-            return@withContext fast
+            val reply = if (gatewayEligible && fast.isFailure && gatewayFallbackAllowed(fast.exceptionOrNull()))
+                gatewayTextReply(s, effectivePrompt, plan, true) else fast
+            reply.onSuccess { rememberSessionTurn(userMessage, it.replyText) }
+            return@withContext reply
         }
 
         // 7. Execute AI Brain across ordered slots with automatic HTTP recovery & provider switching
@@ -628,6 +747,11 @@ class PanduAiRepository(
             if (code == 401 || code == 403 || code == 429 || code in listOf(500, 502, 503, 504)) {
                 continue
             }
+        }
+        if (gatewayEligible && gatewayFallbackAllowed(lastErr)) {
+            val gateway = gatewayTextReply(s, effectivePrompt, plan, fastVoice)
+            gateway.onSuccess { rememberSessionTurn(userMessage, it.replyText) }
+            return@withContext gateway
         }
         MasterIntelligenceCore.recordFailure(EngineId.AI_BRAIN, "All configured AI providers failed")
         Result.failure(lastErr ?: IOException("All configured AI providers failed"))

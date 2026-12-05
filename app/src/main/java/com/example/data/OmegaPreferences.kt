@@ -63,8 +63,17 @@ data class OmegaSettings(
     val nativeLiveDeviceControl: Boolean = true,
     val zeroQuotaWebSearch: Boolean = true,
     val privatePriorityAlerts: Boolean = false,
-    val silentExecution: Boolean = false
+    val silentExecution: Boolean = false,
+    val llmGatewayKey: String = "",
+    val llmGatewayEnabled: Boolean = false
 ) {
+    fun llmGatewayConfigured(): Boolean = llmGatewayEnabled && validGatewayKey(llmGatewayKey)
+
+    companion object {
+        const val LLM_GATEWAY_BASE = "https://api.llmgateway.io/v1"
+        fun validGatewayKey(key: String): Boolean = key.length in 16..512 && key.all { it.code in 33..126 }
+    }
+
     fun effectiveGeminiKey(): String = if (geminiEnabled) geminiApiKey.trim() else ""
 
     fun activeChatModel(): String = geminiChatModel.trim().ifEmpty { AiProvider.GEMINI.defaultChatModel }
@@ -128,6 +137,8 @@ class OmegaPreferences(context: Context) {
             zeroQuotaWebSearch = prefs.getBoolean("zero_quota_web_search_v113", true),
             privatePriorityAlerts = prefs.getBoolean("private_priority_alerts_v113", false),
             silentExecution = prefs.getBoolean("silent_execution_v113", false),
+            llmGatewayKey = KeystoreCryptoManager.decrypt(prefs.getString("enc_llm_gateway_key", "").orEmpty()),
+            llmGatewayEnabled = prefs.getBoolean("llm_gateway_enabled", false),
             wakeWordEnabled = prefs.getBoolean(KEY_WAKE_ENABLED, false),
             screenLockWakeEnabled = prefs.getBoolean(KEY_LOCK_WAKE_ENABLED, true),
             lockedVoiceConversationEnabled = prefs.getBoolean(KEY_LOCK_VOICE_CONSENT, false),
@@ -166,11 +177,14 @@ class OmegaPreferences(context: Context) {
             customWakePhrase = com.example.voice.AudioCapturePolicy.normalizeCustomWake(requested.customWakePhrase))
         val geminiEnc = keepOrProtect(u.geminiApiKey, old.geminiApiKey, KEY_GEMINI_KEY)
         val releaseTokEnc = keepOrProtect(u.releaseAuthToken, old.releaseAuthToken, KEY_RELEASE_TOKEN)
+        val gatewayEnc = keepOrProtect(u.llmGatewayKey, old.llmGatewayKey, "enc_llm_gateway_key")
 
         val editor = prefs.edit()
             .putString(KEY_USER_NAME, u.userName.trim().ifEmpty { "Boss" })
             .putString(KEY_PROVIDER, u.activeProvider.name)
             .putString(KEY_GEMINI_KEY, geminiEnc)
+            .putString("enc_llm_gateway_key", gatewayEnc)
+            .putBoolean("llm_gateway_enabled", u.llmGatewayEnabled)
             .remove(KEY_SARVAM_KEY)
             .remove(KEY_SARVAM_SPEAKER)
             .remove(KEY_SARVAM_MODEL)
