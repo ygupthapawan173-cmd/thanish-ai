@@ -44,6 +44,8 @@ class DailyTeluguReportGateTest {
         assertNull(DailyTeluguReport.parse(payload(text = "   ")))
         assertNull(DailyTeluguReport.parse(payload(date = "06-12-2026")))
         assertNull(DailyTeluguReport.parse(payload(route = "UNVERIFIED_TTS")))
+        assertNull(DailyTeluguReport.parse(payload().replace("T09:00:00+05:30", "T25:00:00+05:30")))
+        assertNull(DailyTeluguReport.parse(payload(text = "x".repeat(4097))))
     }
 
     @Test

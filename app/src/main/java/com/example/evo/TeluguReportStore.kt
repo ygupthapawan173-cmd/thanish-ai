@@ -5,6 +5,9 @@ import com.example.BuildConfig
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.time.LocalDate
+import java.time.ZoneId
+import android.util.AtomicFile
 import java.util.concurrent.TimeUnit
 
 /**
@@ -24,43 +27,58 @@ class TeluguReportStore(
 
     fun readLocal(): String? {
         val file = reportFile
-        if (!file.isFile) return null
+        if (!file.isFile || file.length() > MAX_REPORT_BYTES) return null
         return runCatching { file.readText() }.getOrNull()
     }
 
     fun writeLocal(raw: String): Boolean {
+        val bytes = raw.toByteArray(Charsets.UTF_8)
+        if (bytes.size > MAX_REPORT_BYTES || DailyTeluguReport.parse(raw) == null) return false
         return runCatching {
             val file = reportFile
             file.parentFile?.mkdirs()
-            val tmp = File(file.parentFile, "$FILE_NAME.tmp")
-            tmp.writeText(raw)
-            if (!tmp.renameTo(file)) {
-                file.delete()
-                if (!tmp.renameTo(file)) error("Atomic report replace failed")
+            val atomic = AtomicFile(file)
+            val stream = atomic.startWrite()
+            try {
+                stream.write(bytes)
+                atomic.finishWrite(stream)
+            } catch (error: Exception) {
+                atomic.failWrite(stream)
+                throw error
             }
             true
         }.getOrDefault(false)
     }
 
-    /** Refresh the cache from the owner-configured public URL. Never throws. */
-    fun refreshFromRemote(): Boolean {
-        if (!remoteUrl.startsWith("https://")) return false
+    fun hasRemoteSource(): Boolean = remoteUrl.startsWith("https://")
+
+    /** Refresh only today's payload from the owner-configured HTTPS URL. */
+    fun refreshFromRemote(today: LocalDate = LocalDate.now(ZoneId.of("Asia/Kolkata"))): Boolean {
+        if (!hasRemoteSource()) return false
         return runCatching {
             val request = Request.Builder().url(remoteUrl).get().build()
             httpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return false
-                val body = response.body?.string() ?: return false
-                if (DailyTeluguReport.parse(body) == null) return false
-                writeLocal(body)
+                val body = response.body ?: return false
+                if (body.contentLength() > MAX_REPORT_BYTES) return false
+                val source = body.source()
+                if (source.request(MAX_REPORT_BYTES + 1)) return false
+                val raw = source.readUtf8()
+                if (DailyTeluguReport.parse(raw)?.isForDate(today) != true) return false
+                writeLocal(raw)
             }
         }.getOrDefault(false)
     }
 
     companion object {
         const val FILE_NAME = "latest_telugu_report.json"
+        private const val MAX_REPORT_BYTES = 65_536L
         val DEFAULT_CLIENT: OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(30, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build()
     }
 }

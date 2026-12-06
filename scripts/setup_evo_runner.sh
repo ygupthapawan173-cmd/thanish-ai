@@ -86,6 +86,10 @@ AIHUBMIX_API_KEY=
 OPENCODE_ZEN_API_KEY=
 # Optional explicitly authorized free-model allowlist (provider:model,provider:model).
 EVO_FREE_MODEL_ALLOWLIST=
+# Owner-controlled HTTPS report PUT endpoint and its server-only bearer credential.
+# Configure the matching public read URL as repository variable EVO_REPORT_URL.
+EVO_REPORT_PUBLISH_URL=
+EVO_REPORT_PUBLISH_TOKEN=
 # A fine-grained token scoped to this repository with actions:read and contents:write.
 GITHUB_TOKEN=
 EOF

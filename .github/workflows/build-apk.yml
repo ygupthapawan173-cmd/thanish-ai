@@ -18,6 +18,7 @@ concurrency:
 
 env:
   JARVIS_FINAL_RUN_NUMBER: ${{ github.run_number }}
+  EVO_REPORT_URL: ${{ vars.EVO_REPORT_URL }}
 
 jobs:
   build:

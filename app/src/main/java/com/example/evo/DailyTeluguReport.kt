@@ -2,6 +2,8 @@ package com.example.evo
 
 import org.json.JSONObject
 import java.time.LocalDate
+import java.time.OffsetDateTime
+import java.time.ZoneId
 
 /**
  * A single daily Telugu report produced by the V1000 autonomous evolution engine.
@@ -28,11 +30,13 @@ data class DailyTeluguReport(
                 val date = obj.optString("date_ist", "").trim()
                 val text = obj.optString("spoken_telugu_text", "").trim()
                 val route = obj.optString("voice_route", "").trim()
-                if (text.isEmpty() || route != VOICE_ROUTE) return null
-                LocalDate.parse(date)
+                if (text.isEmpty() || text.length > 4096 || route != VOICE_ROUTE) return null
+                val reportDate = LocalDate.parse(date)
+                val generated = obj.optString("generated_at_ist", "").trim()
+                if (OffsetDateTime.parse(generated).atZoneSameInstant(ZoneId.of("Asia/Kolkata")).toLocalDate() != reportDate) return null
                 DailyTeluguReport(
                     dateIst = date,
-                    generatedAtIst = obj.optString("generated_at_ist", "").trim(),
+                    generatedAtIst = generated,
                     spokenTeluguText = text,
                     voiceRoute = route
                 )

@@ -7,6 +7,7 @@ import androidx.work.WorkerParameters
 import com.example.control.AgentHudBus
 import com.example.data.OmegaPreferences
 import com.example.voice.TeluguTtsController
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -36,9 +37,12 @@ class DailyTeluguVoiceWorker(
         if (!TeluguReportGate.isDue(today, lastSpoken, now)) return Result.success()
 
         val store = TeluguReportStore(applicationContext)
-        // A failed refresh is not fatal: the local cache may still be today's report.
-        runCatching { store.refreshFromRemote() }
-        val report = DailyTeluguReport.parse(store.readLocal())
+        val preferences = OmegaPreferences(applicationContext)
+        if (!preferences.settings.value.autoSpeak || preferences.settings.value.micPrivacyMuted) return Result.success()
+        val report = withContext(Dispatchers.IO) {
+            store.refreshFromRemote(today)
+            DailyTeluguReport.parse(store.readLocal())
+        }
 
         val locked = runCatching {
             applicationContext.getSystemService(KeyguardManager::class.java).isDeviceLocked
@@ -57,6 +61,8 @@ class DailyTeluguVoiceWorker(
             return when (decision.reason) {
                 TeluguReportGate.REASON_DEVICE_LOCKED,
                 TeluguReportGate.REASON_MIC_BUSY -> Result.retry()
+                TeluguReportGate.REASON_NO_REPORT,
+                TeluguReportGate.REASON_STALE_REPORT -> if (store.hasRemoteSource() && runAttemptCount < 5) Result.retry() else Result.success()
                 else -> Result.success()
             }
         }
@@ -73,6 +79,9 @@ class DailyTeluguVoiceWorker(
     private suspend fun speakLocalOnly(text: String): Boolean = withContext(Dispatchers.Main) {
         if (text.isBlank()) return@withContext false
         val preferences = OmegaPreferences(applicationContext)
+        if (!preferences.settings.value.autoSpeak || preferences.settings.value.micPrivacyMuted) return@withContext false
+        if (runCatching { applicationContext.getSystemService(KeyguardManager::class.java).isDeviceLocked }.getOrDefault(true) ||
+            AgentHudBus.isMainMicBusy.value) return@withContext false
         val controller = TeluguTtsController(
             context = applicationContext,
             backgroundOwned = true,
@@ -89,6 +98,8 @@ class DailyTeluguVoiceWorker(
             controller.setOnSpeechFinished { finished.complete(controller.lastSpeechSucceeded) }
             controller.speak(text, previewLanguage = "te-IN")
             withTimeoutOrNull(SPEECH_TIMEOUT_MS) { finished.await() } ?: false
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             false
         } finally {
