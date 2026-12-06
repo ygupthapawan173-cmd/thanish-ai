@@ -96,8 +96,10 @@ class CodingProviderNetworkTest {
 
     @Test
     fun `only providers requiring credentials own a key slot`() {
+        // Kilo allows anonymous access, so it must not demand a key slot.
         assertTrue(CodingProviderCatalog.keyed.all { it.requiresKey })
-        assertEquals(4, CodingProviderCatalog.keyed.size)
-        assertTrue(CodingProviderCatalog.keyed.none { it.slug == "gemini" })
+        assertEquals(setOf("nvidia_nim", "aihubmix", "opencode_zen"), CodingProviderCatalog.keyed.map { it.slug }.toSet())
+        assertFalse(CodingProviderCatalog.bySlug("kilo")!!.requiresKey)
+        assertTrue(CodingProviderCatalog.all.none { it.slug == "gemini" })
     }
 }
