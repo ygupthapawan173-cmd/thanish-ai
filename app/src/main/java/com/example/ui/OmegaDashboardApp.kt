@@ -6,7 +6,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import com.example.R
-import com.example.ui.components.MicFirstLaunchPermissions
 import android.content.pm.PackageManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -159,7 +158,6 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
         }
     }
 
-    MicFirstLaunchPermissions(viewModel)
     OmegaNavyBackdrop(cosmic = uiState.currentTab != JarvisTab.HOME) {
         Column(
             modifier = Modifier
@@ -174,7 +172,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                     modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp, bottom = 4.dp),
                     color = OmegaColors.MutedSlate, fontSize = 11.sp, letterSpacing = 1.2.sp
                 )
-            } else if (uiState.currentTab != JarvisTab.SETTINGS) {
+            } else if (uiState.currentTab != JarvisTab.SETTINGS && uiState.currentTab != JarvisTab.AI_BRAIN) {
             // Compact Top Identity Header
             Row(
                 modifier = Modifier
@@ -287,7 +285,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                 val pillOffset by animateDpAsState(cellWidth * selectedIndex,
                     animationSpec = tween(if (reduced) 0 else 240, easing = FastOutSlowInEasing), label = "Dock selection")
                 Box(Modifier.fillMaxSize().clip(RoundedCornerShape(36.dp))
-                    .background(Brush.linearGradient(listOf(Color(0x80172048), Color(0x4D0B1028))))
+                    .background(Brush.linearGradient(listOf(Color(0x80121D22), Color(0x4D080A0D))))
                     .border(1.2.dp, Color(0x4D5B8CFF), RoundedCornerShape(36.dp)))
                 Canvas(Modifier.fillMaxWidth().height(24.dp).offset(y = (-12).dp)) {
                     val mid = size.width / 2f
@@ -306,7 +304,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                 }
                 Box(Modifier.offset(x = pillOffset).width(cellWidth).height(58.dp)
                     .padding(horizontal = 4.dp, vertical = 3.dp).clip(RoundedCornerShape(24.dp))
-                    .background(Brush.linearGradient(listOf(Color(0x661E2858), Color(0x1A0F1733))))
+                    .background(Brush.linearGradient(listOf(Color(0x661B262B), Color(0x1A080A0D))))
                     .border(1.2.dp, Color(0x4D5B8CFF), RoundedCornerShape(24.dp)))
                 Row(Modifier.fillMaxWidth().padding(vertical = 3.dp).selectableGroup(),
                     horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {

@@ -305,7 +305,7 @@ class GeminiLiveDuplexEngine(
     private val appContext = context.applicationContext
     private val httpClient = OkHttpClient.Builder()
         .readTimeout(0, TimeUnit.MILLISECONDS)
-        .pingInterval(12, TimeUnit.SECONDS)
+        .pingInterval(ConnectionRecoveryManager.LIVE_PING_INTERVAL_SECONDS, TimeUnit.SECONDS)
         .build()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO +
@@ -1242,7 +1242,7 @@ class GeminiLiveDuplexEngine(
             retryCount++
             AgentHudBus.setMainMicBusy(true, this)
             val attempt = retryCount
-            _state.value = LiveDuplexState(isConnecting = true, activeModel = next.orEmpty(), statusText = if (quota) "Shifting Live model — quota limit" else "Reconnecting Live ($attempt)...")
+            _state.value = LiveDuplexState(isConnecting = true, activeModel = next.orEmpty(), statusText = if (quota) "Shifting Live model — quota limit" else "Restoring Live connection…")
             reconnectJob = scope.launch(Dispatchers.Main.immediate) {
                 delay(if (quota || unavailable) 750L else LiveRetryPolicy.delayMs(message, attempt))
                 synchronized(this@GeminiLiveDuplexEngine) {

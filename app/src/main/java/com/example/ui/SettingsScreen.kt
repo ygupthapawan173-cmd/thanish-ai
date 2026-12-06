@@ -24,6 +24,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Dashboard
@@ -109,7 +112,7 @@ fun SettingsTabScreen(
 ) {
     val page = uiState.settingsCategoryPage
     if (page == SettingsSearchPolicy.UPDATE_PAGE) {
-        Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 20.dp)) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
             Text("Autonomous Evolution Hub", color = OmegaColors.IceWhite, fontSize = 22.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
             Box(Modifier.weight(1f).fillMaxWidth()) { VerifiedReleaseSection(uiState, viewModel) }
@@ -225,10 +228,12 @@ fun SettingsTabScreen(
             0 -> item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     ApiSlotManagerSection(uiState, viewModel)
-                    CodingNetworkSection()
+                    var advanced by rememberSaveable { mutableStateOf(false) }
+                    androidx.compose.material3.TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "Hide coding providers" else "Coding providers") }
+                    if (advanced) CodingNetworkSection()
                 }
             }
-            1 -> item { VoicePreferencesSection(uiState, viewModel); DailyTeluguReportSettings() }
+            1 -> item { VoicePreferencesSection(uiState, viewModel) }
             2 -> item { ModelDiscoverySection(uiState, viewModel) }
             3 -> item { BackgroundBatterySection(uiState, viewModel) }
             4 -> item { MicPermissionCenter(uiState, viewModel) }
@@ -470,147 +475,101 @@ private fun LiveDiagnosticXRay(uiState: PanduUiState, viewModel: PanduViewModel)
 @Composable
 private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewModel) {
     val s = uiState.settings
-    var keyDraft by remember { mutableStateOf("") }
-    var labelDraft by remember { mutableStateOf("") }
-    var editingId by remember { mutableStateOf<String?>(null) }
-    var keyError by remember { mutableStateOf("") }
-    var keySavedNotice by remember { mutableStateOf("") }
-    var removeId by remember { mutableStateOf<String?>(null) }
-    val slotProvider = SlotProvider.GEMINI
-    val geminiSlots = uiState.slots.filter { it.provider == SlotProvider.GEMINI }
-    val selectedKey = s.geminiApiKey.trim()
-    LaunchedEffect(keyDraft, labelDraft, editingId, removeId) {
-        if (removeId != null) return@LaunchedEffect
-        val old = geminiSlots.firstOrNull { it.id == editingId }
-        if (editingId != null && old == null) return@LaunchedEffect
-        val enteredKey = keyDraft.trim()
-        if (enteredKey.isNotEmpty() && !com.example.data.ApiSlotSelectionPolicy.validAutoSaveKey(enteredKey)) {
-            keyError = "Enter a complete API key."
-            return@LaunchedEffect
-        }
-        val key = enteredKey.ifBlank { old?.apiKey.orEmpty() }
-        if (key.isBlank()) return@LaunchedEffect
-        val label = labelDraft.trim().ifBlank { old?.label ?: "${slotProvider.label} ${geminiSlots.size + 1}" }
-        if (old != null && key == old.apiKey && label == old.label) return@LaunchedEffect
-        if (old == null && geminiSlots.size >= com.example.data.ApiSlotManager.MAX_SLOTS) return@LaunchedEffect
+    val slot = uiState.slots.firstOrNull { it.provider == SlotProvider.GEMINI }
+    var keyDraft by remember(slot?.id, slot?.apiKey) { mutableStateOf(slot?.apiKey.orEmpty()) }
+    var visible by remember { mutableStateOf(false) }
+    var remove by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("") }
+    LaunchedEffect(keyDraft, slot?.id, slot?.apiKey, remove) {
+        val key = keyDraft.trim()
+        if (remove || key.isBlank() || key == slot?.apiKey) return@LaunchedEffect
+        if (!com.example.data.ApiSlotSelectionPolicy.validAutoSaveKey(key)) { status = "Enter a complete API key"; return@LaunchedEffect }
         delay(900L)
-        val slot = (old ?: com.example.data.ApiSlot(label = "", provider = slotProvider, priority = geminiSlots.size))
-            .copy(label = label, apiKey = key)
-        if (viewModel.upsertSlot(slot, verifyConnection = false)) {
-            editingId = null; labelDraft = ""; keyDraft = ""; keyError = ""
-            keySavedNotice = "Saved securely · connection not automatically tested"
-        } else {
-            keyError = "Could not auto-save slot. Check duplicate keys and secure storage."
-        }
+        val updated = (slot ?: com.example.data.ApiSlot(label = "Gemini", provider = SlotProvider.GEMINI, priority = 0)).copy(apiKey = key)
+        status = if (viewModel.upsertSlot(updated, verifyConnection = false)) "Saved securely · not tested" else "Could not save API slot"
     }
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Column(Modifier.fillMaxWidth().omegaGlassCard(20.dp, highlighted = true).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("SECURE API SLOTS", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            Text("Gemini · AI & natural voice", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
-            Text("${geminiSlots.size}/${com.example.data.ApiSlotManager.MAX_SLOTS} configured", color = OmegaColors.IceWhite, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            geminiSlots.forEach { slot ->
-                Column(Modifier.fillMaxWidth().omegaGlassCard(14.dp).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(slot.label + " • " + slot.managementState(selectedKey), color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
-                    Text(slot.maskedKey() + " • " + slot.status.label, color = OmegaColors.MutedSlate, fontSize = 12.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        OutlinedButton(onClick = { viewModel.selectSlot(slot.id) }, enabled = !slot.isCoolingDown() && slot.status != SlotStatus.INVALID_AUTH, modifier = Modifier.weight(1f)) { Text("Use") }
-                        OutlinedButton(onClick = { viewModel.testSlotConnection(slot) }, enabled = s.geminiEnabled && slot.enabled && !slot.isCoolingDown() && !uiState.isTestingConnection, modifier = Modifier.weight(1f)) { Text("Test") }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        OutlinedButton(onClick = { editingId = slot.id; labelDraft = slot.label; keyDraft = ""; keyError = "" }, modifier = Modifier.weight(1f)) { Text("Edit") }
-                        OutlinedButton(onClick = { removeId = slot.id }, modifier = Modifier.weight(1f)) { Text("Remove") }
-                    }
-                    BrainToggleRow("Enabled", slot.enabled) { viewModel.toggleSlot(slot.id, it) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxWidth().omegaGlassCard(14.dp).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Gemini", modifier = Modifier.weight(1f), color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
+                Text(slot?.status?.label ?: "Not configured", color = OmegaColors.NeonCyan, fontSize = 11.sp)
+            }
+            OutlinedTextField(value = keyDraft, onValueChange = { keyDraft = it.take(256); status = "" },
+                label = { Text("API key · auto-save") }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = omegaTextFieldColors(),
+                visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = { Row {
+                    IconButton(onClick = { visible = !visible }) { Icon(if (visible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = if (visible) "Hide key" else "Show key") }
+                    IconButton(onClick = { remove = true }, enabled = slot != null) { Icon(Icons.Rounded.Delete, contentDescription = "Remove key") }
+                } })
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = { slot?.let { viewModel.testSlotConnection(it) } }, enabled = slot != null && slot.enabled && s.geminiEnabled && !slot.isCoolingDown() && !uiState.isTestingConnection && keyDraft.trim() == slot.apiKey) { Text("Test") }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (s.geminiEnabled && slot?.enabled == true) "ON" else "OFF", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+                    androidx.compose.material3.Switch(checked = s.geminiEnabled && slot?.enabled == true, enabled = slot != null,
+                        onCheckedChange = { enabled -> slot?.let { viewModel.toggleSlot(it.id, enabled); viewModel.setGeminiEnabled(enabled) } },
+                        colors = com.example.ui.theme.omegaSwitchColors())
                 }
             }
-            repeat((com.example.data.ApiSlotManager.MAX_SLOTS - geminiSlots.size).coerceAtLeast(0)) { emptyIndex ->
-                Text("Gemini slot " + (geminiSlots.size + emptyIndex + 1) + " · Not configured",
-                    color = OmegaColors.MutedSlate, fontSize = 12.sp,
-                    modifier = Modifier.fillMaxWidth().omegaGlassCard(14.dp).padding(12.dp))
-            }
-            if (editingId != null || geminiSlots.size < com.example.data.ApiSlotManager.MAX_SLOTS) {
-                OutlinedTextField(value = labelDraft, onValueChange = { labelDraft = it.take(40) }, label = { Text("Slot label") }, singleLine = true, colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = keyDraft, onValueChange = { keyDraft = it.take(256); keyError = "" }, label = { Text(if (editingId == null) "${slotProvider.label} API key · auto-saves" else "New key · auto-saves (blank keeps current)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val clipboardContext = LocalContext.current
-                    OutlinedButton(onClick = {
-                        val clip = clipboardContext.getSystemService(android.content.ClipboardManager::class.java)?.primaryClip
-                        keyDraft = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()?.trim()?.take(256).orEmpty()
-                        keyError = ""
-                    }, modifier = Modifier.weight(1f)) { Text("Paste") }
-                    OutlinedButton(onClick = { keyDraft = ""; keyError = "" }, modifier = Modifier.weight(1f)) { Text("Clear") }
-                }
-                Text("Valid changes auto-save; use Test to verify connectivity.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-                if (editingId != null) OutlinedButton(onClick = { editingId = null; keyDraft = ""; labelDraft = "" }) { Text("Cancel edit") }
-            }
-            Text("Keys are encrypted. Model and project quotas still apply; fallback never bypasses shared quota limits.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
-            if (keyError.isNotBlank()) Text(keyError, color = OmegaColors.CrimsonErr, fontSize = 12.sp)
-            else if (keySavedNotice.isNotBlank()) Text(keySavedNotice, color = OmegaColors.MutedSlate, fontSize = 12.sp)
+            if (status.isNotBlank()) Text(status, color = OmegaColors.MutedSlate, fontSize = 11.sp)
         }
         LlmGatewaySlotSection(uiState, viewModel)
-        removeId?.let { id ->
-            androidx.compose.material3.AlertDialog(onDismissRequest = { removeId = null }, title = { Text("Remove API slot?") },
-                text = { Text("Only the selected credential is removed. Offline wake remains available.") },
-                confirmButton = { Button(onClick = { if (!viewModel.deleteSlot(id)) keyError = "Could not remove slot"; removeId = null }) { Text("Remove") } },
-                dismissButton = { OutlinedButton(onClick = { removeId = null }) { Text("Cancel") } })
-        }
-        uiState.diagnosticResult?.let { diag ->
-            Text(DiagnosticRedaction.clean(diag.summary), color = if (diag.isSuccess) OmegaColors.EmeraldLive else OmegaColors.CrimsonErr, fontSize = 12.sp)
-        }
+        uiState.diagnosticResult?.let { diag -> Text(DiagnosticRedaction.clean(diag.summary), color = if (diag.isSuccess) OmegaColors.EmeraldLive else OmegaColors.CrimsonErr, fontSize = 12.sp) }
     }
+    if (remove) androidx.compose.material3.AlertDialog(onDismissRequest = { remove = false }, title = { Text("Remove API key?") },
+        confirmButton = { Button(onClick = { slot?.let { if (!viewModel.deleteSlot(it.id)) status = "Could not remove key" }; keyDraft = ""; visible = false; remove = false }) { Text("Remove") } },
+        dismissButton = { OutlinedButton(onClick = { remove = false }) { Text("Cancel") } })
 }
 
 @Composable
 private fun LlmGatewaySlotSection(uiState: PanduUiState, viewModel: PanduViewModel) {
     val s = uiState.settings
-    var key by remember { mutableStateOf("") }
+    var key by remember(s.llmGatewayKey) { mutableStateOf(s.llmGatewayKey) }
+    var visible by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var remove by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(key, busy) {
+    LaunchedEffect(key, busy, s.llmGatewayKey, remove) {
         val credential = key.trim()
-        if (busy || credential.isBlank()) return@LaunchedEffect
-        if (!com.example.data.OmegaSettings.validGatewayKey(credential)) {
-            status = "Enter a complete API key."
-            return@LaunchedEffect
-        }
+        if (busy || remove || credential.isBlank() || credential == s.llmGatewayKey) return@LaunchedEffect
+        if (!com.example.data.OmegaSettings.validGatewayKey(credential)) { status = "Enter a complete API key"; return@LaunchedEffect }
         delay(900L)
-        runCatching {
-            viewModel.updateSettings { settings ->
-                settings.copy(llmGatewayKey = credential,
-                    llmGatewayEnabled = settings.llmGatewayEnabled || settings.llmGatewayKey.isBlank())
-            }
-        }.onSuccess { key = ""; status = "Saved securely · not yet tested" }
-            .onFailure { status = "Secure storage unavailable; key not confirmed saved." }
+        runCatching { viewModel.updateSettings { it.copy(llmGatewayKey = credential, llmGatewayEnabled = it.llmGatewayEnabled || it.llmGatewayKey.isBlank()) } }
+            .onSuccess { status = "Saved securely · not tested" }.onFailure { status = "Secure storage failed" }
     }
-    Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("LLM Gateway · Free AI fallback", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
-        Text(if (s.llmGatewayConfigured()) "Configured · free-only auto routing" else "Not enabled",
-            color = OmegaColors.MutedSlate, fontSize = 12.sp)
-        Text(com.example.data.OmegaSettings.LLM_GATEWAY_BASE, color = OmegaColors.MutedSlate, fontSize = 12.sp)
-        OutlinedTextField(value = key, onValueChange = { key = it.take(512); status = "" },
-            label = { Text(if (s.llmGatewayKey.isBlank()) "LLM Gateway API key · auto-saves" else "New key · auto-saves (blank keeps existing)") },
-            enabled = !busy, singleLine = true, visualTransformation = PasswordVisualTransformation(),
-            colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
-        Text("Free models only · auto routing · no paid fallback. Verify your email and keep Free allow / Paid deny IAM rules. Eligible text only; no device tools, audio or images. Test uses one free request.",
-            color = OmegaColors.MutedSlate, fontSize = 12.sp)
-        Button(onClick = {
-            busy = true; status = "Testing free connection…"
-            scope.launch { try { status = viewModel.testLlmGateway() } finally { busy = false } }
-        }, enabled = !busy && key.isBlank() && s.llmGatewayConfigured(), modifier = Modifier.fillMaxWidth()) { Text("Test free connection") }
-        BrainToggleRow("LLM Gateway enabled", s.llmGatewayEnabled) { enabled ->
-            if (!enabled || com.example.data.OmegaSettings.validGatewayKey(s.llmGatewayKey)) {
-                runCatching { viewModel.updateSettings { it.copy(llmGatewayEnabled = enabled) } }
-                    .onFailure { status = "Could not update slot." }
-            } else status = "Enter a valid key and allow auto-save first."
+    Column(Modifier.fillMaxWidth().omegaGlassCard(14.dp).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("LLM Gateway", modifier = Modifier.weight(1f), color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
+            Text(if (s.llmGatewayConfigured()) "Free-only · configured" else "Not enabled", color = OmegaColors.NeonCyan, fontSize = 11.sp)
         }
-        if (s.llmGatewayKey.isNotBlank()) OutlinedButton(enabled = !busy && key.isBlank(), onClick = {
-            runCatching { viewModel.updateSettings { it.copy(llmGatewayKey = "", llmGatewayEnabled = false) } }
-                .onSuccess { key = ""; status = "Removed" }.onFailure { status = "Could not remove key." }
-        }) { Text("Remove LLM Gateway key") }
-        if (status.isNotBlank()) Text(status, color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        OutlinedTextField(value = key, onValueChange = { key = it.take(512); status = "" }, label = { Text("API key · auto-save") },
+            enabled = !busy, singleLine = true, visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+            colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth(), trailingIcon = { Row {
+                IconButton(onClick = { visible = !visible }) { Icon(if (visible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = if (visible) "Hide key" else "Show key") }
+                IconButton(onClick = { remove = true }, enabled = !busy && s.llmGatewayKey.isNotBlank()) { Icon(Icons.Rounded.Delete, contentDescription = "Remove key") }
+            } })
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(onClick = {
+                busy = true
+                scope.launch { try { status = viewModel.testLlmGateway() } finally { busy = false } }
+            }, enabled = !busy && key.trim() == s.llmGatewayKey && s.llmGatewayConfigured()) { Text("Test") }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (s.llmGatewayEnabled) "ON" else "OFF", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+                CosmicSwitch(s.llmGatewayEnabled) { enabled ->
+                    if (!enabled || com.example.data.OmegaSettings.validGatewayKey(s.llmGatewayKey)) runCatching { viewModel.updateSettings { it.copy(llmGatewayEnabled = enabled) } }
+                        .onFailure { status = "Could not update slot" }
+                    else status = "Save a valid key first"
+                }
+            }
+        }
+        if (status.isNotBlank()) Text(status, color = OmegaColors.MutedSlate, fontSize = 11.sp)
     }
+    if (remove) androidx.compose.material3.AlertDialog(onDismissRequest = { remove = false }, title = { Text("Remove API key?") },
+        confirmButton = { Button(onClick = {
+            runCatching { viewModel.updateSettings { it.copy(llmGatewayKey = "", llmGatewayEnabled = false) } }
+                .onSuccess { key = ""; visible = false; status = "Removed" }.onFailure { status = "Could not remove key" }
+            remove = false
+        }) { Text("Remove") } }, dismissButton = { OutlinedButton(onClick = { remove = false }) { Text("Cancel") } })
 }
 
 @Composable
@@ -725,31 +684,25 @@ private fun CodingNetworkSection() {
 @Composable
 internal fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduViewModel) {
     val s = uiState.settings
-    Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Voice & Language", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
-        BrainToggleRow("Robotic command voice", s.roboticCommandVoice) { checked -> viewModel.updateSettings { it.copy(roboticCommandVoice = checked) } }
-        BrainToggleRow("Night whisper (10 PM–6 AM)", s.nightWhisperEnabled) { checked -> viewModel.updateSettings { it.copy(nightWhisperEnabled = checked) } }
-        Text("Offline wake · Hey JARVIS / Hey FRIDAY", color = OmegaColors.MutedSlate, fontSize = 12.sp)
-        Text("Conversation language", color = OmegaColors.MutedSlate, fontSize = 12.sp)
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            listOf("auto" to "Tenglish (TE + EN)", "te-IN" to "Telugu", "en-IN" to "English").forEach { (tag, label) ->
-                FilterChip(selected = s.languageTag == tag, onClick = { viewModel.updateSettings { it.copy(languageTag = tag) } }, label = { Text(label) })
+    Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("VOICE STUDIO", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            com.example.cognitive.AssistantSelection.entries.forEach { mode ->
+                FilterChip(selected = s.assistantSelection == mode, onClick = { viewModel.updateSettings { it.selectAssistant(mode) } },
+                    modifier = Modifier.weight(1f), label = { Text(mode.name, fontSize = 11.sp, maxLines = 1) })
             }
         }
-        var chooseVoice by rememberSaveable { mutableStateOf(false) }
-        OutlinedButton(onClick = { chooseVoice = true }, modifier = Modifier.fillMaxWidth()) { Text("Gemini voice · " + s.geminiTtsVoice) }
-        if (chooseVoice) androidx.compose.material3.AlertDialog(onDismissRequest = { chooseVoice = false },
-            title = { Text("Gemini voice") }, text = {
-                Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    com.example.voice.VoiceSpeechPolicy.geminiNaturalVoices.forEach { voice ->
-                        androidx.compose.material3.TextButton(onClick = {
-                            viewModel.updateSettings { it.copy(geminiTtsVoice = voice) }
-                            chooseVoice = false
-                        }) { Text(if (voice == s.geminiTtsVoice) "$voice · Selected" else voice) }
-                    }
-                }
-            }, confirmButton = { androidx.compose.material3.TextButton(onClick = { chooseVoice = false }) { Text("Close") } })
-        OutlinedButton(onClick = { viewModel.previewVoice(true, false) }, modifier = Modifier.fillMaxWidth()) { Text("Test Telugu voice") }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf("auto" to "TE+EN", "te-IN" to "Telugu", "en-IN" to "English").forEach { (tag, label) ->
+                FilterChip(selected = s.languageTag == tag, onClick = { viewModel.updateSettings { it.copy(languageTag = tag) } },
+                    modifier = Modifier.weight(1f), label = { Text(label, fontSize = 11.sp, maxLines = 1) })
+            }
+        }
+        Text("Voice speed • " + String.format(java.util.Locale.ROOT, "%.1fx", s.voicePlaybackSpeed), color = OmegaColors.IceWhite, fontSize = 12.sp)
+        var speed by remember(s.voicePlaybackSpeed) { mutableStateOf(s.voicePlaybackSpeed) }
+        Slider(value = speed, onValueChange = { speed = it }, valueRange = 0.8f..1.2f,
+            onValueChangeFinished = { viewModel.updateSettings { it.copy(voicePlaybackSpeed = speed) } })
+        OfflineHdVoiceSettings(uiState, viewModel)
     }
 }
 
@@ -847,52 +800,44 @@ private fun PrivacySecuritySection(uiState: PanduUiState, viewModel: PanduViewMo
     val s = uiState.settings
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val monitor = com.example.control.PhishingNotificationMonitor
-    var phishing by remember { mutableStateOf(monitor.enabled(context)) }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("") }
+    var advanced by rememberSaveable { mutableStateOf(false) }
     var showVault by remember { mutableStateOf(false) }
-    var securityNote by remember { mutableStateOf("") }
     if (showVault) PrivateVaultDialog { showVault = false }
-    Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp)) {
-        BrainToggleRow("Microphone privacy mute", s.micPrivacyMuted) { checked -> viewModel.updateSettings { it.copy(micPrivacyMuted = checked) } }
-        BrainToggleRow("Private priority voice alerts (foreground only)", s.privatePriorityAlerts) { checked ->
-            viewModel.updateSettings { it.copy(privatePriorityAlerts = checked) }
-        }
-        BrainToggleRow("Silent Execution Mode (no spoken replies)", s.silentExecution) { checked ->
-            viewModel.updateSettings { it.copy(silentExecution = checked) }
-        }
-        BrainToggleRow("Biometric Safety Lock (Replies/Routines)", s.biometricSafetyLock) { checked -> viewModel.updateSettings { it.copy(biometricSafetyLock = checked) } }
-        Text("Clear voice commands run directly. Type messages without sending; explicit send commands use the selected recipient. Android permissions and ambiguous actions still need the required checks.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-        Spacer(Modifier.height(8.dp))
-        Text("All API keys and tokens are encrypted with Android Keystore AES-256-GCM. Screen-lock wake requires local microphone consent and lock-screen wake permission.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-        Spacer(Modifier.height(8.dp))
-        BrainToggleRow("Local phishing notification warnings", phishing) { checked ->
+    Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("PRIVACY CENTER", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold)
+        Text("API keys & tokens • On-device encrypted", color = OmegaColors.EmeraldLive, fontSize = 12.sp)
+        Text("Diagnostic redaction • Always on", color = OmegaColors.IceWhite, fontSize = 12.sp)
+        Text("Persistent assistant memory • Not enabled", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        Button(enabled = !busy, onClick = {
+            busy = true
+            viewModel.clearSessionContext()
             scope.launch {
-                val ok = withContext(Dispatchers.IO) { monitor.setEnabled(context.applicationContext, checked) }
-                phishing = monitor.enabled(context)
-                securityNote = if (ok) "Preference updated. Notification access and Android notification permission are required."
-                    else "Preference change not confirmed."
+                try {
+                    withContext(Dispatchers.IO) {
+                        com.example.autonomous.UpdateTransferPolicy.maintainCache(context.cacheDir)
+                        CrashRecoveryHandler.clearLogs(context)
+                    }
+                    status = "Safe cache maintenance and log cleanup complete"
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { status = "Cleanup incomplete" }
+                finally { busy = false }
             }
-        }
-        Text("Optional local heuristic; requires existing notification listener access. Warnings contain no message or sender. No online scan.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-        OutlinedButton(onClick = { showVault = true }, modifier = Modifier.fillMaxWidth()) { Text("Private Note Vault") }
-        OutlinedButton(onClick = {
-            securityNote = runCatching {
-                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
-                    android.net.Uri.parse("https://haveibeenpwned.com/")))
-                "Opened external breach service; enter your own email there. JARVIS has not checked any account."
-            }.getOrElse { "Browser unavailable." }
-        }, modifier = Modifier.fillMaxWidth()) { Text("Open breach lookup website") }
-        OutlinedButton(onClick = {
-            securityNote = runCatching {
-                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
-                    android.net.Uri.parse("https://support.google.com/googleplay/answer/2812853")))
-                "Opened official Play Protect instructions. No malware scan performed by JARVIS."
-            }.getOrElse { "Browser unavailable." }
-        }, modifier = Modifier.fillMaxWidth()) { Text("Play Protect scan instructions") }
-        if (securityNote.isNotBlank()) Text(securityNote, color = OmegaColors.MutedSlate, fontSize = 11.sp)
-        Spacer(Modifier.height(8.dp))
-        OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.clearSessionContext() }, modifier = Modifier.fillMaxWidth()) {
-            Text("Clear Temporary Live Session Context", color = OmegaColors.NeonCyan)
+        }, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "CLEARING…" else "CLEAR CACHES & LOGS") }
+        if (status.isNotBlank()) Text(status, color = OmegaColors.MutedSlate, fontSize = 11.sp)
+        androidx.compose.material3.TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "Hide security controls" else "Security controls") }
+        if (advanced) {
+            BrainToggleRow("Microphone privacy mute", s.micPrivacyMuted) { checked -> viewModel.updateSettings { it.copy(micPrivacyMuted = checked) } }
+            BrainToggleRow("Private priority alerts", s.privatePriorityAlerts) { checked -> viewModel.updateSettings { it.copy(privatePriorityAlerts = checked) } }
+            BrainToggleRow("Silent execution", s.silentExecution) { checked -> viewModel.updateSettings { it.copy(silentExecution = checked) } }
+            BrainToggleRow("Biometric safety lock", s.biometricSafetyLock) { checked -> viewModel.updateSettings { it.copy(biometricSafetyLock = checked) } }
+            val monitor = com.example.control.PhishingNotificationMonitor
+            var phishing by remember { mutableStateOf(monitor.enabled(context)) }
+            BrainToggleRow("Local phishing warnings", phishing) { checked ->
+                scope.launch { withContext(Dispatchers.IO) { monitor.setEnabled(context.applicationContext, checked) }; phishing = monitor.enabled(context) }
+            }
+            OutlinedButton(onClick = { showVault = true }, modifier = Modifier.fillMaxWidth()) { Text("Private Note Vault") }
         }
     }
 }
@@ -1005,214 +950,49 @@ private fun PrivateVaultDialog(onClose: () -> Unit) {
 
 @Composable
 private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewModel) {
-    val context = LocalContext.current
-    var workflowNotice by remember { mutableStateOf("") }
-    val evolutionScope = rememberCoroutineScope()
-    var evolutionToken by remember { mutableStateOf("") }
-    var rememberEvolutionToken by remember { mutableStateOf(uiState.settings.evolutionActionsToken.isNotBlank()) }
-    var evolutionTask by remember { mutableStateOf("") }
-    var evolutionSource by remember { mutableStateOf("") }
-    var failedRunId by remember { mutableStateOf("") }
-    var evolutionBusy by remember { mutableStateOf(false) }
-    LaunchedEffect(evolutionToken, rememberEvolutionToken, evolutionBusy) {
-        val token = evolutionToken.trim()
-        if (rememberEvolutionToken && !evolutionBusy &&
-            com.example.data.OmegaSettings.validEvolutionToken(token) &&
-            token != uiState.settings.evolutionActionsToken) {
-            delay(600L)
-            runCatching { viewModel.updateSettings { it.copy(evolutionActionsToken = token) } }
-                .onSuccess { evolutionToken = ""; workflowNotice = "Actions token saved securely." }
-                .onFailure { workflowNotice = "Could not store Actions token securely." }
-        }
+    var notice by remember { mutableStateOf("") }
+    var token by remember(uiState.settings.evolutionActionsToken) { mutableStateOf(uiState.settings.evolutionActionsToken) }
+    var visible by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(token, uiState.settings.evolutionActionsToken) {
+        val entered = token.trim()
+        if (entered == uiState.settings.evolutionActionsToken || !com.example.data.OmegaSettings.validEvolutionToken(entered)) return@LaunchedEffect
+        delay(600L)
+        runCatching { viewModel.updateSettings { it.copy(evolutionActionsToken = entered) } }
+            .onSuccess { notice = "Token saved securely" }.onFailure { notice = "Token save failed" }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(Modifier.fillMaxWidth().omegaGlassCard(22.dp).padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Installed version", color = OmegaColors.MutedSlate, fontSize = 12.sp)
-            Text("JARVIS " + BuildConfig.VERSION_NAME.substringBefore(' '), color = OmegaColors.IceWhite, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Text("Version code " + BuildConfig.VERSION_CODE, color = OmegaColors.MutedSlate, fontSize = 12.sp)
-            uiState.updateBuildSummary?.let { Text(it, color = OmegaColors.NeonCyan, fontSize = 12.sp) }
-            uiState.availableRelease?.let { release ->
-                Text("Available: " + release.tagName + " • signed release", color = OmegaColors.AmberWarn, fontSize = 12.sp)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("JARVIS " + BuildConfig.VERSION_NAME + " • " + BuildConfig.VERSION_CODE, color = OmegaColors.NeonCyan, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Button(onClick = { if (uiState.availableRelease != null) viewModel.downloadVerifyAndInstall() else viewModel.checkSignedUpdates() },
+                enabled = !uiState.isCheckingUpdate, modifier = Modifier.fillMaxWidth()) {
+                Text(if (uiState.isCheckingUpdate) "VERIFYING…" else if (uiState.availableRelease != null) "INSTALL SIGNED UPDATE" else "CHECK FOR UPDATE")
             }
-            Text(uiState.updateStatusMessage?.let(DiagnosticRedaction::clean) ?: "Check for latest verified APK",
-                color = OmegaColors.MutedSlate, fontSize = 12.sp)
+            uiState.updateStatusMessage?.let { Text(DiagnosticRedaction.clean(it), color = OmegaColors.MutedSlate, fontSize = 11.sp) }
         }
-        Column(Modifier.fillMaxWidth().omegaGlassCard(22.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            val capabilities = com.example.ai.JarvisCapabilityManifest.modules.flatMap { it.capabilities }
-            val implemented = capabilities.count { it.status == com.example.ai.JarvisCapabilityManifest.Status.IMPLEMENTED }
-            val conditional = capabilities.count { it.status == com.example.ai.JarvisCapabilityManifest.Status.CONDITIONAL }
-            val planned = capabilities.count { it.status == com.example.ai.JarvisCapabilityManifest.Status.PLANNED }
-            Text("CAPABILITY INVENTORY", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            Text("${capabilities.size} tracked • $implemented implemented • $conditional conditional • $planned planned",
-                color = OmegaColors.IceWhite, fontSize = 13.sp)
-            Text("CORE INTEGRITY • Signed release verification", color = OmegaColors.NeonCyan, fontSize = 12.sp)
-            OutlinedTextField(value = uiState.settings.releaseAuthToken,
-                onValueChange = { value ->
-                    runCatching { viewModel.updateSettings { it.copy(releaseAuthToken = value.take(256)) } }
-                        .onFailure { workflowNotice = "Could not save release token securely." }
-                },
-                label = { Text("Optional read-only GitHub token") }, singleLine = true,
-                visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
-                colors = omegaTextFieldColors())
-            Text("Stored encrypted • used only for GitHub update metadata; public releases need no token.",
-                color = OmegaColors.MutedSlate, fontSize = 11.sp)
-            Text("Owner-reviewed Evolution CI: baseline QA or approved candidate patches. Core voice, signing and build files stay locked.",
-                color = OmegaColors.MutedSlate, fontSize = 12.sp)
-            Text("Self-Repair and Add Feature submit owner-authorized requests to main. Repairs need a verified proposal and candidate checks; features enter the candidate runner queue. Configure authorized free coding providers in GitHub Actions. Queue acceptance is not implementation. Signed release installation remains a separate verified action.",
-                color = OmegaColors.MutedSlate, fontSize = 11.sp)
-            Text("SELF-REPAIR / SELF-FEATURE-ADDING • main", color = OmegaColors.NeonCyan, fontSize = 12.sp)
-            Text("Use a repository-scoped owner GitHub token with Actions write access. Optional encrypted storage is separate from release credentials. GitHub uses authorized free coding providers. Enable Remember Actions token to authorize explicit voice coding requests. Requests do not directly change the installed app. Do not enter private logs or secrets.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-            OutlinedTextField(value = evolutionToken,
-                onValueChange = { evolutionToken = it.take(512) },
-                label = { Text(if (uiState.settings.evolutionActionsToken.isBlank()) "GitHub Actions token" else "New token (blank uses saved)") }, singleLine = true,
-                visualTransformation = PasswordVisualTransformation(), enabled = !evolutionBusy,
-                modifier = Modifier.fillMaxWidth(), colors = omegaTextFieldColors())
-            BrainToggleRow("Remember Actions token (encrypted)", rememberEvolutionToken) { enabled ->
-                rememberEvolutionToken = enabled
-                if (!enabled) runCatching { viewModel.updateSettings { it.copy(evolutionActionsToken = "") } }
-                    .onFailure { workflowNotice = "Could not remove saved token." }
-            }
-            if (uiState.settings.evolutionActionsToken.isNotBlank()) OutlinedButton(enabled = !evolutionBusy, onClick = {
-                runCatching { viewModel.updateSettings { it.copy(evolutionActionsToken = "") } }
-                    .onSuccess { evolutionToken = ""; rememberEvolutionToken = false; workflowNotice = "Saved token removed." }
-                    .onFailure { workflowNotice = "Could not remove saved token." }
-            }) { Text("Remove saved Actions token") }
-            OutlinedTextField(value = evolutionTask,
-                onValueChange = { evolutionTask = it.take(com.example.ai.CodingRequestPolicy.MAX_REQUEST_CHARS) },
-                label = { Text("Engineering request · ${evolutionTask.length}/15,000") }, enabled = !evolutionBusy,
-                modifier = Modifier.fillMaxWidth(), colors = omegaTextFieldColors())
-            OutlinedTextField(value = evolutionSource,
-                onValueChange = { evolutionSource = it.take(250) },
-                label = { Text("Kotlin path:line / repository-overview / code-draft") }, singleLine = true,
-                enabled = !evolutionBusy, modifier = Modifier.fillMaxWidth(), colors = omegaTextFieldColors())
-            fun submitEvolution(feature: Boolean) {
-                val token = evolutionToken.trim().ifBlank { uiState.settings.evolutionActionsToken }
-                val persistToken = rememberEvolutionToken
-                val task = if (feature) {
-                    val request = com.example.ai.CodingRequestPolicy.featureProposalRequest("Add feature: " + evolutionTask)
-                    if (request == null) {
-                        workflowNotice = "Describe a specific non-private feature (3–15,000 characters)."
-                        return
-                    }
-                    com.example.autonomous.CodingDispatchPolicy.FEATURE_EXECUTE_PREFIX + request
-                } else evolutionTask
-                val source = if (feature) "" else evolutionSource
-                evolutionToken = ""
-                evolutionBusy = true
-                workflowNotice = "Submitting owner request…"
-                evolutionScope.launch {
-                    try {
-                        val outcome = viewModel.requestEvolutionProposalResult(token, task, source)
-                        workflowNotice = outcome.getOrElse { it.message ?: "Coding task was not submitted." }
-                        if (persistToken && outcome.isSuccess && rememberEvolutionToken) {
-                            runCatching { viewModel.updateSettings { it.copy(evolutionActionsToken = token) } }
-                                .onFailure { workflowNotice += " Secure token storage failed." }
-                        }
-                    } finally {
-                        evolutionBusy = false
-                    }
-                }
-            }
-            val canSubmit = !evolutionBusy && com.example.data.OmegaSettings.validEvolutionToken(evolutionToken.trim().ifBlank { uiState.settings.evolutionActionsToken }) && evolutionTask.isNotBlank()
-            OutlinedButton(onClick = { submitEvolution(false) }, enabled = canSubmit,
-                modifier = Modifier.fillMaxWidth()) {
-                Text(if (evolutionBusy) "SUBMITTING…" else if (evolutionSource.isBlank()) "SELF-REPAIR • REQUEST PATCH" else "REQUEST READ-ONLY SOURCE REVIEW")
-            }
-            OutlinedButton(onClick = { submitEvolution(true) }, enabled = canSubmit && evolutionSource.isBlank(),
-                modifier = Modifier.fillMaxWidth()) { Text("SELF-FEATURE-ADDING • ADD FEATURE") }
-            Text("TRACKED CLOUD CODING TASK", color = OmegaColors.NeonCyan, fontSize = 12.sp)
-            Text("Voice: Upgrade yourself; Self repair: [bug]; Add feature: [requirement]; AI review your code; coding task status; cancel coding task. Unlock before issuing commands.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-            Text(viewModel.trackedCodingTaskSummary(), color = OmegaColors.IceWhite, fontSize = 12.sp)
-            Text("Status is read back from GitHub. Feature intake means queued, not implemented. Repair preflight means compile and tests passed; it does not mean installed. Signed updates are separate.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-            androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = {
-                    val token = evolutionToken.trim().ifBlank { uiState.settings.evolutionActionsToken }
-                    evolutionToken = ""; evolutionBusy = true
-                    evolutionScope.launch {
-                        try { workflowNotice = viewModel.refreshCodingTask(token) } finally { evolutionBusy = false }
-                    }
-                }, enabled = !evolutionBusy, modifier = Modifier.weight(1f)) { Text("REFRESH TASK") }
-                OutlinedButton(onClick = {
-                    val token = evolutionToken.trim().ifBlank { uiState.settings.evolutionActionsToken }
-                    evolutionToken = ""; evolutionBusy = true
-                    evolutionScope.launch {
-                        try { workflowNotice = viewModel.cancelCodingTask(token) } finally { evolutionBusy = false }
-                    }
-                }, enabled = !evolutionBusy &&
-                    com.example.data.OmegaSettings.validEvolutionToken(evolutionToken.trim().ifBlank { uiState.settings.evolutionActionsToken }),
-                    modifier = Modifier.weight(1f)) { Text("CANCEL TASK") }
-            }
-            Text("BUILD DIAGNOSIS & BASELINE QA", color = OmegaColors.NeonCyan, fontSize = 12.sp)
-            Text("Use a failed GitHub APK run ID from the current source. Diagnosis can retry eligible infrastructure failures once. Baseline QA does not publish patches or install an APK.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-            OutlinedTextField(value = failedRunId, onValueChange = { failedRunId = it.filter { c -> c in '0'..'9' }.take(20) },
-                label = { Text("Failed GitHub run ID") }, singleLine = true, enabled = !evolutionBusy,
-                modifier = Modifier.fillMaxWidth(), colors = omegaTextFieldColors())
-            OutlinedButton(onClick = {
-                val token = evolutionToken.trim().ifBlank { uiState.settings.evolutionActionsToken }
-                val id = failedRunId
-                evolutionToken = ""; evolutionBusy = true
-                val persist = rememberEvolutionToken
-                evolutionScope.launch {
-                    try {
-                        workflowNotice = viewModel.requestBuildDiagnosis(token, id)
-                        if (persist && rememberEvolutionToken && workflowNotice.startsWith("Evolution request accepted")) {
-                            runCatching { viewModel.updateSettings { it.copy(evolutionActionsToken = token) } }
-                                .onFailure { workflowNotice += " Secure token storage failed." }
-                        }
-                    } finally { evolutionBusy = false }
-                }
-            }, enabled = !evolutionBusy && failedRunId.matches(Regex("[1-9][0-9]{0,19}")) &&
-                com.example.data.OmegaSettings.validEvolutionToken(evolutionToken.trim().ifBlank { uiState.settings.evolutionActionsToken }),
-                modifier = Modifier.fillMaxWidth()) { Text("DIAGNOSE FAILED BUILD") }
-            OutlinedButton(onClick = {
-                val token = evolutionToken.trim().ifBlank { uiState.settings.evolutionActionsToken }
-                evolutionToken = ""; evolutionBusy = true
-                val persist = rememberEvolutionToken
-                evolutionScope.launch {
-                    try {
-                        workflowNotice = viewModel.requestBaselineQa(token)
-                        if (persist && rememberEvolutionToken && workflowNotice.startsWith("Evolution request accepted")) {
-                            runCatching { viewModel.updateSettings { it.copy(evolutionActionsToken = token) } }
-                                .onFailure { workflowNotice += " Secure token storage failed." }
-                        }
-                    } finally { evolutionBusy = false }
-                }
-            }, enabled = !evolutionBusy &&
-                com.example.data.OmegaSettings.validEvolutionToken(evolutionToken.trim().ifBlank { uiState.settings.evolutionActionsToken }),
-                modifier = Modifier.fillMaxWidth()) { Text("RUN BASELINE QA") }
-            OutlinedButton(onClick = {
-                evolutionTask = com.example.ai.SelfUpgradeManager.diagnosticBrief(CrashRecoveryHandler.lastException.value).take(1200)
-                workflowNotice = "Local redacted diagnostic prepared. Review before submitting."
-            }, enabled = !evolutionBusy, modifier = Modifier.fillMaxWidth()) { Text("PREPARE LOCAL DIAGNOSTIC") }
-            OutlinedButton(onClick = {
-                workflowNotice = runCatching {
-                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
-                        android.net.Uri.parse("https://github.com/ygupthapawan173-cmd/thanish-ai/actions/workflows/autonomous-self-upgrade.yml")))
-                    ""
-                }.getOrElse { "Open GitHub Actions in your browser to run Evolution QA." }
-            }, modifier = Modifier.fillMaxWidth()) { Text("OPEN EVOLUTION CI") }
-            OutlinedButton(onClick = {
-                workflowNotice = runCatching {
-                    val brief = com.example.ai.SelfUpgradeManager.diagnosticBrief(CrashRecoveryHandler.lastException.value)
-                    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
-                        ?: error("Clipboard unavailable")
-                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("JARVIS repair brief", brief))
-                    "Local diagnostic brief copied; no logs uploaded."
-                }.getOrElse { "Could not copy diagnostic brief." }
-            }, modifier = Modifier.fillMaxWidth()) { Text("COPY REPAIR BRIEF") }
-            OutlinedButton(onClick = { viewModel.checkSignedUpdates() },
-                enabled = !uiState.isCheckingUpdate, modifier = Modifier.fillMaxWidth()) { Text("REFRESH CI & RELEASE STATUS") }
-            if (workflowNotice.isNotBlank()) Text(workflowNotice, color = OmegaColors.MutedSlate, fontSize = 11.sp)
-            if (uiState.isCheckingUpdate) {
-                androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = OmegaColors.NeonCyan)
-                Text("Checking or verifying the release", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-            }
+        Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp)) {
+            OutlinedTextField(value = token, onValueChange = { token = it.take(512) }, label = { Text("GitHub Actions token · auto-save") }, singleLine = true,
+                visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth(), trailingIcon = { Row {
+                    IconButton(onClick = { visible = !visible }) { Icon(if (visible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = if (visible) "Hide token" else "Show token") }
+                    IconButton(onClick = {
+                        runCatching { viewModel.updateSettings { it.copy(evolutionActionsToken = "") } }.onSuccess { token = ""; visible = false; notice = "Token removed" }.onFailure { notice = "Token removal failed" }
+                    }) { Icon(Icons.Rounded.Delete, contentDescription = "Remove token") }
+                } })
+            Text("Repository-scoped Actions access · encrypted", color = OmegaColors.MutedSlate, fontSize = 10.sp)
         }
-        Button(onClick = { if (uiState.availableRelease != null) viewModel.downloadVerifyAndInstall() else viewModel.checkSignedUpdates() },
-            enabled = !uiState.isCheckingUpdate,
-            shape = RoundedCornerShape(24.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = OmegaColors.NeonBlue),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(if (uiState.isCheckingUpdate) "Verifying…" else if (uiState.availableRelease != null) "SELF-UPGRADE • INSTALL SIGNED UPDATE" else "SELF-UPGRADE • CHECK SIGNED UPDATE") }
+        Column(Modifier.fillMaxWidth().omegaGlassCard(12.dp).padding(10.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("TASK STATUS", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                androidx.compose.material3.TextButton(enabled = !busy, onClick = {
+                    busy = true
+                    scope.launch { try { notice = viewModel.refreshCodingTask(uiState.settings.evolutionActionsToken) } finally { busy = false } }
+                }) { Text("Refresh") }
+            }
+            Text(viewModel.trackedCodingTaskSummary(), color = OmegaColors.IceWhite, fontSize = 11.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            if (notice.isNotBlank()) Text(DiagnosticRedaction.clean(notice), color = OmegaColors.MutedSlate, fontSize = 11.sp)
+        }
     }
 }
 

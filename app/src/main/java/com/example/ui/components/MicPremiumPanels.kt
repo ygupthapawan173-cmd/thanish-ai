@@ -89,7 +89,7 @@ fun MicEngineCommandCenter(viewModel: PanduViewModel, detailed: Boolean = false)
     val readiness = EngineId.entries.associateWith { engineReadiness(it, core.engines[it], state, wakeConfigured) }
     val observed = core.engines.values.count { it.updatedAtMs > 0L && it.successCount + it.failureCount > 0L }
     Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp, highlighted = true).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("15 ENGINE COMMAND CENTER", color = OmegaColors.NeonCyan, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Text("ENGINE STATUS", color = OmegaColors.NeonCyan, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Text("$observed / ${EngineId.entries.size} engines with recorded events · not a QA pass count", color = OmegaColors.MutedSlate, fontSize = 11.sp)
         Text("${readiness.values.count { it == EngineReadiness.READY }} / 15 verified ready · ${core.isolatedEngineCount} isolated", color = OmegaColors.NeonCyan, fontSize = 11.sp)
         val sections = listOf(
@@ -133,6 +133,6 @@ fun MicEngineCommandCenter(viewModel: PanduViewModel, detailed: Boolean = false)
             }
         }
         }
-        Text("Runtime observations do not establish feature verification.", color = OmegaColors.MutedSlate, fontSize = 10.sp)
+        Text("Runtime status • device QA separate", color = OmegaColors.MutedSlate, fontSize = 10.sp)
     }
 }

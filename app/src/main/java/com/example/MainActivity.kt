@@ -140,19 +140,19 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        // Arm the existing authorized turn before publishing the background transition.
+        // Starting a continuity-only service never opens a second microphone.
+        voiceContinuesOnLock = viewModel.shouldPreserveVoiceAcrossLock()
+        if (voiceContinuesOnLock) {
+            com.example.voice.VoiceLockContinuity.begin(android.os.SystemClock.elapsedRealtime())
+            continuityStartedVoiceService = com.example.omega.OnlineBackgroundVoiceService.startForLockContinuity(applicationContext)
+            voiceContinuesOnLock = continuityStartedVoiceService
+        }
         AgentHudBus.setAppInForeground(false)
         if (activeHost?.get() === this) activeHost = null
         approvalDialog?.dismiss()
         approvalDialog = null
-        // Screen lock during an authorized turn hands the session to the existing
-        // foreground microphone service instead of tearing it down.
-        val locked = getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked ||
-            !getSystemService(android.os.PowerManager::class.java).isInteractive
-        voiceContinuesOnLock = locked && viewModel.shouldPreserveVoiceAcrossLock()
         if (voiceContinuesOnLock) {
-            com.example.voice.VoiceLockContinuity.begin(android.os.SystemClock.elapsedRealtime())
-            continuityStartedVoiceService = com.example.omega.OnlineBackgroundVoiceService
-                .startForLockContinuity(applicationContext)
             com.example.omega.OnlineBackgroundVoiceService.foregroundVoiceContinues()
         } else {
             com.example.voice.VoiceLockContinuity.end()

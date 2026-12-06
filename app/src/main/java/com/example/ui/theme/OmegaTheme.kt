@@ -29,6 +29,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
@@ -36,27 +38,27 @@ import androidx.compose.ui.unit.dp
 
 /** V111 Liquid Sapphire palette. Frosted gradient surfaces, no expensive live blur. */
 object OmegaColors {
-    val DeepNavy = Color(0xFF070914)
-    val SurfaceNavy = Color(0xFF141B3D)
-    val ElevatedNavy = Color(0xFF1E2858)
-    val BorderBlue = Color(0xFF5B8CFF)
+    val DeepNavy = Color(0xFF080A0D)
+    val SurfaceNavy = Color(0xFF11191E)
+    val ElevatedNavy = Color(0xFF1B262B)
+    val BorderBlue = Color(0xFF00E5FF)
 
-    val NeonBlue = Color(0xFF5B8CFF)
+    val NeonBlue = Color(0xFF00E5FF)
     val VioletAccent = Color(0xFFA78BFA)
-    val NeonCyan = Color(0xFF22D3EE)
+    val NeonCyan = Color(0xFF00E5FF)
     val IceWhite = Color(0xFFF8FAFC)
     val MutedSlate = Color(0xFF94A3B8)
 
-    val EmeraldLive = Color(0xFF5B8CFF)
-    val AmberWarn = Color(0xFFFFC467)
+    val EmeraldLive = Color(0xFF32E6B0)
+    val AmberWarn = Color(0xFFFFAB00)
     val CrimsonErr = Color(0xFFFF738D)
 }
 
 private val LocalCosmicGlass = staticCompositionLocalOf { false }
-private val cosmicBackdrop = Brush.verticalGradient(listOf(Color.Black, Color.Black))
+private val cosmicBackdrop = Brush.verticalGradient(listOf(Color(0xFF080A0D), Color(0xFF0B1115), Color(0xFF080A0D)))
 private val cosmicBorder = Brush.linearGradient(listOf(Color(0x887ACDFF), Color(0x335B8CFF), Color(0x664275DE)))
-private val cosmicCard = Brush.linearGradient(listOf(Color(0xE0142440), Color(0xF008101F), Color(0xF0050912)))
-private val cosmicSelectedCard = Brush.linearGradient(listOf(Color(0xF01B3868), Color(0xF00B1D38), Color(0xF007101F)))
+private val cosmicCard = Brush.linearGradient(listOf(Color(0xE0122025), Color(0xF0081115), Color(0xF0080A0D)))
+private val cosmicSelectedCard = Brush.linearGradient(listOf(Color(0xF0163038), Color(0xF00B2025), Color(0xF0080A0D)))
 private val cosmicSelectedBorder = Brush.linearGradient(listOf(Color(0xCC7AF4FF), Color(0x775B8CFF), Color(0xCC2979FF)))
 
 @Composable
@@ -67,7 +69,7 @@ fun CosmicSecondaryStyle(content: @Composable () -> Unit) {
 @Composable
 fun omegaSwitchColors(): SwitchColors = SwitchDefaults.colors(
     checkedThumbColor = OmegaColors.IceWhite,
-    checkedTrackColor = if (LocalCosmicGlass.current) Color(0xFF5B8CFF) else OmegaColors.NeonBlue,
+    checkedTrackColor = if (LocalCosmicGlass.current) Color(0xFF00E5FF) else OmegaColors.NeonBlue,
     checkedBorderColor = OmegaColors.NeonCyan,
     uncheckedThumbColor = OmegaColors.MutedSlate,
     uncheckedTrackColor = Color(0xFF3B4252),
@@ -134,10 +136,16 @@ fun OmegaNavyBackdrop(
         modifier = modifier
             .fillMaxSize()
             .background(
-                if (cosmic) cosmicBackdrop else Brush.verticalGradient(
-                    colors = listOf(Color(0xFF070914), Color(0xFF070914), Color(0xFF0B1028), Color(0xFF070914))
-                )
+                if (cosmic) cosmicBackdrop else Brush.verticalGradient(listOf(Color.Black, Color(0xFF080A0D), Color.Black))
             )
+            .drawBehind {
+                if (cosmic && size.width > 0f && size.height > 0f) {
+                    val cyanCenter = Offset(size.width * 0.12f, size.height * 0.16f)
+                    val goldCenter = Offset(size.width * 0.90f, size.height * 0.83f)
+                    drawRect(Brush.radialGradient(listOf(OmegaColors.NeonCyan.copy(alpha = 0.13f), Color.Transparent), cyanCenter, size.width * 0.85f))
+                    drawRect(Brush.radialGradient(listOf(OmegaColors.AmberWarn.copy(alpha = 0.09f), Color.Transparent), goldCenter, size.width * 0.80f))
+                }
+            }
     ) {
         content()
     }

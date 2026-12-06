@@ -76,9 +76,11 @@ class OnlineBackgroundVoiceService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + exceptionHandler)
     private val main = Handler(Looper.getMainLooper())
     private var screenReceiverRegistered = false
+    private var continuityOnly = false
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (!started || closed || !wakeMode) return
+            if (intent?.action == Intent.ACTION_SCREEN_OFF && phase == "Live" && lockedConversationAllowed()) lockedVoiceSession = true
             if (intent?.action == Intent.ACTION_SCREEN_OFF && !lockedVoiceSession && !lockContinuityActive() &&
                 phase !in setOf("Wake idle", "Locked acknowledgement")) {
                 returnToWake("Screen off — restoring offline wake")
@@ -243,9 +245,9 @@ class OnlineBackgroundVoiceService : Service() {
             val wifi = applicationContext.getSystemService(WifiManager::class.java)
             if (wifi == null || !wifi.isWifiEnabled) releaseWifiLock()
             else {
-                // ELITE CAM retains its best-effort Wi-Fi lock across screen-off.
-                // Android may ignore low-latency Wi-Fi locks in the background; offline wake is independent.
-                val lock = listeningWifiLock ?: wifi.createWifiLock(if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF, "$packageName:voice-wifi").apply {
+                // Best-effort Wi-Fi lease across screen-off. Android may ignore or remap
+                // this mode on newer releases; offline wake remains independent.
+                val lock = listeningWifiLock ?: wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "$packageName:voice-wifi").apply {
                     setReferenceCounted(false)
                     listeningWifiLock = this
                 }
@@ -664,12 +666,23 @@ class OnlineBackgroundVoiceService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val recovery = getSharedPreferences("wake_recovery_guard", MODE_PRIVATE)
         val stickyRestart = intent == null && recovery.getBoolean("sticky_wake", false) && !recovery.getBoolean("pending", false)
-        if (!stickyRestart && intent?.action != START && intent?.action != START_WAKE) {
+        if (!stickyRestart && intent?.action != START && intent?.action != START_WAKE && intent?.action != START_CONTINUITY) {
             finish("Stopped")
             return START_NOT_STICKY
         }
         if (started) {
             if (intent?.action == START_WAKE && !wakeMode) {
+                if (continuityOnly) {
+                    try {
+                        prefs.close()
+                        initializeVoice()
+                    } catch (error: Exception) {
+                        Log.e("OmegaWake", "Wake initialization failed after continuity", error)
+                        finish("Wake initialization failed", disablePreference = false)
+                        return START_NOT_STICKY
+                    }
+                }
+                continuityOnly = false
                 wakeMode = true
                 recovery.edit().putBoolean("sticky_wake", true).apply()
                 returnToWake("Wake enabled")
@@ -677,13 +690,14 @@ class OnlineBackgroundVoiceService : Service() {
             return if (wakeMode) START_STICKY else START_NOT_STICKY
         }
 
+        continuityOnly = intent?.action == START_CONTINUITY
         wakeMode = stickyRestart || intent?.action == START_WAKE
         if (wakeMode) recovery.edit().putBoolean("pending", true).commit()
         started = true
         try {
             ServiceCompat.startForeground(this, ID, notification("Starting JARVIS Voice Engine"), voiceForegroundTypes())
-            initializeVoice()
-            if (!wakeAllowed() || (stickyRestart && !prefs.settings.value.wakeWordEnabled)) {
+            if (continuityOnly) prefs = OmegaPreferences(this) else initializeVoice()
+            if ((continuityOnly && !lockContinuityActive()) || !wakeAllowed() || (stickyRestart && !prefs.settings.value.wakeWordEnabled)) {
                 finish("Grant Microphone, Notification & local wake consent first")
                 return START_NOT_STICKY
             }
@@ -700,6 +714,10 @@ class OnlineBackgroundVoiceService : Service() {
         scope.launch {
             while (started) {
                 delay(if (phase == "Wake idle" && offlineWake != null) 300L else 150L)
+                if (continuityOnly && !lockContinuityActive()) {
+                    finish("Voice continuity ended", disablePreference = false)
+                    break
+                }
                 if (!wakeAllowed()) {
                     finish("Stopped by privacy / permission setting")
                     break
@@ -715,7 +733,7 @@ class OnlineBackgroundVoiceService : Service() {
                 if (lockedVoiceSession && !lockedConversationAllowed()) returnToWake("Locked voice consent revoked — wake rearmed")
                 val now = SystemClock.elapsedRealtime()
                 if (!screenReady() && !lockContinuityActive() && !prefs.settings.value.screenLockWakeEnabled) releasePowerLocks()
-                if (wakeMode && (screenReady() || lockContinuityActive() || prefs.settings.value.screenLockWakeEnabled) &&
+                if ((wakeMode || lockContinuityActive()) && (screenReady() || lockContinuityActive() || prefs.settings.value.screenLockWakeEnabled) &&
                     (listeningWakeLock?.isHeld != true || now >= powerRenewAt || now >= wifiCheckAt)) holdWakeCpu()
                 if (ackPlaying && ackDeadline != 0L && now >= ackDeadline) {
                     voiceFailure("Acknowledgement completion callback timed out")
@@ -800,6 +818,10 @@ class OnlineBackgroundVoiceService : Service() {
                 lastIdlePrewarmAtMs = SystemClock.elapsedRealtime()
                 live.prewarmCatalog(slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty())
             }
+        } else if (continuityOnly) {
+            phase = "Foreground continuity"
+            holdWakeCpu()
+            publish("Voice continuity active")
         } else {
             listen()
         }
@@ -1142,6 +1164,7 @@ class OnlineBackgroundVoiceService : Service() {
         private var instance: OnlineBackgroundVoiceService? = null
         private const val START_WAKE = "com.example.action.ONLINE_WAKE_START"
         private const val START = "com.example.action.ONLINE_VOICE_START"
+        private const val START_CONTINUITY = "com.example.action.ONLINE_VOICE_CONTINUITY"
         private const val STOP = "com.example.action.ONLINE_VOICE_STOP"
         private val _status = MutableStateFlow("Idle")
         val status = _status.asStateFlow()
@@ -1159,7 +1182,7 @@ class OnlineBackgroundVoiceService : Service() {
             if (instance?.started == true) return true
             return runCatching {
                 ContextCompat.startForegroundService(context,
-                    Intent(context, OnlineBackgroundVoiceService::class.java).setAction(START))
+                    Intent(context, OnlineBackgroundVoiceService::class.java).setAction(START_CONTINUITY))
                 true
             }.getOrDefault(false)
         }
@@ -1167,7 +1190,7 @@ class OnlineBackgroundVoiceService : Service() {
         /** Stops a service that was started only to hold microphone access across a lock. */
         fun stopIfNotWake(context: Context) {
             val running = instance ?: return
-            if (!running.wakeMode) stop(context)
+            if (running.continuityOnly) stop(context)
         }
 
         fun start(context: Context): Boolean {
