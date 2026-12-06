@@ -53,6 +53,9 @@ class V113UpdateLifecycleTest {
         assertNull(input("Review", path + ":1"))
         assertNull(input("", ""))
         assertNull(input("AIza" + "A".repeat(35), ""))
+        val longRequest = "x".repeat(15_000)
+        assertEquals(longRequest, input(longRequest, "")!!.getString("proposal_task"))
+        assertNull(input("x".repeat(16_001), ""))
     }
 
     @Test fun diagnosticDispatchOnlyAcceptsNumericRunIds() {

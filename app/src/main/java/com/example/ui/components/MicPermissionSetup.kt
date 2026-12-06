@@ -2,6 +2,13 @@ package com.example.ui.components
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.view.accessibility.AccessibilityManager
+import android.app.NotificationManager
+import android.os.PowerManager
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -70,9 +77,35 @@ fun MicPermissionCenter(state: PanduUiState, viewModel: PanduViewModel) {
     fun request(permission: String) {
         if (!granted(context, permission)) runtime.launch(permission)
     }
+    fun osSnapshot(): List<Pair<String, Boolean>> = listOf(
+        "Microphone" to granted(context, Manifest.permission.RECORD_AUDIO),
+        "Camera / flashlight" to granted(context, Manifest.permission.CAMERA),
+        "Contacts" to granted(context, Manifest.permission.READ_CONTACTS),
+        "Call" to granted(context, Manifest.permission.CALL_PHONE),
+        "SMS" to granted(context, Manifest.permission.SEND_SMS),
+        "Notifications" to (context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true),
+        "Notification listener" to androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName),
+        "Accessibility service" to (context.getSystemService(AccessibilityManager::class.java)?.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)?.any { it.resolveInfo.serviceInfo.packageName == context.packageName } == true),
+        "System settings write" to Settings.System.canWrite(context),
+        "Overlay (not requested by this app)" to Settings.canDrawOverlays(context),
+        "Battery exemption" to (context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true),
+        "Install unknown apps" to (Build.VERSION.SDK_INT < 26 || context.packageManager.canRequestPackageInstalls())
+    )
+    var snapshot by remember { mutableStateOf<List<Pair<String, Boolean>>>(emptyList()) }
+    fun openSpecial(action: String) {
+        runCatching { context.startActivity(Intent(action, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            .onFailure { viewModel.openAppDetailsSettings() }
+    }
     Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("SYSTEM AUTHORIZATIONS", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold)
         Text("Optional access is only enabled at your request. Status updates when returning from Android Settings.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        OutlinedButton(onClick = { viewModel.refreshSystemMetrics(); snapshot = osSnapshot() }, modifier = Modifier.fillMaxWidth()) { Text("Check Android Permissions") }
+        if (snapshot.isNotEmpty()) {
+            snapshot.forEach { (name, allowed) ->
+                Text("$name: ${if (allowed) "Granted / available" else "Not granted"}", color = if (allowed) OmegaColors.EmeraldLive else OmegaColors.MutedSlate, fontSize = 12.sp)
+            }
+            Text("OS status only. This check does not grant permissions or test feature execution.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+        }
         val voiceReady = state.micPermGranted && state.notifPermGranted && !state.settings.micPrivacyMuted && state.settings.onlineWakePriority
         val cloudReady = voiceReady && state.settings.geminiEnabled && state.settings.cloudAudioConsentGranted
         Text(if (voiceReady) "Local wake permissions & consent: ready" else "Local wake: check mic, notifications, privacy mute and local wake consent.",
@@ -87,10 +120,13 @@ fun MicPermissionCenter(state: PanduUiState, viewModel: PanduViewModel) {
         MicPermissionRow("Camera", "Optional · vision", state.cameraPermGranted) { request(Manifest.permission.CAMERA) }
         MicPermissionRow("Contacts", "Optional · contact lookup", state.contactsPermGranted) { request(Manifest.permission.READ_CONTACTS) }
         MicPermissionRow("Phone", "Optional · phone actions", state.phonePermGranted) { request(Manifest.permission.CALL_PHONE) }
+        MicPermissionRow("SMS", "Optional · explicit message commands", granted(context, Manifest.permission.SEND_SMS)) { request(Manifest.permission.SEND_SMS) }
+        MicPermissionRow("System settings", "Optional · brightness and settings changes", Settings.System.canWrite(context)) { openSpecial(Settings.ACTION_MANAGE_WRITE_SETTINGS) }
+        if (Build.VERSION.SDK_INT >= 26) MicPermissionRow("Install unknown apps", "Optional · verified signed updates", context.packageManager.canRequestPackageInstalls()) { openSpecial(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES) }
         MicPermissionRow("Calendar", "Optional · calendar access", state.calendarPermGranted) { request(Manifest.permission.READ_CALENDAR) }
         MicPermissionRow("Notification access", "Optional · notification assistance", state.notificationAccessGranted) { viewModel.openNotificationListenerSettings() }
         OutlinedButton(onClick = { viewModel.openAppDetailsSettings() }, modifier = Modifier.fillMaxWidth()) { Text("Android app settings / revoke access") }
-        Text("Update installation permission is requested by the verified updater when needed. Overlay access is not added.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+        Text("Android controls special access. Overlay is not requested because the current wake notification does not need it.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
     }
 }
 

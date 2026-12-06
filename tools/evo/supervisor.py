@@ -421,7 +421,7 @@ def import_owner_requests(store: SupervisorStore, future: FutureIntelligenceEngi
     count = 0
     for receipt in manager.owner_queue_requests(repo_slug):
         task = receipt.get("task")
-        if not isinstance(task, str) or not task.strip() or len(task) > 1200 or SECRET_LIKE.search(task):
+        if not isinstance(task, str) or not task.strip() or len(task) > 16000 or SECRET_LIKE.search(task):
             continue
         try:
             proposal = future.register_owner_command(task)

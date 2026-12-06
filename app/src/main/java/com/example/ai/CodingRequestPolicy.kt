@@ -13,6 +13,7 @@ object CodingRequestPolicy {
 
     /** Marker verified by `ci/check-omega-singularity.py`; must never be removed. */
     const val GEMINI_CODING_PROHIBITED = true
+    const val MAX_REQUEST_CHARS = 15_000
 
     private val generationVerb = Regex(
         "\\b(?:write|create|implement|generate|refactor|rewrite|patch|fix|optimi[sz]e|convert|port|migrate|scaffold|debug)\\b"
@@ -58,30 +59,33 @@ object CodingRequestPolicy {
     /** Explicit owner feature requests are routed to a read-only engineering proposal.
      * A capability question, hypothetical request or negation cannot submit a task. */
     internal fun featureProposalRequest(raw: String): String? {
-        if (raw.length !in 1..800 || raw.any { it.isISOControl() } ||
-            !SmartActionPolicy.permits(raw) || com.example.security.DiagnosticRedaction.clean(raw) != raw) return null
+        if (raw.length !in 1..(MAX_REQUEST_CHARS + 128) ||
+            raw.any { it.isISOControl() && it != '\n' && it != '\r' && it != '\t' } ||
+            com.example.security.DiagnosticRedaction.clean(raw) != raw) return null
         val q = com.example.voice.HandsFreeWakePolicy.commandAfterWake(raw)
             .replace(Regex("(?i)^(?:jarvis|friday|జార్విస్|ఫ్రైడే)[,:\\s]+"), "")
             .trim().trimEnd('.', '!').trim()
         if (q.endsWith('?') || q.lowercase(java.util.Locale.ROOT) in setOf(
                 "self feature status", "self-feature status", "self feature adding", "self-feature-adding",
                 "self feature", "self-feature", "add feature", "feature task status")) return null
-        val match = Regex("""(?i)^(?:please\s+)?(?:add (?:a )?(?:new )?feature|implement (?:a )?(?:new )?feature|self[- ]feature(?:[- ]adding)?|self development|సెల్ఫ్ డెవలప్మెంట్|కొత్త ఫీచర్ యాడ్ చేయి|కొత్త ఫీచర్ జోడించు)(?:\s*:\s*|\s+)(.+)$""").matchEntire(q)
-        if (match != null) return match.groupValues[1].trim().takeIf { it.length in 3..600 && !it.startsWith(":") }
-        val natural = Regex("""(?i)^(?:please\s+)?(?:add|implement)\s+(.{3,600}?)\s+(?:to|in)\s+your (?:app|codebase|repository)$""").matchEntire(q)
+        val match = Regex("""(?is)^(?:please\s+)?(?:add (?:a )?(?:new )?feature|implement (?:a )?(?:new )?feature|self[- ]feature(?:[- ]adding)?|self development|సెల్ఫ్ డెవలప్మెంట్|కొత్త ఫీచర్ యాడ్ చేయి|కొత్త ఫీచర్ జోడించు)(?:\s*:\s*|\s+)(.+)$""").matchEntire(q)
+        // An anchored explicit owner instruction carries requirements as data, not phone commands.
+        if (match != null) return match.groupValues[1].trim().takeIf { it.length in 3..MAX_REQUEST_CHARS && !it.startsWith(":") }
+        if (!SmartActionPolicy.permitsEngineering(raw)) return null
+        val natural = Regex("""(?i)^(?:please\s+)?(?:add|implement)\s+(.{3,15000}?)\s+(?:to|in)\s+your (?:app|codebase|repository)$""").matchEntire(q)
         if (natural != null) return natural.groupValues[1].trim()
-        val telugu = Regex("""^(?:నీ యాప్‌లో|నీ యాప్ లో|నీలో|నీ కోడ్ లో)\s+(.{3,600}?)\s+(?:ఫీచర్ యాడ్ చేయి|ఫీచర్ జోడించు|ఫీచర్ ఇంప్లిమెంట్ చేయి|యాడ్ చేసుకో|జోడించు)$""").matchEntire(q)
+        val telugu = Regex("""^(?:నీ యాప్‌లో|నీ యాప్ లో|నీలో|నీ కోడ్ లో)\s+(.{3,15000}?)\s+(?:ఫీచర్ యాడ్ చేయి|ఫీచర్ జోడించు|ఫీచర్ ఇంప్లిమెంట్ చేయి|యాడ్ చేసుకో|జోడించు)$""").matchEntire(q)
         return telugu?.groupValues?.get(1)?.trim()
     }
 
     /** General coding produces inert text only; it never edits the repository. */
-    internal fun codeDraftAllowed(raw: String): Boolean = raw.length in 1..1000 &&
-        SmartActionPolicy.permits(raw) && isCodingRequest(raw) &&
+    internal fun codeDraftAllowed(raw: String): Boolean = raw.length in 1..MAX_REQUEST_CHARS &&
+        SmartActionPolicy.permitsEngineering(raw) && isCodingRequest(raw) &&
         com.example.security.DiagnosticRedaction.clean(raw) == raw && selfCodingAction(raw) == null
 
     fun selfCodingAction(raw: String): SelfCodingAction? {
         if (sourceAnalysisTarget(raw) != null || featureProposalRequest(raw) != null) return SelfCodingAction.SUBMIT
-        if (!SmartActionPolicy.permits(raw)) return null
+        if (!SmartActionPolicy.permitsEngineering(raw) || raw.length > MAX_REQUEST_CHARS) return null
         val q = com.example.voice.HandsFreeWakePolicy.commandAfterWake(raw)
             .lowercase(java.util.Locale.ROOT)
             .replace(Regex("^(?:jarvis|friday|జార్విస్|ఫ్రైడే)[,:\\s]+"), "")

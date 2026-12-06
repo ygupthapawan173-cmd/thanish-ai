@@ -1078,8 +1078,8 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
                     .onFailure { workflowNotice = "Could not remove saved token." }
             }) { Text("Remove saved Actions token") }
             OutlinedTextField(value = evolutionTask,
-                onValueChange = { evolutionTask = it.take(1200) },
-                label = { Text("Describe a bug, feature or source review") }, enabled = !evolutionBusy,
+                onValueChange = { evolutionTask = it.take(com.example.ai.CodingRequestPolicy.MAX_REQUEST_CHARS) },
+                label = { Text("Engineering request · ${evolutionTask.length}/15,000") }, enabled = !evolutionBusy,
                 modifier = Modifier.fillMaxWidth(), colors = omegaTextFieldColors())
             OutlinedTextField(value = evolutionSource,
                 onValueChange = { evolutionSource = it.take(250) },
@@ -1091,7 +1091,7 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
                 val task = if (feature) {
                     val request = com.example.ai.CodingRequestPolicy.featureProposalRequest("Add feature: " + evolutionTask)
                     if (request == null) {
-                        workflowNotice = "Describe a specific non-private feature (3–600 characters)."
+                        workflowNotice = "Describe a specific non-private feature (3–15,000 characters)."
                         return
                     }
                     com.example.autonomous.CodingDispatchPolicy.FEATURE_EXECUTE_PREFIX + request

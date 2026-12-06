@@ -66,10 +66,10 @@ class FutureIntelligenceEngine:
             tmp.unlink(missing_ok=True)
 
     def register_owner_command(self, command_text: str) -> FeatureProposal:
-        clean_cmd, injection_findings = sanitize_untrusted_text(command_text, max_chars=2000)
+        clean_cmd, injection_findings = sanitize_untrusted_text(command_text, max_chars=16000)
         # Restricted tokens must be checked on the raw command too: sanitization redacts
         # some of them, and a redacted command must be refused rather than accepted.
-        if not clean_cmd.strip() or len(command_text) > 2000 or injection_findings or SECRET_LIKE.search(command_text) or RESTRICTED_KEYWORDS.search(command_text):
+        if not clean_cmd.strip() or len(command_text) > 16000 or injection_findings or SECRET_LIKE.search(command_text) or RESTRICTED_KEYWORDS.search(command_text):
             raise PermissionError(
                 "Owner command touches restricted security, permission, signing, or protected-branch controls; requires manual human execution."
             )

@@ -213,6 +213,16 @@ class CodingProviderNetworkTest {
     }
 
     @Test
+    fun `long explicit feature requirements preserve content and do not authorize phone actions`() {
+        val body = "Build a local report.\n" + "x".repeat(14_978)
+        assertEquals(body, CodingRequestPolicy.featureProposalRequest("Add feature: " + body))
+        assertEquals(CodingRequestPolicy.SelfCodingAction.SUBMIT, CodingRequestPolicy.selfCodingAction("Add feature: " + body))
+        assertNull(CodingRequestPolicy.featureProposalRequest("Add feature: " + "x".repeat(15_001)))
+        assertNull(CodingRequestPolicy.featureProposalRequest("do not add feature: report"))
+        assertTrue(CodingRequestPolicy.codeDraftAllowed("write a kotlin function " + "x".repeat(14_000)))
+    }
+
+    @Test
     fun `Gemini autosave rejects partial standard keys and whitespace`() {
         val policy = com.example.data.ApiSlotSelectionPolicy
         val complete = "AIza" + "a".repeat(35)

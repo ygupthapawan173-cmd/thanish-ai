@@ -144,7 +144,7 @@ class SecureSelfUpdater(
             val cleanSource = source.trim()
             val pathPattern = Regex("""app/src/(?:main|test|androidTest)/(?:java|kotlin)/com/example/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.kt(?::[1-9][0-9]{0,5})?""")
             val secretLike = Regex("""AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[0-9A-Za-z]{20,}|github_pat_[0-9A-Za-z_]{20,}|-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----""")
-            if (cleanTask.length !in 1..1200 || cleanTask.any { it.isISOControl() && it != '\n' && it != '\t' } ||
+            if (cleanTask.length !in 1..CodingDispatchPolicy.MAX_TASK_CHARS || cleanTask.any { it.isISOControl() && it != '\n' && it != '\t' } ||
                 secretLike.containsMatchIn(cleanTask) ||
                 cleanSource.length > 250 || (cleanSource.isNotEmpty() && !pathPattern.matches(cleanSource) &&
                     cleanSource !in setOf(CodingDispatchPolicy.REPOSITORY_OVERVIEW, CodingDispatchPolicy.CODE_DRAFT))) return null

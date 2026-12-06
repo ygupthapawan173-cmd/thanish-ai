@@ -46,9 +46,13 @@ object SmartActionPolicy {
         }.takeIf { it.distinct().size == it.size }
     }
     /** Conservative extra block for protocol manipulation and obvious non-commands. */
-    fun permits(current: String): Boolean {
+    fun permits(current: String): Boolean = permitsBounded(current, 1000)
+
+    internal fun permitsEngineering(current: String): Boolean = permitsBounded(current, CodingRequestPolicy.MAX_REQUEST_CHARS + 128)
+
+    private fun permitsBounded(current: String, maximum: Int): Boolean {
         val q = current.trim().lowercase(Locale.ROOT)
-        return q.isNotEmpty() && q.length <= 1000 && !q.contains("action_v1") &&
+        return q.isNotEmpty() && q.length <= maximum && !q.contains("action_v1") &&
             !Regex("\\b(don't|dont|do not|never|how to|how do|what if|pretend|simulate|example|vaddu|vaddhu)\\b").containsMatchIn(q) &&
             !q.contains("వద్దు") && !q.contains("చేయకు")
     }

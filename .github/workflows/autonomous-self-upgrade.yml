@@ -172,7 +172,7 @@ jobs:
           inputs = event.get('inputs', {})
           task = (os.environ.get('DIAGNOSED_TASK') or inputs.get('proposal_task', '')).strip()
           review_spec = inputs.get('review_source', '').strip()
-          if (not task or len(task) > 1200 or json.loads(inputs.get('patches') or '[]') != []
+          if (not task or len(task) > 16000 or json.loads(inputs.get('patches') or '[]') != []
                   or inputs.get('reviewed_base') or inputs.get('reviewed_patch_sha256')
                   or (review_spec and inputs.get('failed_run_id'))):
               raise SystemExit('Supply one bounded proposal or source review task, without candidate patches.')
@@ -450,8 +450,8 @@ jobs:
           from tools.evo.intelligence_engine import sanitize_untrusted_text
           event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
           task = event["inputs"]["proposal_task"].removeprefix("JARVIS_FEATURE_EXECUTE: ").strip()
-          _, findings = sanitize_untrusted_text(task, max_chars=1200)
-          if not task or len(task) > 1200 or findings or SECRET_LIKE.search(task) or RESTRICTED_KEYWORDS.search(task):
+          _, findings = sanitize_untrusted_text(task, max_chars=16000)
+          if not task or len(task) > 16000 or findings or SECRET_LIKE.search(task) or RESTRICTED_KEYWORDS.search(task):
               raise SystemExit("Request outside permitted feature scope")
           receipt = {"run_id": int(os.environ["GITHUB_RUN_ID"]), "task": task,
                      "task_sha256": hashlib.sha256(task.encode()).hexdigest(), "mode": "feature_execute"}
@@ -488,8 +488,8 @@ jobs:
           from tools.evo.intelligence_engine import sanitize_untrusted_text
           event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
           task = event["inputs"]["proposal_task"].strip()
-          _, findings = sanitize_untrusted_text(task, max_chars=1200)
-          if not task or len(task) > 1200 or findings or SECRET_LIKE.search(task) or RESTRICTED_KEYWORDS.search(task):
+          _, findings = sanitize_untrusted_text(task, max_chars=16000)
+          if not task or len(task) > 16000 or findings or SECRET_LIKE.search(task) or RESTRICTED_KEYWORDS.search(task):
               raise SystemExit("Request outside safe queue scope")
           receipt = {"run_id": int(os.environ["GITHUB_RUN_ID"]), "task": task,
                      "task_sha256": hashlib.sha256(task.encode()).hexdigest()}

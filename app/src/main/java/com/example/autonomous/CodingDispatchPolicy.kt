@@ -92,7 +92,8 @@ object CodingDispatchPolicy {
     const val FEATURE_EXECUTE_PREFIX = "JARVIS_FEATURE_EXECUTE: "
     const val MAX_REVIEW_ARCHIVE_BYTES = 262_144
     const val MAX_REVIEW_JSON_BYTES = 65_536
-    const val MAX_TASK_CHARS = 1200
+    // Allow a 15k user requirement plus trusted routing instructions/prefix.
+    const val MAX_TASK_CHARS = 16_000
     const val MAX_SOURCE_CHARS = 250
     const val POLL_CEILING_MS = 20_000L
 
