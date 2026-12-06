@@ -58,23 +58,32 @@ jobs:
           python3 -m unittest discover -s ci -p 'test_*.py'
       - name: Build APK
         shell: bash
-        env:
-          RELEASE_KEYSTORE_BASE64: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/friday-ultimate-integration-398' && secrets.RELEASE_KEYSTORE_BASE64 || '' }}
-          RELEASE_KEYSTORE_PASSWORD: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/friday-ultimate-integration-398' && secrets.RELEASE_KEYSTORE_PASSWORD || '' }}
-          RELEASE_KEY_ALIAS: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/friday-ultimate-integration-398' && secrets.RELEASE_KEY_ALIAS || '' }}
-          RELEASE_KEY_PASSWORD: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/friday-ultimate-integration-398' && secrets.RELEASE_KEY_PASSWORD || '' }}
-          RELEASE_CERT_SHA256: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/friday-ultimate-integration-398' && secrets.RELEASE_CERT_SHA256 || '' }}
         run: |
           set -euo pipefail
           mkdir -p out
-          if [[ -n "$RELEASE_KEYSTORE_BASE64" && -n "$RELEASE_KEYSTORE_PASSWORD" && -n "$RELEASE_KEY_ALIAS" && -n "$RELEASE_KEY_PASSWORD" && -n "$RELEASE_CERT_SHA256" ]]; then
+          if [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/heads/v115-omega-brain ]]; then
+            if [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ]]; then
+              echo "::error::Main release builds require the repository owner."
+              exit 1
+            fi
             gradle :app:testDebugUnitTest :app:assembleDebugAndroidTest :app:assembleRelease --no-daemon --stacktrace
-            bash ci/sign-release.sh out
           else
-            echo "::warning::Owner signing secrets incomplete; building debug APK. It may not update an owner-signed installation."
+            echo "::notice::Isolated QA build only; debug APK cannot update an owner-signed installation."
             gradle :app:testDebugUnitTest :app:assembleDebugAndroidTest :app:assembleDebug --no-daemon --stacktrace
             cp app/build/outputs/apk/debug/app-debug.apk out/JARVIS-V1000-DEBUG.apk
           fi
+      - name: Sign release with persistent owner certificate
+        if: github.ref == 'refs/heads/v115-omega-brain' || (github.ref == 'refs/heads/main' && github.actor == github.repository_owner)
+        shell: bash
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          RELEASE_CERT_SHA256: ${{ secrets.RELEASE_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          bash ci/sign-release.sh out
       - name: Verify APK and checksum
         id: verify
         shell: bash
@@ -90,7 +99,8 @@ jobs:
           "$BT/aapt" dump badging "${apks[0]}" | grep -F "versionCode='$((1000+JARVIS_FINAL_RUN_NUMBER))'"
           "$BT/aapt" dump badging "${apks[0]}" | grep -F "versionName='V1000.$JARVIS_FINAL_RUN_NUMBER'"
           (cd out && sha256sum *.apk > SHA256SUMS.txt)
-          if [[ -f out/JARVIS-V1000-OMEGA-CORE.apk ]]; then
+          if [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/heads/v115-omega-brain ]]; then
+            test -s out/JARVIS-V1000-OMEGA-CORE.apk
             echo 'signed=true' >> "$GITHUB_OUTPUT"
           else
             echo 'signed=false' >> "$GITHUB_OUTPUT"
@@ -107,7 +117,7 @@ jobs:
 
   publish:
     needs: build
-    if: needs.build.outputs.signed == 'true' && github.ref == 'refs/heads/v115-omega-brain'
+    if: needs.build.outputs.signed == 'true' && (github.ref == 'refs/heads/v115-omega-brain' || (github.ref == 'refs/heads/main' && github.actor == github.repository_owner))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
