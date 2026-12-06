@@ -524,6 +524,26 @@ class Stage8FeatureDiscoveryTest(unittest.TestCase):
         selected = self.engine.select_daily_candidates({"existing feature"})
         self.assertEqual([p.proposal_id for p in selected], ["b"])
 
+    def test_discovery_persists_before_return_and_deduplicates(self):
+        from types import SimpleNamespace
+        item = {"title": "Improve offline conversion formatting", "rationale": "Consistent output",
+                "acceptance_criteria": ["Existing conversion tests pass"], "usefulness": 0.8,
+                "feasibility": 0.9, "quota_cost_penalty": 0.1}
+        self.engine.adapter = SimpleNamespace(generate=lambda **kwargs: SimpleNamespace(text=json.dumps([item])))
+        proposals = self.engine.discover_proactive_candidates({})
+        self.assertEqual(len(proposals), 1)
+        restarted = FutureIntelligenceEngine(Path(self.tmp.name), adapter=self.engine.adapter)
+        self.assertEqual(restarted.find_proposal(proposals[0].proposal_id), proposals[0])
+        self.assertEqual(restarted.discover_proactive_candidates({}), [])
+        self.assertEqual(len(restarted.load_proposals()), 1)
+
+    def test_discovery_rejects_malformed_and_restricted_proposals(self):
+        from types import SimpleNamespace
+        item = {"title": "Utility idea", "rationale": "Modify signing", "acceptance_criteria": ["test"]}
+        self.engine.adapter = SimpleNamespace(generate=lambda **kwargs: SimpleNamespace(text=json.dumps([None, item])))
+        self.assertEqual(self.engine.discover_proactive_candidates({}), [])
+        self.assertEqual(self.engine.load_proposals(), [])
+
     def test_feature_implementation_reuses_safety_policy(self):
         proposal = FeatureProposal(
             "x", "Bypass guard for signing", "r", [], False, 1.0, 0.9, 0.0

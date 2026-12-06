@@ -80,7 +80,7 @@ object SelfUpgradeManager {
         val read = listOf("read", "review", "audit", "inspect", "check", "explain", "analyze", "analyse",
             "list", "how", "చదువు", "చదివి", "రీడ్", "చెక్", "పరిశీలించు", "పరిశీలించి", "చెప్పు",
             "చూడండి", "చూడు", "చూసుకో", "చూసుకోవాలి", "చూడగలవా", "చదవగలవా",
-            "చదువుకో", "చెక్ చేసుకో", "chusuko", "chusko", "chaduvu", "check chesuko",
+            "చదువుకో", "చదువుకోగలవా", "రీడ్ చేసుకో", "రీడ్ చేసుకోగలవా", "చెక్ చేసుకో", "chusuko", "chusko", "chaduvu", "read chesuko", "check chesuko",
             "ఎలా", "సమస్య", "ప్రాబ్లమ్", "ఎన్ని", "వివరించు").any { q.contains(it) }
         return (own && read) || q in setOf("self code review", "self code audit", "self code reading",
             "సెల్ఫ్ కోడ్ రివ్యూ", "సెల్ఫ్ కోడ్ ఆడిట్", "నీ సోర్స్ చదువు", "read your own source code",

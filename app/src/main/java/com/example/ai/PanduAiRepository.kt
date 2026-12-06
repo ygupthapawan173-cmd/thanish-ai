@@ -432,6 +432,7 @@ class PanduAiRepository(
     }
 
     internal fun requiresCommandRouting(prompt: String, @Suppress("UNUSED_PARAMETER") preferNativeSearch: Boolean = false): Boolean {
+        if (JarvisCapabilityManifest.engineeringAnswer(prompt, settingsProvider().languageTag) != null) return true
         if (CodingRequestPolicy.isCodingRequest(prompt) || CodingRequestPolicy.selfCodingAction(prompt) != null) return true
         if (SmartAiTaskRouter.fridayResearchRequest(prompt) ||
             com.example.cognitive.AssistantSelection.parseCommand(prompt) != null ||
@@ -572,10 +573,11 @@ class PanduAiRepository(
         val te = MasterAiBrain.detectResponseLanguage(command, settings.languageTag) == "te-IN"
         fun message(en: String, telugu: String) = if (te) telugu else en
         val action = CodingRequestPolicy.selfCodingAction(command)
+        val feature = CodingRequestPolicy.featureProposalRequest(command)
         val draft = CodingRequestPolicy.codeDraftAllowed(command)
         if (hasImage || (action == null && !draft)) return message(
-            "Say Self coding: followed by the exact JARVIS bug. The current reviewed runner supports approved utility proposals only; general coding and images are not supported.",
-            "సెల్ఫ్ కోడింగ్ అని చెప్పి జార్విస్ బగ్ వివరించండి. ప్రస్తుత రన్నర్ అనుమతించిన యుటిలిటీ ప్యాచ్లకు మాత్రమే పరిమితం.")
+            "Say Self coding: for an approved utility repair, AI review your code for analysis, or Add feature: for a read-only development proposal. Images are not supported by this coding route.",
+            "యుటిలిటీ బగ్ కోసం Self coding:, విశ్లేషణ కోసం AI review your code, కొత్త ఫీచర్ కోసం Add feature: అని చెప్పండి. ఈ coding routeలో images అందుబాటులో లేవు.")
         if (!allowed() || !actionExecutor.foregroundActionAllowed()) return message(
             "Unlock JARVIS to authorize this coding task.", "కోడింగ్ పని కోసం ఫోన్ అన్‌లాక్ చేయండి.")
         val token = settingsProvider().evolutionActionsToken
@@ -590,7 +592,12 @@ class PanduAiRepository(
             "Coding authorization changed; no task dispatched.", "కోడింగ్ అనుమతి మారింది; పని పంపలేదు.")
         val reviewSource = CodingRequestPolicy.sourceAnalysisTarget(command)
         val result = when (action) {
-            CodingRequestPolicy.SelfCodingAction.SUBMIT -> if (reviewSource != null) {
+            CodingRequestPolicy.SelfCodingAction.SUBMIT -> if (feature != null) {
+                codingDispatch.submit(token,
+                    "Read-only feature development proposal. Requirement: " + feature +
+                        ". Identify relevant inspected files, architecture, acceptance criteria, suggested code changes, regression tests, risks and rollback. Do not modify or execute code. Preserve protected voice, permissions, credentials and signing. Answer in " + (if (te) "Telugu" else "English") + ".",
+                    com.example.autonomous.CodingDispatchPolicy.REPOSITORY_OVERVIEW)
+            } else if (reviewSource != null) {
                 codingDispatch.submit(token,
                     "Read-only AI source analysis: identify evidenced defects, cite file and line, suggest minimal corrections and regression tests. Do not modify source. Answer in " + (if (te) "Telugu" else "English") + ".",
                     reviewSource)
@@ -609,6 +616,10 @@ class PanduAiRepository(
 
     suspend fun answerBackgroundQuestion(prompt: String, allowExplicitLocal: () -> Boolean = { false }, onSpeechPartial: (String) -> Unit = {}): Result<BackgroundSearchReply> = withContext(Dispatchers.IO) {
         val localSettings = settingsProvider()
+        JarvisCapabilityManifest.engineeringAnswer(prompt,
+            MasterAiBrain.detectResponseLanguage(prompt, localSettings.languageTag))?.let {
+            return@withContext Result.success(BackgroundSearchReply(it, nativeWebReply = true, offlineSpeechOnly = true))
+        }
         // Background voice uses the same hard coding ban as foreground and Live routes.
         if (CodingRequestPolicy.isCodingRequest(prompt) || CodingRequestPolicy.selfCodingAction(prompt) != null) {
             return@withContext Result.success(BackgroundSearchReply(
@@ -773,6 +784,14 @@ class PanduAiRepository(
         if (fastVoice) OmegaSupremeOrchestrator.recordVoiceInput() else OmegaSupremeOrchestrator.recordTextInput()
         val s = settingsProvider()
         val started = System.currentTimeMillis()
+        if (attachedImageBase64.isNullOrBlank()) {
+            JarvisCapabilityManifest.engineeringAnswer(userMessage,
+                MasterAiBrain.detectResponseLanguage(userMessage, s.languageTag))?.let {
+                return@withContext Result.success(AgentReplyResult(replyText = it,
+                    usedModel = "local-capability-inventory", providerUsed = "JARVIS capability inventory",
+                    intelligenceMode = IntelligenceMode.SMART, nativeWebReply = true, offlineSpeechOnly = true))
+            }
+        }
         // Coding must be routed before read-only source review, research and Gemini.
         if (CodingRequestPolicy.isCodingRequest(userMessage) || CodingRequestPolicy.selfCodingAction(userMessage) != null) {
             lastBrainPlan = null

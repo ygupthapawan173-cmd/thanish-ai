@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import os
 import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -50,10 +52,17 @@ class FutureIntelligenceEngine:
         return [FeatureProposal(**item) for item in raw]
 
     def save_proposals(self, proposals: List[FeatureProposal]) -> None:
-        self.proposals_file.write_text(
-            json.dumps([asdict(p) for p in proposals], indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        # Persist before exposing IDs to the supervisor queue; atomic replacement
+        # prevents an interrupted write from leaving a partial proposal record.
+        tmp = self.proposals_file.with_suffix(".json.tmp")
+        try:
+            with tmp.open("w", encoding="utf-8") as handle:
+                json.dump([asdict(p) for p in proposals], handle, indent=2, ensure_ascii=False, allow_nan=False)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp, self.proposals_file)
+        finally:
+            tmp.unlink(missing_ok=True)
 
     def register_owner_command(self, command_text: str) -> FeatureProposal:
         clean_cmd, injection_findings = sanitize_untrusted_text(command_text, max_chars=2000)
@@ -95,7 +104,9 @@ class FutureIntelligenceEngine:
             f"Sample modules: {json.dumps(list(codebase_summary.get('symbols', {}).keys())[:40])}"
         )
         resp = self.adapter.generate(system_instruction=sys_prompt, user_prompt=user_prompt, temperature=0.2, max_output_tokens=1500)
-        clean_json, _ = sanitize_untrusted_text(resp.text, max_chars=6000)
+        clean_json, findings = sanitize_untrusted_text(resp.text, max_chars=6000)
+        if findings or len(resp.text) > 6000:
+            return []
         clean_json = re.sub(r"^```(?:json)?\s*", "", clean_json.strip())
         clean_json = re.sub(r"\s*```$", "", clean_json)
         try:
@@ -105,24 +116,44 @@ class FutureIntelligenceEngine:
         if not isinstance(parsed, list):
             return []
 
+        existing = {p.proposal_id: p for p in self.load_proposals()}
         discovered: List[FeatureProposal] = []
+        def score(item, key, default):
+            value = item.get(key, default)
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError("Invalid score")
+            if not math.isfinite(value):
+                raise ValueError("Non-finite score")
+            return max(0.0, min(1.0, float(value)))
+
         for item in parsed[:2]:
-            title = str(item.get("title", "")).strip()
-            if not title or RESTRICTED_KEYWORDS.search(title):
+            if not isinstance(item, dict):
+                continue
+            title = item.get("title")
+            rationale = item.get("rationale")
+            criteria = item.get("acceptance_criteria")
+            if not isinstance(title, str) or not isinstance(rationale, str) or not isinstance(criteria, list):
+                continue
+            title = title.strip()
+            if not title or len(title) > 120 or not rationale.strip() or len(rationale) > 500:
+                continue
+            if not criteria or len(criteria) > 5 or any(not isinstance(c, str) or not c.strip() or len(c) > 240 for c in criteria):
+                continue
+            if RESTRICTED_KEYWORDS.search(" ".join([title, rationale, *criteria])):
                 continue
             pid = "auto-" + hashlib.sha256(title.lower().encode("utf-8")).hexdigest()[:12]
-            discovered.append(
-                FeatureProposal(
-                    proposal_id=pid,
-                    title=title[:120],
-                    rationale=str(item.get("rationale", ""))[:500],
-                    acceptance_criteria=[str(x) for x in item.get("acceptance_criteria", [])][:5],
-                    from_owner_command=False,
-                    usefulness=max(0.0, min(1.0, float(item.get("usefulness", 0.5)))),
-                    feasibility=max(0.0, min(1.0, float(item.get("feasibility", 0.5)))),
-                    quota_cost_penalty=max(0.0, min(1.0, float(item.get("quota_cost_penalty", 0.2)))),
-                )
-            )
+            if pid in existing:
+                continue
+            try:
+                proposal = FeatureProposal(pid, title, rationale, criteria, False,
+                    score(item, "usefulness", 0.5), score(item, "feasibility", 0.5),
+                    score(item, "quota_cost_penalty", 0.2))
+            except ValueError:
+                continue
+            existing[pid] = proposal
+            discovered.append(proposal)
+        if discovered:
+            self.save_proposals(list(existing.values()))
         return discovered
 
     def find_proposal(self, proposal_id: str) -> Optional[FeatureProposal]:

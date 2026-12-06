@@ -24,6 +24,31 @@ internal object JarvisCapabilityManifest {
         module("Utilities", "స్థానిక సాధనాలు", "Capability inventory|Arithmetic|Unit conversions|Expense export", "Alarms|Scheduled routines|Notification handling|Bounded offline reference Q&A|Bounded manual voice macros", "Dynamic verified extension registry")
     )
     private val questions = setOf("what features do you have", "what are your features", "list your capabilities", "what can you do", "list your features", "నీలో ఏమేమి ఫీచర్లు ఉన్నాయి", "నువ్వు ఏమేమి చేయగలవు", "నీ ఫీచర్లు చెప్పు", "నీ సామర్థ్యాలు చెప్పు", "neelo ememi features unnayi", "nuvvu ememi cheyagalavu", "nee features cheppu")
+    private fun engineeringQuestion(raw: String): Boolean {
+        if (raw.length !in 3..240 || !SmartActionPolicy.permits(raw)) return false
+        val q = com.example.voice.HandsFreeWakePolicy.commandAfterWake(raw)
+            .lowercase(Locale.ROOT).replace(Regex("[\\u200C\\u200D]"), "")
+            .replace(Regex("^(?:jarvis|friday|జార్విస్|ఫ్రైడే)[,:\\s]+"), "")
+            .trim().trimEnd('?', '.', '!').trim().replace(Regex("\\s+"), " ")
+        return q in setOf("can you read your own code", "can you read your code",
+            "can you read your own source code", "can you add new features",
+            "can you add features to yourself", "can you implement new features",
+            "do you have self coding", "do you have self development", "can you improve yourself",
+            "నీ కోడ్ నువ్వు రీడ్ చేసుకోగలవా", "నీ కోడ్ నువ్వు చదవగలవా",
+            "నీ కోడ్ నువ్వు చదువుకోగలవా", "నీ కోడ్ నువ్వు రీడ్ చేసుకోగలవు",
+            "ఏదైనా ఫీచర్ యాడ్ చేసుకోగలవా", "కొత్త ఫీచర్ యాడ్ చేసుకోగలవా",
+            "నీకు సెల్ఫ్ కోడింగ్ ఉందా", "నీలో సెల్ఫ్ కోడింగ్ ఉందా",
+            "నీకు ఫీచర్ యాడ్ చేసుకునే సామర్థ్యం ఉందా", "nee code nuvvu read chesukogalava",
+            "new feature add chesukogalava")
+    }
+
+    internal fun engineeringAnswer(raw: String, locale: String): String? {
+        if (!engineeringQuestion(raw)) return null
+        return if (locale.startsWith("te"))
+            "అవును. నా GitHub సోర్స్ ఇండెక్స్ చదవగలను; ఒక్క రివ్యూలో గరిష్ఠంగా మూడు ఫైళ్లు పరిశీలిస్తాను. AI review your code అని అడిగితే అధీకృత free coding runner ద్వారా పరిమిత AI విశ్లేషణ చేయగలను. కొత్త ఫీచర్ కోసం Add feature: అని చెప్పి వివరించండి; source ఆధారంగా development proposal తయారు చేస్తాను. అమలు, tests, signed update ఇంకా విడిగా అవసరం. స్వయంగా ఏ ఫైల్‌నైనా మార్చే సామర్థ్యం లేదు. GitHub Actions token మరియు runner provider అవసరం."
+        else "Yes. I can index my GitHub source and inspect up to three files per local review. Say AI review your code for bounded AI analysis through an authorized free coding runner. Say Add feature: followed by your requirement for a source-backed development proposal. Implementation, tests and signed delivery are separate. Unrestricted self-modification is not supported. Cloud tasks require an Actions token and an authorized runner provider."
+    }
+
     internal fun isRequest(raw: String): Boolean {
         if (raw.length !in 3..200) return false
         val q = raw.trim().lowercase(Locale.ROOT).replace(Regex("^(?:(?:hey |hi )?jarvis|హే జార్విస్|జార్విస్)[, :]+"), "")

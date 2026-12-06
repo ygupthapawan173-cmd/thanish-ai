@@ -183,6 +183,31 @@ class CodingProviderNetworkTest {
     }
 
     @Test
+    fun `natural engineering capability questions are answered locally without dispatch`() {
+        for (q in listOf("Can you read your own code?", "Can you add new features?",
+            "నీ కోడ్ నువ్వు రీడ్ చేసుకోగలవా?", "కొత్త ఫీచర్ యాడ్ చేసుకోగలవా?")) {
+            assertNotNull(com.example.ai.JarvisCapabilityManifest.engineeringAnswer(q, "te-IN"))
+            assertNull(CodingRequestPolicy.selfCodingAction(q))
+        }
+        assertNull(com.example.ai.JarvisCapabilityManifest.engineeringAnswer("do not add feature", "en-IN"))
+    }
+
+    @Test
+    fun `feature requests are distinct from repair and general code drafts`() {
+        val commands = listOf("Add feature: offline calculator", "Add an offline calculator to your app",
+            "నీ యాప్ లో ఆఫ్లైన్ కాలిక్యులేటర్ ఫీచర్ యాడ్ చేయి")
+        for (q in commands) {
+            assertNotNull(q, CodingRequestPolicy.featureProposalRequest(q))
+            assertEquals(CodingRequestPolicy.SelfCodingAction.SUBMIT, CodingRequestPolicy.selfCodingAction(q))
+            assertFalse(CodingRequestPolicy.codeDraftAllowed(q))
+        }
+        for (q in listOf("do not add feature: offline calculator", "Can you add new features?",
+            "Add feature:", "what if add feature: test", "write a kotlin function")) {
+            assertNull(q, CodingRequestPolicy.featureProposalRequest(q))
+        }
+    }
+
+    @Test
     fun `Gemini autosave rejects partial standard keys and whitespace`() {
         val policy = com.example.data.ApiSlotSelectionPolicy
         val complete = "AIza" + "a".repeat(35)
