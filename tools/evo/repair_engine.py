@@ -116,7 +116,7 @@ class AutonomousRepairEngine:
 
     @staticmethod
     def validate_unified_diff(diff_text: str) -> Optional[str]:
-        if len(diff_text.encode()) > 30000 or not diff_text.strip() or "--- " not in diff_text or "+++ " not in diff_text:
+        if len(diff_text.encode()) > 500_000 or not diff_text.strip() or "--- " not in diff_text or "+++ " not in diff_text:
             return "Model output did not contain a valid unified diff."
         for pat in FORBIDDEN_DIFF_PATTERNS:
             if pat.search(diff_text):

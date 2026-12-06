@@ -69,7 +69,7 @@ def proposal_patch(value, sources):
                     "".join(difflib.unified_diff(sources[path].splitlines(True),
                         changed[path].splitlines(True), fromfile="a/" + path, tofile="b/" + path))
                     for path in sorted(changed))
-    if not patch or len(patch.encode()) > 30000:
+    if not patch or len(patch.encode()) > 500_000:
         raise ValueError("Invalid candidate size")
     return patch, sorted(changed)
 

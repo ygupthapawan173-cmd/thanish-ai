@@ -11,7 +11,7 @@ val evoReportUrl = (System.getenv("EVO_REPORT_URL")
     ?: "").trim()
 // One monotonic V1000 version per workflow run; reruns keep the same code.
 // Local builds without CI metadata use the next integration build version.
-val finalRunNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: System.getenv("JARVIS_FINAL_RUN_NUMBER") ?: "478").let { raw ->
+val finalRunNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: System.getenv("JARVIS_FINAL_RUN_NUMBER") ?: "479").let { raw ->
     require(raw.matches(Regex("[1-9][0-9]{0,9}"))) { "Invalid final QA run number" }
     raw.toLong().also { require(it <= 2099999000L) { "Android version code limit exceeded" } }
 }
@@ -120,6 +120,10 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+    implementation("androidx.camera:camera-core:1.5.0")
+    implementation("androidx.camera:camera-camera2:1.5.0")
+    implementation("androidx.camera:camera-lifecycle:1.5.0")
+    implementation("androidx.camera:camera-view:1.5.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.savedstate:savedstate-ktx:1.2.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")

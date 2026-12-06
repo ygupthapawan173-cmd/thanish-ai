@@ -255,6 +255,9 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         }
     )
 
+    val foregroundLiveState = geminiLiveEngine.state
+    fun sendLiveVisionFrame(jpeg: ByteArray): Boolean = geminiLiveEngine.sendVisionFrame(jpeg)
+
     private val _uiState = MutableStateFlow(PanduUiState())
     val uiState: StateFlow<PanduUiState> = _uiState.asStateFlow()
 
@@ -282,6 +285,14 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     init {
         slotManager.syncPrimarySettingsToSlots()
         refreshLocalAck()
+        viewModelScope.launch(engineHandler) {
+            AgentHudBus.isAppInForeground.collectLatest { active ->
+                val settings = preferences.settings.value
+                if (active && settings.automaticDiagnostics && actionExecutor.foregroundActionAllowed()) {
+                    com.example.security.CrashSelfRepairHandler.submitPending(appContext, codingBridge, settings.evolutionActionsToken)
+                }
+            }
+        }
         viewModelScope.launch(engineHandler) {
             AgentHudBus.isAppInForeground.collectLatest { active ->
                 if (active) while (AgentHudBus.isAppInForeground.value) {

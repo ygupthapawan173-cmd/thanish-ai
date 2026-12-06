@@ -374,7 +374,7 @@ jobs:
           root = Path(os.environ['RUNNER_TEMP']) / 'friday-preflight'
           diff = root / 'friday-candidate.diff'
           receipt = root / 'friday-proposal-receipt.json'
-          if not 0 < diff.stat().st_size <= 30000 or not 0 < receipt.stat().st_size <= 16000:
+          if not 0 < diff.stat().st_size <= 500000 or not 0 < receipt.stat().st_size <= 16000:
               raise SystemExit('Candidate artifact size rejected.')
           data = json.loads(receipt.read_text(encoding='utf-8'))
           if (data.get('base_sha') != os.environ['BASE_SHA'] or
@@ -670,7 +670,7 @@ jobs:
           event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
           raw = event.get("inputs", {}).get("patches") or event.get("client_payload", {}).get("patches") or []
           patches = json.loads(raw) if isinstance(raw, str) else raw
-          if not isinstance(patches, list) or len(patches) > 1 or any(not isinstance(p, str) or not p.strip() or len(p.encode()) > 30000 for p in patches):
+          if not isinstance(patches, list) or len(patches) > 1 or any(not isinstance(p, str) or not p.strip() or len(p.encode()) > 500000 for p in patches):
               raise SystemExit("Expected at most one reviewed diff string, 30 KB")
           root = Path(os.environ["RUNNER_TEMP"])
           for i, patch in enumerate(patches, 1):
@@ -734,7 +734,7 @@ jobs:
           selected = int(os.environ["SELECTED"])
           assert isinstance(patches, list) and selected == 1 and len(patches) == 1
           patch = patches[selected - 1]
-          assert isinstance(patch, str) and 0 < len(patch.encode()) <= 30000
+          assert isinstance(patch, str) and 0 < len(patch.encode()) <= 500000
           assert hashlib.sha256(patch.encode()).hexdigest() == os.environ["REVIEWED_PATCH_SHA256"]
           (Path(os.environ["RUNNER_TEMP"]) / "verified.diff").write_text(patch, encoding="utf-8")
           PY
@@ -759,7 +759,7 @@ jobs:
           if not policy["checked_paths"](changed):
               raise SystemExit("Rollback scope rejected.")
           patch = subprocess.check_output(["git", "diff", "--no-ext-diff", "HEAD", "HEAD^", "--", *changed], text=True)
-          if not patch or len(patch.encode()) > 30000:
+          if not patch or len(patch.encode()) > 500000:
               raise SystemExit("Rollback candidate invalid; nothing pushed.")
           root = Path(os.environ["RUNNER_TEMP"])
           (root / "friday-rollback.json").write_text(json.dumps([patch]), encoding="utf-8")

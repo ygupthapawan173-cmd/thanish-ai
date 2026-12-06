@@ -78,6 +78,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -100,6 +107,31 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
     val reduced = LocalReducedRendering.current
     val tabState = rememberSaveableStateHolder()
     val haptic = LocalHapticFeedback.current
+    val foregroundLive by viewModel.foregroundLiveState.collectAsState()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var liveCameraOpen by remember { mutableStateOf(false) }
+    val liveCameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted && viewModel.foregroundLiveState.value.isConnected && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) liveCameraOpen = true
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_PAUSE) liveCameraOpen = false }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(foregroundLive.isConnected, uiState.currentTab) {
+        if (!foregroundLive.isConnected || uiState.currentTab != JarvisTab.VOICE) liveCameraOpen = false
+    }
+    if (liveCameraOpen && foregroundLive.isConnected && uiState.currentTab == JarvisTab.VOICE) {
+        AlertDialog(onDismissRequest = { liveCameraOpen = false },
+            title = { Text("Live camera · 1 FPS") },
+            text = { Column {
+                Text("Visible camera frames are sent to the connected Gemini Live session. Stop to end sharing.")
+                com.example.ui.components.OmegaLiveCameraPreview(onFrame = { jpeg ->
+                    liveCameraOpen && viewModel.sendLiveVisionFrame(jpeg)
+                }, onFailure = { liveCameraOpen = false })
+            } },
+            confirmButton = { TextButton(onClick = { liveCameraOpen = false }) { Text("Stop camera") } })
+    }
     BackHandler(enabled = uiState.currentTab != JarvisTab.HOME) {
         viewModel.navigateBack()
     }
@@ -178,6 +210,12 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                 }
             }
 
+            }
+            if (uiState.currentTab == JarvisTab.VOICE && foregroundLive.isConnected) {
+                TextButton(onClick = {
+                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) liveCameraOpen = true
+                    else liveCameraPermission.launch(Manifest.permission.CAMERA)
+                }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Start Live Camera (shares frames with Gemini)") }
             }
             // Keep direct device-action feedback; avoid routine global status popups.
             uiState.statusBanner?.takeIf { uiState.currentTab == JarvisTab.CONTROL }?.let { banner ->

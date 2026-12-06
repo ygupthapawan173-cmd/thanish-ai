@@ -78,6 +78,7 @@ object CrashRecoveryHandler {
                     val entry = sanitize(CrashLogEntry(stamp(), thread.name,
                         throwable.javaClass.name + ": " + throwable.message.orEmpty(), throwable.stackTraceToString()))
                     writeFatalSnapshot(ctx, entry)
+                    runCatching { CrashSelfRepairHandler.capture(ctx, throwable) }
                 }
             } catch (_: Throwable) {
                 // Best effort only: never prevent Android's fatal exception handling.
@@ -235,6 +236,7 @@ object CrashRecoveryHandler {
         File(ctx.filesDir, LOG_FILE).delete()
         File(ctx.filesDir, LAST_FILE).delete()
         AtomicFile(File(ctx.filesDir, FATAL_FILE)).delete()
+        CrashSelfRepairHandler.clear(ctx)
         ctx.getSharedPreferences("diagnostic_exit_cursor", Context.MODE_PRIVATE).edit()
             .putLong("timestamp", System.currentTimeMillis()).apply()
         _attempts.value = emptyList()
