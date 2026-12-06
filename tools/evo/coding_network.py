@@ -757,6 +757,10 @@ class CodingNetwork:
             "latency_ms": response.latency_ms,
         }
 
+    def probe_all(self) -> List[Dict[str, object]]:
+        """Probe every automated provider that has credentials; never invent a result."""
+        return [self.probe(provider) for provider in self.providers if provider.automated]
+
     def status(self) -> Dict[str, object]:
         now = self.clock()
         return {
@@ -785,16 +789,37 @@ def main() -> None:
     parser.add_argument("--status", action="store_true")
     parser.add_argument("--discover", metavar="PROVIDER")
     parser.add_argument("--probe", metavar="PROVIDER")
+    parser.add_argument("--probe-all", action="store_true", help="Probe each automated provider with a configured key")
     parser.add_argument("--state-dir", default=os.environ.get("EVO_STATE_DIR", ""))
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
 
-    if not (args.status or args.discover or args.probe):
-        parser.error("pass --status, --discover PROVIDER or --probe PROVIDER")
+    if not (args.status or args.discover or args.probe or args.probe_all):
+        parser.error("pass --status, --discover PROVIDER, --probe PROVIDER or --probe-all")
 
     network = CodingNetwork(Path(args.state_dir) if args.state_dir else None)
     if args.status:
         print(json.dumps(network.status(), indent=2))
+        return
+    if args.probe_all:
+        results = network.probe_all()
+        print(json.dumps({"probes": results}, indent=2))
+        failures = [r for r in results if r.get("status") == "PROBE_FAILED"]
+        for result in results:
+            status = result.get("status")
+            if status == "NO_CREDENTIALS":
+                print(f"::notice::{result['provider']} has no configured credential; connectivity is BLOCKED.")
+            elif status == "MANUAL_ONLY":
+                print(f"::notice::{result['provider']} is manual-only.")
+            elif status == "NO_FREE_MODEL":
+                print(f"::warning::{result['provider']} has no registered free model; run discovery before probing.")
+            elif status == "CREDENTIAL_REJECTED":
+                print(f"::warning::{result['provider']} rejected its credential (HTTP {result.get('http_status')}).")
+        if failures:
+            print(f"::error::Live provider probe failed for {len(failures)} provider(s).")
+            sys.exit(1)
+        if not any(r.get("live") for r in results):
+            print("::notice::No free coding provider was live-verified; coding stays credential-blocked.")
         return
     slug = args.discover or args.probe
     provider = PROVIDERS_BY_SLUG.get(slug or "")

@@ -735,6 +735,21 @@ class PanduAiRepository(
                     nativeWebReply = true, intelligenceMode = IntelligenceMode.DEEP)
             }
         }
+        // Strict ban: coding generation never consumes Gemini conversation quota.
+        if (attachedImageBase64.isNullOrBlank() && CodingRequestPolicy.isCodingRequest(userMessage)) {
+            lastBrainPlan = null
+            lastRouteResult = null
+            onActivityChange(AiActivityState.THINKING, "Routing coding to the free network")
+            return@withContext Result.success(AgentReplyResult(
+                replyText = CodingRequestPolicy.refusal(s.languageTag),
+                usedModel = "coding-network-policy",
+                providerUsed = "Free coding network (authorized runner)",
+                intelligenceMode = IntelligenceMode.SMART,
+                latencyMs = (System.currentTimeMillis() - started).coerceAtLeast(0L),
+                nativeWebReply = true,
+                offlineSpeechOnly = true
+            ))
+        }
         if (attachedImageBase64.isNullOrBlank()) {
             SmartAiTaskRouter.explicitExpenseQuery(userMessage)?.let { query ->
                 val requestJob = coroutineContext[kotlinx.coroutines.Job]

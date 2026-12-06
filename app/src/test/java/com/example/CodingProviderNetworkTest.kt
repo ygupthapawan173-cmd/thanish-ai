@@ -3,6 +3,7 @@ package com.example
 import com.example.ai.CodingAccess
 import com.example.ai.CodingProviderCatalog
 import com.example.ai.CodingProviderPolicy
+import com.example.ai.CodingRequestPolicy
 import com.example.ai.CodingSupport
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -92,6 +93,30 @@ class CodingProviderNetworkTest {
         assertNotNull(CodingProviderPolicy.validateKey("has space in key"))
         assertNotNull(CodingProviderPolicy.validateKey("k".repeat(513)))
         assertNull(CodingProviderPolicy.validateKey("sk-valid-key-123456"))
+    }
+
+    @Test
+    fun `coding generation is blocked from the Gemini conversation path`() {
+        assertTrue(CodingRequestPolicy.GEMINI_CODING_PROHIBITED)
+        assertTrue(CodingRequestPolicy.isCodingRequest("write a kotlin function to parse json"))
+        assertTrue(CodingRequestPolicy.isCodingRequest("Hey JARVIS, implement this feature in Python"))
+        assertTrue(CodingRequestPolicy.isCodingRequest("fix this bug: the api returns 500"))
+        assertTrue(CodingRequestPolicy.isCodingRequest("refactor the gradle module"))
+    }
+
+    @Test
+    fun `conversation review and release intents are not coding`() {
+        assertFalse(CodingRequestPolicy.isCodingRequest("what is kotlin?"))
+        assertFalse(CodingRequestPolicy.isCodingRequest("read your code and explain the wake pipeline"))
+        assertFalse(CodingRequestPolicy.isCodingRequest("upgrade yourself"))
+        assertFalse(CodingRequestPolicy.isCodingRequest("check for updates"))
+        assertFalse(CodingRequestPolicy.isCodingRequest("how does the microphone lease work?"))
+    }
+
+    @Test
+    fun `coding refusal is localized and never claims Gemini work`() {
+        assertTrue(CodingRequestPolicy.refusal("te-IN").contains("Gemini"))
+        assertTrue(CodingRequestPolicy.refusal("en-IN").contains("not sent to Gemini"))
     }
 
     @Test

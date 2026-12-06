@@ -145,6 +145,37 @@ def check_protected(root: Path, report: Report, base: str) -> None:
     report.check("mic_lease_present", (root / "app/src/main/java/com/example/voice/MicLease.kt").exists())
 
 
+def check_hardening(root: Path, report: Report) -> None:
+    policy = read(root, "app/src/main/java/com/example/ai/CodingRequestPolicy.kt")
+    report.check("android_gemini_coding_ban", "GEMINI_CODING_PROHIBITED = true" in policy,
+                 "coding-request policy marker")
+    repository = read(root, "app/src/main/java/com/example/ai/PanduAiRepository.kt")
+    report.check("coding_ban_enforced", "CodingRequestPolicy.isCodingRequest" in repository,
+                 "repository routes coding away from Gemini")
+    report.check("shared_intelligence_core",
+                 "personaInstruction" in repository
+                 and not (root / "app/src/main/java/com/example/ai/FridayAiRepository.kt").exists()
+                 and not (root / "app/src/main/java/com/example/ai/JarvisAiRepository.kt").exists(),
+                 "one repository serves both personas")
+
+    workflow = read(root, ".github/workflows/autonomous-evolution.yml")
+    report.check("gemini_coding_probe_removed", "ai_adapter --probe" not in workflow,
+                 "Gemini probe must not gate coding CI")
+    report.check("free_provider_probe_wired", "coding_network --probe-all" in workflow,
+                 "authorized free-provider probes")
+
+    network = read(root, "tools/evo/coding_network.py")
+    report.check("quota_tracking",
+                 all(token in network for token in ("class QuotaLedger", "observe_retry_after", "can_spend", "window_day")),
+                 "quota, reset and cooldown tracking")
+    report.check("probe_all_available", "def probe_all" in network)
+
+    settings = read(root, "app/src/main/java/com/example/ui/SettingsScreen.kt")
+    report.check("automatic_encrypted_save",
+                 "store.saveKey(provider.slug, draft)" in settings and "LaunchedEffect(draft" in settings,
+                 "debounced auto-save without a Save button")
+
+
 def check_credentials(root: Path, report: Report) -> None:
     store = read(root, "app/src/main/java/com/example/data/CodingKeyStore.kt")
     report.check("keystore_encryption",
@@ -215,6 +246,7 @@ def main() -> int:
     report = Report()
     check_providers(root, report)
     check_gemini_coding(root, report)
+    check_hardening(root, report)
     check_protected(root, report, resolve_base(root, args.base))
     check_credentials(root, report)
     check_version(root, report)

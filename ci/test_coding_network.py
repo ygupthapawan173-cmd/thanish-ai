@@ -10,6 +10,7 @@ import urllib.error
 from pathlib import Path
 from unittest import mock
 
+from tools.evo.future_intelligence import FeatureProposal, FutureIntelligenceEngine
 from tools.evo.coding_network import (
     AccessMode,
     CodingBlocked,
@@ -261,11 +262,49 @@ class NetworkRoutingTest(unittest.TestCase):
         self.assertEqual(result["status"], "CREDENTIAL_REJECTED")
         self.assertFalse(result["live"])
 
+    def test_probe_all_never_invents_live_success(self):
+        net = self.network(FakeTransport(posts=[urllib.error.URLError("offline"), urllib.error.URLError("offline")]))
+        results = net.probe_all()
+        self.assertEqual({r["provider"] for r in results}, {p.slug for p in PROVIDERS if p.automated})
+        self.assertTrue(all(not r["live"] for r in results))
+        statuses = {r["status"] for r in results}
+        self.assertIn("NO_CREDENTIALS", statuses)
+        self.assertIn("PROBE_FAILED", statuses)
+
     def test_status_reports_zero_gemini_coding(self):
         status = self.network(FakeTransport()).status()
         self.assertFalse(status["gemini_coding_enabled"])
         self.assertFalse(status["paid_fallback_enabled"])
         self.assertEqual(len(status["providers"]), 11)
+
+
+class FeatureFlowTest(unittest.TestCase):
+    """The autonomous feature path must consume the coding network, not Gemini."""
+
+    def test_feature_implementation_uses_coding_network(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {
+            "KILO_API_KEY": "test-kilo", "NVIDIA_API_KEY": "",
+            "EVO_FREE_MODEL_ALLOWLIST": "",
+        }):
+            transport = FakeTransport(posts=[chat_ok("diff --git a/A.kt b/A.kt\n+// real")])
+            net = CodingNetwork(state_dir=Path(tmp), transport=transport, clock=lambda: 1_800_000_000.0)
+            net.register_model(KILO, "z-ai/glm-5:free")
+            engine = FutureIntelligenceEngine(Path(tmp), adapter=net)
+            proposal = FeatureProposal(
+                proposal_id="p1", title="Add compact status", rationale="owner request",
+                acceptance_criteria=["compiles"], from_owner_command=True,
+                usefulness=1.0, feasibility=0.9, quota_cost_penalty=0.1,
+            )
+            diff = engine.implement_feature(proposal, {"prioritized_files": ["app/src/main/java/com/example/A.kt"]})
+            self.assertTrue(diff.startswith("diff --git"))
+            self.assertEqual(len(transport.post_calls), 1)
+            self.assertIn("chat/completions", transport.post_calls[0][0])
+            self.assertNotIn("generativelanguage", transport.post_calls[0][0])
+
+    def test_default_feature_adapter_is_coding_network(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            engine = FutureIntelligenceEngine(Path(tmp))
+            self.assertIsInstance(engine.adapter, CodingNetwork)
 
 
 class SingleFlightTest(unittest.TestCase):
