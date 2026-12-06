@@ -58,6 +58,15 @@ class DailyTeluguReportGateTest {
     }
 
     @Test
+    fun configuredHourControlsDelivery() {
+        val atTen = LocalDateTime.of(2026, 12, 6, 10, 0)
+        assertFalse(TeluguReportGate.isDue(today, null, atTen, 11))
+        assertTrue(TeluguReportGate.isDue(today, null, atTen, 10))
+        val report = DailyTeluguReport.parse(payload())
+        assertFalse(TeluguReportGate.decide(report, today, atTen, null, false, false, 11).speak)
+    }
+
+    @Test
     fun schedulesNextDeliverWindowAtNineIst() {
         val ist = java.time.ZoneId.of("Asia/Kolkata")
         val beforeNine = java.time.ZonedDateTime.of(2026, 12, 6, 8, 0, 0, 0, ist)

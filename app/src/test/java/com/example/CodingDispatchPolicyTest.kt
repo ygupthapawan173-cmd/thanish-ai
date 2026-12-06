@@ -44,6 +44,14 @@ class CodingDispatchPolicyTest {
         assertFalse(CodingDispatchPolicy.cancelAllowed(CodingRunPhase.FAILED))
     }
 
+    @Test fun featureIntakeReportsQueueAcceptanceNotImplementation() {
+        val queued = snapshot(jobs = listOf("owner_feature_intake" to "success"), artifacts = emptyList())
+        assertEquals(CodingRunPhase.VERIFIED, CodingDispatchPolicy.phaseOf(queued, false))
+        assertTrue(CodingDispatchPolicy.summary(queued, false).contains("implementation pending"))
+        assertEquals(CodingRunPhase.FAILED, CodingDispatchPolicy.phaseOf(
+            queued.copy(jobs = listOf(com.example.autonomous.CodingJob("owner_feature_intake", "completed", "failure", null))), false))
+    }
+
     @Test fun successIsOnlyVerifiedWithJobsAndArtifacts() {
         assertEquals(CodingRunPhase.VERIFIED, CodingDispatchPolicy.phaseOf(snapshot(), false))
         // Missing compile/test job must not be reported as verified.

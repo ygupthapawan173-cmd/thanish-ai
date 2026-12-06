@@ -188,7 +188,7 @@ class FutureIntelligenceEngine:
         sys_prompt = (
             "You are a Principal Android & Kotlin Engineer on JARVIS V1000. "
             "Return ONLY a minimal unified git diff (`diff --git ...`) implementing the requested feature. "
-            "Rules: edit only the supplied existing utility files, preserve their public signatures and existing tests, "
+            "Rules: edit only the supplied existing non-privileged core files, preserve their public signatures and existing tests, "
             "never restore retired voice providers, never change permissions or signing, "
             "never weaken tests or CI guards."
         )

@@ -36,10 +36,15 @@ FORBIDDEN_DIFF_PATTERNS = [
 ]
 
 FILE_LINE_REGEX = re.compile(r"(app/src/[^\s:]+\.kt):(\d+)")
-# Keep automatic mutation within the same reviewed utility scope as Evolution CI.
+# Explicit non-privileged core allowlist. Voice, credentials, access control, routing authorization and CI remain outside mutation scope.
 REPAIR_PATHS = frozenset({
     "app/src/main/java/com/example/ai/FinancialPulseEngine.kt",
     "app/src/main/java/com/example/ai/OfflineUnitConverter.kt",
+    "app/src/main/java/com/example/ai/MasterIntelligenceCore.kt",
+    "app/src/main/java/com/example/ai/ModelCatalogPolicy.kt",
+    "app/src/main/java/com/example/data/RenderQuality.kt",
+    "app/src/main/java/com/example/ui/SettingsSearchPolicy.kt",
+    "app/src/main/java/com/example/control/VisionEncodingPolicy.kt",
 })
 SECRET_LIKE = re.compile(r"AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[0-9A-Za-z]{20,}|github_pat_[0-9A-Za-z_]{20,}|-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----|(?i:bearer\s+[A-Za-z0-9._~+/=-]{12,})")
 UNSAFE_ADDITION = re.compile(r"(?i)\b(?:java\.io|java\.net|java\.nio|kotlin\.io|okhttp3|android\.content|Runtime\.getRuntime|ProcessBuilder|Class\.forName|javaClass|System\.getenv|System\.getProperty|reflect|loadLibrary|exec\s*\(|File\s*\(|URL\s*\(|Socket\s*\()")
@@ -173,7 +178,7 @@ class AutonomousRepairEngine:
                 policy = runpy.run_path(str(self.repo_root / "ci/qa-recovery-policy.py"))
                 old = {rel: data.decode("utf-8") for rel, data in snapshots.items()}
                 new = {rel: (self.repo_root / rel).read_text(encoding="utf-8") for rel in paths}
-                policy["candidate_sources"]({"files": new}, old)
+                policy["candidate_sources"]({"files": new}, old, allowed_paths=REPAIR_PATHS)
             except (OSError, ValueError, UnicodeError, KeyError):
                 for rel, data in snapshots.items():
                     (self.repo_root / rel).write_bytes(data)
@@ -232,7 +237,7 @@ class AutonomousRepairEngine:
             response = self.adapter.generate(system_instruction=sys_prompt, user_prompt=user_prompt)
         except (CodingBlocked, CodingDisabled):
             return {"repaired": False, "stage": "BLOCKED", "reason": "No eligible free coding provider", "diagnosis": diag.category}
-        # Save only the two permitted files; preserve all unrelated worktree changes.
+        # Snapshot allowed source files; preserve unrelated worktree changes.
         originals = {rel: (self.repo_root / rel).read_bytes() for rel in REPAIR_PATHS
                      if (self.repo_root / rel).is_file() and not (self.repo_root / rel).is_symlink()}
         diff_text = self._extract_diff(response.text)

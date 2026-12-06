@@ -37,15 +37,16 @@ def validate_staged():
         raise SystemExit("Staged Kotlin source contract rejected.") from None
     return paths
 
-def candidate_sources(value, sources):
+def candidate_sources(value, sources, allowed_paths=REPAIR_FILES):
     if not isinstance(value, dict) or set(value) != {"files"} or not isinstance(value["files"], dict):
         raise ValueError("Expected files object")
     changed = value["files"]
-    if not checked_paths(list(changed)) or not set(changed) <= set(sources):
+    if not changed or not set(changed) <= set(allowed_paths) or not set(changed) <= set(sources):
         raise ValueError("Unexpected source target")
     result = {}
     for path, code in changed.items():
-        if not isinstance(code, str) or not code.startswith("package com.example.ai\n") or len(code.encode()) > 24000 or "\x00" in code or chr(96)*3 in code:
+        package = "package " + path.removeprefix("app/src/main/java/").rsplit("/", 1)[0].replace("/", ".") + "\n"
+        if not isinstance(code, str) or not code.startswith(package) or len(code.encode()) > (24000 if allowed_paths == REPAIR_FILES else 30000) or "\x00" in code or chr(96)*3 in code:
             raise ValueError("Invalid Kotlin source")
         old = sources[path]
         if re.findall(r"(?m)^\s*import\s+.*$", old) != re.findall(r"(?m)^\s*import\s+.*$", code):

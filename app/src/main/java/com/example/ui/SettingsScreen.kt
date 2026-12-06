@@ -208,6 +208,7 @@ fun SettingsTabScreen(
                     )
                 }
             }
+            item { DailyTeluguReportSettings() }
             item { CompactSettingsRow("API Connections", Icons.Rounded.Memory) { viewModel.openSettingsPage(0) } }
             item { CompactSettingsRow("Device Control", Icons.Rounded.Tune) { viewModel.navigateTo(JarvisTab.CONTROL) } }
             item { CompactSettingsRow("Accessibility & Permissions", Icons.Rounded.Notifications) { viewModel.openSettingsPage(4) } }
@@ -227,7 +228,7 @@ fun SettingsTabScreen(
                     CodingNetworkSection()
                 }
             }
-            1 -> item { VoicePreferencesSection(uiState, viewModel) }
+            1 -> item { VoicePreferencesSection(uiState, viewModel); DailyTeluguReportSettings() }
             2 -> item { ModelDiscoverySection(uiState, viewModel) }
             3 -> item { BackgroundBatterySection(uiState, viewModel) }
             4 -> item { MicPermissionCenter(uiState, viewModel) }
@@ -1262,5 +1263,27 @@ private fun AboutSection() {
         }
         if (licenses) Text("Vosk mobile English model: Apache 2.0. Offline wake uses local audio. Online commands need explicit cloud-audio consent.",
             color = OmegaColors.MutedSlate, modifier = Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp), fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun DailyTeluguReportSettings() {
+    val context = LocalContext.current.applicationContext
+    var config by remember { mutableStateOf(com.example.evo.TeluguReportScheduling.config(context)) }
+    fun save(value: com.example.evo.TeluguReportScheduling.Config) {
+        com.example.evo.TeluguReportScheduling.save(context, value)
+        config = value
+    }
+    Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("DAILY TELUGU VOICE REPORT", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        BrainToggleRow("Daily Telugu report", config.enabled) { save(config.copy(enabled = it)) }
+        if (config.enabled) {
+            Text("Delivery hour (IST): %02d:00".format(config.hour), color = OmegaColors.IceWhite, fontSize = 13.sp)
+            Slider(value = config.hour.toFloat(), onValueChange = { config = config.copy(hour = it.toInt().coerceIn(0, 23)) },
+                onValueChangeFinished = { save(config) }, valueRange = 0f..23f, steps = 22)
+            BrainToggleRow("Prefer verified remote report", config.preferRemote) { save(config.copy(preferRemote = it)) }
+            Text("Offline local status is available without an endpoint. Speech waits for unlock and an idle mic and respects privacy and silent mode.",
+                color = OmegaColors.MutedSlate, fontSize = 11.sp)
+        }
     }
 }

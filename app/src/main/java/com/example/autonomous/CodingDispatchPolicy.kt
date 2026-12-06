@@ -89,6 +89,7 @@ object CodingDispatchPolicy {
     const val REPO = "ygupthapawan173-cmd/thanish-ai"
     const val REPOSITORY_OVERVIEW = "repository-overview"
     const val CODE_DRAFT = "code-draft"
+    const val FEATURE_EXECUTE_PREFIX = "JARVIS_FEATURE_EXECUTE: "
     const val MAX_REVIEW_ARCHIVE_BYTES = 262_144
     const val MAX_REVIEW_JSON_BYTES = 65_536
     const val MAX_TASK_CHARS = 1200
@@ -139,6 +140,9 @@ object CodingDispatchPolicy {
         if (snapshot.event != "workflow_dispatch" || snapshot.branch != BRANCH ||
             !snapshot.headSha.matches(Regex("[a-f0-9]{40}"))) return CodingRunPhase.UNKNOWN
         val jobs = snapshot.jobs.associateBy { it.name }
+        if (!readOnly && jobs["owner_feature_intake"] != null) {
+            return if (jobs["owner_feature_intake"]?.conclusion == "success") CodingRunPhase.VERIFIED else CodingRunPhase.FAILED
+        }
         val propose = jobs["propose"] ?: return CodingRunPhase.UNKNOWN
         if (propose.conclusion != "success") return CodingRunPhase.FAILED
         if (!readOnly && (jobs[VERIFICATION_JOB]?.conclusion != "success" ||
@@ -172,7 +176,9 @@ object CodingDispatchPolicy {
         return when (phase) {
             CodingRunPhase.VERIFIED -> {
                 val artifacts = expectedArtifacts(readOnly).joinToString(", ")
-                if (readOnly) "$base · review artifact verified ($artifacts) · no code changed"
+                if (!readOnly && snapshot.jobs.any { it.name == "owner_feature_intake" })
+                    "$base · feature queue receipt accepted · implementation pending on isolated runner"
+                else if (readOnly) "$base · review artifact verified ($artifacts) · no code changed"
                 else "$base · compile + unit tests passed on ${snapshot.headSha.take(7)} · " +
                     "review artifact ready ($artifacts) · durable queue accepted · not installed on this device"
             }

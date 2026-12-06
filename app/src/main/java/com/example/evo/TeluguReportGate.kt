@@ -22,8 +22,8 @@ object TeluguReportGate {
     const val REASON_MIC_BUSY = "microphone_busy"
     const val REASON_SPEAK = "speak"
 
-    fun isDue(todayIst: LocalDate, lastSpokenDateIst: String?, nowIst: LocalDateTime): Boolean {
-        if (nowIst.hour < SCHEDULE_HOUR_IST) return false
+    fun isDue(todayIst: LocalDate, lastSpokenDateIst: String?, nowIst: LocalDateTime, hourIst: Int = SCHEDULE_HOUR_IST): Boolean {
+        if (nowIst.hour < hourIst.coerceIn(0, 23)) return false
         return lastSpokenDateIst != todayIst.toString()
     }
 
@@ -33,9 +33,10 @@ object TeluguReportGate {
         nowIst: LocalDateTime,
         lastSpokenDateIst: String?,
         deviceLocked: Boolean,
-        micBusy: Boolean
+        micBusy: Boolean,
+        hourIst: Int = SCHEDULE_HOUR_IST
     ): TeluguReportDecision {
-        if (nowIst.hour < SCHEDULE_HOUR_IST) return TeluguReportDecision(false, REASON_BEFORE_SCHEDULE)
+        if (nowIst.hour < hourIst.coerceIn(0, 23)) return TeluguReportDecision(false, REASON_BEFORE_SCHEDULE)
         if (lastSpokenDateIst == todayIst.toString()) return TeluguReportDecision(false, REASON_ALREADY_SPOKEN)
         if (report == null || report.spokenTeluguText.isBlank()) {
             return TeluguReportDecision(false, REASON_NO_REPORT)

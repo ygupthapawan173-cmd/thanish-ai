@@ -199,12 +199,13 @@ class ReleaseManager:
                         continue
                     if hashlib.sha256(task.encode()).hexdigest() != receipt.get("task_sha256"):
                         continue
+                    required = ("owner_feature_intake",) if receipt.get("mode") == "feature_execute" else ("propose", "proposal_preflight", "owner_queue_intake")
                     run = self._api_json(f"/repos/{repo_slug}/actions/runs/{run_id}")
                     if (run.get("event") != "workflow_dispatch" or run.get("head_branch") != "main"
                             or run.get("path", "").split("@")[0] != ".github/workflows/autonomous-self-upgrade.yml"
                             or run.get("actor", {}).get("login") != owner
                             or run.get("conclusion") != "success"
-                            or not self.required_jobs_green(repo_slug, str(run_id), ("propose", "proposal_preflight", "owner_queue_intake"))):
+                            or not self.required_jobs_green(repo_slug, str(run_id), required)):
                         continue
                     results.append(receipt)
                 except (ValueError, KeyError, TypeError):

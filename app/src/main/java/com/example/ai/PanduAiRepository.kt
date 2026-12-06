@@ -576,7 +576,7 @@ class PanduAiRepository(
         val feature = CodingRequestPolicy.featureProposalRequest(command)
         val draft = CodingRequestPolicy.codeDraftAllowed(command)
         if (hasImage || (action == null && !draft)) return message(
-            "Say Self coding: for an approved utility repair, AI review your code for analysis, or Add feature: for a read-only development proposal. Images are not supported by this coding route.",
+            "Say Self coding: for an approved utility repair, AI review your code for analysis, or Add feature: to queue a feature implementation. Images are not supported by this coding route.",
             "యుటిలిటీ బగ్ కోసం Self coding:, విశ్లేషణ కోసం AI review your code, కొత్త ఫీచర్ కోసం Add feature: అని చెప్పండి. ఈ coding routeలో images అందుబాటులో లేవు.")
         if (!allowed() || !actionExecutor.foregroundActionAllowed()) return message(
             "Unlock JARVIS to authorize this coding task.", "కోడింగ్ పని కోసం ఫోన్ అన్‌లాక్ చేయండి.")
@@ -594,9 +594,7 @@ class PanduAiRepository(
         val result = when (action) {
             CodingRequestPolicy.SelfCodingAction.SUBMIT -> if (feature != null) {
                 codingDispatch.submit(token,
-                    "Read-only feature development proposal. Requirement: " + feature +
-                        ". Identify relevant inspected files, architecture, acceptance criteria, suggested code changes, regression tests, risks and rollback. Do not modify or execute code. Preserve protected voice, permissions, credentials and signing. Answer in " + (if (te) "Telugu" else "English") + ".",
-                    com.example.autonomous.CodingDispatchPolicy.REPOSITORY_OVERVIEW)
+                    com.example.autonomous.CodingDispatchPolicy.FEATURE_EXECUTE_PREFIX + feature, "")
             } else if (reviewSource != null) {
                 codingDispatch.submit(token,
                     "Read-only AI source analysis: identify evidenced defects, cite file and line, suggest minimal corrections and regression tests. Do not modify source. Answer in " + (if (te) "Telugu" else "English") + ".",

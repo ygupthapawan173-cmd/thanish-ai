@@ -139,7 +139,7 @@ jobs:
 
   propose:
     needs: diagnose
-    if: always() && !cancelled() && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && inputs.caption_track == '' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v115-omega-brain' || github.ref == 'refs/heads/friday-ultimate-integration-398') && ((inputs.failed_run_id == '' && inputs.proposal_task != '') || (needs.diagnose.result == 'success' && needs.diagnose.outputs.proposal_task != ''))
+    if: always() && !cancelled() && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && !startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') && inputs.caption_track == '' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v115-omega-brain' || github.ref == 'refs/heads/friday-ultimate-integration-398') && ((inputs.failed_run_id == '' && inputs.proposal_task != '') || (needs.diagnose.result == 'success' && needs.diagnose.outputs.proposal_task != ''))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -424,6 +424,43 @@ jobs:
           path: ${{ runner.temp }}/friday-preflight-report.json
           retention-days: 3
           if-no-files-found: ignore
+
+  owner_feature_intake:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') && inputs.review_source == '' && inputs.failed_run_id == '' && inputs.caption_track == '' && (inputs.patches == '' || inputs.patches == '[]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Persist explicit feature execution request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PYTHON'
+          import hashlib, json, os, urllib.request
+          from pathlib import Path
+          from tools.evo.future_intelligence import RESTRICTED_KEYWORDS
+          from tools.evo.repair_engine import SECRET_LIKE
+          from tools.evo.intelligence_engine import sanitize_untrusted_text
+          event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+          task = event["inputs"]["proposal_task"].removeprefix("JARVIS_FEATURE_EXECUTE: ").strip()
+          _, findings = sanitize_untrusted_text(task, max_chars=1200)
+          if not task or len(task) > 1200 or findings or SECRET_LIKE.search(task) or RESTRICTED_KEYWORDS.search(task):
+              raise SystemExit("Request outside permitted feature scope")
+          receipt = {"run_id": int(os.environ["GITHUB_RUN_ID"]), "task": task,
+                     "task_sha256": hashlib.sha256(task.encode()).hexdigest(), "mode": "feature_execute"}
+          url = "https://api.github.com/repos/" + os.environ["GITHUB_REPOSITORY"] + "/issues/26/comments"
+          request = urllib.request.Request(url, data=json.dumps({"body": "JARVIS_OWNER_QUEUE_V1\n" + json.dumps(receipt, ensure_ascii=False)}).encode(),
+              headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"], "Accept": "application/vnd.github+json",
+                       "Content-Type": "application/json", "X-GitHub-Api-Version": "2022-11-28"}, method="POST")
+          with urllib.request.urlopen(request, timeout=30) as response:
+              if response.status != 201:
+                  raise SystemExit("Queue receipt not persisted")
+          PYTHON
 
   owner_queue_intake:
     needs: [propose, proposal_preflight]

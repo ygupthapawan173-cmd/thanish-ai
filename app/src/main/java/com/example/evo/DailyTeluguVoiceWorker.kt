@@ -4,7 +4,9 @@ import android.app.KeyguardManager
 import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import com.example.BuildConfig
 import com.example.control.AgentHudBus
+import java.time.ZonedDateTime
 import com.example.data.OmegaPreferences
 import com.example.voice.TeluguTtsController
 import kotlinx.coroutines.CancellationException
@@ -34,15 +36,18 @@ class DailyTeluguVoiceWorker(
         val prefs = applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val lastSpoken = prefs.getString(KEY_LAST_SPOKEN_DATE, null)
 
-        if (!TeluguReportGate.isDue(today, lastSpoken, now)) return Result.success()
+        val config = TeluguReportScheduling.config(applicationContext)
+        if (!config.enabled || !TeluguReportGate.isDue(today, lastSpoken, now, config.hour)) return Result.success()
 
         val store = TeluguReportStore(applicationContext)
         val preferences = OmegaPreferences(applicationContext)
-        if (!preferences.settings.value.autoSpeak || preferences.settings.value.micPrivacyMuted) return Result.success()
+        if (!preferences.settings.value.autoSpeak || preferences.settings.value.micPrivacyMuted || preferences.settings.value.silentExecution) return Result.success()
         val report = withContext(Dispatchers.IO) {
-            store.refreshFromRemote(today)
-            DailyTeluguReport.parse(store.readLocal())
-        }
+            if (config.preferRemote) {
+                if (store.hasRemoteSource()) store.refreshFromRemote(today)
+                DailyTeluguReport.parse(store.readLocal())?.takeIf { it.isForDate(today) }
+            } else null
+        } ?: localReport(ZonedDateTime.now(zone), preferences.settings.value)
 
         val locked = runCatching {
             applicationContext.getSystemService(KeyguardManager::class.java).isDeviceLocked
@@ -55,7 +60,8 @@ class DailyTeluguVoiceWorker(
             nowIst = now,
             lastSpokenDateIst = lastSpoken,
             deviceLocked = locked,
-            micBusy = micBusy
+            micBusy = micBusy,
+            hourIst = config.hour
         )
         if (!decision.speak) {
             return when (decision.reason) {
@@ -67,7 +73,7 @@ class DailyTeluguVoiceWorker(
             }
         }
 
-        val spoken = speakLocalOnly(report?.spokenTeluguText.orEmpty())
+        val spoken = speakLocalOnly(report.spokenTeluguText)
         return if (spoken) {
             prefs.edit().putString(KEY_LAST_SPOKEN_DATE, today.toString()).apply()
             Result.success()
@@ -76,10 +82,20 @@ class DailyTeluguVoiceWorker(
         }
     }
 
+    private fun localReport(now: ZonedDateTime, settings: com.example.data.OmegaSettings): DailyTeluguReport {
+        val wake = if (settings.wakeWordEnabled) "ఆన్" else "ఆఫ్"
+        val ai = if (settings.geminiEnabled) "ఆన్" else "ఆఫ్"
+        val text = "బాస్, ఇది నా స్థానిక రోజువారీ నివేదిక. యాప్ వెర్షన్ ${BuildConfig.VERSION_NAME}. " +
+            "వేక్ వర్డ్ సెట్టింగ్ $wake. జెమినీ సెట్టింగ్ $ai. " +
+            "సర్వర్ నుండి నిర్ధారించిన కోడ్ మార్పుల నివేదిక అందుబాటులో లేదు. " +
+            "ఈ స్థానిక నివేదికలో ధృవీకరించని అప్‌డేట్లు లేదా సమస్యల సంఖ్యను చెప్పడం లేదు."
+        return DailyTeluguReport(now.toLocalDate().toString(), now.toOffsetDateTime().toString(), text, DailyTeluguReport.VOICE_ROUTE)
+    }
+
     private suspend fun speakLocalOnly(text: String): Boolean = withContext(Dispatchers.Main) {
         if (text.isBlank()) return@withContext false
         val preferences = OmegaPreferences(applicationContext)
-        if (!preferences.settings.value.autoSpeak || preferences.settings.value.micPrivacyMuted) return@withContext false
+        if (!TeluguReportScheduling.config(applicationContext).enabled || !preferences.settings.value.autoSpeak || preferences.settings.value.micPrivacyMuted || preferences.settings.value.silentExecution) return@withContext false
         if (runCatching { applicationContext.getSystemService(KeyguardManager::class.java).isDeviceLocked }.getOrDefault(true) ||
             AgentHudBus.isMainMicBusy.value) return@withContext false
         val controller = TeluguTtsController(
