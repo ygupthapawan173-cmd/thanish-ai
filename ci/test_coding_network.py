@@ -219,13 +219,30 @@ class NetworkRoutingTest(unittest.TestCase):
             self.assertNotIn("gemini", [p.slug for p, _ in net.candidates(self.now)])
 
     def test_blocked_when_no_eligible_provider(self):
-        transport = FakeTransport()
+        transport = FakeTransport(gets=[(200, {}, '{"data":[]}'), (200, {}, '{"data":[]}')])
         net = CodingNetwork(state_dir=Path(self.dir.name), transport=transport, clock=lambda: self.now)
         with self.assertRaises(CodingBlocked) as ctx:
             net.generate("system", "code")
         self.assertTrue(ctx.exception.checkpoint_required)
         self.assertIn("checkpointed", ctx.exception.reason)
         self.assertEqual(transport.post_calls, [])
+
+    def test_generate_discovers_free_catalog_on_fresh_runner(self):
+        transport = FakeTransport(gets=[(200, {}, json.dumps({"data": [
+            {"id": "gemini-3-pro:free"}, {"id": "paid-model"}, {"id": "test:free"},
+        ]}))], posts=[chat_ok(model="test:free")])
+        net = CodingNetwork(transport=transport, providers=[KILO], clock=lambda: self.now)
+        result = net.generate("system", "code")
+        self.assertEqual(result.model_used, "test:free")
+        self.assertEqual(len(transport.get_calls), 1)
+        self.assertEqual(transport.post_calls[0][2]["model"], "test:free")
+
+    def test_generate_rejects_reported_gemini_and_falls_back(self):
+        transport = FakeTransport(posts=[chat_ok(model="google/gemini-3-pro"), chat_ok(model="llama")])
+        net = self.network(transport)
+        result = net.generate("system", "code")
+        self.assertEqual(result.provider, NIM.slug)
+        self.assertEqual(len(transport.post_calls), 2)
 
     def test_success_consumes_quota_and_reports_tokens(self):
         transport = FakeTransport(posts=[chat_ok()])

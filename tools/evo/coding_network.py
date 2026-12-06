@@ -566,6 +566,7 @@ class CodingNetwork:
         self.flight = SingleFlight(state_dir / "coding_inference.lock" if state_dir else None)
         self.models_file = state_dir / "coding_models.json" if state_dir else None
         self._models: Dict[str, List[str]] = _read_json(self.models_file) if self.models_file else {}
+        self._discovery_after: Dict[str, float] = {}
 
     # -- credentials -----------------------------------------------------
     @staticmethod
@@ -644,6 +645,21 @@ class CodingNetwork:
         ranked.sort(key=lambda item: item[0], reverse=True)
         return [(provider, models) for _score, provider, models in ranked]
 
+    def discover_missing_models(self) -> None:
+        """Initialize eligible free catalogs before inference, with bounded retries."""
+        for provider in self.providers:
+            now = self.clock()
+            if (not provider.automated or (provider.requires_key and not self.credential(provider))
+                    or not self.health.available(provider, now) or not self.quota.can_spend(provider, now)
+                    or self.free_models(provider) or now < self._discovery_after.get(provider.slug, 0.0)):
+                continue
+            self._discovery_after[provider.slug] = now + 300.0
+            try:
+                self.discover_models(provider)
+            except (CodingBlocked, CodingDisabled, OSError, ValueError, TypeError):
+                # Failed or empty discovery is not permission to guess a free model.
+                continue
+
     def generate(
         self,
         system_instruction: str,
@@ -663,6 +679,8 @@ class CodingNetwork:
             raise CodingBlocked("Another coding inference is already active; checkpoint and retry later.")
         try:
             errors: List[str] = []
+            self.discover_missing_models()
+            now = self.clock()
             for provider, models in self.candidates(now):
                 for model in models:
                     attempt_now = self.clock()
@@ -761,10 +779,13 @@ class CodingNetwork:
             if message.get("reasoning_content") or message.get("reasoning"):
                 raise ValueError("provider returned reasoning without final answer")
             raise ValueError("provider returned empty content")
+        reported_model = str(parsed.get("model") or model)
+        if is_forbidden_model(reported_model):
+            raise ValueError("provider returned a prohibited coding model")
         usage = parsed.get("usage", {}) if isinstance(parsed, dict) else {}
         return CodingResponse(
             provider=provider.slug,
-            model_used=str(parsed.get("model") or model),
+            model_used=reported_model,
             text=content.strip(),
             latency_ms=round(latency_ms, 2),
             prompt_tokens=int(usage.get("prompt_tokens", 0) or 0),

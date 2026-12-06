@@ -16,6 +16,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from tools.evo.coding_network import CodingNetwork
 from tools.evo.daily_telugu_report import EvolutionMemoryAndReporter
 from tools.evo.future_intelligence import FutureIntelligenceEngine
 from tools.evo.intelligence_engine import RepoIntelligenceEngine
@@ -555,8 +556,9 @@ def run_single_cycle(repo_root: Path, state_dir: Path, lock_path: Path) -> Dict[
                                      dev_branch=os.environ.get("EVO_DEV_BRANCH", "v113-autonomous-evolution"))
         release_mgr.assert_push_target()
         release_mgr.ensure_isolated_dev_branch()
-        repair_eng = AutonomousRepairEngine(repo_root=repo_root, intelligence=intel)
-        future_eng = FutureIntelligenceEngine(state_dir=state_dir)
+        coding_network = CodingNetwork(state_dir=state_dir)
+        repair_eng = AutonomousRepairEngine(repo_root=repo_root, intelligence=intel, adapter=coding_network)
+        future_eng = FutureIntelligenceEngine(state_dir=state_dir, adapter=coding_network)
         perf_gate = PerformanceGate(state_dir=state_dir)
         optimizer = PerformanceOptimizer(repo_root=repo_root, state_dir=state_dir)
 

@@ -4,6 +4,12 @@ import android.content.Context
 import com.example.ai.CodingProvider
 import com.example.ai.CodingProviderCatalog
 import com.example.ai.CodingProviderPolicy
+import com.example.ai.awaitParsed
+import com.example.ai.boundedJsonText
+import kotlinx.coroutines.CancellationException
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.concurrent.TimeUnit
 import com.example.security.KeystoreCryptoManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -13,7 +19,7 @@ import org.json.JSONObject
 
 enum class CodingCredentialStatus(val label: String) {
     UNVERIFIED("Not verified"),
-    VERIFIED("Verified"),
+    VERIFIED("Connection verified"),
     INVALID_AUTH("Invalid key"),
     RATE_LIMITED("Rate limited"),
     UNREACHABLE("Unreachable");
@@ -103,6 +109,41 @@ class CodingKeyStore(context: Context) {
         persist(next)
     }
 
+    /** Test only the documented model-catalog endpoint, without inference or workflow credentials. */
+    suspend fun testConnection(slug: String): String {
+        val provider = CodingProviderCatalog.bySlug(slug) ?: return "Unknown provider"
+        if (!provider.automated || !provider.supportsKeySlot) return "No supported API route"
+        val saved = credentialFor(slug)
+        val key = saved?.apiKey.orEmpty()
+        if (saved?.enabled == false) return "Provider disabled locally"
+        if (provider.requiresKey && key.isBlank()) return "Save an API key first"
+        val started = android.os.SystemClock.elapsedRealtime()
+        val request = Request.Builder().url(provider.baseUrl.trimEnd('/') + "/models")
+            .apply { if (key.isNotBlank()) header("Authorization", "Bearer $key") }
+            .get().build()
+        val (code, detail) = try {
+            connectionClient.newCall(request).awaitParsed { response ->
+                if (!response.isSuccessful) response.code to "Connection failed (HTTP ${response.code})"
+                else {
+                    val data = JSONObject(response.boundedJsonText(2L * 1024 * 1024)).optJSONArray("data")
+                    val ids = (0 until (data?.length() ?: 0)).mapNotNull { i ->
+                        data?.optJSONObject(i)?.optString("id")?.trim()?.takeIf { it.isNotBlank() }
+                    }
+                    if (ids.isEmpty()) 502 to "No usable model catalog returned"
+                    else {
+                        val free = CodingProviderPolicy.freeModels(provider, ids).size
+                        200 to "Catalog connection OK: ${ids.size} models, $free free-suffix models. Runner credentials and allowlist are separate; inference not tested."
+                    }
+                }
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { 503 to "Connection or model catalog unavailable" }
+        val current = credentialFor(slug)
+        if (current?.apiKey.orEmpty() != key || current?.enabled != saved?.enabled) return "Credential changed; test again"
+        if (current != null) recordOutcome(slug, code, android.os.SystemClock.elapsedRealtime() - started, detail)
+        return detail
+    }
+
     fun clearAll() = persist(emptyList())
 
     private fun upsert(credential: CodingCredential, encrypted: String) {
@@ -168,6 +209,10 @@ class CodingKeyStore(context: Context) {
     }
 
     companion object {
+        private val connectionClient = OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false)
+            .retryOnConnectionFailure(false).build()
         private const val PREFS_NAME = "jarvis_coding_network_v1"
         private const val KEY_CREDENTIALS = "credentials_json"
     }

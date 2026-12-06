@@ -228,15 +228,6 @@ class AutonomousRepairEngine:
         if not target_context:
             return {"repaired": False, "stage": "BLOCKED", "reason": "Target source unavailable", "diagnosis": diag.category}
         try:
-            if isinstance(self.adapter, CodingNetwork):
-                for provider in self.adapter.providers:
-                    if not provider.automated or (provider.requires_key and not self.adapter.credential(provider)) or not self.adapter.health.available(provider, self.adapter.clock()) or not self.adapter.quota.can_spend(provider, self.adapter.clock()):
-                        continue
-                    if not self.adapter.free_models(provider):
-                        try:
-                            self.adapter.discover_models(provider)
-                        except (CodingBlocked, CodingDisabled, OSError, ValueError):
-                            continue
             response = self.adapter.generate(system_instruction=sys_prompt, user_prompt=user_prompt)
         except (CodingBlocked, CodingDisabled):
             return {"repaired": False, "stage": "BLOCKED", "reason": "No eligible free coding provider", "diagnosis": diag.category}

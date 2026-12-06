@@ -616,6 +616,7 @@ private fun LlmGatewaySlotSection(uiState: PanduUiState, viewModel: PanduViewMod
 @Composable
 private fun CodingNetworkSection() {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val store = remember { CodingKeyStore(context.applicationContext) }
     val credentials by store.credentials.collectAsState()
     val keyedProviders = CodingProviderCatalog.keySlots
@@ -631,6 +632,7 @@ private fun CodingNetworkSection() {
                 var draft by remember(provider.slug) { mutableStateOf("") }
                 var revealed by remember(provider.slug) { mutableStateOf(false) }
                 var message by remember(provider.slug) { mutableStateOf("") }
+                var testing by remember(provider.slug) { mutableStateOf(false) }
                 LaunchedEffect(draft, provider.slug) {
                     if (draft.isNotBlank() && CodingProviderPolicy.validateKey(draft) == null) {
                         delay(700)
@@ -692,6 +694,20 @@ private fun CodingNetworkSection() {
                                 .onFailure { message = "Could not save provider setting" }
                         }
                     }
+                    OutlinedButton(
+                        onClick = {
+                            testing = true
+                            scope.launch {
+                                try { message = store.testConnection(provider.slug) }
+                                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                                catch (_: Exception) { message = "Connection test unavailable" }
+                                finally { testing = false }
+                            }
+                        },
+                        enabled = !testing && draft.isBlank() && saved?.enabled != false &&
+                            (provider.keyless || !saved?.apiKey.isNullOrBlank()),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(if (testing) "Testing connection…" else "Test Connection") }
                     if (provider.keyless) Text("Anonymous access remains supported; a key is optional. Cloud coding uses the separate KILO_API_KEY repository secret.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
                     if (message.isNotBlank()) Text(message, color = OmegaColors.MutedSlate, fontSize = 11.sp)
                 }
