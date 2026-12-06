@@ -74,6 +74,14 @@ data class ApiSlot(
  * paid slots without explicit user authorization.
  */
 object ApiSlotSelectionPolicy {
+    // Debounced Settings writes must not replace an existing key with a partial
+    // standard Google API key. Other credential formats remain structurally checked.
+    internal fun validAutoSaveKey(raw: String): Boolean {
+        val key = raw.trim()
+        if (key.length !in 16..256 || key.any { it.code !in 33..126 }) return false
+        return !key.startsWith("AIza") || Regex("AIza[A-Za-z0-9_-]{35}").matches(key)
+    }
+
     fun selectChatSlots(
         slots: List<ApiSlot>,
         preferredProvider: AiProvider,

@@ -667,7 +667,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun upsertSlot(slot: ApiSlot): Boolean = performSlotAction {
+    fun upsertSlot(slot: ApiSlot, verifyConnection: Boolean = true): Boolean = performSlotAction {
         val old = slotManager.slots.value.firstOrNull { it.id == slot.id }
         val selected = selectedSlotKey(slot.provider)
         val shouldSelect = selected.isBlank() || (old != null && old.apiKey == selected)
@@ -680,7 +680,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             setSelectedSlot(updated.provider, updated)
             slotManager.syncPrimarySettingsToSlots()
         }
-        if (preferences.settings.value.geminiEnabled && updated.enabled && !updated.isPaidTier && updated.status == SlotStatus.UNVERIFIED) testSlotConnection(updated)
+        if (verifyConnection && preferences.settings.value.geminiEnabled && updated.enabled && !updated.isPaidTier && updated.status == SlotStatus.UNVERIFIED) testSlotConnection(updated)
     }
 
     fun selectSlot(id: String): Boolean = performSlotAction {

@@ -183,6 +183,18 @@ class CodingProviderNetworkTest {
     }
 
     @Test
+    fun `Gemini autosave rejects partial standard keys and whitespace`() {
+        val policy = com.example.data.ApiSlotSelectionPolicy
+        val complete = "AIza" + "a".repeat(35)
+        assertTrue(policy.validAutoSaveKey(complete))
+        assertFalse(policy.validAutoSaveKey(complete.dropLast(1)))
+        assertFalse(policy.validAutoSaveKey(complete + "x"))
+        assertFalse(policy.validAutoSaveKey("invalid key with whitespace"))
+        assertFalse(policy.validAutoSaveKey(""))
+        assertFalse(policy.validAutoSaveKey("a".repeat(257)))
+    }
+
+    @Test
     fun `required credentials and optional Kilo key slot are distinct`() {
         // Kilo permits anonymous access but also accepts an optional stored key.
         assertTrue(CodingProviderCatalog.keyed.all { it.requiresKey })

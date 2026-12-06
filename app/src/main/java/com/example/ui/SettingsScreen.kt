@@ -473,10 +473,35 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
     var labelDraft by remember { mutableStateOf("") }
     var editingId by remember { mutableStateOf<String?>(null) }
     var keyError by remember { mutableStateOf("") }
+    var keySavedNotice by remember { mutableStateOf("") }
     var removeId by remember { mutableStateOf<String?>(null) }
     val slotProvider = SlotProvider.GEMINI
     val geminiSlots = uiState.slots.filter { it.provider == SlotProvider.GEMINI }
     val selectedKey = s.geminiApiKey.trim()
+    LaunchedEffect(keyDraft, labelDraft, editingId, removeId) {
+        if (removeId != null) return@LaunchedEffect
+        val old = geminiSlots.firstOrNull { it.id == editingId }
+        if (editingId != null && old == null) return@LaunchedEffect
+        val enteredKey = keyDraft.trim()
+        if (enteredKey.isNotEmpty() && !com.example.data.ApiSlotSelectionPolicy.validAutoSaveKey(enteredKey)) {
+            keyError = "Enter a complete API key."
+            return@LaunchedEffect
+        }
+        val key = enteredKey.ifBlank { old?.apiKey.orEmpty() }
+        if (key.isBlank()) return@LaunchedEffect
+        val label = labelDraft.trim().ifBlank { old?.label ?: "${slotProvider.label} ${geminiSlots.size + 1}" }
+        if (old != null && key == old.apiKey && label == old.label) return@LaunchedEffect
+        if (old == null && geminiSlots.size >= com.example.data.ApiSlotManager.MAX_SLOTS) return@LaunchedEffect
+        delay(900L)
+        val slot = (old ?: com.example.data.ApiSlot(label = "", provider = slotProvider, priority = geminiSlots.size))
+            .copy(label = label, apiKey = key)
+        if (viewModel.upsertSlot(slot, verifyConnection = false)) {
+            editingId = null; labelDraft = ""; keyDraft = ""; keyError = ""
+            keySavedNotice = "Saved securely · connection not automatically tested"
+        } else {
+            keyError = "Could not auto-save slot. Check duplicate keys and secure storage."
+        }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(Modifier.fillMaxWidth().omegaGlassCard(20.dp, highlighted = true).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("SECURE API SLOTS", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -488,6 +513,7 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
                     Text(slot.maskedKey() + " • " + slot.status.label, color = OmegaColors.MutedSlate, fontSize = 12.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         OutlinedButton(onClick = { viewModel.selectSlot(slot.id) }, enabled = !slot.isCoolingDown() && slot.status != SlotStatus.INVALID_AUTH, modifier = Modifier.weight(1f)) { Text("Use") }
+                        OutlinedButton(onClick = { viewModel.testSlotConnection(slot) }, enabled = s.geminiEnabled && slot.enabled && !slot.isCoolingDown() && !uiState.isTestingConnection, modifier = Modifier.weight(1f)) { Text("Test") }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         OutlinedButton(onClick = { editingId = slot.id; labelDraft = slot.label; keyDraft = ""; keyError = "" }, modifier = Modifier.weight(1f)) { Text("Edit") }
@@ -503,7 +529,7 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
             }
             if (editingId != null || geminiSlots.size < com.example.data.ApiSlotManager.MAX_SLOTS) {
                 OutlinedTextField(value = labelDraft, onValueChange = { labelDraft = it.take(40) }, label = { Text("Slot label") }, singleLine = true, colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = keyDraft, onValueChange = { keyDraft = it.take(256); keyError = "" }, label = { Text(if (editingId == null) "${slotProvider.label} API key" else "New key (blank keeps current)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = keyDraft, onValueChange = { keyDraft = it.take(256); keyError = "" }, label = { Text(if (editingId == null) "${slotProvider.label} API key · auto-saves" else "New key · auto-saves (blank keeps current)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val clipboardContext = LocalContext.current
                     OutlinedButton(onClick = {
@@ -513,18 +539,12 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
                     }, modifier = Modifier.weight(1f)) { Text("Paste") }
                     OutlinedButton(onClick = { keyDraft = ""; keyError = "" }, modifier = Modifier.weight(1f)) { Text("Clear") }
                 }
-                Button(onClick = {
-                    val old = geminiSlots.firstOrNull { it.id == editingId }
-                    val key = keyDraft.trim().ifBlank { old?.apiKey.orEmpty() }
-                    val slot = (old ?: com.example.data.ApiSlot(label = "", provider = slotProvider, priority = geminiSlots.size))
-                        .copy(label = labelDraft.trim().ifBlank { old?.label ?: "${slotProvider.label} ${geminiSlots.size + 1}" }, apiKey = key)
-                    if (viewModel.upsertSlot(slot)) { editingId = null; labelDraft = ""; keyDraft = ""; keyError = "" }
-                    else keyError = "Could not save slot. Check duplicate keys and secure storage."
-                }, enabled = keyDraft.isNotBlank() || editingId != null, modifier = Modifier.fillMaxWidth()) { Text(if (editingId == null) "Add key" else "Apply changes") }
+                Text("Valid changes auto-save; use Test to verify connectivity.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
                 if (editingId != null) OutlinedButton(onClick = { editingId = null; keyDraft = ""; labelDraft = "" }) { Text("Cancel edit") }
             }
             Text("Keys are encrypted. Model and project quotas still apply; fallback never bypasses shared quota limits.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
             if (keyError.isNotBlank()) Text(keyError, color = OmegaColors.CrimsonErr, fontSize = 12.sp)
+            else if (keySavedNotice.isNotBlank()) Text(keySavedNotice, color = OmegaColors.MutedSlate, fontSize = 12.sp)
         }
         LlmGatewaySlotSection(uiState, viewModel)
         removeId?.let { id ->
@@ -546,6 +566,22 @@ private fun LlmGatewaySlotSection(uiState: PanduUiState, viewModel: PanduViewMod
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(key, busy) {
+        val credential = key.trim()
+        if (busy || credential.isBlank()) return@LaunchedEffect
+        if (!com.example.data.OmegaSettings.validGatewayKey(credential)) {
+            status = "Enter a complete API key."
+            return@LaunchedEffect
+        }
+        delay(900L)
+        runCatching {
+            viewModel.updateSettings { settings ->
+                settings.copy(llmGatewayKey = credential,
+                    llmGatewayEnabled = settings.llmGatewayEnabled || settings.llmGatewayKey.isBlank())
+            }
+        }.onSuccess { key = ""; status = "Saved securely · not yet tested" }
+            .onFailure { status = "Secure storage unavailable; key not confirmed saved." }
+    }
     Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("LLM Gateway · Free AI fallback", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
@@ -553,29 +589,22 @@ private fun LlmGatewaySlotSection(uiState: PanduUiState, viewModel: PanduViewMod
             color = OmegaColors.MutedSlate, fontSize = 12.sp)
         Text(com.example.data.OmegaSettings.LLM_GATEWAY_BASE, color = OmegaColors.MutedSlate, fontSize = 12.sp)
         OutlinedTextField(value = key, onValueChange = { key = it.take(512); status = "" },
-            label = { Text(if (s.llmGatewayKey.isBlank()) "LLM Gateway API key" else "New key (blank keeps existing)") },
+            label = { Text(if (s.llmGatewayKey.isBlank()) "LLM Gateway API key · auto-saves" else "New key · auto-saves (blank keeps existing)") },
             enabled = !busy, singleLine = true, visualTransformation = PasswordVisualTransformation(),
             colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
         Text("Free models only · auto routing · no paid fallback. Verify your email and keep Free allow / Paid deny IAM rules. Eligible text only; no device tools, audio or images. Test uses one free request.",
             color = OmegaColors.MutedSlate, fontSize = 12.sp)
         Button(onClick = {
-            val credential = key.trim().ifBlank { s.llmGatewayKey }
-            if (!com.example.data.OmegaSettings.validGatewayKey(credential)) status = "Enter a valid API key."
-            else {
-                runCatching { viewModel.updateSettings { it.copy(llmGatewayKey = credential, llmGatewayEnabled = true) } }
-                    .onSuccess {
-                        key = ""; busy = true; status = "Testing free connection…"
-                        scope.launch { try { status = viewModel.testLlmGateway() } finally { busy = false } }
-                    }.onFailure { status = "Secure storage unavailable." }
-            }
-        }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Save & test free connection") }
+            busy = true; status = "Testing free connection…"
+            scope.launch { try { status = viewModel.testLlmGateway() } finally { busy = false } }
+        }, enabled = !busy && key.isBlank() && s.llmGatewayConfigured(), modifier = Modifier.fillMaxWidth()) { Text("Test free connection") }
         BrainToggleRow("LLM Gateway enabled", s.llmGatewayEnabled) { enabled ->
             if (!enabled || com.example.data.OmegaSettings.validGatewayKey(s.llmGatewayKey)) {
                 runCatching { viewModel.updateSettings { it.copy(llmGatewayEnabled = enabled) } }
                     .onFailure { status = "Could not update slot." }
-            } else status = "Save the key first."
+            } else status = "Enter a valid key and allow auto-save first."
         }
-        if (s.llmGatewayKey.isNotBlank()) OutlinedButton(enabled = !busy, onClick = {
+        if (s.llmGatewayKey.isNotBlank()) OutlinedButton(enabled = !busy && key.isBlank(), onClick = {
             runCatching { viewModel.updateSettings { it.copy(llmGatewayKey = "", llmGatewayEnabled = false) } }
                 .onSuccess { key = ""; status = "Removed" }.onFailure { status = "Could not remove key." }
         }) { Text("Remove LLM Gateway key") }
@@ -646,13 +675,21 @@ private fun CodingNetworkSection() {
                             Text(if (revealed) "Hide" else "Show")
                         }
                         if (saved != null) {
-                            OutlinedButton(onClick = { store.removeKey(provider.slug); revealed = false; message = "Removed" }, modifier = Modifier.weight(1f)) {
+                            OutlinedButton(onClick = {
+                                draft = ""
+                                runCatching { store.removeKey(provider.slug) }
+                                    .onSuccess { revealed = false; message = "Removed" }
+                                    .onFailure { message = "Could not remove key securely" }
+                            }, modifier = Modifier.weight(1f)) {
                                 Text("Remove")
                             }
                         }
                     }
                     if (saved != null && saved.apiKey.isNotBlank()) {
-                        BrainToggleRow("Enabled", saved.enabled) { store.setEnabled(provider.slug, it) }
+                        BrainToggleRow("Enabled", saved.enabled) { enabled ->
+                            runCatching { store.setEnabled(provider.slug, enabled) }
+                                .onFailure { message = "Could not save provider setting" }
+                        }
                     }
                     if (provider.keyless) Text("Anonymous access remains supported; a key is optional. Cloud coding uses the separate KILO_API_KEY repository secret.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
                     if (message.isNotBlank()) Text(message, color = OmegaColors.MutedSlate, fontSize = 11.sp)
@@ -967,6 +1004,7 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
             token != uiState.settings.evolutionActionsToken) {
             delay(600L)
             runCatching { viewModel.updateSettings { it.copy(evolutionActionsToken = token) } }
+                .onSuccess { evolutionToken = ""; workflowNotice = "Actions token saved securely." }
                 .onFailure { workflowNotice = "Could not store Actions token securely." }
         }
     }
@@ -992,7 +1030,10 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
                 color = OmegaColors.IceWhite, fontSize = 13.sp)
             Text("CORE INTEGRITY • Signed release verification", color = OmegaColors.NeonCyan, fontSize = 12.sp)
             OutlinedTextField(value = uiState.settings.releaseAuthToken,
-                onValueChange = { value -> viewModel.updateSettings { it.copy(releaseAuthToken = value.take(256)) } },
+                onValueChange = { value ->
+                    runCatching { viewModel.updateSettings { it.copy(releaseAuthToken = value.take(256)) } }
+                        .onFailure { workflowNotice = "Could not save release token securely." }
+                },
                 label = { Text("Optional read-only GitHub token") }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
                 colors = omegaTextFieldColors())
