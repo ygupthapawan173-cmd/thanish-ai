@@ -139,7 +139,8 @@ jobs:
 
   propose:
     needs: diagnose
-    if: always() && !cancelled() && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && !startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') && inputs.caption_track == '' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v115-omega-brain' || github.ref == 'refs/heads/friday-ultimate-integration-398') && ((inputs.failed_run_id == '' && inputs.proposal_task != '') || (needs.diagnose.result == 'success' && needs.diagnose.outputs.proposal_task != ''))
+    if: >-
+      always() && !cancelled() && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && !startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') && inputs.caption_track == '' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v115-omega-brain' || github.ref == 'refs/heads/friday-ultimate-integration-398') && ((inputs.failed_run_id == '' && inputs.proposal_task != '') || (needs.diagnose.result == 'success' && needs.diagnose.outputs.proposal_task != ''))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -426,7 +427,8 @@ jobs:
           if-no-files-found: ignore
 
   owner_feature_intake:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') && inputs.review_source == '' && inputs.failed_run_id == '' && inputs.caption_track == '' && (inputs.patches == '' || inputs.patches == '[]')
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') && inputs.review_source == '' && inputs.failed_run_id == '' && inputs.caption_track == '' && (inputs.patches == '' || inputs.patches == '[]')
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
