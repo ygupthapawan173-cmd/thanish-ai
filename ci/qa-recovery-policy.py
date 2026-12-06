@@ -1,0 +1,394 @@
+"""Classify failed current-run QA jobs without changing tests, signing, security or evidence.
+Only explicitly transient infrastructure failures may cause an unchanged-source retry.
+No model output, raw logs, or secret values are written to the recovery report.
+"""
+import difflib
+import hashlib
+import json
+import os
+import pathlib
+import re
+import subprocess
+
+TECH = {"build", "build-and-verify", "code-security"}
+REPAIR_FILE = "app/src/main/java/com/example/ai/FinancialPulseEngine.kt"
+REPAIR_FILES = frozenset({REPAIR_FILE, "app/src/main/java/com/example/ai/OfflineUnitConverter.kt"})
+
+def checked_paths(paths):
+    return bool(paths) and len(paths) == len(set(paths)) and set(paths) <= REPAIR_FILES
+
+def validate_staged():
+    rows = subprocess.check_output(["git", "diff", "--cached", "--name-status", "--no-renames", "-z"]).decode("utf-8").split("\0")
+    if rows[-1] != "":
+        raise SystemExit("Invalid staged diff")
+    rows = rows[:-1]
+    if len(rows) % 2 or any(status != "M" for status in rows[::2]) or not checked_paths(rows[1::2]):
+        raise SystemExit("Immutable Core Lock: only existing approved offline utility files may be modified.")
+    if subprocess.check_output(["git", "diff", "--cached", "--summary"]).strip():
+        raise SystemExit("File mode or structural change rejected.")
+    if subprocess.run(["git", "diff", "--cached", "--check"], check=False).returncode:
+        raise SystemExit("Patch whitespace validation failed.")
+    paths = rows[1::2]
+    sources = {path: subprocess.check_output(["git", "show", "HEAD:" + path]).decode("utf-8") for path in paths}
+    staged = {path: subprocess.check_output(["git", "show", ":" + path]).decode("utf-8") for path in paths}
+    try:
+        candidate_sources({"files": staged}, sources)
+    except (ValueError, UnicodeError):
+        raise SystemExit("Staged Kotlin source contract rejected.") from None
+    return paths
+
+def candidate_sources(value, sources):
+    if not isinstance(value, dict) or set(value) != {"files"} or not isinstance(value["files"], dict):
+        raise ValueError("Expected files object")
+    changed = value["files"]
+    if not checked_paths(list(changed)) or not set(changed) <= set(sources):
+        raise ValueError("Unexpected source target")
+    result = {}
+    for path, code in changed.items():
+        if not isinstance(code, str) or not code.startswith("package com.example.ai\n") or len(code.encode()) > 24000 or "\x00" in code or chr(96)*3 in code:
+            raise ValueError("Invalid Kotlin source")
+        old = sources[path]
+        if re.findall(r"(?m)^\s*import\s+.*$", old) != re.findall(r"(?m)^\s*import\s+.*$", code):
+            raise ValueError("Import changes require manual repair")
+        code = code.rstrip() + "\n"
+        if code != old:
+            result[path] = code
+    if not result:
+        raise ValueError("No source change")
+    return result
+
+class ProposalUnavailable(Exception):
+    """Provider explicitly unavailable; eligible for one bounded model fallback."""
+
+def proposal_patch(value, sources):
+    changed = candidate_sources(value, sources)
+    if any(SECRET_LIKE.search(code) for code in changed.values()):
+        raise ValueError("Sensitive source")
+    patch = "".join("diff --git a/" + path + " b/" + path + "\n" +
+                    "".join(difflib.unified_diff(sources[path].splitlines(True),
+                        changed[path].splitlines(True), fromfile="a/" + path, tofile="b/" + path))
+                    for path in sorted(changed))
+    if not patch or len(patch.encode()) > 30000:
+        raise ValueError("Invalid candidate size")
+    return patch, sorted(changed)
+
+PROPOSAL_MODELS = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash")
+
+def proposal_model_queue(catalog):
+    """Discovery establishes availability, not billing entitlement."""
+    if not isinstance(catalog, dict) or not isinstance(catalog.get("models"), list):
+        raise ValueError("Invalid model catalog")
+    available = set()
+    for model in catalog["models"][:500]:
+        if not isinstance(model, dict):
+            continue
+        name = model.get("name")
+        methods = model.get("supportedGenerationMethods")
+        if isinstance(name, str) and name.startswith("models/") and isinstance(methods, list) and "generateContent" in methods:
+            available.add(name.removeprefix("models/"))
+    return tuple(model for model in PROPOSAL_MODELS if model in available)
+
+def parse_proposal_response(result, gateway):
+    """Only completed structured responses are candidates; do not expose raw provider data."""
+    if not isinstance(result, dict):
+        return None
+    try:
+        if gateway:
+            usage = result.get("usage") or {}
+            if not isinstance(usage, dict) or usage.get("cost", 0) not in (0, 0.0, None):
+                raise RuntimeError("Gateway cost policy rejected response")
+            choice = result["choices"][0]
+            if choice.get("finish_reason") != "stop":
+                return None
+            raw = choice["message"]["content"]
+        else:
+            choice = result["candidates"][0]
+            if choice.get("finishReason") != "STOP":
+                return None
+            parts = choice["content"]["parts"]
+            raw = "".join(part.get("text", "") for part in parts if not part.get("thought"))
+        if not isinstance(raw, str) or len(raw.encode()) > 180000:
+            return None
+        return json.loads(raw)
+    except (KeyError, IndexError, AttributeError, ValueError, TypeError):
+        return None
+
+def refine_proposal(sources, request, check_patch, models=PROPOSAL_MODELS[:2]):
+    """At most 3 provider calls; no source writes or candidate execution."""
+    if not sources or not checked_paths(list(sources)) or any(SECRET_LIKE.search(code) for code in sources.values()):
+        raise ValueError("Invalid or sensitive source scope")
+    if models != ('free-coding-network',) and (not models or len(models) > 4 or len(set(models)) != len(models) or not set(models) <= set(PROPOSAL_MODELS)):
+        raise ValueError("Invalid proposal model queue")
+    model_index = 0
+    feedback = ""
+    seen = set()
+    for attempt in range(1, 4):
+        try:
+            value = request(models[model_index], feedback)
+        except ProposalUnavailable:
+            if model_index + 1 >= len(models) or attempt == 3:
+                raise ValueError("No available proposal model") from None
+            model_index += 1
+            continue
+        if value == {"files": {}}:
+            raise ValueError("Model abstained; no candidate")
+        try:
+            patch, paths = proposal_patch(value, sources)
+            digest = hashlib.sha256(patch.encode()).hexdigest()
+            if digest in seen:
+                raise ValueError("Repeated candidate")
+            seen.add(digest)
+            if not check_patch(patch):
+                raise ValueError("Patch context rejected")
+        except (ValueError, TypeError):
+            feedback = ("Previous response failed structural or patch-context validation. "
+                        "Return a different, minimal valid files object or abstain. "
+                        "Keep exact paths, package and imports. Do not modify tests or protected files.")
+            continue
+        return {"patch": patch, "paths": paths, "patch_sha256": digest,
+                "attempts": attempt, "model": models[model_index]}
+    raise ValueError("Proposal validation exhausted; no candidate")
+
+# Review-only mode reads one tracked Kotlin source excerpt, never writes a file.
+REVIEW_SPEC = re.compile(r"(app/src/(?:main|test|androidTest)/(?:java|kotlin)/com/example/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.kt)(?::([1-9][0-9]{0,5}))?")
+SECRET_LIKE = re.compile(r"AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[0-9A-Za-z]{20,}|github_pat_[0-9A-Za-z_]{20,}|-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----")
+
+def review_source_excerpt(spec):
+    match = REVIEW_SPEC.fullmatch(spec) if isinstance(spec, str) and len(spec) <= 250 else None
+    if match is None:
+        raise ValueError("Expected tracked Kotlin path, optionally followed by :line")
+    path, anchor = match[1], int(match[2] or 1)
+    entry = subprocess.check_output(["git", "ls-tree", "-z", "HEAD", "--", path]).decode("utf-8")
+    if not entry or not entry.startswith("100644 blob ") or entry.split("\t", 1)[-1] != path + "\0":
+        raise ValueError("Review source must be an existing tracked regular Kotlin file")
+    data = subprocess.check_output(["git", "show", "HEAD:" + path])
+    if len(data) > 262144:
+        raise ValueError("Source exceeds review size limit")
+    code = data.decode("utf-8")
+    if SECRET_LIKE.search(code):
+        raise ValueError("Source may contain a credential; review locally")
+    lines = code.splitlines()
+    if not lines or anchor > len(lines):
+        raise ValueError("Review line is outside source")
+    first = max(1, anchor - 80)
+    last = min(len(lines), anchor + 80)
+    excerpt = "\n".join(f"{i}: {lines[i-1]}" for i in range(first, last + 1))
+    if len(excerpt.encode()) > 24000:
+        raise ValueError("Review excerpt too large; select a narrower source location")
+    return {"path": path, "first_line": first, "last_line": last, "total_lines": len(lines), "source": excerpt}
+
+def repository_review_context():
+    """Index the tracked Kotlin repository, then inspect a bounded representative sample."""
+    raw = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", "-z", "HEAD"]).decode("utf-8")
+    paths = sorted({path for path in raw.split("\0") if REVIEW_SPEC.fullmatch(path)})
+    if not paths or len(paths) > 4000:
+        raise ValueError("Repository Kotlin index unavailable or exceeds limit")
+    index = []
+    size = 0
+    for path in paths:
+        size += len(path.encode()) + 1
+        if size > 24000:
+            break
+        index.append(path)
+    targets = (
+        "app/src/main/java/com/example/ai/PanduAiRepository.kt:590",
+        "app/src/main/java/com/example/ai/SelfUpgradeManager.kt:321",
+        "app/src/main/java/com/example/autonomous/CodingDispatchBridge.kt:59",
+        "app/src/main/java/com/example/ai/MasterAiBrain.kt:200",
+        "app/src/main/java/com/example/ai/WebResearchClient.kt:314",
+    )
+    excerpts = []
+    unavailable = []
+    total = 0
+    for target in targets:
+        try:
+            item = review_source_excerpt(target)
+        except (ValueError, OSError, subprocess.SubprocessError):
+            unavailable.append(target)
+            continue
+        total += len(item["source"].encode())
+        if total > 44000:
+            unavailable.append(target)
+            break
+        excerpts.append(item)
+    if not excerpts:
+        raise ValueError("No representative source excerpts available")
+    return {"indexed_file_count": len(paths), "indexed_paths": index, "index_truncated": len(index) < len(paths),
+            "excerpts": excerpts, "unavailable": unavailable, "scope": "repository index and representative excerpts, not exhaustive audit"}
+
+
+def related_review_specs(spec):
+    """Fixed, read-only torch routing context; no arbitrary filesystem traversal."""
+    match = REVIEW_SPEC.fullmatch(spec) if isinstance(spec, str) else None
+    if not match:
+        return []
+    targets = (
+        "app/src/main/java/com/example/control/DeviceActionExecutor.kt:377",
+        "app/src/main/java/com/example/control/PhoneControlManager.kt:96",
+        "app/src/main/java/com/example/ai/DirectDeviceCommand.kt:618",
+        "app/src/main/java/com/example/ai/LocalCommandRouter.kt:224",
+    )
+    paths = {entry.split(":")[0] for entry in targets}
+    if match[1] not in paths:
+        return []
+    return [entry for entry in targets if entry.split(":")[0] != match[1]][:3]
+
+def proposal_failure_action(provider, status, gateway_ready):
+    """A quota/auth failure is never retried with the same credential."""
+    if provider == "Gemini":
+        if gateway_ready and status in (400, 401, 403, 404, 408, 422, 429, 500, 502, 503, 504, 0):
+            return "gateway"
+        if status in (400, 404, 500, 502, 503, 504):
+            return "alternate"
+    return "stop"
+
+def validated_review(value):
+    if not isinstance(value, dict) or set(value) != {"review"}:
+        raise ValueError("Expected review-only response")
+    review = value["review"]
+    if not isinstance(review, str) or not review.strip() or len(review.encode()) > 12000 or SECRET_LIKE.search(review):
+        raise ValueError("Invalid or sensitive review response")
+    return review.strip()
+
+def severity(category):
+    if category in {"signing_or_security_blocker", "provenance_or_integrity_blocker", "review_or_security_blocker"}:
+        return "critical"
+    if category in {"bounded_source_repair", "technical_failure_needs_diagnosis", "regression_needs_diagnosis"}:
+        return "high"
+    return "blocked" if category in {"provider_credentials_billing_or_quota", "logs_unavailable", "acceptance_evidence_required"} else "review"
+
+# Report source locations only, never raw compiler messages or credentials.
+def compiler_locations(log):
+    log = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", log)
+    found = set()
+    pattern = r"(?m)\be:\s+file://[^\n]*?\b(app/src/(?:main|test|androidTest)/(?:java|kotlin)/com/example/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.kt):(\d{1,7})(?::(\d{1,7}))?"
+    for match in re.finditer(pattern, log):
+        found.add((match[1], int(match[2]), int(match[3] or 0)))
+        if len(found) > 30:
+            return []
+    return sorted(found)
+
+def repair_task(rows):
+    if not rows or any(r["category"] != "bounded_source_repair" or not r["locations"] for r in rows):
+        return ""
+    locs = sorted({tuple(loc) for row in rows for loc in row["locations"]})
+    if not locs or len(locs) > 8 or any(loc[0] not in REPAIR_FILES or loc[1] < 1 or loc[2] < 1 for loc in locs):
+        return ""
+    return "Inspect only these evidenced Kotlin compiler errors: " + ", ".join(f"{path}:{line}:{col}" for path, line, col in locs) + ". Preserve offline utility behavior. Return no changes if uncertain."
+
+def repair_disposition(rows):
+    if repair_task(rows):
+        return "owner_reviewed_utility_proposal"
+    if any(loc[0] not in REPAIR_FILES for row in rows for loc in row.get("locations", [])):
+        return "protected_or_out_of_scope_source_review"
+    if any(row.get("category") == "bounded_source_repair" for row in rows):
+        return "insufficient_or_mixed_source_evidence"
+    return "no_source_repair"
+
+def retry_eligible(rows, run_attempt):
+    # Never retry a source, security, provider, mixed or unknown failure.
+    return run_attempt == 1 and bool(rows) and all(
+        row.get("category") == "transient_infrastructure" for row in rows
+    )
+
+def diagnose_run():
+    repo = os.environ["GITHUB_REPOSITORY"]
+    run = os.environ["JARVIS_DIAGNOSE_RUN_ID"]
+    if not re.fullmatch(r"[1-9][0-9]{0,19}", run):
+        raise SystemExit("Invalid failed APK run ID")
+    meta = json.loads(gh(f"repos/{repo}/actions/runs/{run}"))
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    if (meta.get("path", "").split("@", 1)[0] != ".github/workflows/build-apk.yml" or meta.get("conclusion") != "failure"
+            or meta.get("status") != "completed" or meta.get("head_sha") != head
+            or meta.get("head_branch") != os.environ["JARVIS_TARGET_BRANCH"]):
+        raise SystemExit("Select a failed APK workflow run on this exact source SHA and branch.")
+    jobs = json.loads(gh(f"repos/{repo}/actions/runs/{run}/jobs?per_page=100"))["jobs"]
+    rows = []
+    for job in jobs:
+        if job.get("conclusion") != "failure":
+            continue
+        name = job["name"]
+        try:
+            log = gh(f"repos/{repo}/actions/jobs/{job['id']}/logs")
+            category = classify(name, log)
+            locations = compiler_locations(log)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            category, locations = "logs_unavailable", []
+        rows.append({"job": name, "category": category, "severity": severity(category), "locations": locations})
+    task = repair_task(rows)
+    retry = retry_eligible(rows, meta.get("run_attempt"))
+    report = {"run": run, "base_sha": head, "failures": rows, "proposal_eligible": bool(task),
+              "retry_eligible": retry, "run_attempt": meta.get("run_attempt"),
+              "repair_disposition": repair_disposition(rows)}
+    path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "friday-bug-diagnosis.json"
+    path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+        out.write("proposal_task=" + task + "\n")
+        out.write("retry_eligible=" + str(retry).lower() + "\n")
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+        out.write("## FRIDAY bug diagnosis\n\n" + ("Bounded offline utility proposal eligible." if task else "No eligible automatic patch; inspect diagnosis artifact.") + "\n")
+        out.write("One unchanged-source infrastructure retry eligible.\n" if retry else "No automatic retry eligible.\n")
+        out.write("Repair disposition: " + repair_disposition(rows) + "\n")
+def classify(name, log):
+    log = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", log)
+    low = log.lower()
+    if name == "final-verification":
+        return "acceptance_evidence_required"
+    if re.search(r"\b(?:fail(?:ed)? http|http)\s+(?:401|402|403|429)\b", low):
+        return "provider_credentials_billing_or_quota"
+    if name == "provider-api":
+        if re.search(r"\b(?:fail http|http)\s+(?:502|503|504)\b", low):
+            return "transient_infrastructure"
+        return "provider_contract_or_unverified"
+    if name in TECH:
+        if any(x in low for x in ("signature mismatch", "signing certificate mismatch", "certificate sha256 mismatch", "keystore password was incorrect", "signer mismatch", "missing owner keystore")):
+            return "signing_or_security_blocker"
+        if re.search(r"(?m)^.*?e:\s+file://[^\n]*app/src/(?:main|test|androidTest)/(?:java|kotlin)/com/example/[^\n]+\.kt:", log) or "Ack playback did not start or took more than 2 seconds" in log:
+            return "bounded_source_repair"
+        # Never treat assertion failures, explicit test failures, or crashes as flaky infrastructure.
+        if re.search(r"assertionerror|failures!!!|\bFAIL\b|app crashed|process crashed|compilation error|test failed", log, re.I):
+            return "technical_failure_needs_diagnosis"
+        if any(x in low for x in ("could not resolve host", "temporary failure in name resolution", "connection reset by peer", "502 bad gateway", "503 service unavailable", "504 gateway timeout", "emulator failed to boot", "device offline")):
+            return "transient_infrastructure"
+        return "technical_failure_needs_diagnosis"
+    if name=="regression-and-dependencies": return "regression_needs_diagnosis"
+    if name=="candidate-provenance": return "provenance_or_integrity_blocker"
+    if name=="upgrade-review": return "review_or_security_blocker"
+    return "manual_diagnosis"
+
+def decision(rows):
+    kinds={x["category"] for x in rows if x["category"]!="acceptance_evidence_required"}
+    if "bounded_source_repair" in kinds and kinds <= {"bounded_source_repair","provider_credentials_billing_or_quota","transient_infrastructure"}: return "repair"
+    if kinds == {"transient_infrastructure"}: return "retry"
+    return "report"
+
+def gh(*args):
+    return subprocess.check_output(["gh","api",*args],text=True,errors="replace",timeout=90)
+def main():
+    repo=os.environ["GITHUB_REPOSITORY"]
+    run=os.environ["GITHUB_RUN_ID"]
+    jobs=json.loads(gh(f"repos/{repo}/actions/runs/{run}/jobs?per_page=100"))["jobs"]
+    rows=[]
+    for job in jobs:
+        if job["conclusion"]!="failure": continue
+        name=job["name"]
+        try:
+            log=gh(f"repos/{repo}/actions/jobs/{job['id']}/logs") if name!="final-verification" else ""
+            category=classify(name,log)
+        except (OSError,subprocess.SubprocessError,ValueError):
+            category="logs_unavailable"
+        rows.append({"job":name,"category":category})
+    action=decision(rows)
+    pathlib.Path("recovery-report.json").write_text(json.dumps({"run":run,"action":action,"failures":rows},indent=2)+"\n")
+    with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
+        f.write("## All QA failure recovery\n\n")
+        for row in rows: f.write(row["job"]+": "+row["category"]+"\n\n")
+        f.write("Recovery action: "+action+". Unverified acceptance remains blocked.\n")
+    with open(os.environ["GITHUB_OUTPUT"],"a") as f: f.write("action="+action+"\n")
+if __name__=="__main__":
+    if os.environ.get("JARVIS_VALIDATE_STAGED") == "1":
+        validate_staged()
+    elif os.environ.get("JARVIS_DIAGNOSE_RUN_ID"):
+        diagnose_run()
+    else:
+        main()

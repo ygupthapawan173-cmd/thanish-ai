@@ -1,65 +1,172 @@
-name: THANISH AI APK Build
+name: Build JARVIS V1000 APK
 
 on:
-  workflow_dispatch:
-  pull_request:
-    branches: [main]
   push:
-    branches: [main, pandu-babu-accessibility-gemini, pandu-babu-v1.2-multi-ai]
+    branches:
+      - main
+      - v115-omega-brain
+      - elite-voice-parity-test
+      - friday-ultimate-integration-398
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jarvis-ultimate-qa-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  JARVIS_FINAL_RUN_NUMBER: ${{ github.run_number }}
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    env:
-      ANDROID_HOME: /usr/local/lib/android/sdk
-      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-
+    timeout-minutes: 40
+    outputs:
+      signed: ${{ steps.verify.outputs.signed }}
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Java
-        uses: actions/setup-java@v4
+      - name: Checkout source
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '21'
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+          java-version: '17'
+      - name: Set up Python
+        uses: actions/setup-python@v6
         with:
-          gradle-version: '9.3.1'
-
-      - name: Setup Android SDK PATH
+          python-version: '3.12'
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '8.11.1'
+      - name: Install Android SDK 36
         run: |
-          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
-          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-
-      - name: Install Android SDK
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-36' 'build-tools;35.0.0' 'platform-tools'
+      - name: Provision Vosk offline wake assets
         run: |
-          yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses
-          sdkmanager --sdk_root="$ANDROID_HOME" \
-            "platform-tools" \
-            "platforms;android-36.1" \
-            "build-tools;36.0.0"
-
-      - name: Create Debug Keystore
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y ffmpeg; }
+          bash ci/provision-neural-wake.sh
+      - name: Run source guards
         run: |
-          keytool -genkeypair -v \
-            -keystore debug.keystore \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -dname "CN=Android Debug,O=Android,C=US" \
-            -keyalg RSA -keysize 2048 -validity 10000
-
-      - name: Run unit tests
-        run: gradle --no-daemon testDebugUnitTest
-
+          python3 ci/check-v113-master-source.py
+          python3 ci/check-level6-sql.py
+          python3 -m unittest discover -s ci -p 'test_*.py'
       - name: Build APK
-        run: gradle --no-daemon assembleDebug
-
+        shell: bash
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/friday-ultimate-integration-398' && secrets.RELEASE_KEYSTORE_BASE64 || '' }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/friday-ultimate-integration-398' && secrets.RELEASE_KEYSTORE_PASSWORD || '' }}
+          RELEASE_KEY_ALIAS: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/friday-ultimate-integration-398' && secrets.RELEASE_KEY_ALIAS || '' }}
+          RELEASE_KEY_PASSWORD: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/friday-ultimate-integration-398' && secrets.RELEASE_KEY_PASSWORD || '' }}
+          RELEASE_CERT_SHA256: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/friday-ultimate-integration-398' && secrets.RELEASE_CERT_SHA256 || '' }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          if [[ -n "$RELEASE_KEYSTORE_BASE64" && -n "$RELEASE_KEYSTORE_PASSWORD" && -n "$RELEASE_KEY_ALIAS" && -n "$RELEASE_KEY_PASSWORD" && -n "$RELEASE_CERT_SHA256" ]]; then
+            gradle :app:testDebugUnitTest :app:assembleDebugAndroidTest :app:assembleRelease --no-daemon --stacktrace
+            bash ci/sign-release.sh out
+          else
+            echo "::warning::Owner signing secrets incomplete; building debug APK. It may not update an owner-signed installation."
+            gradle :app:testDebugUnitTest :app:assembleDebugAndroidTest :app:assembleDebug --no-daemon --stacktrace
+            cp app/build/outputs/apk/debug/app-debug.apk out/JARVIS-V1000-DEBUG.apk
+          fi
+      - name: Verify APK and checksum
+        id: verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          shopt -s nullglob
+          apks=(out/*.apk)
+          test "${#apks[@]}" -eq 1
+          "$BT/apksigner" verify --verbose --print-certs "${apks[0]}"
+          python3 -c 'import sys, zipfile; z=zipfile.ZipFile(sys.argv[1]); names=z.namelist(); assert not any("sherpa" in n.lower() or "porcupine" in n.lower() or "libonnxruntime" in n.lower() or n.startswith("assets/vosk-wake-te/") for n in names); assert all(n in names and z.getinfo(n).file_size > 0 for n in ("assets/vosk-wake/am/final.mdl", "assets/vosk-wake/graph/HCLr.fst", "assets/vosk-wake/graph/Gr.fst", "lib/arm64-v8a/libvosk.so"))' "${apks[0]}"
+          "$BT/aapt" dump badging "${apks[0]}" | grep -F "name='com.aistudio.pandubabu.omega.v19ultra'"
+          "$BT/aapt" dump badging "${apks[0]}" | grep -F "versionCode='$((1000+JARVIS_FINAL_RUN_NUMBER))'"
+          "$BT/aapt" dump badging "${apks[0]}" | grep -F "versionName='V1000.$JARVIS_FINAL_RUN_NUMBER'"
+          (cd out && sha256sum *.apk > SHA256SUMS.txt)
+          if [[ -f out/JARVIS-V1000-OMEGA-CORE.apk ]]; then
+            echo 'signed=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'signed=false' >> "$GITHUB_OUTPUT"
+          fi
       - name: Upload APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
-          name: PANDU-BABU-JARVIS-APK
-          path: app/build/outputs/apk/debug/*.apk
+          name: JARVIS-V1000-APK
+          path: |
+            out/*.apk
+            out/SHA256SUMS.txt
           if-no-files-found: error
+
+
+  publish:
+    needs: build
+    if: needs.build.outputs.signed == 'true' && github.ref == 'refs/heads/v115-omega-brain'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout delta generator
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Download verified signed APK
+        uses: actions/download-artifact@v7
+        with:
+          name: JARVIS-V1000-APK
+          path: out
+      - name: Publish verified test update
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          apk=JARVIS-V1000-OMEGA-CORE.apk
+          tag="v1000-build-$((1000+JARVIS_FINAL_RUN_NUMBER))"
+          test -s "out/$apk"
+          (cd out && sha256sum --check SHA256SUMS.txt)
+          # Never replace a published version. Owner opted into the non-commercial test update channel.
+          if gh release view "$tag" --json isDraft,isPrerelease --jq '(.isDraft or .isPrerelease)' > "$RUNNER_TEMP/release-status" 2>/dev/null; then
+            test "$(cat "$RUNNER_TEMP/release-status")" = false
+            test "$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
+            mkdir -p "$RUNNER_TEMP/existing-release"
+            gh release download "$tag" --dir "$RUNNER_TEMP/existing-release" --pattern "$apk" --pattern SHA256SUMS.txt
+            (cd "$RUNNER_TEMP/existing-release" && sha256sum --check SHA256SUMS.txt)
+            echo "Release $tag already exists and matches this source commit; leaving it unchanged."
+            exit 0
+          fi
+          latest=$(gh api "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' | grep -E '^v1000-build-[1-9][0-9]{0,9}$' | sort -t- -k3,3nr | head -n 1 || true)
+          if [[ "$latest" =~ ^v1000-build-([1-9][0-9]{0,9})$ ]] && (( BASH_REMATCH[1] >= 1000+JARVIS_FINAL_RUN_NUMBER )); then
+            echo "A newer release already exists; not publishing an older build."
+            exit 0
+          fi
+          # Build a verified delta from each of the three most recent earlier signed releases.
+          # Never publish a patch that does not save bytes or reconstruct the exact target.
+          files=("out/$apk" out/SHA256SUMS.txt)
+          mapfile -t bases < <(gh api "repos/$GH_REPO/releases?per_page=10" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' | grep -E '^v1000-build-[1-9][0-9]{0,9}$' | sort -t- -k3,3nr | head -n 3 || true)
+          for previous in "${bases[@]}"; do
+            version=${previous#v1000-build-}
+            if (( version >= 1000+JARVIS_FINAL_RUN_NUMBER )); then continue; fi
+            dir="$RUNNER_TEMP/delta-$version"
+            mkdir -p "$dir"
+            if ! gh release download "$previous" --dir "$dir" --pattern "$apk" --pattern SHA256SUMS.txt; then
+              echo "::warning::No delta base for $previous"
+              continue
+            fi
+            (cd "$dir" && sha256sum --check SHA256SUMS.txt)
+            hash=$(sha256sum "$dir/$apk" | cut -d ' ' -f 1)
+            patch="delta-$version-$hash.jdp.gz"
+            bash ci/sign-release.sh --delta "$dir/$apk" "out/$apk" "out/$patch"
+            if [[ -s "out/$patch" ]]; then
+              (cd out && sha256sum "$patch" > "$patch.sha256")
+              files+=("out/$patch" "out/$patch.sha256")
+            fi
+          done
+          gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" --title "JARVIS V1000 Build #$JARVIS_FINAL_RUN_NUMBER" --notes "Vosk offline grammar wake and Gemini Live native audio. Owner-signed APK, checksum included. Android installer approval required. Real-device acoustic performance not verified." --latest=false

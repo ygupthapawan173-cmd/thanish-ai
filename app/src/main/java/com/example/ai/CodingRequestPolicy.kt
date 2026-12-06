@@ -1,0 +1,132 @@
+package com.example.ai
+
+/**
+ * Hard separation between conversation and engineering.
+ *
+ * Gemini (including Gemini Live) stays the conversation/voice pipeline. Coding
+ * generation, repair and repository editing are not sent to Gemini from the
+ * app: they belong to the free coding network on an authorized runner. This
+ * policy is intentionally conservative and only blocks clear generation work,
+ * never ordinary questions about code.
+ */
+object CodingRequestPolicy {
+
+    /** Marker verified by `ci/check-omega-singularity.py`; must never be removed. */
+    const val GEMINI_CODING_PROHIBITED = true
+
+    private val generationVerb = Regex(
+        "\\b(?:write|create|implement|generate|refactor|rewrite|patch|fix|optimi[sz]e|convert|port|migrate|scaffold|debug)\\b"
+    )
+    private val codeSubject = Regex(
+        "\\b(?:code|function|class|method|module|composable|kotlin|java|python|javascript|typescript|" +
+            "sql|gradle|xml|json|api|algorithm|unit\\s*tests?|test\\s*case|exception|stack\\s*trace)\\b"
+    )
+    private val explicitCoding = Regex(
+        "\\b(?:coding task|write code|generate code|code generation|fix this bug|fix the bug|" +
+            "implement this feature|add this feature)\\b"
+    )
+    private val releaseOrReview = Regex(
+        "\\b(?:check for updates?|install (?:the )?(?:latest )?update|read your (?:code|source|repository)|" +
+            "review your (?:code|source)|audit your (?:code|source)|your (?:codebase|architecture))\\b"
+    )
+    private val codeFence = Regex("```+\\s*(?:kotlin|java|python|javascript|typescript|sql|gradle|xml|json)?")
+    // Telugu and Telugu-English mixed coding requests must not slip through the English-only patterns.
+    private val teluguGeneration = Regex("(రాయి|రాయండి|రాయాలి|రాసి|సృష్టించు|సృష్టించండి|మార్చు|మార్చండి|ఫిక్స్|బాగుచేయి|ఇంప్లిమెంట్|జనరేట్)")
+    private val teluguSubject = Regex("(కోడ్|కోడింగ్|ఫంక్షన్|ప్రోగ్రామ్|బగ్|టెస్ట్|క్లాస్|మాడ్యూల్|స్క్రిప్ట్)")
+
+    enum class SelfCodingAction { SUBMIT, STATUS, CANCEL }
+
+    /** Explicit read-only AI analysis uses the existing reviewed workflow, never a write proposal. */
+    internal fun sourceAnalysisTarget(raw: String): String? {
+        if (raw.length !in 1..400 || raw.any { it.isISOControl() }) return null
+        val command = com.example.voice.HandsFreeWakePolicy.commandAfterWake(raw)
+            .replace(Regex("(?i)^(?:jarvis|friday|జార్విస్|ఫ్రైడే)[,:\\s]+"), "")
+            .trim().trimEnd('.', '!', '?').trim()
+        val lower = command.lowercase(java.util.Locale.ROOT)
+        if (SmartActionPolicy.permits(command) && lower in setOf("ai review your code", "ai analyze your code", "ai analyse your code",
+                "నీ కోడ్ ఏఐ విశ్లేషణ చేయి", "నీ కోడ్ ai విశ్లేషణ చేయి", "సెల్ఫ్ కోడ్ విశ్లేషణ"))
+            return com.example.autonomous.CodingDispatchPolicy.REPOSITORY_OVERVIEW
+        val match = Regex("(?i)^(?:self code analysis|ai source review|సెల్ఫ్ కోడ్ విశ్లేషణ)\\s*:\\s*(.+)$")
+            .matchEntire(command) ?: return null
+        // The exact allowlisted prefix is a command, not the path. The generic
+        // action filter rejects the word "example", which is part of our package.
+        if (!SmartActionPolicy.permits(command.substringBefore(':').trim())) return null
+        val path = match.groupValues[1].trim()
+        return path.takeIf { it.matches(Regex("""app/src/(?:main|test|androidTest)/(?:java|kotlin)/com/example/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.kt(?::[1-9][0-9]{0,5})?""")) }
+    }
+
+    /** Explicit owner feature requests are routed to a read-only engineering proposal.
+     * A capability question, hypothetical request or negation cannot submit a task. */
+    internal fun featureProposalRequest(raw: String): String? {
+        if (raw.length !in 1..800 || raw.any { it.isISOControl() } ||
+            !SmartActionPolicy.permits(raw) || com.example.security.DiagnosticRedaction.clean(raw) != raw) return null
+        val q = com.example.voice.HandsFreeWakePolicy.commandAfterWake(raw)
+            .replace(Regex("(?i)^(?:jarvis|friday|జార్విస్|ఫ్రైడే)[,:\\s]+"), "")
+            .trim().trimEnd('.', '!').trim()
+        if (q.endsWith('?')) return null
+        val match = Regex("""(?i)^(?:please\s+)?(?:add (?:a )?(?:new )?feature|implement (?:a )?(?:new )?feature|self development|సెల్ఫ్ డెవలప్మెంట్|కొత్త ఫీచర్ యాడ్ చేయి|కొత్త ఫీచర్ జోడించు)\s*:\s*(.+)$""").matchEntire(q)
+        if (match != null) return match.groupValues[1].trim().takeIf { it.length in 3..600 }
+        val natural = Regex("""(?i)^(?:please\s+)?(?:add|implement)\s+(.{3,600}?)\s+(?:to|in)\s+your (?:app|codebase|repository)$""").matchEntire(q)
+        if (natural != null) return natural.groupValues[1].trim()
+        val telugu = Regex("""^(?:నీ యాప్‌లో|నీ యాప్ లో|నీలో|నీ కోడ్ లో)\s+(.{3,600}?)\s+(?:ఫీచర్ యాడ్ చేయి|ఫీచర్ జోడించు|ఫీచర్ ఇంప్లిమెంట్ చేయి|యాడ్ చేసుకో|జోడించు)$""").matchEntire(q)
+        return telugu?.groupValues?.get(1)?.trim()
+    }
+
+    /** General coding produces inert text only; it never edits the repository. */
+    internal fun codeDraftAllowed(raw: String): Boolean = raw.length in 1..1000 &&
+        SmartActionPolicy.permits(raw) && isCodingRequest(raw) &&
+        com.example.security.DiagnosticRedaction.clean(raw) == raw && selfCodingAction(raw) == null
+
+    fun selfCodingAction(raw: String): SelfCodingAction? {
+        if (sourceAnalysisTarget(raw) != null || featureProposalRequest(raw) != null) return SelfCodingAction.SUBMIT
+        if (!SmartActionPolicy.permits(raw)) return null
+        val q = com.example.voice.HandsFreeWakePolicy.commandAfterWake(raw)
+            .lowercase(java.util.Locale.ROOT)
+            .replace(Regex("^(?:jarvis|friday|జార్విస్|ఫ్రైడే)[,:\\s]+"), "")
+            .trim().trimEnd('.', '!', '?').trim()
+            .removePrefix("please ").removeSuffix(" please")
+            .replace(Regex("\\s+"), " ")
+        if (q in setOf("self coding status", "coding task status", "self repair status",
+                "సెల్ఫ్ కోడింగ్ స్టేటస్", "కోడింగ్ టాస్క్ స్టేటస్")) return SelfCodingAction.STATUS
+        if (q in setOf("cancel self coding", "cancel coding task", "stop self coding",
+                "సెల్ఫ్ కోడింగ్ ఆపు", "కోడింగ్ టాస్క్ ఆపు", "సెల్ఫ్ కోడింగ్ క్యాన్సిల్ చేయి")) return SelfCodingAction.CANCEL
+        if (q in setOf("self coding", "self-coding", "start self coding", "self repair",
+                "repair yourself", "repair your code", "fix your own code", "fix your code",
+                "self upgrade code", "automatic bug repair", "auto repair your code",
+                "సెల్ఫ్ కోడింగ్", "సెల్ఫ్ కోడింగ్ చేయి", "సెల్ఫ్ రిపేర్", "సెల్ఫ్ రిపేర్ చేయి",
+                "కోడ్ ఫిక్స్ చేయి", "నీ కోడ్ ఫిక్స్ చేసుకో", "నీ కోడ్ ని ఫిక్స్ చేసుకో",
+                "నీ కోడింగ్ నువ్వే చేసుకో", "నిన్ను నువ్వు ఫిక్స్ చేసుకో"))
+            return SelfCodingAction.SUBMIT
+        if (q.startsWith("self coding:") || q.startsWith("self repair:") ||
+            q.startsWith("సెల్ఫ్ కోడింగ్:") || q.startsWith("సెల్ఫ్ రిపేర్:"))
+            return SelfCodingAction.SUBMIT
+        val own = listOf("your code", "your own code", "your source", "your own source",
+            "your repository", "your codebase", "నీ కోడ్", "నీ సొంత కోడ్", "నీ సోర్స్",
+            "నీ రిపోజిటరీ", "నీ బగ్", "నీ code", "నీ app", "your app").any { q.contains(it) }
+        return if (own && isCodingRequest(q)) SelfCodingAction.SUBMIT else null
+    }
+
+    fun isCodingRequest(raw: String): Boolean {
+        val text = raw.trim()
+        if (text.isEmpty()) return false
+        // Oversized messages are scanned end-to-end (head + tail beyond the bound) so a
+        // large coding request can never be silently forwarded to the conversation model.
+        val scanned = if (text.length <= 100_000) text
+            else text.take(50_000) + " " + text.takeLast(50_000)
+        val lower = scanned.lowercase(java.util.Locale.ROOT).replace(Regex("\\s+"), " ")
+        // Mixed review/repair requests must not bypass the engineering guard.
+        if (explicitCoding.containsMatchIn(lower)) return true
+        val generates = generationVerb.containsMatchIn(lower) || teluguGeneration.containsMatchIn(lower)
+        val subject = codeSubject.containsMatchIn(lower) || teluguSubject.containsMatchIn(lower)
+        if (generates && (subject || codeFence.containsMatchIn(lower))) return true
+        if (releaseOrReview.containsMatchIn(lower)) return false
+        return false
+    }
+
+    fun refusal(languageTag: String): String =
+        if (languageTag.startsWith("te")) {
+            "కోడింగ్ అభ్యర్థనలు Gemini కు పంపబడవు. అధీకృత ఇంజనీరింగ్ పని ఉచిత కోడింగ్ నెట్‌వర్క్ ద్వారా Evolution వర్క్‌ఫ్లోలో నడుస్తుంది. Settings లో Evolution Actions టోకెన్ ఇవ్వండి; APK లో రిపాజిటరీ రైట్ టోకెన్ నిల్వ ఉండదు."
+        } else {
+            "Coding requests are not sent to Gemini. Authorized engineering runs on the verified free coding network through the Evolution workflow; add the owner Evolution Actions token in Settings to enable submission. No repository write token is stored in the APK."
+        }
+}

@@ -1,0 +1,933 @@
+[
+  {
+    "id": 1,
+    "group": "Wake",
+    "name": "Hey JARVIS accuracy",
+    "expected": "Say wake phrase 20 times in quiet and noisy rooms; record hits/misses",
+    "evidence": [
+      "r:Hey JARVIS"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 2,
+    "group": "Wake",
+    "name": "Wake sensitivity",
+    "expected": "Repeat at 0.5, 1 and 3 metres, measure recall",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 3,
+    "group": "Wake",
+    "name": "Natural instant Yes Boss",
+    "expected": "Hear spoken phrase on actual wake; no chime; record audio",
+    "evidence": [
+      "r:Cached neural Yes Boss playback",
+      "u:com.example.V113AckCacheTest#validNeuralWavAcceptedAndCorruptCacheRejected"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 4,
+    "group": "Wake",
+    "name": "Offline wake",
+    "expected": "Airplane mode, trigger real wake 10 times",
+    "evidence": [
+      "r:Hey JARVIS"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 5,
+    "group": "Wake",
+    "name": "Background wake",
+    "expected": "Minimize and trigger wake 10 times",
+    "evidence": [
+      "r:Background and screen-off wake"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 6,
+    "group": "Wake",
+    "name": "Screen-lock wake",
+    "expected": "Lock physical phone and trigger local wake; no cloud until unlocked",
+    "evidence": [
+      "r:Background and screen-off wake"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 7,
+    "group": "Wake",
+    "name": "Microphone recovery",
+    "expected": "Interrupt microphone and verify reacquisition",
+    "evidence": [
+      "r:Microphone recovery",
+      "u:com.example.V109WakeSpeedRegressionTest#microphoneLeasePreventsConflictingOwnershipAndAllowsHandoffAfterRelease"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 8,
+    "group": "Wake",
+    "name": "False wake prevention",
+    "expected": "Play 20 non-wake phrases and background noise; zero false triggers",
+    "evidence": [
+      "r:Hey JARVIS",
+      "u:com.example.V113ExpandedPolicyTest#wakeTranscriptPositiveAndNegativeBoundaries"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 9,
+    "group": "Wake",
+    "name": "Reaction latency",
+    "expected": "Measure phrase end to audible onset, target <=500 ms; report distribution",
+    "evidence": [
+      "r:Wake timestamp handoff"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 10,
+    "group": "Wake",
+    "name": "Wake aura",
+    "expected": "Observe visible aura at wake before reply",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 11,
+    "group": "Natural voice",
+    "name": "Telugu male voice",
+    "expected": "Listen to 10 Telugu replies, rate intelligibility and naturalness",
+    "evidence": [
+      "r:SYSPIN Telugu",
+      "p:Gemini Telugu TTS"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 12,
+    "group": "Natural voice",
+    "name": "English male voice",
+    "expected": "Listen to 10 English replies",
+    "evidence": [
+      "r:Kitten English",
+      "r:Kokoro English"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 13,
+    "group": "Natural voice",
+    "name": "Mixed pronunciation",
+    "expected": "Listen to Telugu-English code-switched responses",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 14,
+    "group": "Natural voice",
+    "name": "Automatic reply language",
+    "expected": "Ask Telugu and English alternately, confirm matching spoken language",
+    "evidence": [
+      "u:com.example.V113ExpandedPolicyTest#languageSelectionForMixedCommands"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 15,
+    "group": "Natural voice",
+    "name": "Conversational tone",
+    "expected": "Listen and rate natural tone",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 16,
+    "group": "Natural voice",
+    "name": "Natural pauses",
+    "expected": "Listen to multi-sentence answer",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 17,
+    "group": "Natural voice",
+    "name": "Speech clarity",
+    "expected": "Transcribe spoken response, compare with expected",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 18,
+    "group": "Natural voice",
+    "name": "Voice speed adjustment",
+    "expected": "Change supported speed and compare playback duration",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 19,
+    "group": "Natural voice",
+    "name": "Premium voice profiles",
+    "expected": "Switch profiles and verify audible distinction",
+    "evidence": [
+      "p:Gemini Telugu TTS"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 20,
+    "group": "Natural voice",
+    "name": "Separate voice previews",
+    "expected": "Play offline/cloud Telugu and English previews, verify selected provider",
+    "evidence": [
+      "r:SYSPIN Telugu",
+      "r:Kitten English",
+      "p:Gemini Telugu TTS"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 21,
+    "group": "Voice flow",
+    "name": "Continuous conversation",
+    "expected": "Wake, ask 3 successive questions without another wake; verify rearm",
+    "evidence": [
+      "u:com.example.V113FollowUpSafetyTest#foregroundRearmRejectsPrivacyAndConcurrentOwners"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 22,
+    "group": "Voice flow",
+    "name": "Barge-in",
+    "expected": "Interrupt while speaking; verify reply stops and command is recognized",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 23,
+    "group": "Voice flow",
+    "name": "Silence detection",
+    "expected": "Remain silent; verify listening closes within configured bound",
+    "evidence": [
+      "u:com.example.V113VoiceDeadlineTest#stalledCloudSetupAndCaptureExpireWithinBudget"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 24,
+    "group": "Voice flow",
+    "name": "Background commands",
+    "expected": "Minimize, wake, ask and hear answer",
+    "evidence": [
+      "u:com.example.BackgroundVoicePolicyTest#offlineCommandsAreExactAndBilingual"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 25,
+    "group": "Voice flow",
+    "name": "Noise reduction",
+    "expected": "Compare recognition with and without ambient noise",
+    "evidence": [
+      "u:com.example.V112MasterIntelligenceCoreTest#adaptiveAcousticProcessor_handlesNoiseAndEmitsVadFrames"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 26,
+    "group": "Voice flow",
+    "name": "In-app speech recognition",
+    "expected": "Speak without external Google popup",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 27,
+    "group": "Voice flow",
+    "name": "Online/offline switch",
+    "expected": "Disconnect network mid-session; verify permitted fallback",
+    "evidence": [
+      "r:Network toggle survival"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 28,
+    "group": "Voice flow",
+    "name": "Speech recovery",
+    "expected": "Induce recognition failure and verify retry",
+    "evidence": [
+      "r:Microphone recovery",
+      "u:com.example.V113ExpandedPolicyTest#voiceRetryAndPrivacyBoundary",
+      "u:com.example.V113VoiceDeadlineTest#retryConsumesOriginalMonotonicBudget"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 29,
+    "group": "Voice flow",
+    "name": "Remove legacy Sarvam",
+    "expected": "Audit source, UI, dependency and network calls for unused Sarvam code",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 30,
+    "group": "Voice flow",
+    "name": "Voice diagnostics",
+    "expected": "Induce error; verify displayed measured status",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 31,
+    "group": "Orb",
+    "name": "3D sapphire orb",
+    "expected": "Inspect actual device orb across states",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 32,
+    "group": "Orb",
+    "name": "Multilayer glass",
+    "expected": "Inspect glass layers on actual device",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 33,
+    "group": "Orb",
+    "name": "Holographic rings",
+    "expected": "Inspect animated rings",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 34,
+    "group": "Orb",
+    "name": "Particles",
+    "expected": "Inspect particle density and motion",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 35,
+    "group": "Orb",
+    "name": "Cyan listening state",
+    "expected": "Start microphone and observe cyan",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 36,
+    "group": "Orb",
+    "name": "Violet thinking state",
+    "expected": "Ask question and observe violet",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 37,
+    "group": "Orb",
+    "name": "Speaking waveform",
+    "expected": "Play reply; inspect waveform in sync",
+    "evidence": [
+      "r:Voice waveform signal pipeline"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 38,
+    "group": "Orb",
+    "name": "Executing pulse",
+    "expected": "Execute action and observe state",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 39,
+    "group": "Orb",
+    "name": "Standby breathing",
+    "expected": "Observe idle animation",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 40,
+    "group": "Orb",
+    "name": "Efficient rendering",
+    "expected": "Measure frame timing and thermal/battery behavior",
+    "evidence": [
+      "u:com.example.V113ExpandedPolicyTest#renderSafetyOverridesHighDetail"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 41,
+    "group": "Visual design",
+    "name": "Midnight navy theme",
+    "expected": "Inspect all screens in device theme",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 42,
+    "group": "Visual design",
+    "name": "Sapphire gradient",
+    "expected": "Inspect background gradients",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 43,
+    "group": "Visual design",
+    "name": "Cyan and violet accents",
+    "expected": "Inspect active controls",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 44,
+    "group": "Visual design",
+    "name": "Emerald active status",
+    "expected": "Verify green only for actual active state",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 45,
+    "group": "Visual design",
+    "name": "Amber warnings",
+    "expected": "Induce warning and verify amber",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 46,
+    "group": "Visual design",
+    "name": "Glass cards",
+    "expected": "Inspect readability and layering",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 47,
+    "group": "Visual design",
+    "name": "Premium icons",
+    "expected": "Inspect icon consistency",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 48,
+    "group": "Visual design",
+    "name": "Smooth transitions",
+    "expected": "Measure dropped frames during navigation",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 49,
+    "group": "Visual design",
+    "name": "ON/OFF switch styling",
+    "expected": "Toggle actual setting and inspect state",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 50,
+    "group": "Visual design",
+    "name": "Compact spacing",
+    "expected": "Check on physical display for clipping and excessive scroll",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 51,
+    "group": "Dashboard",
+    "name": "Clean Home",
+    "expected": "Inspect actual Home",
+    "evidence": [
+      "r:home tab"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 52,
+    "group": "Dashboard",
+    "name": "Compact status",
+    "expected": "Verify concise live status and state updates",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 53,
+    "group": "Dashboard",
+    "name": "Chat input and display",
+    "expected": "Enter text, get reply and inspect display",
+    "evidence": [
+      "p:Gemini chat"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 54,
+    "group": "Dashboard",
+    "name": "15-engine Core",
+    "expected": "Exercise each engine and verify measured events",
+    "evidence": [
+      "r:dashboard tab"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 55,
+    "group": "Dashboard",
+    "name": "Engine grouping",
+    "expected": "Inspect Voice & AI, Actions, System & Reliability groups",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 56,
+    "group": "Dashboard",
+    "name": "Measured metrics",
+    "expected": "Compare displayed memory, battery and CPU to OS",
+    "evidence": [
+      "r:Media volume and battery read",
+      "u:com.example.V113MasterCoreConcurrencyTest#healthyCountExcludesStandbyAndDegraded"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 57,
+    "group": "Dashboard",
+    "name": "Thermal indicator",
+    "expected": "Compare status with device thermal reading",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 58,
+    "group": "Dashboard",
+    "name": "Brain screen",
+    "expected": "Open and inspect routing and response",
+    "evidence": [
+      "r:ai-brain tab",
+      "r:AI Brain mode layout"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 59,
+    "group": "Dashboard",
+    "name": "Deduplicate controls",
+    "expected": "Inspect all tabs and settings for duplicates",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 60,
+    "group": "Dashboard",
+    "name": "Navigation",
+    "expected": "Verify six actual tab selections",
+    "evidence": [
+      "r:home tab",
+      "r:dashboard tab",
+      "r:ai-brain tab",
+      "r:voice tab",
+      "r:control tab",
+      "r:settings tab"
+    ],
+    "full_scope": true
+  },
+  {
+    "id": 61,
+    "group": "Settings",
+    "name": "AI & API",
+    "expected": "Configure allowed slots; test discovery and actual chat",
+    "evidence": [
+      "p:Gemini model discovery",
+      "p:Gemini chat"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 62,
+    "group": "Settings",
+    "name": "Voice & Language",
+    "expected": "Set language and verify recognition and spoken output",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 63,
+    "group": "Settings",
+    "name": "Wake & Listening",
+    "expected": "Toggle and verify wake service",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 64,
+    "group": "Settings",
+    "name": "Performance",
+    "expected": "Select render mode; measure performance",
+    "evidence": [
+      "u:com.example.V113MasterCoreConcurrencyTest#simultaneousNonCriticalAdmissionsRespectThermalCap"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 65,
+    "group": "Settings",
+    "name": "Appearance",
+    "expected": "Change render mode; confirm actual visual behavior",
+    "evidence": [
+      "r:Expanded settings persistence"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 66,
+    "group": "Settings",
+    "name": "Automation",
+    "expected": "Create approved safe routine and execute it",
+    "evidence": [
+      "u:com.example.V112MasterIntelligenceCoreTest#automationTaskGraph_executesDependenciesInOrder"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 67,
+    "group": "Settings",
+    "name": "Permissions",
+    "expected": "Test native grant and denial",
+    "evidence": [
+      "r:First-launch permission onboarding"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 68,
+    "group": "Settings",
+    "name": "Privacy & Security",
+    "expected": "Verify mute, lock privacy, sensitive action confirmation",
+    "evidence": [
+      "r:Safety protocol bounds",
+      "u:com.example.V112MasterIntelligenceCoreTest#securityExecutionPolicy_blocksCloudAudioWhenLockedOrMuted",
+      "u:com.example.V113FollowUpSafetyTest#foregroundRearmRejectsPrivacyAndConcurrentOwners"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 69,
+    "group": "Settings",
+    "name": "System Updates",
+    "expected": "Verify signed package checks without installing untrusted APK",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 70,
+    "group": "Settings",
+    "name": "Autosave and no duplicates",
+    "expected": "Toggle settings, relaunch and confirm values; inspect duplicates",
+    "evidence": [
+      "r:Settings autosave",
+      "r:Expanded settings persistence"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 71,
+    "group": "Intelligence",
+    "name": "Faster routing",
+    "expected": "Measure request latency across representative tasks",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 72,
+    "group": "Intelligence",
+    "name": "API slot switching",
+    "expected": "Simulate failure then verify live authorized fallback",
+    "evidence": [
+      "r:API switching policy",
+      "u:com.example.V110MasterIntelligenceTest#apiSlotSelectionRespectsPaidGateInvalidAuthAndRateLimits"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 73,
+    "group": "Intelligence",
+    "name": "429 recovery",
+    "expected": "Induce quota failure, verify cooldown and offline fallback",
+    "evidence": [
+      "r:API switching policy",
+      "u:com.example.SmartModelPolicyTest#retryOnlyKnownRecoverableStatuses"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 74,
+    "group": "Intelligence",
+    "name": "Free model priority",
+    "expected": "Verify actual free-first selection with allowed accounts",
+    "evidence": [
+      "u:com.example.SmartModelPolicyTest#routesFastSmartDeepModesWithFreePriority",
+      "u:com.example.V110MasterIntelligenceTest#smartRouterRespectsFreePriorityAndPaidAuthorization"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 75,
+    "group": "Intelligence",
+    "name": "Resource allocation",
+    "expected": "Observe engine resource allocation under concurrent load",
+    "evidence": [
+      "u:com.example.V112MasterIntelligenceCoreTest#energyThermalPolicy_allocatesBudgetByDeviceState",
+      "u:com.example.V113MasterCoreConcurrencyTest#simultaneousNonCriticalAdmissionsRespectThermalCap"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 76,
+    "group": "Intelligence",
+    "name": "Scheduling",
+    "expected": "Verify approved task executes on schedule",
+    "evidence": [
+      "u:com.example.V112MasterIntelligenceCoreTest#automationTaskGraph_executesDependenciesInOrder"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 77,
+    "group": "Intelligence",
+    "name": "Memory optimization",
+    "expected": "Measure memory across repeated queries",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 78,
+    "group": "Intelligence",
+    "name": "Battery optimization",
+    "expected": "Measure idle and active drain on phone",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 79,
+    "group": "Intelligence",
+    "name": "Engine isolation",
+    "expected": "Induce engine failure; verify others survive",
+    "evidence": [
+      "u:com.example.V112MasterIntelligenceCoreTest#masterIntelligenceCore_isolatesRepeatedFailuresAndRecoversOnDiagnosticReset",
+      "u:com.example.V113MasterCoreConcurrencyTest#recoveryResetsToStandbyNotVerifiedHealth"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 80,
+    "group": "Intelligence",
+    "name": "Diagnostics",
+    "expected": "Induce fault and compare logged cause with UI",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 81,
+    "group": "Android stability",
+    "name": "Android 16 compatibility",
+    "expected": "Install and launch candidate on emulator and inspect basic resume",
+    "evidence": [
+      "r:Install, launch, settings, resume"
+    ],
+    "full_scope": true
+  },
+  {
+    "id": 82,
+    "group": "Android stability",
+    "name": "Accessibility stability",
+    "expected": "Enable and operate approved accessibility action after 10 minutes",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 83,
+    "group": "Android stability",
+    "name": "Foreground service recovery",
+    "expected": "Interrupt service and verify allowed recovery",
+    "evidence": [
+      "r:Background and screen-off wake"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 84,
+    "group": "Android stability",
+    "name": "Notification icon",
+    "expected": "Inspect actual notification",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 85,
+    "group": "Android stability",
+    "name": "Notification version",
+    "expected": "Verify V113 label",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 86,
+    "group": "Android stability",
+    "name": "Notification live status",
+    "expected": "Observe state transitions in notification",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 87,
+    "group": "Android stability",
+    "name": "Background microphone",
+    "expected": "Exercise real microphone after minimizing",
+    "evidence": [
+      "r:Microphone recovery",
+      "r:Background and screen-off wake"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 88,
+    "group": "Android stability",
+    "name": "Reconnect",
+    "expected": "Disable/re-enable network during authorized live request",
+    "evidence": [
+      "r:Network toggle survival"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 89,
+    "group": "Android stability",
+    "name": "Back navigation",
+    "expected": "Open nested settings and back to parent/home",
+    "evidence": [
+      "r:Nested back navigation"
+    ],
+    "full_scope": true
+  },
+  {
+    "id": 90,
+    "group": "Android stability",
+    "name": "Crash recovery",
+    "expected": "Exercise errors and verify no crash or safe recovery",
+    "evidence": [
+      "r:10-minute stability"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 91,
+    "group": "Final acceptance",
+    "name": "Spoken Yes Boss",
+    "expected": "Human wake produces audible spoken acknowledgement",
+    "evidence": [
+      "r:Cached neural Yes Boss playback",
+      "u:com.example.V113AckCacheTest#validNeuralWavAcceptedAndCorruptCacheRejected"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 92,
+    "group": "Final acceptance",
+    "name": "Pronunciation",
+    "expected": "Human rates Telugu and English voice intelligibility",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 93,
+    "group": "Final acceptance",
+    "name": "Physical background wake",
+    "expected": "Ten real minimized wake trials",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 94,
+    "group": "Final acceptance",
+    "name": "Physical screen-lock wake",
+    "expected": "Ten real locked wake trials with local-only behavior",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 95,
+    "group": "Final acceptance",
+    "name": "Continuous voice session",
+    "expected": "Three follow-ups after natural spoken reply",
+    "evidence": [
+      "u:com.example.V113FollowUpSafetyTest#foregroundRearmRejectsPrivacyAndConcurrentOwners"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 96,
+    "group": "Final acceptance",
+    "name": "All 15 engines",
+    "expected": "Record one real end-to-end success for every engine",
+    "evidence": [],
+    "full_scope": false
+  },
+  {
+    "id": 97,
+    "group": "Final acceptance",
+    "name": "Persistence",
+    "expected": "Reopen actual production settings in emulator; verify covered values",
+    "evidence": [
+      "r:Settings autosave"
+    ],
+    "full_scope": true
+  },
+  {
+    "id": 98,
+    "group": "Final acceptance",
+    "name": "10-minute endurance",
+    "expected": "Emulator 600-second unchanged PID and repeated resume",
+    "evidence": [
+      "r:10-minute stability"
+    ],
+    "full_scope": true
+  },
+  {
+    "id": 99,
+    "group": "Final acceptance",
+    "name": "UI and security regression",
+    "expected": "Review UI regression and security findings, test fixes",
+    "evidence": [
+      "r:Safety protocol bounds"
+    ],
+    "full_scope": false
+  },
+  {
+    "id": 100,
+    "group": "Final acceptance",
+    "name": "Verified signed APK candidate",
+    "expected": "Verify SHA256 and candidate signature/provenance",
+    "evidence": [
+      "j:candidate-provenance"
+    ],
+    "full_scope": true
+  }
+]

@@ -1,31 +1,307 @@
 package com.example
 
-import android.graphics.Color
+import android.content.Intent
 import android.os.Bundle
+import android.app.AlertDialog
+import java.lang.ref.WeakReference
+import kotlin.coroutines.resume
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import com.example.ai.configureAppCheck
-import com.example.ui.PanduDashboardScreen
-import com.example.ui.theme.PanduBabuTheme
+import androidx.activity.viewModels
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import com.example.control.AgentHudBus
+import com.example.ui.JarvisTab
+import com.example.ui.OmegaDashboardApp
+import com.example.ui.PanduViewModel
+import com.example.ui.components.InfinityRenderQuality
+import com.example.ui.theme.OmegaColors
 
 class MainActivity : ComponentActivity() {
+
+    private val viewModel: PanduViewModel by viewModels()
+    private var approvalDialog: AlertDialog? = null
+    private var runtimePermissionPending: String? = null
+    private var runtimePermissionResult: kotlinx.coroutines.CompletableDeferred<Boolean>? = null
+    private var voiceContinuesOnLock = false
+    private var continuityStartedVoiceService = false
+    private val runtimePermissionLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { approved: Boolean ->
+        runtimePermissionPending = null
+        val result = runtimePermissionResult
+        runtimePermissionResult = null
+        result?.complete(approved)
+    }
+
+    private fun permissionHostReady(): Boolean =
+        approvalAvailable() && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+
+    private fun launchRuntimePermission(permission: String, result: kotlinx.coroutines.CompletableDeferred<Boolean>?): Boolean {
+        if (!permissionHostReady() || runtimePermissionPending != null || permission !in runtimePermissionAllowlist) return false
+        runtimePermissionPending = permission
+        runtimePermissionResult = result
+        return try {
+            runtimePermissionLauncher.launch(permission)
+            true
+        } catch (e: Exception) {
+            runtimePermissionPending = null
+            runtimePermissionResult = null
+            false
+        }
+    }
+
+    private fun approvalAvailable(): Boolean =
+        activeHost?.get() === this && AgentHudBus.isAppInForeground.value &&
+            !isFinishing && !isDestroyed &&
+            runCatching { getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked == false }.getOrDefault(false)
+
+    private fun requestApproval(title: String, message: String, result: (Boolean) -> Unit): AlertDialog? {
+        if (!approvalAvailable() || approvalDialog != null) {
+            result(false)
+            return null
+        }
+        var completed = false
+        fun finishApproval(approved: Boolean) {
+            if (completed) return
+            completed = true
+            result(approved && approvalAvailable())
+        }
+        return try {
+            val dialog = AlertDialog.Builder(this)
+                .setTitle(title).setMessage(message)
+                .setPositiveButton("Approve") { _, _ -> finishApproval(true) }
+                .setNegativeButton("Cancel") { _, _ -> finishApproval(false) }
+                .create()
+            dialog.setOnDismissListener {
+                if (approvalDialog === dialog) approvalDialog = null
+                finishApproval(false)
+            }
+            approvalDialog = dialog
+            dialog.show()
+            dialog
+        } catch (e: Exception) {
+            approvalDialog = null
+            com.example.security.CrashRecoveryHandler.reportEngineFailure("Action approval", e)
+            finishApproval(false)
+            null
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        // Configure Firebase App Check with launch intent before any UI or Firebase calls
-        configureAppCheck(this, intent)
-
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
-
         setContent {
-            PanduBabuTheme {
-                PanduDashboardScreen()
+            val state by viewModel.uiState.collectAsState()
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    primary = OmegaColors.NeonBlue,
+                    onPrimary = OmegaColors.IceWhite,
+                    secondary = OmegaColors.NeonCyan,
+                    onSecondary = OmegaColors.DeepNavy,
+                    background = OmegaColors.DeepNavy,
+                    surface = OmegaColors.SurfaceNavy,
+                    onBackground = OmegaColors.IceWhite,
+                    onSurface = OmegaColors.IceWhite
+                )
+            ) {
+                InfinityRenderQuality(state.settings.renderQuality) {
+                    OmegaDashboardApp(viewModel = viewModel)
+                }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        voiceContinuesOnLock = false
+        com.example.voice.VoiceLockContinuity.end()
+        if (continuityStartedVoiceService) {
+            continuityStartedVoiceService = false
+            com.example.omega.OnlineBackgroundVoiceService.stopIfNotWake(applicationContext)
+        }
+        activeHost = WeakReference(this)
+        AgentHudBus.setAppInForeground(true)
+        viewModel.restoreWakeIfEnabled()
+        viewModel.refreshSystemMetrics()
+        viewModel.maybeCheckVerifiedUpdates()
+        if (!getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked) handleLaunchIntent(intent)
+    }
+
+    override fun onPause() {
+        AgentHudBus.setAppInForeground(false)
+        if (activeHost?.get() === this) activeHost = null
+        approvalDialog?.dismiss()
+        approvalDialog = null
+        // Screen lock during an authorized turn hands the session to the existing
+        // foreground microphone service instead of tearing it down.
+        val locked = getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked ||
+            !getSystemService(android.os.PowerManager::class.java).isInteractive
+        voiceContinuesOnLock = locked && viewModel.shouldPreserveVoiceAcrossLock()
+        if (voiceContinuesOnLock) {
+            com.example.voice.VoiceLockContinuity.begin(android.os.SystemClock.elapsedRealtime())
+            continuityStartedVoiceService = com.example.omega.OnlineBackgroundVoiceService
+                .startForLockContinuity(applicationContext)
+            com.example.omega.OnlineBackgroundVoiceService.foregroundVoiceContinues()
+        } else {
+            com.example.voice.VoiceLockContinuity.end()
+            viewModel.releaseForegroundVoice()
+            com.example.omega.OnlineBackgroundVoiceService.foregroundReleased()
+        }
+        super.onPause()
+    }
+
+    override fun onStop() {
+        if (!voiceContinuesOnLock) com.example.omega.OnlineBackgroundVoiceService.foregroundReleased()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        runtimePermissionResult?.complete(false)
+        runtimePermissionResult = null
+        runtimePermissionPending = null
+        super.onDestroy()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (AgentHudBus.isAppInForeground.value && !getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked) handleLaunchIntent(intent)
+    }
+
+    private fun handleLaunchIntent(intent: Intent?) {
+        if (intent == null) return
+
+        if (intent.action == Intent.ACTION_ASSIST || intent.action == Intent.ACTION_VOICE_COMMAND) {
+            intent.action = null
+            viewModel.startVoiceListening()
+            return
+        }
+
+        if (intent.getBooleanExtra(EXTRA_START_LISTENING, false)) {
+            val inlineCommand = intent.getStringExtra(EXTRA_WAKE_COMMAND).orEmpty().trim()
+            intent.removeExtra(EXTRA_START_LISTENING)
+            intent.removeExtra(EXTRA_WAKE_COMMAND)
+            // An explicit package on an exported intent is not caller authentication.
+            if (inlineCommand.isNotBlank()) {
+                if (inlineCommand.length <= 1_000) {
+                    requestApproval("Confirm incoming command", inlineCommand) { approved ->
+                        if (approved) viewModel.handleInlineWakeCommand(inlineCommand)
+                    }
+                }
+            } else viewModel.startVoiceListening()
+        }
+
+        if (intent.getBooleanExtra(EXTRA_OPEN_CAMERA, false)) {
+            viewModel.navigateTo(JarvisTab.CONTROL)
+            viewModel.requestCameraLaunchFromWidget()
+            intent.removeExtra(EXTRA_OPEN_CAMERA)
+        }
+
+        if (intent.getBooleanExtra(EXTRA_OPEN_EVOLUTION, false)) {
+            intent.removeExtra(EXTRA_OPEN_EVOLUTION)
+            viewModel.openSettingsPage(com.example.ui.SettingsSearchPolicy.UPDATE_PAGE)
+        }
+
+        if (intent.getBooleanExtra(EXTRA_OPEN_DASHBOARD, false)) {
+            viewModel.navigateTo(JarvisTab.DASHBOARD)
+            intent.removeExtra(EXTRA_OPEN_DASHBOARD)
+        }
+    }
+
+    companion object {
+        private var activeHost: WeakReference<MainActivity>? = null
+
+        private val runtimePermissionAllowlist = setOf(
+            android.Manifest.permission.CAMERA, android.Manifest.permission.CALL_PHONE,
+            android.Manifest.permission.READ_CONTACTS, android.Manifest.permission.SEND_SMS
+        )
+
+        /** Compatibility for non-suspending torch callers: request only, never replay an action. */
+        internal fun requestTorchCameraPermission(): Boolean {
+            if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) return false
+            val host = activeHost?.get() ?: return false
+            if (!host.permissionHostReady()) return false
+            if (host.runtimePermissionPending == android.Manifest.permission.CAMERA) return true
+            return host.launchRuntimePermission(android.Manifest.permission.CAMERA, null)
+        }
+
+        /** Resume only the original, still-active coroutine after native OS consent. */
+        internal suspend fun requestRuntimePermissionAwait(permission: String): Boolean =
+            withContext(Dispatchers.Main.immediate) {
+                    val host = activeHost?.get() ?: return@withContext false
+                if (permission !in runtimePermissionAllowlist || !host.permissionHostReady()) return@withContext false
+                val result = kotlinx.coroutines.CompletableDeferred<Boolean>()
+                if (!host.launchRuntimePermission(permission, result)) return@withContext false
+                try {
+                    val granted = withTimeoutOrNull(30_000L) { result.await() } == true
+                    if (!granted) return@withContext false
+                    withTimeoutOrNull(1_500L) {
+                        while (!host.permissionHostReady()) {
+                            if (host.isFinishing || host.isDestroyed ||
+                                runCatching { host.getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked }.getOrDefault(true))
+                                return@withTimeoutOrNull false
+                            kotlinx.coroutines.delay(25L)
+                        }
+                        androidx.core.content.ContextCompat.checkSelfPermission(host, permission) ==
+                            android.content.pm.PackageManager.PERMISSION_GRANTED
+                    } == true
+                } finally {
+                    if (host.runtimePermissionResult === result) host.runtimePermissionResult = null
+                    result.cancel()
+                }
+            }
+
+        internal suspend fun confirmModelAction(tool: String, arguments: String, request: String): Boolean =
+            withContext(Dispatchers.Main.immediate) {
+                val host = activeHost?.get() ?: return@withContext false
+                if (!host.approvalAvailable() || arguments.length > 2_000 || request.length > 1_000) return@withContext false
+                withTimeoutOrNull(30_000L) {
+                    suspendCancellableCoroutine<Boolean> { continuation ->
+                        val dialog = host.requestApproval(
+                            "Approve JARVIS action",
+                            "Your request:\n$request\n\nProposed action: $tool\n$arguments"
+                        ) { approved ->
+                            if (continuation.isActive) continuation.resume(approved)
+                        }
+                        continuation.invokeOnCancellation { host.runOnUiThread { dialog?.dismiss() } }
+                    }
+                } == true
+            }
+
+        internal suspend fun confirmDeviceActionBiometric(actionName: String): Boolean =
+            withContext(Dispatchers.Main.immediate) {
+                val host = activeHost?.get() ?: return@withContext false
+                if (!host.approvalAvailable()) return@withContext false
+                com.example.control.BiometricSafetyGate.authenticateAwait(
+                    host, "JARVIS Action Authorization", "Verify identity for " + actionName.take(100)
+                ) && host.approvalAvailable()
+            }
+
+        internal suspend fun confirmRoutineBiometric(routineName: String): Boolean =
+            withContext(Dispatchers.Main.immediate) {
+                val host = activeHost?.get() ?: return@withContext false
+                if (!host.approvalAvailable()) return@withContext false
+                com.example.control.BiometricSafetyGate.authenticateAwait(
+                    host, "JARVIS Routine Authorization", "Verify identity for " + routineName
+                ) && host.approvalAvailable()
+            }
+
+        const val EXTRA_START_LISTENING = "extra_start_listening"
+        const val EXTRA_WAKE_COMMAND = "extra_wake_command"
+        const val EXTRA_OPEN_CAMERA = "extra_open_camera"
+        const val EXTRA_OPEN_DASHBOARD = "extra_open_dashboard"
+        const val EXTRA_OPEN_EVOLUTION = "extra_open_evolution"
     }
 }

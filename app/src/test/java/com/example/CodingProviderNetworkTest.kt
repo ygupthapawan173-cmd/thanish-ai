@@ -1,0 +1,235 @@
+package com.example
+
+import com.example.ai.CodingAccess
+import com.example.ai.CodingProviderCatalog
+import com.example.ai.CodingProviderPolicy
+import com.example.ai.CodingRequestPolicy
+import com.example.ai.CodingSupport
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CodingProviderNetworkTest {
+
+    @Test
+    fun `all eleven audited candidates are registered once`() {
+        assertEquals(11, CodingProviderCatalog.all.size)
+        assertEquals(11, CodingProviderCatalog.all.map { it.slug }.distinct().size)
+        assertEquals(
+            setOf("kilo", "nvidia_nim", "aihubmix", "opencode_zen", "junie_lite",
+                "deepai_code", "freebuff", "qwen_chat", "deepseek_chat", "freecoder", "unchained_code"),
+            CodingProviderCatalog.all.map { it.slug }.toSet()
+        )
+    }
+
+    @Test
+    fun `only documented openai compatible providers are automated`() {
+        assertEquals(
+            setOf("kilo", "nvidia_nim", "aihubmix", "opencode_zen"),
+            CodingProviderCatalog.automated.map { it.slug }.toSet()
+        )
+        CodingProviderCatalog.manualOnly.forEach {
+            assertEquals(CodingAccess.MANUAL_ONLY, it.access)
+            assertTrue(it.support == CodingSupport.MANUAL_ONLY || it.support == CodingSupport.UNVERIFIED)
+            assertFalse(it.automated)
+        }
+    }
+
+    @Test
+    fun `gemini is never a coding candidate`() {
+        assertTrue(CodingProviderPolicy.isForbiddenModel("gemini-2.5-flash"))
+        val kilo = CodingProviderCatalog.bySlug("kilo")!!
+        assertFalse(CodingProviderPolicy.isFreeModel(kilo, "google/gemini-3-flash:free"))
+    }
+
+    @Test
+    fun `free status requires suffix or explicit allowlist`() {
+        val kilo = CodingProviderCatalog.bySlug("kilo")!!
+        val aihubmix = CodingProviderCatalog.bySlug("aihubmix")!!
+        assertTrue(CodingProviderPolicy.isFreeModel(kilo, "z-ai/glm-5:free"))
+        assertFalse(CodingProviderPolicy.isFreeModel(kilo, "z-ai/glm-5"))
+        assertFalse(CodingProviderPolicy.isFreeModel(aihubmix, "gpt-5"))
+        assertTrue(CodingProviderPolicy.isFreeModel(aihubmix, "deepseek-v3", mapOf("aihubmix" to setOf("deepseek-v3"))))
+    }
+
+    @Test
+    fun `paid or unknown model blocks the provider`() {
+        val aihubmix = CodingProviderCatalog.bySlug("aihubmix")!!
+        assertNull(CodingProviderPolicy.blockedReason(aihubmix, true, listOf("deepseek-v3")))
+        assertEquals("No proven-free model", CodingProviderPolicy.blockedReason(aihubmix, true, emptyList()))
+    }
+
+    @Test
+    fun `eligibility reflects credentials quota and circuits`() {
+        val nim = CodingProviderCatalog.bySlug("nvidia_nim")!!
+        val models = listOf("meta/llama-free")
+        assertEquals("No credential", CodingProviderPolicy.blockedReason(nim, false, models))
+        assertEquals("Circuit open", CodingProviderPolicy.blockedReason(nim, true, models, circuitOpen = true))
+        assertEquals("Quota exhausted", CodingProviderPolicy.blockedReason(nim, true, models, quotaRemaining = 0))
+        assertTrue(CodingProviderPolicy.eligible(nim, true, models, quotaRemaining = 5))
+    }
+
+    @Test
+    fun `manual providers are never eligible even with a key`() {
+        val junie = CodingProviderCatalog.bySlug("junie_lite")!!
+        assertEquals("Manual only", CodingProviderPolicy.blockedReason(junie, true, listOf("x")))
+        assertFalse(junie.requiresKey)
+    }
+
+    @Test
+    fun `key masking never reveals a short secret`() {
+        assertEquals("No key", CodingProviderPolicy.maskedKey(""))
+        assertEquals("****", CodingProviderPolicy.maskedKey("abc"))
+        assertEquals("abcd…wxyz", CodingProviderPolicy.maskedKey("abcdefghijklwxyz"))
+    }
+
+    @Test
+    fun `key validation rejects blanks whitespace and oversized keys`() {
+        assertNotNull(CodingProviderPolicy.validateKey(""))
+        assertNotNull(CodingProviderPolicy.validateKey("short"))
+        assertNotNull(CodingProviderPolicy.validateKey("has space in key"))
+        assertNotNull(CodingProviderPolicy.validateKey("k".repeat(513)))
+        assertNull(CodingProviderPolicy.validateKey("sk-valid-key-123456"))
+    }
+
+    @Test
+    fun `coding generation is blocked from the Gemini conversation path`() {
+        assertTrue(CodingRequestPolicy.GEMINI_CODING_PROHIBITED)
+        assertTrue(CodingRequestPolicy.isCodingRequest("write a kotlin function to parse json"))
+        assertTrue(CodingRequestPolicy.isCodingRequest("Hey JARVIS, implement this feature in Python"))
+        assertTrue(CodingRequestPolicy.isCodingRequest("fix this bug: the api returns 500"))
+        assertTrue(CodingRequestPolicy.isCodingRequest("refactor the gradle module"))
+    }
+
+    @Test
+    fun `oversized coding requests are still blocked`() {
+        assertTrue(CodingRequestPolicy.isCodingRequest("write a kotlin function " + "x".repeat(9_000)))
+        assertTrue(CodingRequestPolicy.isCodingRequest("x".repeat(110_000) + " write kotlin code"))
+        assertFalse(CodingRequestPolicy.isCodingRequest("x".repeat(9_000) + " how are you?"))
+    }
+
+    @Test
+    fun `Telugu and mixed coding requests are blocked`() {
+        assertTrue(CodingRequestPolicy.isCodingRequest("నాకు ఒక కోడ్ రాయి"))
+        assertTrue(CodingRequestPolicy.isCodingRequest("ఈ function ని fix చేయి"))
+        assertFalse(CodingRequestPolicy.isCodingRequest("ఈ రోజు వాతావరణం ఎలా ఉంది?"))
+    }
+
+    @Test
+    fun `background and Live voice phrasing is blocked identically`() {
+        // The background service feeds raw STT text into answerBackgroundQuestion.
+        assertTrue(CodingRequestPolicy.isCodingRequest("hey jarvis write a python script to scrape this page"))
+        assertTrue(CodingRequestPolicy.isCodingRequest("generate unit tests for the login module"))
+        assertTrue(CodingRequestPolicy.isCodingRequest("JARVIS, debug this stack trace NullPointerException"))
+        // Live routed input keeps ordinary spoken questions conversational.
+        assertFalse(CodingRequestPolicy.isCodingRequest("what time is it in Hyderabad?"))
+        assertFalse(CodingRequestPolicy.isCodingRequest("explain what a stack trace is"))
+    }
+
+    @Test
+    fun `conversation review and release intents are not coding`() {
+        assertFalse(CodingRequestPolicy.isCodingRequest("what is kotlin?"))
+        assertFalse(CodingRequestPolicy.isCodingRequest("read your code and explain the wake pipeline"))
+        assertFalse(CodingRequestPolicy.isCodingRequest("upgrade yourself"))
+        assertFalse(CodingRequestPolicy.isCodingRequest("check for updates"))
+        assertFalse(CodingRequestPolicy.isCodingRequest("how does the microphone lease work?"))
+    }
+
+    @Test
+    fun `explicit self coding commands authorize only specific engineering intents`() {
+        val submit = CodingRequestPolicy.SelfCodingAction.SUBMIT
+        assertEquals(submit, CodingRequestPolicy.selfCodingAction("self coding"))
+        assertEquals(submit, CodingRequestPolicy.selfCodingAction("సెల్ఫ్ కోడింగ్ చేయి"))
+        assertEquals(submit, CodingRequestPolicy.selfCodingAction("Self coding: fix utility conversion bug"))
+        assertEquals(submit, CodingRequestPolicy.selfCodingAction("review your code and fix the bug"))
+        assertEquals(submit, CodingRequestPolicy.selfCodingAction("నీ code ఫిక్స్ చేయి"))
+        assertEquals(CodingRequestPolicy.SelfCodingAction.STATUS, CodingRequestPolicy.selfCodingAction("coding task status"))
+        assertEquals(CodingRequestPolicy.SelfCodingAction.CANCEL, CodingRequestPolicy.selfCodingAction("cancel coding task"))
+        assertNull(CodingRequestPolicy.selfCodingAction("do not self coding"))
+        assertNull(CodingRequestPolicy.selfCodingAction("how to self coding"))
+        assertNull(CodingRequestPolicy.selfCodingAction("write a kotlin function"))
+        assertNull(CodingRequestPolicy.selfCodingAction("read your code and explain the wake pipeline"))
+    }
+
+    @Test
+    fun `natural own source commands stay read only and explicit AI reviews dispatch`() {
+        assertTrue(com.example.ai.SelfUpgradeManager.isSourceReviewRequest("నీ కోడ్ ని నువ్వే చూసుకో"))
+        assertTrue(com.example.ai.SelfUpgradeManager.isSourceReviewRequest("nee code chusuko"))
+        assertTrue(com.example.ai.SelfUpgradeManager.isSourceReviewRequest("read your own source code"))
+        assertNull(CodingRequestPolicy.selfCodingAction("నీ కోడ్ ని నువ్వే చూసుకో"))
+        assertFalse(com.example.ai.SelfUpgradeManager.isSourceReviewRequest("నీ కోడ్ చదవద్దు"))
+        assertEquals(CodingRequestPolicy.SelfCodingAction.SUBMIT, CodingRequestPolicy.selfCodingAction("AI review your code"))
+        assertEquals(com.example.autonomous.CodingDispatchPolicy.REPOSITORY_OVERVIEW, CodingRequestPolicy.sourceAnalysisTarget("AI review your code"))
+        assertTrue(CodingRequestPolicy.codeDraftAllowed("write a kotlin function"))
+        assertFalse(CodingRequestPolicy.codeDraftAllowed("fix your own code"))
+        assertFalse(CodingRequestPolicy.codeDraftAllowed("do not write code"))
+        val path = "app/src/main/java/com/example/ai/SelfUpgradeManager.kt:70"
+        assertEquals(path, CodingRequestPolicy.sourceAnalysisTarget("self code analysis: $path"))
+        assertEquals(CodingRequestPolicy.SelfCodingAction.SUBMIT, CodingRequestPolicy.selfCodingAction("self code analysis: $path"))
+        assertEquals(path, CodingRequestPolicy.sourceAnalysisTarget("Hey JARVIS, self code analysis: $path"))
+        assertNull(CodingRequestPolicy.sourceAnalysisTarget("example self code analysis: $path"))
+        assertNull(CodingRequestPolicy.sourceAnalysisTarget("self code analysis: $path; do not execute"))
+        assertNull(CodingRequestPolicy.sourceAnalysisTarget("self code analysis: ../../secrets"))
+        assertNull(CodingRequestPolicy.sourceAnalysisTarget("do not AI review your code"))
+    }
+
+    @Test
+    fun `coding refusal is localized and never claims Gemini work`() {
+        assertTrue(CodingRequestPolicy.refusal("te-IN").contains("Gemini"))
+        assertTrue(CodingRequestPolicy.refusal("en-IN").contains("not sent to Gemini"))
+    }
+
+    @Test
+    fun `natural engineering capability questions are answered locally without dispatch`() {
+        for (q in listOf("Can you read your own code?", "Can you add new features?",
+            "నీ కోడ్ నువ్వు రీడ్ చేసుకోగలవా?", "కొత్త ఫీచర్ యాడ్ చేసుకోగలవా?")) {
+            assertNotNull(com.example.ai.JarvisCapabilityManifest.engineeringAnswer(q, "te-IN"))
+            assertNull(CodingRequestPolicy.selfCodingAction(q))
+        }
+        assertNull(com.example.ai.JarvisCapabilityManifest.engineeringAnswer("do not add feature", "en-IN"))
+    }
+
+    @Test
+    fun `feature requests are distinct from repair and general code drafts`() {
+        val commands = listOf("Add feature: offline calculator", "Add an offline calculator to your app",
+            "నీ యాప్ లో ఆఫ్లైన్ కాలిక్యులేటర్ ఫీచర్ యాడ్ చేయి")
+        for (q in commands) {
+            assertNotNull(q, CodingRequestPolicy.featureProposalRequest(q))
+            assertEquals(CodingRequestPolicy.SelfCodingAction.SUBMIT, CodingRequestPolicy.selfCodingAction(q))
+            assertFalse(CodingRequestPolicy.codeDraftAllowed(q))
+        }
+        for (q in listOf("do not add feature: offline calculator", "Can you add new features?",
+            "Add feature:", "what if add feature: test", "write a kotlin function")) {
+            assertNull(q, CodingRequestPolicy.featureProposalRequest(q))
+        }
+    }
+
+    @Test
+    fun `Gemini autosave rejects partial standard keys and whitespace`() {
+        val policy = com.example.data.ApiSlotSelectionPolicy
+        val complete = "AIza" + "a".repeat(35)
+        assertTrue(policy.validAutoSaveKey(complete))
+        assertFalse(policy.validAutoSaveKey(complete.dropLast(1)))
+        assertFalse(policy.validAutoSaveKey(complete + "x"))
+        assertFalse(policy.validAutoSaveKey("invalid key with whitespace"))
+        assertFalse(policy.validAutoSaveKey(""))
+        assertFalse(policy.validAutoSaveKey("a".repeat(257)))
+    }
+
+    @Test
+    fun `required credentials and optional Kilo key slot are distinct`() {
+        // Kilo permits anonymous access but also accepts an optional stored key.
+        assertTrue(CodingProviderCatalog.keyed.all { it.requiresKey })
+        assertEquals(setOf("nvidia_nim", "aihubmix", "opencode_zen"), CodingProviderCatalog.keyed.map { it.slug }.toSet())
+        val kilo = CodingProviderCatalog.bySlug("kilo")!!
+        assertFalse(kilo.requiresKey)
+        assertTrue(kilo.supportsKeySlot)
+        assertEquals(setOf("kilo", "nvidia_nim", "aihubmix", "opencode_zen"), CodingProviderCatalog.keySlots.map { it.slug }.toSet())
+        assertTrue(CodingProviderCatalog.manualOnly.none { it.supportsKeySlot })
+        assertTrue(CodingProviderPolicy.eligible(kilo, false, listOf("test:free")))
+        assertTrue(CodingProviderCatalog.all.none { it.slug == "gemini" })
+    }
+}

@@ -1,0 +1,426 @@
+package com.example.ai
+
+import com.example.voice.AntiGhostWakePolicy
+import com.example.voice.HandsFreeWakePolicy
+import com.example.voice.VoiceSpeechPolicy
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.File
+
+/** JVM routing and source-contract regressions; hardware behavior requires instrumentation. */
+class JarvisEndToEndDeviceVerificationTest {
+    private fun action(text: String, tool: String, arg: Any?) {
+        val result = requireNotNull(DirectDeviceCommand.parsePlan(text)) { text }.single()
+        assertEquals(text, tool, result.tool)
+        assertEquals(text, arg, result.argument)
+        assertFalse(text, SmartAiTaskRouter.isPublicVoiceLookup(text))
+    }
+    private fun torch(text: String, enabled: Boolean) = action(text, "toggle_flashlight", enabled)
+    @Test fun s01TorchOnTelugu() = torch("టార్చ్ ఆన్ చెయ్", true)
+    @Test fun s02TorchOnLight() = torch("టార్చ్ లైట్ వేయి", true)
+    @Test fun s03TorchOnShort() = torch("లైట్ ఆన్ చెయ్", true)
+    @Test fun s04TorchOnEnglish() { torch("flashlight on", true); torch("torch on", true); torch("torch on chey", true) }
+    @Test fun s05TorchOffTelugu() = torch("టార్చ్ ఆఫ్ చెయ్", false)
+    @Test fun s06TorchOffLight() = torch("టార్చ్ లైట్ ఆపేయ్", false)
+    @Test fun s07TorchOffBand() { torch("లైట్ బంద్ చెయ్", false); torch("లైట్ ఆఫ్ చెయ్", false) }
+    @Test fun s08TorchOffEnglish() { torch("flashlight off", false); torch("torch off", false); torch("torch off chey", false) }
+    @Test fun s09TorchSequenceAndNegation() {
+        val plan = requireNotNull(DirectDeviceCommand.parsePlan("torch on then torch off"))
+        assertEquals(listOf(true, false), plan.map { it.argument })
+        assertNull(DirectDeviceCommand.parsePlan("don't turn on flashlight"))
+        assertTrue(source("control/PhoneControlManager.kt").contains("cm.setTorchMode(id, false)"))
+        assertTrue(source("control/PhoneControlManager.kt").contains("registerTorchCallback"))
+    }
+    @Test fun s10VolumeUp() = action("volume penchu", "adjust_media_volume", "up")
+    @Test fun s11VolumeDown() = action("వాల్యూమ్ తగ్గించు", "adjust_media_volume", "down")
+    @Test fun s12VolumeMute() = action("వాల్యూమ్ మ్యూట్ చెయ్", "set_media_volume", 0)
+    @Test fun s13BrightnessUp() = action("brightness penchu", "adjust_brightness", "up")
+    @Test fun s14BrightnessDown() = action("బ్రైట్నెస్ తగ్గించు", "adjust_brightness", "down")
+    @Test fun s15AlarmsAndTimers() {
+        action("రేపు ఉదయం 7 కి అలారం పెట్టు", "set_alarm", DirectDeviceCommand.Alarm(7, 0, true))
+        action("5 నిమిషాల టైమర్ పెట్టు", "set_timer", 300)
+    }
+    @Test fun s16ConnectivitySettings() {
+        action("వైఫై సెట్టింగ్స్ ఓపెన్ చెయ్", "open_system_settings", "wifi")
+        action("bluetooth settings open chey", "open_system_settings", "bluetooth")
+    }
+    @Test fun s17CallsAndApps() {
+        action("Ravi ki call chey", "dial_contact", "Ravi")
+        action("వాట్సాప్ ఓపెన్ చెయ్", "open_app", "whatsapp")
+        action("యూట్యూబ్ ఓపెన్ చెయ్", "open_app", "youtube")
+    }
+    @Test fun s18WakeAckNotCommand() {
+        assertTrue(HandsFreeWakePolicy.isWakeOnly("Hey JARVIS"))
+        assertFalse(AntiGhostWakePolicy.acceptsCommand("Yes Boss"))
+        assertFalse(AntiGhostWakePolicy.acceptsCommand("NO_SPEECH"))
+        assertFalse(AntiGhostWakePolicy.acceptsCommand("random ambient chatter"))
+        assertTrue(AntiGhostWakePolicy.acceptsCommand("mute", true))
+        assertTrue(AntiGhostWakePolicy.acceptsCommand("నాకు ఒక పాట కావాలి"))
+        assertTrue(AntiGhostWakePolicy.acceptsCommand("volume penchu"))
+        assertEquals("unrecognized_intent", AntiGhostWakePolicy.rejectionReason("random ambient chatter"))
+        assertEquals("echo_or_filler", AntiGhostWakePolicy.rejectionReason("Yes Boss"))
+        assertNull(AntiGhostWakePolicy.confirmedSpeechRejectionReason("హైదరాబాద్"))
+        assertNull(AntiGhostWakePolicy.confirmedSpeechRejectionReason("photosynthesis"))
+        assertNull(AntiGhostWakePolicy.confirmedSpeechRejectionReason("నాకు ఒక కథ"))
+        assertNotNull(AntiGhostWakePolicy.confirmedSpeechRejectionReason("Yes Boss"))
+        assertNotNull(AntiGhostWakePolicy.confirmedSpeechRejectionReason("NO_SPEECH"))
+        assertTrue(source("ai/GeminiLiveDuplexEngine.kt").contains("primary native audio reply"))
+        assertTrue(source("ai/GeminiLiveDuplexEngine.kt").contains("bufferPendingWakeOutput"))
+        assertTrue(source("ai/GeminiLiveDuplexEngine.kt").contains("shouldRouteConfirmedInput(command)"))
+        assertTrue(AntiGhostWakePolicy.acceptsCapturedCommand("torch off", true, true))
+        assertTrue(source("omega/OnlineBackgroundVoiceService.kt").contains("Acknowledgement is not a completed reply"))
+        assertTrue(source("ai/GeminiLiveDuplexEngine.kt").contains("Keep this microphone session alive"))
+        val net = com.example.voice.LiveTranscriptSafetyNet()
+        val audio = ByteArray(640) { 7 }
+        net.frame(audio, audio.size, 360f, 0L)
+        assertFalse(net.hasSpeech)
+        net.frame(audio, audio.size, 361f, 100L)
+        assertTrue(net.hasSpeech)
+        assertFalse(net.shouldHandoff(2599L))
+        assertTrue(net.shouldHandoff(2600L))
+        assertArrayEquals(audio + audio, net.take())
+        assertNull(net.take())
+        net.frame(audio, audio.size, 500f, 3000L)
+        net.transcript("టార్చ్", 4000L)
+        assertFalse(net.shouldHandoff(5499L))
+        assertTrue(net.shouldHandoff(6500L))
+        net.clear()
+        assertFalse(net.hasSpeech)
+        // Sustained stationary energy must not keep the recovery window open indefinitely.
+        for (i in 0..150) net.frame(audio, audio.size, 500f, i * 20L)
+        assertTrue(net.shouldHandoff(3000L))
+        assertNotNull(net.take())
+        assertEquals(8_000L, com.example.voice.LiveTranscriptSafetyNet.MAX_CAPTURE_MS)
+        net.frame(audio, audio.size, 600f, 100L)
+        assertFalse(net.shouldEndStream(999L))
+        assertTrue(net.shouldEndStream(1000L))
+        net.markStreamEnd(1000L)
+        assertTrue(net.streamEnded)
+        assertFalse(net.shouldEndStream(2000L))
+        assertFalse(net.shouldHandoff(3499L))
+        assertTrue(net.shouldHandoff(3500L))
+        net.frame(audio, audio.size, 700f, 2000L)
+        assertArrayEquals(audio, net.take())
+        assertFalse(net.streamEnded)
+        val available = listOf("gemini-3.8-live", "gemini-3.1-flash-live-preview")
+        assertEquals("gemini-3.1-flash-live-preview", GeminiModelSelectionPolicy.backgroundLiveQueue(available, "gemini-3.8-live").first())
+        assertEquals(listOf("gemini-3.8-live"), GeminiModelSelectionPolicy.backgroundLiveQueue(listOf("gemini-3.8-live"), "gemini-3.8-live"))
+        assertTrue(source("ai/GeminiLiveDuplexEngine.kt").contains("audioStreamEnd"))
+        assertTrue(source("omega/OnlineBackgroundVoiceService.kt").contains("Command rejected:"))
+        assertTrue(source("ai/GeminiLiveDuplexEngine.kt").contains("createMicRecorder(start = false)"))
+        assertTrue(source("ai/GeminiLiveDuplexEngine.kt").contains("inputAudioTranscription"))
+        assertTrue(source("omega/OnlineBackgroundVoiceService.kt").contains("transcribeBufferedCommand"))
+    }
+    @Test fun s19OfflineVoiceFallback() {
+        val p = VoiceSpeechPolicy
+        assertTrue(p.offlineVoiceRank("te","IN","female","te") > p.offlineVoiceRank("en","IN","male","te"))
+        assertTrue(p.offlineVoiceRank("en","IN","unknown","te") >= 0)
+        assertEquals(-1, p.offlineVoiceRank("fr","FR","unknown","te"))
+        val src = source("voice/OfflineHdVoicePacks.kt")
+        assertTrue(src.contains("0.84f"))
+        assertTrue(src.contains("!it.isNetworkConnectionRequired"))
+        assertFalse(src.contains("No identified offline male"))
+        assertTrue(source("voice/TeluguTtsController.kt").contains("9_000L"))
+        assertTrue(source("voice/TeluguTtsController.kt").contains("localBackup?.await()"))
+        assertTrue(source("voice/TeluguTtsController.kt").contains("localBackup?.cancel()"))
+        val liveSource = source("ai/GeminiLiveDuplexEngine.kt")
+        assertTrue(liveSource.contains("setStartThresholdInFrames(1)"))
+        assertTrue(liveSource.contains("Native audio playback completed"))
+        assertTrue(liveSource.contains("Drain stalled: rendered="))
+        val inputSource = source("voice/VoiceInputController.kt")
+        assertTrue(inputSource.contains("micBusyRetryUsed"))
+        assertTrue(inputSource.contains("Microphone busy — handoff deadline exceeded"))
+        assertTrue(source("omega/OnlineBackgroundVoiceService.kt").contains("Rearming offline wake"))
+    }
+    @Test fun s21MicrophoneOwnershipCannotBeStolen() {
+        val lease = com.example.voice.MicLease()
+        val wake = Any()
+        val live = Any()
+        assertNull(lease.ownership())
+        assertTrue(lease.acquire(wake, "Offline Vosk wake"))
+        assertEquals("Offline Vosk wake", lease.ownership()?.label)
+        assertFalse(lease.acquire(live, "Background Gemini Live"))
+        lease.release(live)
+        assertTrue(lease.owns(wake))
+        assertTrue(lease.acquire(wake, "different label"))
+        assertEquals("Offline Vosk wake", lease.ownership()?.label)
+        lease.release(wake)
+        assertFalse(lease.isBusy())
+        assertTrue(lease.acquire(live, "Background Gemini Live"))
+        assertEquals("Background Gemini Live", lease.ownership()?.label)
+        lease.release(wake)
+        assertTrue(lease.owns(live))
+        lease.release(live)
+        assertNull(lease.ownership())
+    }
+    @Test fun s22TeardownAndRearmOrdering() {
+        val service = source("omega/OnlineBackgroundVoiceService.kt")
+        val teardown = service.substringAfter("private fun returnToWake(").substringBefore("private fun yieldForeground(")
+        assertTrue(teardown.indexOf("phase = \"Releasing\"") in 0 until teardown.indexOf("live.disconnect()"))
+        assertTrue(teardown.indexOf("input.stopListening()") in 0 until teardown.indexOf("phase = \"Wake idle\""))
+        val vosk = source("omega/FastWakeDetector.kt")
+        assertTrue(vosk.contains("closeMic()\n                    recognizer.close()"))
+        assertTrue(service.contains("Offline wake recorder active; microphone rearm complete"))
+        assertTrue(source("ui/PanduViewModel.kt").contains("manualEnded && manual.error"))
+        assertTrue(source("voice/VoiceInputController.kt").contains("VoiceMic.lease.ownership()?.label"))
+    }
+    @Test fun s23DirectNativeParityKeepsToolBoundary() {
+        val service = source("omega/OnlineBackgroundVoiceService.kt")
+        val live = source("ai/GeminiLiveDuplexEngine.kt")
+        val wake = source("omega/FastWakeDetector.kt")
+        assertTrue(service.contains("requireConfirmedWakeCommand = { false }"))
+        assertTrue(service.contains("captureStartAllowed = { !ackPlaying }"))
+        assertTrue(live.contains("val nativeToolsAllowed = !backgroundOwned"))
+        assertTrue(live.contains("maxOf(minimum * 8, 96_000)"))
+        assertTrue(live.contains("setStartThresholdInFrames(1)"))
+        assertTrue(wake.contains("val hit = AudioCapturePolicy.acceptsConfiguredWake"))
+        assertTrue(service.contains("HandsFreeWakePolicy.localActionAllowed"))
+    }
+    @Test fun s24ContinuousVoiceAndExactOrdinaryCommandGuard() {
+        val service = source("omega/OnlineBackgroundVoiceService.kt")
+        val live = source("ai/GeminiLiveDuplexEngine.kt")
+        val executor = source("control/DeviceActionExecutor.kt")
+        assertTrue(service.contains("val continuous = true"))
+        assertTrue(service.contains("!ordinaryCommand && !explicitCommunication && !explicitRoutine && prefs.settings.value.biometricSafetyLock"))
+        assertTrue(service.contains("HandsFreeWakePolicy.localActionAllowed(screenReady(), lockedVoiceSession, false)"))
+        assertTrue(live.contains("LiveSearchProtocol.safeDevicePlan(command, it.query)"))
+        assertTrue(live.contains("Ignore empty turns"))
+        assertTrue(live.contains("stop conversation"))
+        assertTrue(executor.contains("phoneControl.ensureRuntimePermission(permission)"))
+        assertTrue(executor.contains("!allowed() || !deviceUnlocked()"))
+    }
+    @Test fun s25E45CompoundTeluguAndPrivacyBoundaries() {
+        val play = requireNotNull(DirectDeviceCommand.parsePlan("యూట్యూబ్ ఓపెన్ చేసి నాకు ఒక పాట పెట్టు")).single()
+        assertEquals("youtube_play", play.tool)
+        assertEquals("Telugu songs", play.argument)
+        assertNull(DirectDeviceCommand.parsePlan("don't open youtube and play music"))
+        assertTrue(WebResearchClient.authorizedSearchEngineOrder("latest news").all { it == "Google News RSS" })
+        val live = source("ai/GeminiLiveDuplexEngine.kt")
+        assertTrue(live.contains("Continuous reply drained; listening resumed"))
+        assertTrue(live.contains("val nativeToolsAllowed = !backgroundOwned"))
+        assertTrue(source("voice/GeminiSpeechOutput.kt").contains("say exactly Yes Boss once"))
+        assertTrue(source("ai/PanduAiRepository.kt").contains("actionExecutor.foregroundActionAllowed()"))
+    }
+    @Test fun s26F17NativeSearchAndExplicitCommandBoundaries() {
+        assertTrue(SmartAiTaskRouter.isPublicVoiceLookup("latest news"))
+        assertFalse(SmartAiTaskRouter.safeAutomaticVoiceSearch("my password"))
+        assertFalse(SmartAiTaskRouter.safeAutomaticVoiceSearch("don't search news"))
+        assertFalse(SmartAiTaskRouter.safeAutomaticVoiceSearch("turn on flashlight"))
+        assertTrue(DirectDeviceCommand.explicitCommunicationTools.contains("send_sms"))
+        assertFalse(DirectDeviceCommand.explicitCommunicationTools.contains("whatsapp_delete"))
+        assertFalse(DirectDeviceCommand.explicitCommunicationTools.contains("reply_notification"))
+        val live = source("ai/GeminiLiveDuplexEngine.kt")
+        val service = source("omega/OnlineBackgroundVoiceService.kt")
+        assertTrue(live.contains("Returning public evidence on same Live socket"))
+        assertTrue(live.contains("executor(confirmed)"))
+        assertTrue(live.contains("SmartAiTaskRouter.safeAutomaticVoiceSearch(confirmed)"))
+        assertTrue(live.contains("val nativeToolsAllowed = !backgroundOwned"))
+        assertTrue(service.contains("searchEnabledProvider = { prefs.settings.value.webSearchGrounding && allowedOnlineAction() }"))
+        assertFalse(service.contains("replyDeadline == 0L && !prefs.settings.value.continuousConversation"))
+        assertTrue(source("ai/WebResearchClient.kt").contains("IN:te"))
+        assertTrue(source("control/DeviceActionExecutor.kt").contains("ordinaryRoutine(routine)"))
+        assertTrue(source("ui/SettingsScreen.kt").contains("Live command recorder active:"))
+        val orb = File(root(), "app/src/main/assets/orb.html").readText()
+        assertTrue(orb.contains("JARVIS Quantum Singularity Ultra"))
+        assertTrue(orb.contains("window.JarvisOrb"))
+        assertTrue(orb.contains("document.hidden"))
+    }
+    @Test fun s20TenglishOmegaAndSourceGuards() {
+        assertEquals("today gold price", SmartAiTaskRouter.englishIndexSearchQuery("ఈ రోజు gold rate ఎంత ఉంది"))
+        assertEquals("te-IN", MasterAiBrain.detectResponseLanguage("torch off chey", "auto"))
+        assertTrue(MasterAiBrain.classifyAndPlan("ఈ రోజు gold rate ఎంత?").workflowInstruction.contains("Tenglish"))
+        assertEquals(5, OmegaSupremeOrchestrator.Pillar.entries.size)
+        assertEquals(EngineId.entries.toSet(), OmegaSupremeOrchestrator.Pillar.entries.flatMap { it.engines }.toSet())
+        val guard = File(root(), "ci/check-v113-master-source.py").readText()
+        assertTrue(guard.contains("captureStartAllowed"))
+        assertTrue(source("omega/OnlineBackgroundVoiceService.kt").contains("captureStartAllowed = { !ackPlaying }"))
+    }
+    @Test fun confirmedCommandNeverRunsAfterAudioOrPriorDispatch() {
+        val command = "వాట్సాప్ ఓపెన్ చేయి"
+        assertTrue(LiveSearchProtocol.canHandoffConfirmedInput(command, true, false, false, false, false, false))
+        assertFalse(LiveSearchProtocol.canHandoffConfirmedInput(command, false, false, false, false, false, false))
+        assertFalse(LiveSearchProtocol.canHandoffConfirmedInput(command, true, false, false, false, false, false, audioStarted = true))
+        assertFalse(LiveSearchProtocol.canHandoffConfirmedInput(command, true, false, false, false, false, true))
+        assertFalse(LiveSearchProtocol.canHandoffConfirmedInput(command, true, true, false, false, false, false))
+    }
+
+    @Test fun selfRepairBriefContainsOnlyBoundedEvidence() {
+        val entry = com.example.security.CrashLogEntry("now", "worker",
+            "IllegalStateException private-message", "at com.example.ai.OfflineUnitConverter.answer(OfflineUnitConverter.kt:12)\nprivate-message")
+        val brief = SelfUpgradeManager.diagnosticBrief(entry)
+        assertTrue(brief.contains("RUNTIME_STATE"))
+        assertTrue(brief.contains("OfflineUnitConverter.kt:12"))
+        assertFalse(brief.contains("private-message"))
+        assertTrue(SelfUpgradeManager.diagnosticBrief(null).contains("No recorded runtime exception"))
+    }
+
+    @Test fun sourceRepairIsExplicitAndCannotClaimAnUnconfiguredPush() {
+        assertTrue(SelfUpgradeManager.isUpgradeTrigger("repair your code"))
+        assertTrue(SelfUpgradeManager.isUpgradeTrigger("హే జార్విస్, నీ కోడ్ ఫిక్స్ చేసుకో"))
+        for (query in listOf("problem", "సమస్య", "detect", "open WhatsApp", "WhatsApp problem", "yes", "no", "don't repair your code")) {
+            assertFalse(query, SelfUpgradeManager.isUpgradeTrigger(query))
+        }
+        assertTrue(SelfUpgradeManager.diagnosticReply(true, false).contains("previously recorded issue"))
+        assertTrue(SelfUpgradeManager.diagnosticReply(false, false).contains("No code was changed or pushed"))
+        assertNull(com.example.autonomous.VoiceUpgradeIntentParser.parse("self upgrade code"))
+        assertNull(com.example.autonomous.VoiceUpgradeIntentParser.parse("don't upgrade yourself"))
+        assertEquals(com.example.autonomous.ReleaseVoiceAction.UPGRADE_SELF,
+            com.example.autonomous.VoiceUpgradeIntentParser.parse("హే జార్విస్, అప్‌గ్రేడ్ చేసుకో"))
+    }
+
+    @Test fun mixedLanguageAppCommandsRemainExact() {
+        action("వాట్సాప్ ఓపెన్ చేయి", "open_app", "whatsapp")
+        action("WhatsApp open cheyyi", "open_app", "whatsapp")
+        action("WhatsApp ఓపెన్ చేసేయి", "open_app", "whatsapp")
+        action("Instagram ఓపెన్ చెయ్యరా", "open_app", "instagram")
+        assertNull(DirectDeviceCommand.parsePlan("WhatsApp ఓపెన్ చేయకు"))
+        assertNull(DirectDeviceCommand.parsePlan("how to open WhatsApp"))
+    }
+
+    @Test fun fridayModePreservesSelectedJarvisVoice() {
+        val original = com.example.data.OmegaSettings(geminiTtsVoice = "Fenrir")
+        val friday = original.selectAssistant(com.example.cognitive.AssistantSelection.FRIDAY)
+        assertEquals("Aoede", friday.geminiTtsVoice)
+        assertEquals("Fenrir", friday.selectAssistant(com.example.cognitive.AssistantSelection.JARVIS).geminiTtsVoice)
+        val auto = original.selectAssistant(com.example.cognitive.AssistantSelection.AUTO)
+        assertEquals("Aoede", auto.selectTaskPersona("compare these two architectures").geminiTtsVoice)
+        assertEquals("Fenrir", auto.selectTaskPersona("compare these two architectures").selectTaskPersona("open WhatsApp").geminiTtsVoice)
+        assertNull(com.example.cognitive.AssistantSelection.parseCommand("do not switch to friday"))
+        assertEquals(com.example.cognitive.AssistantSelection.FRIDAY, com.example.cognitive.AssistantSelection.parseCommand("ఫ్రైడే మోడ్"))
+    }
+
+    @Test fun fridayCannotBypassQuotaOrClaimFakeSearch() {
+        assertTrue(source("ai/PanduAiRepository.kt").contains("postGeminiWithFallback"))
+        assertEquals(listOf("Google News RSS"), WebResearchClient.authorizedSearchEngineOrder("public research"))
+        val wake = source("omega/OnlineBackgroundVoiceService.kt")
+        assertTrue(wake.contains("requireConfirmedWakeCommand = { false }"))
+        assertTrue(wake.contains("val continuous = true"))
+    }
+
+    @Test fun fridayLocalPlannerAndStatsAreBounded() {
+        val engine = com.example.cognitive.FridayTaskEngines
+        assertEquals(com.example.cognitive.FridayTaskEngines.Role.ENGINEER, engine.plan("fix Kotlin build bug").roles.first())
+        assertEquals(com.example.cognitive.FridayTaskEngines.Role.RESEARCHER, engine.plan("research current news").roles.first())
+        assertEquals("10", requireNotNull(engine.stats("1,2,3,4")).sum.toPlainString())
+        assertEquals("2.5", requireNotNull(engine.stats("1,2,3,4")).median.toPlainString())
+        assertNull(engine.stats("1, invalid"))
+        assertNull(engine.stats(List(129) { "1" }.joinToString(",")))
+        assertNull(engine.localReply("do not friday stats 1 2", false))
+        assertTrue(requireNotNull(engine.localReply("friday plan fix code", false)).contains("nothing executed"))
+    }
+
+    @Test fun fridayEvidenceIndexDoesNotCountDuplicateLinks() {
+        val engine = com.example.cognitive.FridayTaskEngines
+        val links = listOf(
+            com.example.cognitive.SearchCitation("A", "https://example.com/a#x", "", ""),
+            com.example.cognitive.SearchCitation("A", "https://example.com/a#y", "", ""),
+            com.example.cognitive.SearchCitation("B", "https://example.org/b", "", ""),
+            com.example.cognitive.SearchCitation("Invalid", "file:///tmp/a", "", "")
+        )
+        val graph = engine.evidenceGraph(links)
+        assertEquals(2, graph.sourceCount)
+        assertEquals(2, graph.hostCount)
+    }
+
+    @Test fun masterSearchFallbackRespectsAuthorizedProvidersAndRefresh() {
+        for (query in listOf("latest news", "today gold price", "weather in Vijayawada", "history of India")) {
+            assertEquals(listOf("Google News RSS"), WebResearchClient.authorizedSearchGroups(query).flatten())
+        }
+        assertTrue(SmartAiTaskRouter.isExplicitSearchRefresh("check again latest news"))
+        assertTrue(SmartAiTaskRouter.isExplicitSearchRefresh("మళ్లీ చెక్ చేయి"))
+        assertFalse(SmartAiTaskRouter.isExplicitSearchRefresh("latest news"))
+    }
+
+    @Test fun masterPatchPreservesNativeVoiceAndCommandOutcomeBoundaries() {
+        val service = source("omega/OnlineBackgroundVoiceService.kt")
+        assertTrue(service.contains("requireConfirmedWakeCommand = { false }"))
+        assertTrue(service.contains("val continuous = true"))
+        assertTrue(service.contains("captureStartAllowed = { !ackPlaying }"))
+        val router = source("ai/LocalCommandRouter.kt")
+        assertTrue(router.contains("executor.explicitCommunicationAllowed()"))
+        assertTrue(router.contains("pendingContact.compareAndSet(null, contact)"))
+        val repository = source("ai/PanduAiRepository.kt")
+        assertTrue(repository.contains("Command result unavailable; not retrying automatically."))
+        assertTrue(repository.contains("GeminiModelSelectionPolicy.isFreeTextModel(model)"))
+    }
+
+    @Test fun fridayScenarioAnalogyAndPanelBudget() {
+        val engine = com.example.cognitive.FridayTaskEngines
+        assertEquals(0, requireNotNull(engine.scenario("100 10 2")).result.compareTo("121".toBigDecimal()))
+        assertNull(engine.scenario("100 10 61"))
+        assertNull(engine.scenario("100 -101 2"))
+        assertEquals(33, requireNotNull(engine.analogy("blue sky | blue sea")).overlapPercent)
+        assertNull(engine.analogy("missing delimiter"))
+        assertEquals("compare two designs", engine.panelQuestion("friday panel compare two designs"))
+        assertNull(engine.panelQuestion("do not friday panel compare two designs"))
+        val budget = com.example.cognitive.FridayTaskEngines.AttemptBudget(4)
+        repeat(4) { assertTrue(budget.acquire()) }
+        assertFalse(budget.acquire())
+        assertEquals(4, budget.used)
+    }
+
+    @Test fun fridayForecastAndGroundedGraphRejectUnprovenInput() {
+        val e = com.example.cognitive.FridayTaskEngines
+        val f = requireNotNull(e.forecast("2 4 6 8"))
+        assertEquals(10.0, f.next, 0.00001)
+        assertEquals(0.0, f.lastPointError, 0.00001)
+        assertNull(e.forecast("1 2 3"))
+        val text = "Kotlin uses JVM. Kotlin supports Android."
+        val graph = e.groundedClaims(text, "Kotlin | uses | JVM | Kotlin uses JVM.\nKotlin | hates | Android | Kotlin supports Android.")
+        assertEquals(1, graph.size)
+        assertEquals("JVM", graph.single().target)
+        assertNull(e.panelQuestion("friday transcript https://youtube.com/watch?v=abc"))
+        assertTrue(e.isSourceAnalysis(requireNotNull(e.panelQuestion("friday graph $text"))))
+    }
+
+    @Test fun fridayRouteExperienceIsBoundedAndDoesNotStoreText() {
+        val e = com.example.cognitive.FridayTaskEngines
+        e.clearExperience()
+        try {
+            val engineer = com.example.cognitive.FridayTaskEngines.Role.ENGINEER
+            val analyst = com.example.cognitive.FridayTaskEngines.Role.ANALYST
+            val researcher = com.example.cognitive.FridayTaskEngines.Role.RESEARCHER
+            repeat(3) { e.recordOutcome(analyst, true, 10) }
+            assertEquals(engineer, e.learnedRole(engineer)) // unrelated stage telemetry is ignored
+            repeat(3) { e.recordRoute(engineer, engineer, false) }
+            assertEquals(analyst, e.learnedRole(engineer)) // bounded exploration
+            repeat(3) { e.recordRoute(engineer, analyst, true) }
+            assertEquals(analyst, e.learnedRole(engineer))
+            assertEquals(researcher, e.learnedRole(researcher)) // no cross-category transfer
+            repeat(40) { e.recordOutcome(com.example.cognitive.FridayTaskEngines.Role.REVIEWER, true, 100) }
+            assertEquals(32, e.replay().size)
+        } finally { e.clearExperience() }
+    }
+
+    @Test fun fridaySourceFeedbackIsConsumedExactlyOnce() = kotlinx.coroutines.runBlocking {
+        val e = com.example.cognitive.FridayTaskEngines
+        e.clearExperience()
+        try {
+            val query = requireNotNull(e.panelQuestion("friday transcript A permitted transcript with enough characters to summarize."))
+            assertNotNull(e.panel(query) { _, _ -> "Summary" })
+            assertTrue(e.recordFeedback(true))
+            assertFalse(e.recordFeedback(true))
+            assertNull(e.panel(query) { _, _ -> null })
+            assertFalse(e.recordFeedback(true))
+        } finally { e.clearExperience() }
+    }
+
+    @Test fun fridayFeedbackDetectionAndAuthorizedSubtitleImport() {
+        val e = com.example.cognitive.FridayTaskEngines
+        assertEquals(true, e.feedbackCommand("friday feedback helpful"))
+        assertEquals(false, e.feedbackCommand("friday feedback unhelpful"))
+        assertNull(e.feedbackCommand("do not friday feedback helpful"))
+        e.clearExperience()
+        assertFalse(e.recordFeedback(true))
+        val vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nKotlin supports the Android platform.\n\n00:00:05.000 --> 00:00:08.000\nIt can run on the JVM."
+        val cleaned = requireNotNull(e.captionText(vtt))
+        assertFalse(cleaned.contains("-->"))
+        assertTrue(cleaned.contains("Kotlin supports the Android platform."))
+        assertTrue(cleaned.contains("It can run on the JVM."))
+        assertNull(e.captionText("WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nshort"))
+    }
+
+    private fun root(): File = generateSequence(File(requireNotNull(System.getProperty("user.dir"))).absoluteFile) { it.parentFile }
+        .first { File(it, "ci/check-v113-master-source.py").isFile }
+    private fun source(path: String): String = File(root(), "app/src/main/java/com/example/$path").readText()
+}

@@ -1,213 +1,288 @@
 package com.example.voice
 
+import android.Manifest
+import android.app.KeyguardManager
 import android.content.Context
-import android.content.Intent
-import android.os.Bundle
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
+import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
-import com.example.control.PhoneCommandParser
+import androidx.core.content.ContextCompat
+import com.example.control.AgentHudBus
+import com.example.security.CrashRecoveryHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
-private const val TAG = "VoiceInputController"
+data class VoiceInputState(
+    val isListening: Boolean = false,
+    val partialTranscript: String = "",
+    val audioAmplitude: Float = 0f,
+    val lastErrorCode: Int = 0,
+    val errorMessage: String? = null,
+    val activeLocale: String = "te-IN",
+    val activeEngine: String = "Standby",
+    val diagnosticsNote: String = "Ready"
+)
 
-sealed interface VoiceInputState {
-    data object Idle : VoiceInputState
-    data class Listening(
-        val partialText: String = "",
-        val amplitude: Float = 0.15f
-    ) : VoiceInputState
-}
-
-enum class SpeechLocaleOption(val tag: String, val shortLabel: String) {
-    TELUGU("te-IN", "తెలుగు"),
-    ENGLISH_INDIA("en-IN", "ENG")
-}
-
+/** Gemini command capture and exclusive microphone ownership. */
 class VoiceInputController(
     private val context: Context,
-    private val onFinalResult: (String) -> Unit,
-    private val onError: (String) -> Unit
+    private val owner: String = "manual",
+    private val geminiKeyProvider: () -> String = { "" },
+    private val cloudConsentProvider: () -> Boolean = { false },
+    private val lockedSessionAllowed: () -> Boolean = { false },
+    // True only while an already-authorized foreground turn is finishing after a lock.
+    private val lockContinuityAllowed: () -> Boolean = { false },
+    private val onFinalTranscript: (String) -> Unit
 ) {
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private var speechRecognizer: SpeechRecognizer? = null
+    private val appContext = context.applicationContext
+    private var diagnosticChain = ""
+    private val main = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate +
+        com.example.security.CrashRecoveryHandler.engineExceptionHandler("Voice recognition") { error -> main.post { if (!released) finishError(8, "Voice engine failed — see Diagnostics") } })
 
-    private val _state = MutableStateFlow<VoiceInputState>(VoiceInputState.Idle)
+    private var cloudClient: CloudTranscribeClient? = null
+    private val tried = mutableSetOf<StreamingVoiceEngineKind>()
+    private val excludedSttModels = mutableSetOf<String>()
+    private var setupRetryUsed = false
+    private var micBusyRetryUsed = false
+    private var micWaitDeadlineMs = 0L
+    private var cloudCollectorJob: Job? = null
+
+    @Volatile
+    private var released = false
+    private var generation = 0L
+    private var language = "auto"
+    private var lastLocale = AutoLanguageSession.DEFAULT_AUTO_LOCALE
+    private var sessionTimeoutMs = 45_000L
+    private var sessionDeadlineMs = 0L
+    private fun remainingSessionMs() = VoiceSessionDeadlinePolicy.remaining(sessionDeadlineMs, SystemClock.elapsedRealtime())
+    private var startedAtMs = 0L
+    @Volatile var lastSpeechEndedAtMs = 0L
+        private set
+
+    private val _state = MutableStateFlow(VoiceInputState())
     val state: StateFlow<VoiceInputState> = _state.asStateFlow()
 
-    val isRecognitionAvailable: Boolean
-        get() = SpeechRecognizer.isRecognitionAvailable(context)
+    fun startListening(languageTag: String = "auto", preferOffline: Boolean = false, timeoutMs: Long = 45_000L) {
+        main.post {
+            if (released || (owner == "foreground-main" && !AgentHudBus.isAppInForeground.value && !continuityActive())) return@post
+            stopInternal()
+            _state.value = VoiceInputState()
+            diagnosticChain = java.util.UUID.randomUUID().toString()
+            lastSpeechEndedAtMs = 0L
+            language = VoiceSpeechPolicy.mode(languageTag)
+            if (preferOffline) { finishError(12, "Offline speech engine removed; enable online recognition"); return@post }
+            tried.clear()
+            excludedSttModels.clear()
+            setupRetryUsed = false
+            micBusyRetryUsed = false
+            micWaitDeadlineMs = 0L
+            sessionTimeoutMs = timeoutMs.coerceIn(5_000L, 60_000L)
+            startedAtMs = SystemClock.elapsedRealtime()
+            sessionDeadlineMs = startedAtMs + sessionTimeoutMs
 
-    fun startListening(locale: SpeechLocaleOption = SpeechLocaleOption.TELUGU) {
-        mainHandler.post {
-            if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-                _state.value = VoiceInputState.Idle
-                onError(
-                    "బాస్, ఈ డివైజ్‌లో వాయిస్ రికగ్నిషన్ సర్వీస్ అందుబాటులో లేదు. కింద టైప్ చేసి మాట్లాడండి!"
+            if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                _state.value = VoiceInputState(
+                    errorMessage = "Allow microphone permission first",
+                    diagnosticsNote = "Permission denied"
                 )
                 return@post
             }
 
-            try {
-                destroyRecognizerInternal()
+            // Prevent wake reacquisition while command capture awaits its lease.
+            AgentHudBus.setMainMicBusy(true, this)
+            if (owner != "background-capture") {
+                com.example.omega.OnlineBackgroundVoiceService.yieldToForeground(appContext)
+            }
 
-                val recognizer = SpeechRecognizer.createSpeechRecognizer(context.applicationContext)
-                speechRecognizer = recognizer
+            tryNextCloudEngine()
+        }
+    }
 
-                recognizer.setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) {
-                        _state.value = VoiceInputState.Listening(partialText = "", amplitude = 0.2f)
-                    }
+    private fun cloudBlockReason(): String? = when {
+        released -> "Cloud audio stopped — session released"
+        owner == "foreground-main" && !AgentHudBus.isAppInForeground.value && !continuityActive() ->
+            "Cloud audio stopped — foreground capture no longer active"
+        !cloudConsentProvider() -> "Cloud audio stopped — microphone privacy or cloud consent disabled"
+        privacyRestricted() -> "Cloud audio stopped — screen off or device locked"
+        !hasValidatedInternet() -> "Cloud audio stopped — validated internet unavailable"
+        else -> null
+    }
 
-                    override fun onBeginningOfSpeech() {
-                        _state.value = VoiceInputState.Listening(
-                            partialText = (_state.value as? VoiceInputState.Listening)?.partialText.orEmpty(),
-                            amplitude = 0.45f
-                        )
-                    }
+    private fun cloudAllowed() = cloudBlockReason() == null
 
-                    override fun onRmsChanged(rmsdB: Float) {
-                        val current = _state.value
-                        if (current is VoiceInputState.Listening) {
-                            // Map typical SpeechRecognizer dB range [-2f..10f] into 0.15f..1.0f
-                            val normalized = ((rmsdB + 2f) / 12f).coerceIn(0.15f, 1f)
-                            _state.value = current.copy(amplitude = normalized)
-                        }
-                    }
+    private fun tryNextCloudEngine() {
+        if (remainingSessionMs() == 0L) { finishError(6, "Speech session timed out"); return }
+        val blocked = cloudBlockReason()
+        if (blocked != null) {
+            finishError(8, blocked)
+            return
+        }
+        // Never seize another capture owner's lease. Wait briefly for the prior
+        // Live/Vosk/foreground session to release, within the original deadline.
+        if (VoiceMic.lease.isBusy()) {
+            val now = SystemClock.elapsedRealtime()
+            if (micWaitDeadlineMs == 0L) micWaitDeadlineMs = minOf(sessionDeadlineMs, now + 1_500L)
+            if (now >= micWaitDeadlineMs) {
+                val label = VoiceMic.lease.ownership()?.label ?: "released"
+                finishError(8, "Microphone busy — handoff deadline exceeded ($label)")
+                return
+            }
+            val token = generation
+            _state.value = VoiceInputState(isListening = true, diagnosticsNote = "Waiting for microphone handoff")
+            main.postDelayed({
+                if (!released && generation == token) tryNextCloudEngine()
+            }, 50L)
+            return
+        }
+        micWaitDeadlineMs = 0L
+        val engine = VoiceEngineSelector.selectBest(true, false, true,
+            geminiKeyProvider().isNotBlank() && StreamingVoiceEngineKind.GEMINI_TRANSCRIBE_LIVE !in tried).selectedEngine
+        if (engine == StreamingVoiceEngineKind.LOCAL_KEYWORD_WAKE) {
+            finishError(12, if (tried.isEmpty()) "No configured online speech engine available" else "Configured speech engines exhausted — see diagnostics"); return
+        }
+        tried += engine
+        startedAtMs = SystemClock.elapsedRealtime()
+        startCloudStreaming(engine)
+    }
 
-                    override fun onBufferReceived(buffer: ByteArray?) = Unit
-
-                    override fun onEndOfSpeech() {
-                        val current = _state.value
-                        if (current is VoiceInputState.Listening) {
-                            _state.value = current.copy(amplitude = 0.15f)
-                        }
-                    }
-
-                    override fun onError(error: Int) {
-                        Log.w(TAG, "SpeechRecognizer error code: $error")
-                        _state.value = VoiceInputState.Idle
-                        destroyRecognizerInternal()
-                        val message = mapErrorToMessage(error)
-                        if (message != null) {
-                            onError(message)
-                        }
-                    }
-
-                    override fun onResults(results: Bundle?) {
-                        val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            ?.map { it.trim() }
-                            ?.filter { it.isNotBlank() }
-                            .orEmpty()
-                        val transcript = matches.firstOrNull { PhoneCommandParser.parse(it) != null }
-                            ?: matches.firstOrNull().orEmpty()
-                        _state.value = VoiceInputState.Idle
-                        destroyRecognizerInternal()
-
-                        if (transcript.isNotBlank()) {
-                            onFinalResult(transcript)
-                        } else {
-                            onError("అయ్యో బాస్, సరిగ్గా వినిపించలేదు! మళ్ళీ చెప్పండి.")
-                        }
-                    }
-
-                    override fun onPartialResults(partialResults: Bundle?) {
-                        val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        val partial = matches?.firstOrNull()?.trim().orEmpty()
-                        val current = _state.value
-                        if (current is VoiceInputState.Listening && partial.isNotBlank()) {
-                            _state.value = current.copy(partialText = partial)
-                        }
-                    }
-
-                    override fun onEvent(eventType: Int, params: Bundle?) = Unit
-                })
-
-                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                    putExtra(
-                        RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                        RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                    )
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale.tag)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, locale.tag)
-                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-                    putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
-                }
-
-                _state.value = VoiceInputState.Listening(partialText = "", amplitude = 0.2f)
-                recognizer.startListening(intent)
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to start SpeechRecognizer", e)
-                _state.value = VoiceInputState.Idle
-                destroyRecognizerInternal()
-                onError("మైక్ స్టార్ట్ చేయడంలో సమస్య వచ్చింది బాస్. కింద టైప్ చేయొచ్చు!")
+    private fun startCloudStreaming(engine: StreamingVoiceEngineKind) {
+        val token = ++generation
+        val finalTranscript: (String) -> Unit = { transcript ->
+            main.post {
+                if (token != generation || !cloudAllowed()) return@post
+                val recognized = AutoLanguageSession.recordRecognizedText(transcript)
+                val locale = VoiceSpeechPolicy.responseLocale(transcript, language, recognized)
+                lastLocale = locale
+                val latency = (SystemClock.elapsedRealtime() - startedAtMs).coerceAtLeast(1L)
+                com.example.ai.MasterIntelligenceCore.recordSuccess(
+                    com.example.ai.EngineId.SPEECH_RECOGNITION,
+                    latency,
+                    "${engine.label} ($locale • ${latency}ms)"
+                )
+                stopInternal()
+                _state.value = VoiceInputState(partialTranscript = transcript, activeLocale = locale, activeEngine = engine.label, diagnosticsNote = "Captured")
+                if (lastSpeechEndedAtMs == 0L) lastSpeechEndedAtMs = SystemClock.elapsedRealtime()
+                com.example.ai.MasterIntelligenceCore.recordVerified(com.example.ai.EngineId.SPEECH_RECOGNITION)
+                onFinalTranscript(transcript)
             }
         }
+        val client = CloudTranscribeClient(engine, geminiKeyProvider(), ::cloudAllowed,
+            excludedModels = excludedSttModels.toSet(), onFinal = finalTranscript)
+        cloudClient = client
+        val states = client.state
+        var connectionSampleRecorded = false
+        cloudCollectorJob = scope.launch {
+            states.collect { st ->
+                if (token != generation || released) return@collect
+                if (st.error != null) {
+                    CrashRecoveryHandler.recordProviderFailure(diagnosticChain, engine.label, st.error)
+                    ++generation
+                    cloudClient?.release(); cloudClient = null
+                    cloudCollectorJob?.cancel(); cloudCollectorJob = null
+                    val blocked = cloudBlockReason()
+                    if (blocked != null || st.error.startsWith("Cloud audio stopped") || st.error.startsWith("Cloud audio not permitted")) finishError(8, blocked ?: st.error)
+                    else if (VoiceSessionDeadlinePolicy.providerRejectedSpeech(st.error)) finishError(8, st.error)
+                    else if (st.error == "Microphone busy" && !micBusyRetryUsed && remainingSessionMs() > 1_500L) {
+                        micBusyRetryUsed = true
+                        tried.remove(engine)
+                        val retryToken = generation
+                        _state.value = VoiceInputState(isListening = true, diagnosticsNote = "Recovering microphone handoff")
+                        main.postDelayed({
+                            if (!released && generation == retryToken) tryNextCloudEngine()
+                        }, 50L)
+                    }
+                    else if (st.error == "Microphone busy") finishError(8, "Microphone busy — handoff retry exhausted")
+                    else if (st.error.startsWith("No speech detected") || st.error.contains("microphone capture silenced")) finishError(7, st.error)
+                    else if (VoiceSessionDeadlinePolicy.setupFallbackAllowed(st.error, st.measuredConnectLatencyMs,
+                        st.partialTranscript, client.attemptedModel, remainingSessionMs(), setupRetryUsed) ||
+                        VoiceSessionDeadlinePolicy.finalRecaptureAllowed(st.error, client.attemptedModel, remainingSessionMs(), setupRetryUsed)) {
+                        // The previous recorder/socket is closed. Recapture once using a different verified
+                        // model; never replay a partial transcript or extend the original deadline.
+                        setupRetryUsed = true
+                        excludedSttModels.add(client.attemptedModel)
+                        tried.remove(engine)
+                        _state.value = VoiceInputState(isListening = true, diagnosticsNote = "Recovering speech capture — please repeat your command")
+                        tryNextCloudEngine()
+                    }
+                    else if (st.error.contains("timed out", ignoreCase = true)) finishError(6, st.error)
+                    else tryNextCloudEngine()
+                } else {
+                    if (!connectionSampleRecorded && st.measuredConnectLatencyMs > 0L) {
+                        connectionSampleRecorded = true
+                        VoiceEngineSelector.recordLatency(engine, st.measuredConnectLatencyMs)
+                    }
+                    _state.value = VoiceInputState(isListening = st.isListening, partialTranscript = st.partialTranscript,
+                        audioAmplitude = st.amplitude, activeLocale = lastLocale, activeEngine = engine.label, diagnosticsNote = st.diagnosticsNote)
+                }
+            }
+        }
+        client.start(language, remainingSessionMs(), backgroundCommand = owner == "background-capture")
+    }
+
+    private fun hasValidatedInternet(): Boolean {
+        val cm = appContext.getSystemService(ConnectivityManager::class.java) ?: return false
+        val network = cm.activeNetwork ?: return false
+        return cm.getNetworkCapabilities(network)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+    }
+
+    private fun privacyRestricted(): Boolean {
+        val km = runCatching { appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked }.getOrDefault(true)
+        val pm = runCatching { !appContext.getSystemService(PowerManager::class.java).isInteractive }.getOrDefault(true)
+        return (km || pm) && !continuityActive() &&
+            !(owner == "background-capture" && runCatching { lockedSessionAllowed() }.getOrDefault(false))
+    }
+
+    private fun continuityActive(): Boolean =
+        runCatching { lockContinuityAllowed() }.getOrDefault(false)
+
+    private fun finishError(code: Int, message: String) {
+        CrashRecoveryHandler.recordProviderFailure(diagnosticChain, "Online STT", "$message (recognizer code $code)")
+        com.example.ai.MasterIntelligenceCore.recordFailure(com.example.ai.EngineId.SPEECH_RECOGNITION, message)
+        stopInternal()
+        _state.value = VoiceInputState(
+            lastErrorCode = code,
+            errorMessage = message,
+            activeEngine = "Stopped",
+            diagnosticsNote = message
+        )
     }
 
     fun stopListening() {
-        mainHandler.post {
-            val recognizer = speechRecognizer
-            if (recognizer == null) {
-                _state.value = VoiceInputState.Idle
-                return@post
-            }
-            try {
-                recognizer.stopListening()
-            } catch (e: Exception) {
-                Log.w(TAG, "Error stopping SpeechRecognizer", e)
-                _state.value = VoiceInputState.Idle
-                destroyRecognizerInternal()
-            }
-        }
-    }
-
-    fun cancel() {
-        mainHandler.post {
-            _state.value = VoiceInputState.Idle
-            destroyRecognizerInternal()
-        }
+        if (Looper.myLooper() == Looper.getMainLooper()) stopInternal()
+        else main.post { stopInternal() }
     }
 
     fun release() {
-        cancel()
+        released = true
+        stopListening()
+        scope.cancel()
     }
 
-    private fun destroyRecognizerInternal() {
-        try {
-            speechRecognizer?.cancel()
-            speechRecognizer?.destroy()
-        } catch (e: Exception) {
-            Log.w(TAG, "Error destroying SpeechRecognizer", e)
-        } finally {
-            speechRecognizer = null
-        }
+    private fun stopInternal() {
+        ++generation
+        main.removeCallbacksAndMessages(null)
+        cloudCollectorJob?.cancel()
+        cloudCollectorJob = null
+        cloudClient?.release()
+        cloudClient = null
+        VoiceMic.lease.release(this)
+        AgentHudBus.setMainMicBusy(false, this)
+        _state.value = VoiceInputState()
+        micWaitDeadlineMs = 0L
     }
 
-    private fun mapErrorToMessage(error: Int): String? {
-        return when (error) {
-            SpeechRecognizer.ERROR_AUDIO ->
-                "బాస్, ఆడియో రికార్డింగ్‌లో చిన్న సమస్య వచ్చింది. మళ్ళీ ట్రై చేయండి."
-            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
-                "మైక్రోఫోన్ పర్మిషన్ అవసరం బాస్!"
-            SpeechRecognizer.ERROR_NETWORK,
-            SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                "వాయిస్ గుర్తించడానికి ఇంటర్నెట్ కనెక్షన్ కావాలి బాస్. నెట్ చెక్ చేసి మళ్ళీ ట్రై చేయండి."
-            SpeechRecognizer.ERROR_NO_MATCH ->
-                "అయ్యో బాస్, మీ మాట సరిగ్గా అర్థం కాలేదు! ఇంకొంచెం స్పష్టంగా చెప్పండి."
-            SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
-                "బాస్, మీరు ఇంకా మాట్లాడలేదు అనుకుంటా! మైక్ మళ్ళీ నొక్కి చెప్పండి."
-            SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
-                "మైక్ కాస్త బిజీగా ఉంది బాస్, ఒక సెకను ఆగి మళ్ళీ నొక్కండి."
-            SpeechRecognizer.ERROR_CLIENT -> null
-            else ->
-                "వాయిస్ వినడంలో సమస్య వచ్చింది (కోడ్: $error). కింద టైప్ చేయండి బాస్!"
-        }
-    }
+
 }

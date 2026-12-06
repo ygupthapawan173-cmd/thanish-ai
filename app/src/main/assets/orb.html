@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JARVIS Quantum Singularity Ultra</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body,#stage{width:100%;height:100%;overflow:hidden;background:#000}
+#stage{touch-action:none}canvas{display:block;width:100%;height:100%}
+</style>
+</head>
+<body><div id="stage"><canvas id="c"></canvas></div>
+<script>
+(function(){
+"use strict";
+try{
+const stage=document.getElementById("stage"),cv=document.getElementById("c"),g=cv.getContext("2d",{alpha:false});
+if(!g)throw new Error("Canvas unavailable");
+const TAU=Math.PI*2,states=["idle","listening","thinking","searching","speaking"];
+let state="idle",extAudio=0,extTime=0,energy=0,compression=0,clock=0,rotation=.4,tilt=.35;
+let running=false,disposed=false,raf=0,timer=0,last=0,frameBudget=33,dprLimit=2,w=0,h=0,drag=false,px=0,py=0;
+function resize(){w=stage.clientWidth||300;h=stage.clientHeight||300;const d=Math.min(window.devicePixelRatio||1,dprLimit);cv.width=Math.round(w*d);cv.height=Math.round(h*d);g.setTransform(d,0,0,d,0,0);render()}
+function project(x,y,z,R){let a=rotation+clock*.10,X=x*Math.cos(a)+z*Math.sin(a),Z=-x*Math.sin(a)+z*Math.cos(a),Y=y*Math.cos(tilt)-Z*Math.sin(tilt);Z=y*Math.sin(tilt)+Z*Math.cos(tilt);let s=4.8/(4.8-Z);return [X*R*s,Y*R*s]}
+function render(){
+if(disposed)return;
+const R=Math.min(w,h)*.33,hole=R*(.24+.08*compression),t=clock;
+g.globalAlpha=1;g.globalCompositeOperation="source-over";g.fillStyle="#000";g.fillRect(0,0,w,h);
+g.save();g.translate(w/2,h/2);
+let glow=g.createRadialGradient(0,0,hole,0,0,R*1.5);glow.addColorStop(0,"#ffb54819");glow.addColorStop(.4,"#a76c2320");glow.addColorStop(.75,"#0c526110");glow.addColorStop(1,"#00000000");g.fillStyle=glow;g.fillRect(-w/2,-h/2,w,h);
+g.globalCompositeOperation="lighter";
+const reduced=dprLimit===1,spirals=reduced?10:18;
+for(let k=0;k<spirals;k++){
+g.beginPath();for(let j=0;j<=64;j++){let p=j/64,r=hole+(R*(1.03-compression*.38)-hole)*p,a=k*TAU/spirals+3.9*Math.log(.25+p)+t*(state==="thinking" ? .8 : .31),x=r*Math.cos(a),y=r*Math.sin(a)*.92;if(j===0)g.moveTo(x,y);else g.lineTo(x,y)}
+g.strokeStyle=k%5===0?"#72e4f2":k%2===0?"#ffe9ba":"#f4af4e";g.globalAlpha=.15;g.lineWidth=2.5;g.stroke();g.globalAlpha=.55;g.lineWidth=.65;g.stroke()
+}
+const ribbons=reduced?5:9,segments=reduced?64:112;
+for(let k=0;k<ribbons;k++){
+let angle=k*.64;g.beginPath();
+for(let j=0;j<=segments;j++){let a=j/segments*TAU,rad=(.85+k*.026+.075*Math.sin(a*3+k+t*.6))*(1-compression*.47)+energy*.055*Math.sin(a*9+t*8),x=rad*Math.cos(a),y=rad*Math.sin(a),z=.21*Math.sin(a*2+t*.5+k)*(1-compression*.4),p=project(x,y*Math.cos(angle)-z*Math.sin(angle),y*Math.sin(angle)+z*Math.cos(angle),R);if(j===0)g.moveTo(p[0],p[1]);else g.lineTo(p[0],p[1])}
+let shade=g.createLinearGradient(-R,-R,R,R);shade.addColorStop(0,k%3===0?"#56dcea":"#bf7838");shade.addColorStop(.45,"#fff3da");shade.addColorStop(.75,k%3===0?"#81f3ff":"#ffbb56");shade.addColorStop(1,"#fff0cf");g.strokeStyle=shade;g.globalAlpha=.10;g.lineWidth=6+energy*6;g.stroke();g.globalAlpha=.32;g.lineWidth=2.1;g.stroke();g.globalAlpha=.72;g.lineWidth=.65;g.stroke()
+}
+const inward=state==="listening"||state==="thinking"||state==="searching",active=state!=="idle",flow=state==="thinking" ? .6 : active ? .32 : .04,particles=reduced?60:150;
+for(let i=0;i<particles;i++){let p=(i/particles+t*flow)%1,r=hole+(R*1.28-hole)*(inward?1-p:p),a=i*2.399+t*.4+Math.log(.15+r/R)*4;g.fillStyle=i%5===0?"#98f1ff":"#ffdfa0";g.globalAlpha=Math.sin(p*Math.PI)*(active ? .7 : .25);g.beginPath();g.arc(r*Math.cos(a),r*Math.sin(a)*.92,i%13===0?1.25:.55,0,TAU);g.fill()}
+const waves=reduced?4:7;
+for(let k=0;k<waves;k++){let p=(t*(active ? .36 : .09)+k/waves)%1,r=hole+(R*1.3-hole)*(inward?1-p:p),a=Math.sin(p*Math.PI)*(active ? .65 : .12);g.beginPath();for(let j=0;j<=96;j++){let u=j/96*TAU,rr=r*(1+energy*.12*Math.sin(u*17+t*7)),x=rr*Math.cos(u),y=rr*Math.sin(u);if(j===0)g.moveTo(x,y);else g.lineTo(x,y)}g.strokeStyle=k%3===0?"#8ceaff":"#ffdc9b";g.globalAlpha=a;g.lineWidth=1.05;g.stroke();g.globalAlpha=a*.12;g.lineWidth=4;g.stroke()}
+g.globalCompositeOperation="source-over";
+let black=g.createRadialGradient(0,0,hole*.65,0,0,hole*1.3);black.addColorStop(0,"#000");black.addColorStop(.48,"#000");black.addColorStop(.56,"#fff8e0");black.addColorStop(.59,"#ffc979");black.addColorStop(.68,"#bc6c2a");black.addColorStop(1,"#6b340000");g.globalAlpha=1;g.fillStyle=black;g.beginPath();g.arc(0,0,hole*1.3,0,TAU);g.fill();
+g.globalCompositeOperation="lighter";
+for(let i=0;i<3;i++){g.strokeStyle=i===1?"#6ccbd6":"#ffe0a4";g.globalAlpha=.55-i*.1;g.lineWidth=i===0?1.6:.65;let a=t*(i%2 ? .15 : -.17)+i*2;g.beginPath();g.arc(0,0,R*(1.22+i*.07),a,a+1.8);g.stroke()}
+g.globalCompositeOperation="source-over";
+for(let i=0;i<96;i++){let a=i*TAU/96+t*.018,r=R*1.39;g.strokeStyle=i%8===0?"#e7cc96":"#425456";g.globalAlpha=i%8===0 ? .8 : .40;g.lineWidth=.65;g.beginPath();g.moveTo(r*Math.cos(a),r*Math.sin(a));let len=i%8===0?Math.max(2,R*.045):Math.max(1,R*.014);g.lineTo((r+len)*Math.cos(a),(r+len)*Math.sin(a));g.stroke()}
+g.restore()
+}
+function pause(){if(raf)cancelAnimationFrame(raf);if(timer)clearTimeout(timer);raf=0;timer=0;last=0}
+function schedule(){if(raf||timer||!running||disposed||document.hidden)return;if(state==="idle")timer=setTimeout(()=>{timer=0;if(running&&!disposed&&!document.hidden)raf=requestAnimationFrame(animate)},Math.max(66,frameBudget));else raf=requestAnimationFrame(animate)}
+function animate(now){raf=0;if(!running||disposed||document.hidden)return;schedule();if(last&&now-last<frameBudget-1)return;let dt=last?Math.min((now-last)/1000,.15):.016;last=now;clock+=dt*(state==="idle" ? .4 : state==="thinking"||state==="searching" ? 1.3 : 1);let input=(state==="listening"||state==="speaking")&&now-extTime<250?extAudio:0;energy+=(input-energy)*Math.min(1,dt*9);let target=state==="listening" ? .55+energy*.2 : state==="thinking"||state==="searching" ? 1 : 0;compression+=(target-compression)*Math.min(1,dt*4);render()}
+stage.addEventListener("pointerdown",e=>{drag=true;px=e.clientX;py=e.clientY});
+window.addEventListener("pointermove",e=>{if(!drag)return;rotation+=(e.clientX-px)*.009;tilt+=(e.clientY-py)*.009;px=e.clientX;py=e.clientY;render()});
+window.addEventListener("pointerup",()=>drag=false);window.addEventListener("pointercancel",()=>drag=false);
+window.addEventListener("resize",resize);document.addEventListener("visibilitychange",()=>{if(document.hidden)pause();else schedule()});
+window.addEventListener("pagehide",()=>{pause();disposed=true});
+resize();
+window.JarvisOrb={update:function(nextState,lvl,active,budget,pixelLimit){if(disposed)return;const next=states.includes(nextState)?nextState:"idle";if(state!==next){pause();state=next}extAudio=Math.max(0,Math.min(1,Number(lvl)||0));extTime=performance.now();frameBudget=Math.max(16,Math.min(100,Number(budget)||33));const cap=Math.max(1,Math.min(2,Number(pixelLimit)||2));if(cap!==dprLimit){dprLimit=cap;resize()}running=Boolean(active);if(running)schedule();else{pause();energy=0;compression=0;render()}}};
+}catch(e){document.title="JARVIS_ORB_FAILED"}
+})();
+</script>
+</body></html>

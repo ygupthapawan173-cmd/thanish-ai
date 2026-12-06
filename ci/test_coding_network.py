@@ -1,0 +1,437 @@
+"""Tests for the provider-neutral free coding network (no live provider calls)."""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+import urllib.error
+from pathlib import Path
+from unittest import mock
+
+from tools.evo.future_intelligence import FeatureProposal, FutureIntelligenceEngine
+from tools.evo.coding_network import (
+    AccessMode,
+    CodingBlocked,
+    CodingDisabled,
+    CodingNetwork,
+    PROVIDERS,
+    PROVIDERS_BY_SLUG,
+    QuotaLedger,
+    SingleFlight,
+    SupportLevel,
+    allowlisted_free_models,
+    is_forbidden_model,
+    is_free_model,
+)
+
+KILO = PROVIDERS_BY_SLUG["kilo"]
+NIM = PROVIDERS_BY_SLUG["nvidia_nim"]
+AIHUBMIX = PROVIDERS_BY_SLUG["aihubmix"]
+JUNIE = PROVIDERS_BY_SLUG["junie_lite"]
+
+
+class FakeTransport:
+    def __init__(self, posts=None, gets=None) -> None:
+        self.posts = list(posts or [])
+        self.gets = list(gets or [])
+        self.post_calls = []
+        self.get_calls = []
+
+    def post_json(self, url, headers, payload, timeout):
+        self.post_calls.append((url, headers, payload))
+        item = self.posts.pop(0)
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+    def get_json(self, url, headers, timeout):
+        self.get_calls.append((url, headers))
+        item = self.gets.pop(0)
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+
+def chat_ok(text="diff --git a/x b/x", model="test-model"):
+    body = {
+        "model": model,
+        "choices": [{"message": {"content": text}}],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+    }
+    return (200, {"x-ratelimit-remaining-requests": "39"}, json.dumps(body))
+
+
+def http_error(code, retry_after=None):
+    headers = {"Retry-After": str(retry_after)} if retry_after is not None else {}
+    return urllib.error.HTTPError("https://example.invalid", code, f"HTTP {code}", headers, None)
+
+
+class RegistryTest(unittest.TestCase):
+    def test_all_eleven_candidates_registered_once(self):
+        self.assertEqual(len(PROVIDERS), 11)
+        slugs = [p.slug for p in PROVIDERS]
+        self.assertEqual(len(slugs), len(set(slugs)))
+        self.assertEqual({p.slug for p in PROVIDERS}, {
+            "kilo", "nvidia_nim", "aihubmix", "opencode_zen", "junie_lite",
+            "deepai_code", "freebuff", "qwen_chat", "deepseek_chat", "freecoder", "unchained_code",
+        })
+
+    def test_only_documented_openai_compatible_providers_are_automated(self):
+        automated = {p.slug for p in PROVIDERS if p.access == AccessMode.OPENAI_COMPATIBLE}
+        self.assertEqual(automated, {"kilo", "nvidia_nim", "aihubmix", "opencode_zen"})
+        for provider in PROVIDERS:
+            if provider.access == AccessMode.MANUAL_ONLY:
+                self.assertIn(provider.support, (SupportLevel.MANUAL_ONLY, SupportLevel.UNVERIFIED))
+                self.assertFalse(provider.automated)
+
+    def test_undocumented_interfaces_are_manual_only(self):
+        for slug in ("junie_lite", "deepai_code", "freebuff", "qwen_chat", "deepseek_chat", "freecoder", "unchained_code"):
+            self.assertFalse(PROVIDERS_BY_SLUG[slug].automated)
+
+
+class FreeModelPolicyTest(unittest.TestCase):
+    def test_gemini_models_are_never_coding_candidates(self):
+        self.assertTrue(is_forbidden_model("gemini-2.5-flash"))
+        self.assertFalse(is_free_model(KILO, "google/gemini-3-flash:free", {}))
+
+    def test_free_suffix_and_allowlist_only(self):
+        self.assertTrue(is_free_model(KILO, "z-ai/glm-5:free", {}))
+        self.assertFalse(is_free_model(KILO, "z-ai/glm-5", {}))
+        self.assertTrue(is_free_model(AIHUBMIX, "deepseek-v3", {"aihubmix": ["deepseek-v3"]}))
+        self.assertFalse(is_free_model(AIHUBMIX, "gpt-5", {}))
+
+    def test_manual_provider_has_no_free_models(self):
+        self.assertFalse(is_free_model(JUNIE, "anything", {"junie_lite": ["anything"]}))
+
+    def test_allowlist_parsing_skips_unknown_and_gemini(self):
+        with mock.patch.dict(os.environ, {"EVO_FREE_MODEL_ALLOWLIST": "kilo:model-a,nvidia_nim:gemini-pro,bogus:x,kilo:model-b"}):
+            result = allowlisted_free_models()
+        self.assertEqual(result, {"kilo": ["model-a", "model-b"]})
+
+
+class QuotaTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+
+    def test_daily_limit_blocks_then_resets_on_new_utc_day(self):
+        ledger = QuotaLedger(Path(self.dir.name) / "quota.json", default_limit=2)
+        now = 1_800_000_000.0  # 2027-01-15T08:00:00Z
+        self.assertTrue(ledger.can_spend(KILO, now))
+        ledger.spend(KILO, now)
+        ledger.spend(KILO, now)
+        self.assertFalse(ledger.can_spend(KILO, now))
+        self.assertEqual(ledger.remaining(KILO, now), 0)
+        tomorrow = now + 86_400
+        self.assertTrue(ledger.can_spend(KILO, tomorrow))
+        self.assertEqual(ledger.remaining(KILO, tomorrow), 2)
+        # Persisted reset must survive a fresh process.
+        reloaded = QuotaLedger(Path(self.dir.name) / "quota.json", default_limit=2)
+        self.assertTrue(reloaded.can_spend(KILO, tomorrow))
+
+    def test_retry_after_observance_is_bounded(self):
+        ledger = QuotaLedger(None, default_limit=10)
+        now = 1_800_000_000.0
+        ledger.observe_retry_after(KILO, 86_400 * 30, now)
+        self.assertFalse(ledger.can_spend(KILO, now + 60))
+        self.assertTrue(ledger.can_spend(KILO, now + 86_400 + 1))
+
+    def test_remaining_headers_are_honoured(self):
+        ledger = QuotaLedger(None, default_limit=10)
+        now = 1_800_000_000.0
+        ledger.observe_headers(KILO, {"x-ratelimit-remaining-requests": "3"}, now)
+        self.assertEqual(ledger.remaining(KILO, now), 3)
+
+
+class NetworkRoutingTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.env = mock.patch.dict(os.environ, {
+            "KILO_API_KEY": "test-kilo", "NVIDIA_API_KEY": "test-nim",
+            "AIHUBMIX_API_KEY": "", "OPENCODE_ZEN_API_KEY": "",
+            "EVO_FREE_MODEL_ALLOWLIST": "nvidia_nim:meta/llama-free",
+        })
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        self.now = 1_800_000_000.0
+
+    def network(self, transport):
+        net = CodingNetwork(state_dir=Path(self.dir.name), transport=transport, clock=lambda: self.now)
+        net.register_model(KILO, "z-ai/glm-5:free")
+        net.register_model(NIM, "meta/llama-free")
+        net.register_model(AIHUBMIX, "paid-model")
+        return net
+
+    def test_paid_only_provider_is_never_selected(self):
+        transport = FakeTransport(posts=[chat_ok()])
+        net = self.network(transport)
+        self.assertNotIn(AIHUBMIX.slug, [p.slug for p, _ in net.candidates(self.now)])
+
+    def test_fallback_to_next_provider_on_rate_limit(self):
+        transport = FakeTransport(posts=[http_error(429, retry_after=30), chat_ok(model="llama")])
+        net = self.network(transport)
+        response = net.generate("system", "repair this")
+        self.assertEqual(response.provider, NIM.slug)
+        self.assertEqual(len(transport.post_calls), 2)
+        # The rate-limited provider is cooling down and skipped afterwards.
+        self.assertNotIn(KILO.slug, [p.slug for p, _ in net.candidates(self.now)])
+
+    def test_generate_respects_gateway_wide_rate_limit_without_retry_after(self):
+        transport = FakeTransport(posts=[http_error(429), chat_ok(model="llama")])
+        net = self.network(transport)
+        net.register_model(KILO, "z-ai/second:free")
+        response = net.generate("system", "repair this")
+        self.assertEqual(response.provider, NIM.slug)
+        self.assertEqual(len(transport.post_calls), 2)
+        self.assertFalse(net.quota.can_spend(KILO, self.now + 3599))
+        self.assertTrue(net.quota.can_spend(KILO, self.now + 3601))
+
+    def test_malformed_model_body_does_not_open_provider_circuit(self):
+        # A single catalogue entry returning 200 with no choices is a model defect,
+        # not a provider outage: the next model/provider must still be tried and the
+        # provider must stay selectable afterwards.
+        transport = FakeTransport(posts=[(200, {}, '{"choices": []}'), chat_ok(model="llama")])
+        net = self.network(transport)
+        response = net.generate("system", "repair this")
+        self.assertEqual(response.provider, NIM.slug)
+        self.assertIn(KILO.slug, [p.slug for p, _ in net.candidates(self.now)])
+        self.assertEqual(net.health.get(KILO).model_defects, 1)
+        self.assertEqual(net.health.get(KILO).consecutive_failures, 0)
+
+    def test_model_http_400_does_not_open_provider_circuit(self):
+        # Kilo returns 400 for retiree/unsupported model ids. That is a model defect,
+        # so the next model/provider is tried and the gateway stays selectable.
+        transport = FakeTransport(posts=[http_error(400), chat_ok(model="llama")])
+        net = self.network(transport)
+        response = net.generate("system", "repair this")
+        self.assertEqual(response.provider, NIM.slug)
+        self.assertIn(KILO.slug, [p.slug for p, _ in net.candidates(self.now)])
+        self.assertEqual(net.health.get(KILO).model_defects, 1)
+        self.assertEqual(net.health.get(KILO).consecutive_failures, 0)
+
+    def test_gemini_credential_is_not_a_coding_provider(self):
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "google-key"}):
+            net = self.network(FakeTransport())
+            self.assertNotIn("gemini", [p.slug for p, _ in net.candidates(self.now)])
+
+    def test_blocked_when_no_eligible_provider(self):
+        transport = FakeTransport()
+        net = CodingNetwork(state_dir=Path(self.dir.name), transport=transport, clock=lambda: self.now)
+        with self.assertRaises(CodingBlocked) as ctx:
+            net.generate("system", "code")
+        self.assertTrue(ctx.exception.checkpoint_required)
+        self.assertIn("checkpointed", ctx.exception.reason)
+        self.assertEqual(transport.post_calls, [])
+
+    def test_success_consumes_quota_and_reports_tokens(self):
+        transport = FakeTransport(posts=[chat_ok()])
+        net = self.network(transport)
+        response = net.generate("system", "code")
+        self.assertEqual(response.provider, KILO.slug)
+        self.assertEqual(response.candidate_tokens, 5)
+        # Remaining-requests header (39 of 40) plus the spent request.
+        self.assertEqual(net.quota.remaining(KILO, self.now), 38)
+        self.assertGreater(net.health.score(KILO, self.now), 0.0)
+
+    def test_credentials_rejected_marks_provider_ineligible(self):
+        transport = FakeTransport(posts=[http_error(401), chat_ok(model="llama")])
+        net = self.network(transport)
+        response = net.generate("system", "code")
+        self.assertEqual(response.provider, NIM.slug)
+        self.assertTrue(net.health.get(KILO).invalid_credential)
+        self.assertNotIn(KILO.slug, [p.slug for p, _ in net.candidates(self.now)])
+
+    def test_cached_response_avoids_second_request(self):
+        transport = FakeTransport(posts=[chat_ok()])
+        net = self.network(transport)
+        first = net.generate("system", "code")
+        second = net.generate("system", "code")
+        self.assertEqual(len(transport.post_calls), 1)
+        self.assertTrue(second.cached)
+        self.assertEqual(first.text, second.text)
+
+    def test_secret_bearing_prompt_is_never_cached(self):
+        transport = FakeTransport(posts=[chat_ok(), chat_ok()])
+        net = self.network(transport)
+        net.generate("system", "rotate this api_key=ABC123")
+        net.generate("system", "rotate this api_key=ABC123")
+        self.assertEqual(len(transport.post_calls), 2)
+
+    def test_discovery_filters_gemini_and_registers_models(self):
+        body = {"data": [{"id": "z-ai/glm-5:free"}, {"id": "google/gemini-3-pro"}, {"id": "minimax/m2:free"}]}
+        transport = FakeTransport(gets=[(200, {}, json.dumps(body))])
+        net = self.network(transport)
+        models = net.discover_models(KILO)
+        self.assertEqual(models, ["minimax/m2:free", "z-ai/glm-5:free"])
+        self.assertTrue(all(not is_forbidden_model(m) for m in models))
+        self.assertEqual(len(net.free_models(KILO)), 2)
+        reloaded = CodingNetwork(state_dir=Path(self.dir.name), transport=FakeTransport(), clock=lambda: self.now)
+        self.assertEqual(reloaded.models(KILO), models)
+
+    def test_register_rejects_gemini_and_manual_providers(self):
+        net = self.network(FakeTransport())
+        with self.assertRaises(CodingDisabled):
+            net.register_model(KILO, "google/gemini-3-pro")
+        with self.assertRaises(CodingDisabled):
+            net.register_model(JUNIE, "anything")
+
+    def test_retired_model_can_be_removed(self):
+        net = self.network(FakeTransport())
+        net.remove_model(KILO, "z-ai/glm-5:free")
+        self.assertEqual(net.free_models(KILO), [])
+
+    def test_probe_manual_only_and_missing_credentials(self):
+        net = self.network(FakeTransport())
+        self.assertEqual(net.probe(JUNIE)["status"], "MANUAL_ONLY")
+        self.assertEqual(net.probe(AIHUBMIX)["status"], "NO_CREDENTIALS")
+
+    def test_probe_never_claims_success_without_live_reply(self):
+        transport = FakeTransport(posts=[http_error(401)])
+        net = self.network(transport)
+        result = net.probe(KILO)
+        self.assertEqual(result["status"], "CREDENTIAL_REJECTED")
+        self.assertFalse(result["live"])
+
+    def test_probe_all_never_invents_live_success(self):
+        net = self.network(FakeTransport(posts=[urllib.error.URLError("offline"), urllib.error.URLError("offline")]))
+        results = net.probe_all()
+        self.assertEqual({r["provider"] for r in results}, {p.slug for p in PROVIDERS if p.automated})
+        self.assertTrue(all(not r["live"] for r in results))
+        statuses = {r["status"] for r in results}
+        self.assertIn("NO_CREDENTIALS", statuses)
+        self.assertIn("PROBE_FAILED", statuses)
+
+    def test_probe_discovers_keyless_free_models_then_calls_live(self):
+        with mock.patch.dict(os.environ, {"KILO_API_KEY": "", "EVO_FREE_MODEL_ALLOWLIST": ""}):
+            transport = FakeTransport(
+                gets=[(200, {}, json.dumps({"data": [{"id": "paid/model"}, {"id": "z-ai/glm-5:free"}]}))],
+                posts=[chat_ok("OK", model="z-ai/glm-5:free")],
+            )
+            net = CodingNetwork(state_dir=Path(self.dir.name), transport=transport, clock=lambda: self.now)
+            result = net.probe(KILO)
+            self.assertEqual(result["status"], "LIVE_OK", result)
+            self.assertTrue(result["live"])
+            self.assertEqual(result["model_used"], "z-ai/glm-5:free")
+            self.assertEqual(len(transport.get_calls), 1)
+            self.assertIn("/models", transport.get_calls[0][0])
+            self.assertNotIn("authorization", {k.lower() for k in transport.get_calls[0][1]})
+
+    def test_probe_recovers_after_reasoning_only_and_empty_models(self):
+        models = [f"test/model-{i}:free" for i in range(5)]
+        empty = (200, {}, json.dumps({"choices": [{"message": {"content": None, "reasoning_content": "thinking"}, "finish_reason": "length"}]}))
+        transport = FakeTransport(posts=[empty, empty, empty, chat_ok("OK", model=models[3])])
+        net = CodingNetwork(state_dir=Path(self.dir.name), transport=transport, clock=lambda: self.now)
+        for model in models:
+            net.register_model(KILO, model)
+        result = net.probe(KILO)
+        self.assertEqual(result["status"], "LIVE_OK")
+        self.assertEqual(result["model_used"], models[3])
+        self.assertEqual(len(transport.post_calls), 4)
+        self.assertTrue(all(call[2]["max_tokens"] == 1024 for call in transport.post_calls))
+
+    def test_probe_does_not_accept_reasoning_or_wrong_acknowledgement(self):
+        transport = FakeTransport(posts=[chat_ok("not the expected answer")])
+        net = self.network(transport)
+        result = net.probe(KILO)
+        self.assertEqual(result["status"], "PROBE_FAILED")
+        self.assertFalse(result["live"])
+
+    def test_probe_stops_on_provider_rate_limit(self):
+        transport = FakeTransport(posts=[http_error(429, retry_after=30)])
+        net = self.network(transport)
+        net.register_model(KILO, "z-ai/second:free")
+        result = net.probe(KILO)
+        self.assertFalse(result["live"])
+        self.assertEqual(result["http_status"], 429)
+        self.assertEqual(len(transport.post_calls), 1)
+        self.assertFalse(net.quota.can_spend(KILO, self.now))
+
+    def test_cli_probe_all_fails_if_every_provider_is_blocked(self):
+        from tools.evo import coding_network
+        with mock.patch.object(coding_network.CodingNetwork, "probe_all", return_value=[{"provider": "kilo", "status": "NO_FREE_MODEL", "live": False}]), mock.patch("sys.argv", ["coding_network", "--probe-all"]):
+            with self.assertRaises(SystemExit) as ctx:
+                coding_network.main()
+        self.assertEqual(ctx.exception.code, 1)
+
+    def test_live_coding_probe_requires_independent_results(self):
+        import runpy
+        check = runpy.run_path(str(Path(__file__).resolve().with_name("live-coding-e2e.py")))
+        verifier = check["verify_generated_code"]
+        correct = json.dumps({"code": "def safe_div(a, b):\n    return None if b == 0 else a / b"})
+        other = json.dumps({"code": "def safe_div(a, b):\n    if not b:\n        return None\n    return a / b"})
+        self.assertTrue(verifier(correct))
+        self.assertTrue(verifier(other))
+        for code in ("def safe_div(a, b):\n    return None",
+                     "def safe_div(a, b):\n    return b / a",
+                     "def safe_div(a, b):\n    return open(a)",
+                     "import os\ndef safe_div(a, b):\n    return None",
+                     "def safe_div(a, b=0):\n    return None",
+                     "def safe_div(a, b):\n    if b == 0:\n        return None\n    return a / b\n    print(a)"):
+            self.assertFalse(verifier(json.dumps({"code": code})))
+        transport = FakeTransport(posts=[chat_ok(correct, model="z-ai/glm-5:free")])
+        net = self.network(transport)
+        result = net.probe(KILO, (check["SYSTEM"], check["TASK"], verifier))
+        self.assertTrue(result["live"])
+        self.assertTrue(result["coding_cases_verified"])
+        self.assertEqual(len(transport.post_calls), 1)
+        bad = self.network(FakeTransport(posts=[chat_ok("OK")]))
+        self.assertFalse(bad.probe(KILO, (check["SYSTEM"], check["TASK"], verifier))["live"])
+
+    def test_status_reports_zero_gemini_coding(self):
+        status = self.network(FakeTransport()).status()
+        self.assertFalse(status["gemini_coding_enabled"])
+        self.assertFalse(status["paid_fallback_enabled"])
+        self.assertEqual(len(status["providers"]), 11)
+
+
+class FeatureFlowTest(unittest.TestCase):
+    """The autonomous feature path must consume the coding network, not Gemini."""
+
+    def test_feature_implementation_uses_coding_network(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {
+            "KILO_API_KEY": "test-kilo", "NVIDIA_API_KEY": "",
+            "EVO_FREE_MODEL_ALLOWLIST": "",
+        }):
+            transport = FakeTransport(posts=[chat_ok("diff --git a/A.kt b/A.kt\n+// real")])
+            net = CodingNetwork(state_dir=Path(tmp), transport=transport, clock=lambda: 1_800_000_000.0)
+            net.register_model(KILO, "z-ai/glm-5:free")
+            engine = FutureIntelligenceEngine(Path(tmp), adapter=net)
+            proposal = FeatureProposal(
+                proposal_id="p1", title="Add compact status", rationale="owner request",
+                acceptance_criteria=["compiles"], from_owner_command=True,
+                usefulness=1.0, feasibility=0.9, quota_cost_penalty=0.1,
+            )
+            diff = engine.implement_feature(proposal, {"prioritized_files": ["app/src/main/java/com/example/A.kt"]})
+            self.assertTrue(diff.startswith("diff --git"))
+            self.assertEqual(len(transport.post_calls), 1)
+            self.assertIn("chat/completions", transport.post_calls[0][0])
+            self.assertNotIn("generativelanguage", transport.post_calls[0][0])
+
+    def test_default_feature_adapter_is_coding_network(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            engine = FutureIntelligenceEngine(Path(tmp))
+            self.assertIsInstance(engine.adapter, CodingNetwork)
+
+
+class SingleFlightTest(unittest.TestCase):
+    def test_concurrent_acquire_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            flight = SingleFlight(Path(tmp) / "lock", stale_after_sec=60)
+            self.assertTrue(flight.acquire(1_000.0))
+            self.assertFalse(flight.acquire(1_001.0))
+            flight.release()
+            self.assertTrue(flight.acquire(1_002.0))
+
+    def test_stale_lock_is_replaced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "lock"
+            path.write_text("old")
+            flight = SingleFlight(path, stale_after_sec=1)
+            self.assertTrue(flight.acquire(os.path.getmtime(path) + 10))
+
+
+if __name__ == "__main__":
+    unittest.main()

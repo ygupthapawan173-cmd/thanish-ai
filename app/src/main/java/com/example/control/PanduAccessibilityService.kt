@@ -1,260 +1,800 @@
 package com.example.control
 
 import android.accessibilityservice.AccessibilityService
-import android.content.Intent
+import android.accessibilityservice.GestureDescription
+import android.app.KeyguardManager
+import android.graphics.Bitmap
+import android.graphics.Path
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.view.Display
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import org.json.JSONObject
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 
 /**
- * User-consented service for system navigation and one-step, confirmed phone-agent actions.
- * Screen capture is allowed only while the user has explicitly started an Agent task.
+ * Hardened Cross-App Accessibility Automation Service (Section 11):
+ * - Reactive connection state & defensive exception guards on window/node tree traversal
+ * - Strict bitmap & hardware buffer lifecycle cleanup
+ * - Screen-lock safety boundary; NO Screen Reader narration.
  */
 class PanduAccessibilityService : AccessibilityService() {
 
-    private var agentNodes: List<AccessibilityNodeInfo> = emptyList()
-    private var agentNodeLabels: List<String> = emptyList()
-
-    private fun captureVisibleAgentScreen(): String? {
-        if (!agentScreenCaptureGranted) return null
-        val root = rootInActiveWindow ?: return null
-        val packageName = root.packageName?.toString().orEmpty()
-        if (packageName in BLOCKED_AGENT_PACKAGES) return null
-
-        val nodes = mutableListOf<AccessibilityNodeInfo>()
-        val labels = mutableListOf<String>()
-        val screen = StringBuilder("App: $packageName\n")
-
-        fun walk(node: AccessibilityNodeInfo) {
-            if (!node.isVisibleToUser || node.isPassword) return
-
-            val editable = node.isEditable
-            // Do not send the current value of editable fields to the AI provider.
-            val rawLabel = if (editable) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    node.hintText?.toString()?.takeIf { it.isNotBlank() }
-                } else {
-                    null
-                }
-            } else {
-                node.text?.toString()?.takeIf { it.isNotBlank() }
-                    ?: node.contentDescription?.toString()?.takeIf { it.isNotBlank() }
-            }
-
-            val useful = node.isClickable || editable || node.isScrollable || !rawLabel.isNullOrBlank()
-            if (useful && nodes.size < 100) {
-                val kind = when {
-                    editable -> "input"
-                    node.isScrollable -> "scrollable"
-                    node.isClickable -> "button"
-                    else -> "text"
-                }
-                val label = (rawLabel ?: if (editable) "text field" else kind)
-                    .replace("\n", " ")
-                    .replace("\r", " ")
-                    .replace("\"", "'")
-                    .take(90)
-                val id = nodes.size
-                nodes += node
-                labels += "$kind $label"
-                screen.append("[$id] $kind \"$label\"\n")
-            }
-
-            for (index in 0 until node.childCount) {
-                node.getChild(index)?.let(::walk)
-            }
-        }
-
-        walk(root)
-        agentNodes = nodes
-        agentNodeLabels = labels
-        return screen.toString().take(7_000)
-    }
-
-    private fun describeAgentAction(name: String, args: JSONObject): String? {
-        return when (name) {
-            "open_app" -> "Open app: " + args.optString("name").take(60)
-            "tap" -> agentNodeLabels.getOrNull(args.optInt("id", -1))?.let { "Tap $it" }
-            "set_text" -> {
-                val id = args.optInt("id", -1)
-                val node = agentNodes.getOrNull(id)
-                val text = args.optString("text").take(100)
-                if (node != null && node.isEditable && !node.isPassword && text.isNotBlank()) {
-                    "Enter \"$text\" into " + (agentNodeLabels.getOrNull(id) ?: "input field")
-                } else {
-                    null
-                }
-            }
-            "scroll" -> "Scroll " + args.optString("direction")
-            "press" -> "Press " + args.optString("key")
-            else -> null
-        }
-    }
-
-    private fun executeAgentAction(name: String, argsJson: String): CommandExecutionResult {
-        return runCatching {
-            val args = JSONObject(argsJson)
-            when (name) {
-                "open_app" -> {
-                    val requested = args.optString("name").trim()
-                    require(requested.isNotBlank() && requested.length <= 60)
-                    val launch = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                    val match = packageManager.queryIntentActivities(launch, 0).firstOrNull {
-                        it.loadLabel(packageManager).toString().equals(requested, ignoreCase = true)
-                    } ?: packageManager.queryIntentActivities(launch, 0).firstOrNull {
-                        it.loadLabel(packageManager).toString().contains(requested, ignoreCase = true)
-                    } ?: error("App not found: $requested")
-                    val intent = packageManager.getLaunchIntentForPackage(match.activityInfo.packageName)
-                        ?: error("App cannot be launched.")
-                    startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                }
-                "tap" -> {
-                    val node = agentNodes.getOrNull(args.optInt("id", -1)) ?: error("Screen item expired.")
-                    require(node.refresh() && node.isVisibleToUser && !node.isPassword)
-                    var current: AccessibilityNodeInfo? = node
-                    var clicked = false
-                    while (current != null && !clicked) {
-                        val parent = current.parent
-                        if (current.isClickable) {
-                            clicked = current.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                        }
-                        current = if (clicked) null else parent
-                    }
-                    require(clicked) { "That control is no longer clickable." }
-                }
-                "set_text" -> {
-                    val node = agentNodes.getOrNull(args.optInt("id", -1)) ?: error("Input field expired.")
-                    require(node.refresh() && node.isVisibleToUser && node.isEditable && !node.isPassword)
-                    val value = args.optString("text")
-                    require(value.isNotBlank() && value.length <= 300)
-                    val bundle = Bundle().apply {
-                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
-                    }
-                    require(node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, bundle)) {
-                        "Could not enter text in that field."
-                    }
-                }
-                "scroll" -> {
-                    val direction = args.optString("direction")
-                    require(direction == "up" || direction == "down")
-                    val target = if (args.has("id")) {
-                        agentNodes.getOrNull(args.optInt("id", -1))
-                    } else {
-                        agentNodes.firstOrNull { it.isScrollable }
-                    }
-                    require(target != null && target.refresh() && target.isVisibleToUser && target.isScrollable)
-                    val action = if (direction == "down") {
-                        AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-                    } else {
-                        AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-                    }
-                    require(target.performAction(action)) { "Nothing to scroll." }
-                }
-                "press" -> {
-                    val action = when (args.optString("key")) {
-                        "back" -> GLOBAL_ACTION_BACK
-                        "home" -> GLOBAL_ACTION_HOME
-                        "recents" -> GLOBAL_ACTION_RECENTS
-                        "notifications" -> GLOBAL_ACTION_NOTIFICATIONS
-                        else -> error("Unsupported navigation key.")
-                    }
-                    require(performGlobalAction(action))
-                }
-                else -> error("Unsupported action.")
-            }
-            CommandExecutionResult(true, "చేశాను బాస్.")
-        }.getOrElse {
-            CommandExecutionResult(false, "Agent action చేయలేకపోయాను: " + (it.localizedMessage ?: "unknown error"))
-        }
-    }
+    private var haptics: HapticFeedbackHelper? = null
+    private var serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        runCatching { serviceScope.cancel() }
+        serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         instance = this
         _isConnected.value = true
+        haptics = runCatching { HapticFeedbackHelper(this) }.getOrNull()
+
+        serviceScope.launch {
+            AgentHudBus.abortSignal.collect {
+                runCatching { haptics?.abortPulse() }
+                AgentHudBus.updateState(AgentHudState.Hidden)
+            }
+        }
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Agent screen snapshots are captured only on demand, never collected in the background.
+    private fun available(): Boolean = runCatching {
+        instance === this && !(getSystemService(KeyguardManager::class.java)?.isDeviceLocked ?: true)
+    }.getOrDefault(false)
+
+    /** Window-level observation, not proof that an individual UI task succeeded. */
+    internal suspend fun foregroundPackageMatches(packageId: String): Boolean = withContext(Dispatchers.Main) {
+        available() && runCatching { rootInActiveWindow?.packageName?.toString() == packageId }.getOrDefault(false)
     }
 
-    override fun onInterrupt() = Unit
+    suspend fun performVisualTap(x: Float, y: Float, label: String, highlightBox: Rect? = null): Boolean =
+        withContext(Dispatchers.Main) {
+            val metrics = resources.displayMetrics
+            if (!available() || !x.isFinite() || !y.isFinite() ||
+                x < 0f || y < 0f || x >= metrics.widthPixels || y >= metrics.heightPixels
+            ) return@withContext false
 
-    override fun onUnbind(intent: Intent?): Boolean {
-        markDisconnected()
+            runCatching { haptics?.softTap() }
+            withTimeoutOrNull(2_500L) {
+                suspendCancellableCoroutine<Boolean> { cont ->
+                    runCatching {
+                        AgentHudBus.updateState(AgentHudState.Active(label, highlightBox = highlightBox, audioAmplitude = 0.6f))
+                        AgentHudBus.emitEvent(HudVisualEvent.TapRipple(x, y))
+                        val path = Path().apply { moveTo(x, y) }
+                        val gesture = GestureDescription.Builder()
+                            .addStroke(GestureDescription.StrokeDescription(path, 0L, 60L))
+                            .build()
+                        val ok = dispatchGesture(gesture, object : GestureResultCallback() {
+                            override fun onCompleted(gestureDescription: GestureDescription?) {
+                                if (cont.isActive) cont.resume(true)
+                            }
+                            override fun onCancelled(gestureDescription: GestureDescription?) {
+                                if (cont.isActive) cont.resume(false)
+                            }
+                        }, null)
+                        if (!ok && cont.isActive) cont.resume(false)
+                    }.onFailure {
+                        if (cont.isActive) cont.resume(false)
+                    }
+                }
+            } ?: false
+        }
+
+    suspend fun tapNormalizedCoordinates(xNorm: Int, yNorm: Int, label: String): String {
+        val m = resources.displayMetrics
+        val px = (xNorm.coerceIn(0, 1000) / 1000f) * m.widthPixels
+        val py = (yNorm.coerceIn(0, 1000) / 1000f) * m.heightPixels
+        val box = Rect((px - 42).toInt(), (py - 42).toInt(), (px + 42).toInt(), (py + 42).toInt())
+        val ok = performVisualTap(px, py, label.ifBlank { "Tap ($xNorm,$yNorm)" }, box)
+        delay(220)
+        return if (ok) "Tapped ($xNorm, $yNorm)." else "Tap cancelled or blocked."
+    }
+
+    suspend fun typeTextIntoFocusedField(text: String): String = withContext(Dispatchers.Main) {
+        if (!available()) return@withContext "Accessibility unavailable or device locked."
+        if (text.length > 4000) return@withContext "Invalid text length."
+        runCatching {
+            val root = rootInActiveWindow ?: return@withContext "No active window found."
+            val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                ?: return@withContext "No focused editable text field found."
+            if (focused.isPassword || !focused.isEditable || !focused.isEnabled || !focused.isVisibleToUser)
+                return@withContext "Protected or non-editable field."
+            val hint = if (Build.VERSION.SDK_INT >= 26) focused.hintText?.toString().orEmpty() else ""
+            val desc = focused.contentDescription?.toString().orEmpty()
+            val protectedLabel = Regex("""(?i)\b(?:password|passcode|pin|otp|cvv|card|upi|verification|security code|payment|amount|bank|account|transfer|beneficiary|recipient)\b|పాస్‌వర్డ్|ఓటీపీ|పిన్|డబ్బు|చెల్లింపు""")
+            if (protectedLabel.containsMatchIn("$hint $desc") || com.example.security.DiagnosticRedaction.clean(text) != text)
+                return@withContext "Protected field or input; enter manually."
+            val targetPackage = root.packageName?.toString() ?: return@withContext "No active app."
+            if (!available() || rootInActiveWindow?.packageName?.toString() != targetPackage)
+                return@withContext "Active app changed; action blocked."
+            val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
+            if (!focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) "Unable to type."
+            else if (focused.refresh() && focused.text?.toString() == text &&
+                rootInActiveWindow?.packageName?.toString() == targetPackage) "Typed text; field value verified."
+            else "Typed text; outcome unverified."
+        }.getOrElse { "Accessibility window busy: ${it.message ?: "retry"}" }
+    }
+
+    /** Exact and unique editable target in the approved package. */
+    internal suspend fun typeTextIntoLabeledField(label: String, targetPackage: String, text: String): String =
+        withContext(Dispatchers.Main) {
+            val q = label.trim()
+            if (!available() || q.length !in 1..120 || targetPackage.isBlank() || text.length !in 1..4000)
+                return@withContext "Invalid or unauthorized labeled input."
+            val protectedLabel = Regex("""(?i)\b(?:password|passcode|pin|otp|cvv|card|upi|verification|security code|payment|amount|bank|account|transfer|beneficiary|recipient)\b|పాస్‌వర్డ్|ఓటీపీ|పిన్|డబ్బు|చెల్లింపు""")
+            if (protectedLabel.containsMatchIn(q) || com.example.security.DiagnosticRedaction.clean(text) != text)
+                return@withContext "Protected field or input; enter manually."
+            runCatching {
+                val root = rootInActiveWindow ?: return@withContext "No active window."
+                if (root.packageName?.toString() != targetPackage) return@withContext "Approved app is not active."
+                val pending = java.util.ArrayDeque<AccessibilityNodeInfo>()
+                pending.add(root)
+                val matches = mutableListOf<AccessibilityNodeInfo>()
+                var visited = 0
+                while (pending.isNotEmpty() && visited++ < 1200) {
+                    val node = pending.removeLast()
+                    val hint = if (Build.VERSION.SDK_INT >= 26) node.hintText?.toString().orEmpty() else ""
+                    val desc = node.contentDescription?.toString().orEmpty()
+                    if (node.isEditable && node.isEnabled && node.isVisibleToUser && !node.isPassword &&
+                        !protectedLabel.containsMatchIn("$hint $desc") &&
+                        (hint.equals(q, true) || desc.equals(q, true))) matches.add(node)
+                    if (matches.size > 1) return@withContext "Multiple matching fields; specify a unique field."
+                    if (node.childCount > 200 || pending.size + visited + node.childCount > 1200)
+                        return@withContext "Window too complex; use manual input."
+                    for (i in 0 until node.childCount) node.getChild(i)?.let { pending.add(it) }
+                }
+                if (pending.isNotEmpty()) return@withContext "Window too complex; use manual input."
+                val field = matches.singleOrNull() ?: return@withContext "No unique editable field matched."
+                if (!available() || rootInActiveWindow?.packageName?.toString() != targetPackage)
+                    return@withContext "Active app changed; action blocked."
+                val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
+                if (!field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) "Unable to type."
+                else if (field.refresh() && field.text?.toString() == text &&
+                    rootInActiveWindow?.packageName?.toString() == targetPackage) "Typed text; field value verified."
+                else "Typed text; outcome unverified."
+            }.getOrElse { "Unable to type into labeled field." }
+        }
+
+    private fun findBounded(root: AccessibilityNodeInfo?, matches: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        if (root == null) return null
+        val pending = java.util.ArrayDeque<AccessibilityNodeInfo>()
+        pending.add(root)
+        var visited = 0
+        while (pending.isNotEmpty() && visited++ < 1200) {
+            val node = pending.removeLast()
+            val matched = runCatching { matches(node) }.getOrDefault(false)
+            if (matched) return node
+            val childCount = runCatching { node.childCount }.getOrDefault(0)
+            for (i in minOf(childCount, 200) - 1 downTo 0) {
+                if (pending.size + visited >= 1200) break
+                runCatching { node.getChild(i) }.getOrNull()?.let { pending.add(it) }
+            }
+        }
+        return null
+    }
+
+    /** ELITE CAM scroll distances: small (gentle line-by-line), medium (half screen), large (full page). */
+    suspend fun scrollScreen(direction: String, distance: String = "small"): String = withContext(Dispatchers.Main) {
+        val dir = direction.lowercase(java.util.Locale.ROOT)
+        val size = distance.lowercase(java.util.Locale.ROOT)
+        if (!available() || dir !in setOf("up", "down", "left", "right")) {
+            return@withContext "Scroll unavailable or invalid direction."
+        }
+        val m = resources.displayMetrics
+        val delta = (if (size == "small") 0.18f else if (size == "large") 0.45f else 0.28f) * m.heightPixels
+        val duration = if (size == "small") 600L else if (size == "large") 400L else 550L
+        val startX: Float
+        val startY: Float
+        val endX: Float
+        val endY: Float
+        when (dir) {
+            "up" -> {
+                startX = m.widthPixels * 0.5f; startY = m.heightPixels * 0.42f
+                endX = startX; endY = startY + delta
+            }
+            "down" -> {
+                startX = m.widthPixels * 0.5f; startY = m.heightPixels * 0.58f
+                endX = startX; endY = startY - delta
+            }
+            "left" -> {
+                startX = m.widthPixels * 0.75f; startY = m.heightPixels * 0.5f
+                endX = m.widthPixels * 0.25f; endY = startY
+            }
+            else -> {
+                startX = m.widthPixels * 0.25f; startY = m.heightPixels * 0.5f
+                endX = m.widthPixels * 0.75f; endY = startY
+            }
+        }
+        AgentHudBus.emitEvent(HudVisualEvent.SwipeTrail(startX, startY, endX, endY))
+        val ok = withTimeoutOrNull(3_000L) {
+            suspendCancellableCoroutine<Boolean> { cont ->
+                runCatching {
+                    val path = Path().apply { moveTo(startX, startY); lineTo(endX, endY) }
+                    val gesture = GestureDescription.Builder()
+                        .addStroke(GestureDescription.StrokeDescription(path, 0L, duration))
+                        .build()
+                    val dispatched = dispatchGesture(gesture, object : GestureResultCallback() {
+                        override fun onCompleted(gestureDescription: GestureDescription?) {
+                            if (cont.isActive) cont.resume(true)
+                        }
+                        override fun onCancelled(gestureDescription: GestureDescription?) {
+                            if (cont.isActive) cont.resume(false)
+                        }
+                    }, null)
+                    if (!dispatched && cont.isActive) cont.resume(false)
+                }.onFailure {
+                    if (cont.isActive) cont.resume(false)
+                }
+            }
+        } ?: false
+        if (ok) "Scrolled $dir ($size)." else "Scroll cancelled."
+    }
+
+    private data class ScreenElement(
+        val label: String,
+        val description: String,
+        val className: String,
+        val bounds: Rect,
+        val clickable: Boolean,
+        val editable: Boolean,
+        val toggleable: Boolean
+    )
+
+    @Volatile private var lastElements: List<ScreenElement> = emptyList()
+    @Volatile private var lastElementsPackage: String = ""
+    @Volatile private var lastElementsAtMs: Long = 0L
+
+    private fun collectScreenElements(root: AccessibilityNodeInfo): List<ScreenElement> {
+        val out = mutableListOf<ScreenElement>()
+        val pending = java.util.ArrayDeque<AccessibilityNodeInfo>()
+        pending.add(root)
+        var visited = 0
+        while (pending.isNotEmpty() && visited++ < 1200 && out.size < 120) {
+            val node = pending.removeLast()
+            runCatching {
+                val label = node.text?.toString()?.trim().orEmpty()
+                val desc = node.contentDescription?.toString()?.trim().orEmpty()
+                val cls = node.className?.toString().orEmpty()
+                if ((label.isNotBlank() || desc.isNotBlank()) && node.isVisibleToUser && !node.isPassword) {
+                    val rect = Rect().also { node.getBoundsInScreen(it) }
+                    if (!rect.isEmpty) {
+                        out.add(ScreenElement(
+                            label = label.ifBlank { desc },
+                            description = desc,
+                            className = cls,
+                            bounds = rect,
+                            clickable = node.isClickable,
+                            editable = node.isEditable,
+                            toggleable = node.isCheckable
+                        ))
+                    }
+                }
+                val childCount = node.childCount
+                for (i in minOf(childCount, 200) - 1 downTo 0) {
+                    if (pending.size + visited >= 1200) break
+                    node.getChild(i)?.let { pending.add(it) }
+                }
+            }
+        }
+        return out
+    }
+
+    /** ELITE CAM inspect_screen: foreground app, screen title and accessible element list. */
+    suspend fun inspectScreen(): String = withContext(Dispatchers.Main) {
+        if (!available()) return@withContext "Screen context unavailable: Accessibility Service is not active."
+        val root = rootInActiveWindow ?: return@withContext "Screen context unavailable: Screen is blank or inaccessible."
+        val pkg = root.packageName?.toString().orEmpty()
+        val elements = collectScreenElements(root)
+        lastElements = elements
+        lastElementsPackage = pkg
+        lastElementsAtMs = android.os.SystemClock.elapsedRealtime()
+        val title = elements.firstOrNull { it.label.isNotBlank() && it.className.contains("TextView", true) }?.label.orEmpty()
+        val body = if (elements.isEmpty()) {
+            "Screen context unavailable: Screen is blank or inaccessible."
+        } else {
+            elements.take(60).mapIndexed { i, e ->
+                val flags = buildList {
+                    if (e.clickable) add("clickable")
+                    if (e.editable) add("editable")
+                    if (e.toggleable) add("toggle")
+                }
+                val desc = if (e.description.isNotBlank() && e.description != e.label) " desc=\"${e.description.take(60)}\"" else ""
+                val flagText = if (flags.isEmpty()) "" else " [${flags.joinToString(",")}]"
+                "${i + 1}. \"${e.label.take(80)}\"$desc$flagText"
+            }.joinToString("; ")
+        }
+        "Screen inspected successfully. App: ${pkg.ifBlank { "(unknown)" }}. Screen title: ${title.ifBlank { "(unknown)" }}. Visible elements: $body"
+    }
+
+    private fun nodeMatching(root: AccessibilityNodeInfo, required: List<String>, excluded: List<String>): AccessibilityNodeInfo? =
+        findBounded(root) { n ->
+            if (!n.isVisibleToUser || !n.isEnabled || n.isPassword) false else {
+                val label = (n.text?.toString().orEmpty() + " " + n.contentDescription?.toString().orEmpty())
+                    .lowercase(java.util.Locale.ROOT)
+                required.any { label.contains(it) } && excluded.none { label.contains(it) }
+            }
+        }
+
+    private suspend fun clickFirstMatching(pkg: String, required: List<String>, excluded: List<String>): Boolean {
+        val root = rootInActiveWindow ?: return false
+        if (root.packageName?.toString() != pkg) return false
+        val node = nodeMatching(root, required, excluded) ?: return false
+        if (!foregroundPackageMatches(pkg)) return false
+        return clickVisibleNode(node)
+    }
+
+    private fun youtubePackage(): String? =
+        listOf("com.google.android.youtube", "app.revanced.android.youtube").firstOrNull { pkg ->
+            runCatching { rootInActiveWindow?.packageName?.toString() == pkg }.getOrDefault(false)
+        }
+
+    /** ELITE CAM youtube_accessibility_action: skip_ad, like, subscribe, open_channel, fullscreen, click_first. */
+    suspend fun youtubeAccessibilityAction(action: String): String = withContext(Dispatchers.Main) {
+        val pkg = youtubePackage() ?: return@withContext "Open YouTube first."
+        when (action.trim().lowercase(java.util.Locale.ROOT)) {
+            "subscribe" -> youtubeSubscribe()
+            "fullscreen" -> youtubeFullscreen()
+            "click_first" -> youtubeFirstResult()
+            "skip_ad" -> if (clickFirstMatching(pkg, listOf("skip ad", "skip ads", "skip"), emptyList()))
+                "Skipped the ad." else "Could not find a Skip Ad control."
+            "like" -> {
+                val root = rootInActiveWindow
+                val alreadyLiked = root != null && nodeMatching(root, listOf("unlike"), emptyList()) != null
+                if (alreadyLiked) "Video is already liked."
+                else if (clickFirstMatching(pkg, listOf("like"), listOf("dislike"))) "Liked this video."
+                else "Could not find the Like control."
+            }
+            "open_channel" -> {
+                val root = rootInActiveWindow
+                val channel = root?.let { r ->
+                    findBounded(r) { n ->
+                        n.isVisibleToUser && n.isClickable && !n.isPassword &&
+                            (n.text?.toString().orEmpty() + " " + n.contentDescription?.toString().orEmpty())
+                                .contains("channel", true)
+                    }
+                }
+                if (channel != null && foregroundPackageMatches(pkg) && clickVisibleNode(channel)) "Opened the channel."
+                else if (clickFirstMatching(pkg, listOf("subscribe"), emptyList())) "Opened the channel."
+                else "Could not find a channel control."
+            }
+            else -> "Unknown YouTube action: $action"
+        }
+    }
+
+    /** ELITE CAM click_ui_element: current element_id, exact label, or normalized visual coordinates. */
+    suspend fun clickUiElement(
+        targetName: String,
+        elementId: Int?,
+        isToggle: Boolean,
+        x: Int?,
+        y: Int?,
+        description: String
+    ): String = withContext(Dispatchers.Main) {
+        if (!available()) return@withContext "Accessibility unavailable or device locked."
+        val pkg = rootInActiveWindow?.packageName?.toString().orEmpty()
+        if (elementId != null) {
+            val fresh = pkg == lastElementsPackage &&
+                android.os.SystemClock.elapsedRealtime() - lastElementsAtMs in 0L..30_000L
+            val element = if (fresh) lastElements.getOrNull(elementId - 1) else null
+            if (element == null) return@withContext "Element $elementId is stale; inspect the screen again."
+            if (targetName.isNotBlank() &&
+                !element.label.contains(targetName, true) &&
+                !element.description.contains(targetName, true))
+                return@withContext "Element $elementId does not match '$targetName'; inspect again."
+            if (!foregroundPackageMatches(pkg)) return@withContext "Active app changed; action blocked."
+            val tapped = performVisualTap(
+                element.bounds.exactCenterX(), element.bounds.exactCenterY(),
+                "Tapping '${element.label}'", element.bounds)
+            return@withContext if (tapped) "Tapped '${element.label}' (element $elementId)."
+            else "Tap cancelled or blocked."
+        }
+        if (x != null && y != null) {
+            return@withContext tapNormalizedCoordinates(x, y, targetName.ifBlank { description })
+        }
+        if (targetName.isBlank()) return@withContext "Target empty."
+        clickNodeByText(targetName)
+    }
+
+    /** ELITE CAM type_text: named input or focused field, with optional submit. */
+    suspend fun typeTextElite(
+        text: String,
+        targetInputName: String,
+        submit: Boolean,
+        x: Int?,
+        y: Int?
+    ): String = withContext(Dispatchers.Main) {
+        if (!available()) return@withContext "Accessibility unavailable or device locked."
+        if (text.isBlank() || text.length > 4000) return@withContext "Invalid text length."
+        if (x != null && y != null) {
+            val focus = tapNormalizedCoordinates(x, y, "Focus input")
+            if (focus.startsWith("Tap cancelled")) return@withContext focus
+            delay(180L)
+        }
+        val typed = if (targetInputName.isNotBlank()) {
+            val root = rootInActiveWindow ?: return@withContext "No active window."
+            val target = findBounded(root) { n ->
+                if (!n.isVisibleToUser || !n.isEditable || !n.isEnabled || n.isPassword) false else {
+                    val hint = if (Build.VERSION.SDK_INT >= 26) n.hintText?.toString().orEmpty() else ""
+                    hint.equals(targetInputName, true) ||
+                        n.contentDescription?.toString().orEmpty().equals(targetInputName, true) ||
+                        n.text?.toString().orEmpty().equals(targetInputName, true)
+                }
+            } ?: return@withContext "No matching input field found."
+            val args = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+            }
+            if (!target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) "Unable to type."
+            else if (target.refresh() && target.text?.toString() == text) "Typed text; field value verified."
+            else "Typed text; outcome unverified."
+        } else typeTextIntoFocusedField(text)
+        if (submit && typed == "Typed text; field value verified.") {
+            val root = rootInActiveWindow
+            val submitLabels = setOf("search", "send", "go", "submit", "generate", "next", "done", "enter")
+            val submitNode = root?.let { r ->
+                findBounded(r) { n ->
+                    n.isVisibleToUser && n.isClickable && !n.isPassword &&
+                        (n.text?.toString().orEmpty().lowercase(java.util.Locale.ROOT) in submitLabels ||
+                            n.contentDescription?.toString().orEmpty().lowercase(java.util.Locale.ROOT) in submitLabels)
+                }
+            }
+            if (submitNode != null) submitNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            else if (Build.VERSION.SDK_INT >= 30)
+                root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                    ?.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        }
+        typed
+    }
+
+    /** Send at most once after spoken approval, only in the bound WhatsApp chat. */
+    internal suspend fun sendApprovedWhatsAppDraft(pkg: String,recipientLabel: String,number: String,message: String): Boolean =
+        withContext(Dispatchers.Main) {
+            if (pkg !in setOf("com.whatsapp","com.whatsapp.w4b") || number.isBlank() ||
+                recipientLabel.isBlank() || message.isBlank() || message.length > 500) return@withContext false
+            fun digits(value: String): String = value.filter { it in '0'..'9' }
+            fun targetMatches(value: String): Boolean {
+                if (value.isBlank()) return false
+                val phoneLike = value.all { it.isDigit() || it in "+ ()-" }
+                return if (phoneLike) {
+                    val actual = digits(value)
+                    actual == number || (number.length==12 && number.startsWith("91") && actual==number.drop(2))
+                } else recipientLabel.equals(value.trim(),true)
+            }
+            withTimeoutOrNull(7_000L) {
+                while (available()) {
+                    val root = rootInActiveWindow
+                    if (root != null && root.packageName?.toString() == pkg) {
+                        val headers = listOf("conversation_contact_name","conversation_contact","conversation_contact_name_text")
+                            .flatMap { root.findAccessibilityNodeInfosByViewId(pkg+":id/"+it).orEmpty() }
+                        val matchedHeader = headers.any { node ->
+                            node.isVisibleToUser && targetMatches(node.text?.toString().orEmpty())
+                        }
+                        val entry = root.findAccessibilityNodeInfosByViewId(pkg+":id/entry").orEmpty()
+                            .filter { it.isVisibleToUser && it.isEditable && !it.isPassword }.singleOrNull()
+                        val buttons = listOf("send","send_btn")
+                            .flatMap { root.findAccessibilityNodeInfosByViewId(pkg+":id/"+it).orEmpty() }
+                            .filter { it.isVisibleToUser && it.isEnabled && it.isClickable && !it.isPassword &&
+                                !it.contentDescription?.toString().orEmpty().contains("voice",true) &&
+                                !it.contentDescription?.toString().orEmpty().contains("microphone",true) }
+                            .distinct()
+                        if (matchedHeader && entry?.text?.toString()==message && buttons.size==1 &&
+                            available() && rootInActiveWindow?.packageName?.toString()==pkg) {
+                            // Never retry a dispatched send, even if the UI does not update.
+                            return@withTimeoutOrNull buttons.single().performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                        }
+                    }
+                    delay(150L)
+                }
+                false
+            } == true
+        }
+
+    private fun clickVisibleNode(node: AccessibilityNodeInfo): Boolean {
+        var candidate: AccessibilityNodeInfo? = node
+        repeat(6) {
+            val n = candidate ?: return false
+            if (n.isVisibleToUser && n.isEnabled && n.isClickable && !n.isPassword)
+                return n.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            candidate = n.parent
+        }
+        return false
+    }
+
+    internal suspend fun youtubeSubscribe(): String = withContext(Dispatchers.Main) {
+        val pkg = youtubePackage() ?: return@withContext "Open the YouTube channel first."
+        val nodes = rootInActiveWindow?.findAccessibilityNodeInfosByViewId(pkg+":id/subscribe_button").orEmpty()
+            .filter { it.isVisibleToUser && it.isEnabled }
+        if (nodes.any { (it.text?.toString().orEmpty()+" "+it.contentDescription?.toString().orEmpty()).contains("subscribed",true) })
+            return@withContext "Already subscribed to this channel."
+        val node = nodes.singleOrNull()
+        if (node!=null && foregroundPackageMatches(pkg)) {
+            return@withContext if(clickVisibleNode(node)) "Subscribing to this channel; state not verified." else "Could not subscribe."
+        }
+        clickNodeByText("Subscribe",pkg)
+    }
+
+    private fun youtubeResultNodes(root: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
+        val pkg = root.packageName?.toString() ?: return emptyList()
+        if (pkg !in setOf("com.google.android.youtube", "app.revanced.android.youtube")) return emptyList()
+        // Original ELITE CAM uses these renderer IDs in its first-result path.
+        val ids = listOf("thumbnail","video_thumbnail","video_info","video_title","title","compact_renderer","compact_video_renderer","video_with_context_renderer")
+        for(id in ids) {
+            val found = root.findAccessibilityNodeInfosByViewId(pkg+":id/"+id).orEmpty().filter { node ->
+                if (!node.isVisibleToUser || !node.isEnabled) false else {
+                    val label = (node.text?.toString().orEmpty()+" "+node.contentDescription?.toString().orEmpty()+
+                        " "+node.parent?.contentDescription?.toString().orEmpty()).lowercase(java.util.Locale.ROOT)
+                    !label.contains("sponsored") && !label.contains("advertisement") && !label.startsWith("ad ")
+                }
+            }
+            if(found.isNotEmpty()) return found.sortedBy { n -> Rect().also { n.getBoundsInScreen(it) }.top }
+        }
+        return emptyList()
+    }
+    internal suspend fun youtubeFirstResult(): String = withContext(Dispatchers.Main) {
+        val pkg = youtubePackage() ?: return@withContext "Open YouTube search results first."
+        val root = rootInActiveWindow
+        if (root == null) return@withContext "Open YouTube search results first."
+        if (root.findAccessibilityNodeInfosByViewId(pkg+":id/search_edit_text").orEmpty().none { it.isVisibleToUser })
+            return@withContext "Open YouTube search results first."
+        val first = youtubeResultNodes(root).firstOrNull()
+            ?: return@withContext "Could not find a YouTube video result."
+        if (foregroundPackageMatches(pkg) && clickVisibleNode(first)) "First YouTube video requested; playback not verified."
+        else "Could not open first video."
+    }
+
+    internal suspend fun selectYouTubeSearchResult(query: String): String = withContext(Dispatchers.Main) {
+        val wanted = query.trim()
+        if (wanted.isBlank()) return@withContext "Invalid YouTube search."
+        val pkg = youtubePackage() ?: return@withContext "Open YouTube search results first."
+        fun canonical(value: String): String = java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFC)
+            .replace(Regex("[\\u200C\\u200D]"), "").trim().replace(Regex("\\s+"), " ")
+            .lowercase(java.util.Locale.ROOT)
+        val expected = canonical(wanted)
+        val clicked = withTimeoutOrNull(8_000L) {
+            while (available()) {
+                val root = rootInActiveWindow
+                if (root != null && root.packageName?.toString() == pkg) {
+                    val fields = listOf("search_edit_text", "search_query", "search_box").flatMap { id ->
+                        root.findAccessibilityNodeInfosByViewId(pkg + ":id/" + id).orEmpty()
+                    }
+                    if (fields.any { it.isVisibleToUser && canonical(it.text?.toString().orEmpty()) == expected }) {
+                        val first = youtubeResultNodes(root).firstOrNull()
+                        if (first != null && foregroundPackageMatches(pkg)) {
+                            // Dispatch at most one click for the confirmed search query.
+                            return@withTimeoutOrNull clickVisibleNode(first)
+                        }
+                    }
+                }
+                delay(180L)
+            }
+            false
+        } == true
+        if(clicked) "YouTube playback requested for $wanted; player state not verified."
+        else "YouTube search opened for $wanted; select the intended video."
+    }
+
+    private fun whatsappHeaderMatches(root: AccessibilityNodeInfo,pkg: String,label: String,number: String): Boolean {
+        val ids = listOf("conversation_contact_name","conversation_contact","conversation_contact_name_text")
+        return ids.flatMap { root.findAccessibilityNodeInfosByViewId(pkg+":id/"+it).orEmpty() }.any { node ->
+            val value = node.text?.toString().orEmpty().trim()
+            val digits = value.filter { it in '0'..'9' }
+            node.isVisibleToUser && value.isNotBlank() &&
+                (if (value.all { it.isDigit() || it in "+ ()-" })
+                    digits==number || (number.length==12 && number.startsWith("91") && digits==number.drop(2))
+                else label.isNotBlank() && value.equals(label,true))
+        }
+    }
+
+    internal suspend fun waitForWhatsAppChat(pkg: String,label: String,number: String): Boolean = withContext(Dispatchers.Main) {
+        if (pkg !in setOf("com.whatsapp","com.whatsapp.w4b")) return@withContext false
+        withTimeoutOrNull(5_000L) {
+            while (available()) {
+                val root = rootInActiveWindow
+                if (root != null && root.packageName?.toString()==pkg && whatsappHeaderMatches(root,pkg,label,number)) return@withTimeoutOrNull true
+                delay(150L)
+            }
+            false
+        } == true
+    }
+
+    internal suspend fun requestWhatsAppCall(pkg: String,label: String,number: String,video: Boolean): Boolean = withContext(Dispatchers.Main) {
+        if (!waitForWhatsAppChat(pkg,label,number)) return@withContext false
+        val root = rootInActiveWindow ?: return@withContext false
+        if (root.packageName?.toString()!=pkg || !whatsappHeaderMatches(root,pkg,label,number)) return@withContext false
+        val labels = if(video) setOf("video call") else setOf("voice call","audio call","call")
+        val ids = if(video) listOf("video_call_btn","video_call") else listOf("voice_call_btn","voice_call","call_btn")
+        val direct = ids.flatMap { root.findAccessibilityNodeInfosByViewId(pkg+":id/"+it).orEmpty() }
+            .filter { it.isVisibleToUser && it.isEnabled }.distinct()
+        val node = if(direct.size==1) direct.single() else findBounded(root) { n ->
+            n.isVisibleToUser && n.isEnabled && n.contentDescription?.toString()?.lowercase(java.util.Locale.ROOT) in labels
+        }
+        if (node==null || !foregroundPackageMatches(pkg)) return@withContext false
+        clickVisibleNode(node)
+    }
+
+    internal suspend fun openSelectedWhatsAppDelete(mode: String): String = withContext(Dispatchers.Main) {
+        val root = rootInActiveWindow ?: return@withContext "Open a WhatsApp chat first."
+        val pkg = root.packageName?.toString().orEmpty()
+        if (pkg !in setOf("com.whatsapp","com.whatsapp.w4b") || !foregroundPackageMatches(pkg))
+            return@withContext "Open a WhatsApp chat first."
+        // Use WhatsApp's own selected-message delete menu. Do not long-press
+        // an arbitrary visible bubble, or confirm an unknown destructive target.
+        val button = root.findAccessibilityNodeInfosByViewId(pkg+":id/menuitem_delete").orEmpty()
+            .filter { it.isVisibleToUser && it.isEnabled }.singleOrNull()
+        if (button==null) return@withContext "Select the message in WhatsApp, then choose $mode."
+        if (!foregroundPackageMatches(pkg) || !clickVisibleNode(button)) return@withContext "Could not open WhatsApp delete options."
+        "WhatsApp delete options opened. Choose $mode."
+    }
+
+    internal suspend fun youtubeFullscreen(): String = withContext(Dispatchers.Main) {
+        val pkg = youtubePackage() ?: return@withContext "Open a YouTube video first."
+        val button = rootInActiveWindow?.findAccessibilityNodeInfosByViewId(pkg+":id/fullscreen_button").orEmpty()
+            .filter { it.isVisibleToUser && it.isEnabled && it.isClickable }.singleOrNull()
+        if (button != null && foregroundPackageMatches(pkg)) {
+            return@withContext if (button.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                "YouTube fullscreen requested; player state not verified." else "Could not switch fullscreen."
+        }
+        val labels = listOf("Full screen","Enter full screen","Fullscreen","ఫుల్ స్క్రీన్")
+        for (label in labels) {
+            if (!foregroundPackageMatches(pkg)) return@withContext "YouTube is no longer active."
+            val result = clickNodeByText(label,pkg)
+            if (!result.startsWith("Could not find control")) return@withContext result
+        }
+        "Could not find YouTube fullscreen control."
+    }
+
+    suspend fun clickNodeByText(targetText: String, requiredPackage: String? = null): String = withContext(Dispatchers.Main) {
+        if (!available()) return@withContext "Accessibility unavailable or device locked."
+        val q = targetText.trim()
+        if (q.isEmpty()) return@withContext "Target empty."
+        runCatching {
+            val root = rootInActiveWindow ?: return@withContext "No active window."
+            if (requiredPackage != null && root.packageName?.toString()!=requiredPackage)
+                return@withContext "Approved app is not active."
+            val exact = mutableListOf<AccessibilityNodeInfo>()
+            val pending = java.util.ArrayDeque<AccessibilityNodeInfo>()
+            pending.add(root)
+            var visited = 0
+            while (pending.isNotEmpty() && visited++ < 1200) {
+                val node = pending.removeLast()
+                val isMatch = runCatching {
+                    node.isVisibleToUser && !node.isPassword &&
+                        (node.text?.toString()?.equals(q, true) == true ||
+                            node.contentDescription?.toString()?.equals(q, true) == true)
+                }.getOrDefault(false)
+                if (isMatch) exact.add(node)
+                if (exact.size > 1) break
+                val childCount = runCatching { node.childCount }.getOrDefault(0)
+                for (i in minOf(childCount, 200) - 1 downTo 0) {
+                    if (pending.size + visited >= 1200) break
+                    runCatching { node.getChild(i) }.getOrNull()?.let { pending.add(it) }
+                }
+            }
+            if (pending.isNotEmpty() && exact.size < 2) return@withContext "Window too complex; be more specific."
+            if (exact.size > 1) return@withContext "Multiple matching controls; specify a unique target."
+            val matched = exact.singleOrNull() ?: return@withContext "Could not find control '$q'."
+            val rect = Rect()
+            runCatching { matched.getBoundsInScreen(rect) }
+            var node: AccessibilityNodeInfo? = matched
+            var depth = 0
+            while (node != null && !node.isClickable && depth++ < 64) {
+                node = runCatching { node.parent }.getOrNull()
+            }
+            val target = node
+            if (!available() || (requiredPackage != null && rootInActiveWindow?.packageName?.toString()!=requiredPackage))
+                return@withContext "Action authorization expired."
+            if (target != null && target.isClickable && target.isEnabled && target.isVisibleToUser && !target.isPassword) {
+                // Prefer semantic node dispatch. Never retry a possibly dispatched gesture.
+                if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) "Clicked '$q'."
+                else "Could not click '$q'."
+            } else if (!rect.isEmpty && matched.isEnabled && !matched.isPassword) {
+                val tapped = performVisualTap(rect.exactCenterX(), rect.exactCenterY(), "Tapping '$q'", rect)
+                if (tapped) "Tapped '$q'." else "Tap cancelled or blocked."
+            } else "Could not click '$q'."
+        }.getOrElse { "Control tap interrupted: ${it.message ?: "retry"}" }
+    }
+
+    fun performDeviceNavigation(action: String): String {
+        if (!available()) return "Accessibility unavailable or device locked."
+        val code = when (action.lowercase()) {
+            "back" -> GLOBAL_ACTION_BACK
+            "home" -> GLOBAL_ACTION_HOME
+            "recents" -> GLOBAL_ACTION_RECENTS
+            "notifications" -> GLOBAL_ACTION_NOTIFICATIONS
+            else -> return "Unknown action: $action"
+        }
+        return if (runCatching { performGlobalAction(code) }.getOrDefault(false)) "Performed $action." else "Failed $action."
+    }
+
+    suspend fun captureScreenBase64Jpeg(): String? = withContext(Dispatchers.Main) {
+        if (!available() || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return@withContext null
+        withTimeoutOrNull(5_000L) {
+            suspendCancellableCoroutine<String?> { cont ->
+                runCatching {
+                    takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                        override fun onSuccess(screenshot: ScreenshotResult) {
+                            var hw: Bitmap? = null
+                            var sw: Bitmap? = null
+                            try {
+                                val buffer = screenshot.hardwareBuffer
+                                hw = try {
+                                    if (cont.isActive) Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace) else null
+                                } finally {
+                                    runCatching { buffer.close() }
+                                }
+                                if (hw != null) {
+                                    sw = hw.copy(Bitmap.Config.ARGB_8888, false)
+                                    val b64 = if (sw != null) VisionHelper.bitmapToBase64Jpeg(sw) else null
+                                    if (cont.isActive) cont.resume(b64)
+                                } else if (cont.isActive) {
+                                    cont.resume(null)
+                                }
+                            } catch (_: Exception) {
+                                if (cont.isActive) cont.resume(null)
+                            } finally {
+                                runCatching { hw?.recycle() }
+                                runCatching { sw?.recycle() }
+                            }
+                        }
+
+                        override fun onFailure(errorCode: Int) {
+                            if (cont.isActive) cont.resume(null)
+                        }
+                    })
+                }.onFailure {
+                    if (cont.isActive) cont.resume(null)
+                }
+            }
+        }
+    }
+
+    override fun onKeyEvent(event: KeyEvent?): Boolean {
+        if (event?.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && event.action == KeyEvent.ACTION_DOWN) {
+            AgentHudBus.triggerAbort()
+        }
+        return super.onKeyEvent(event)
+    }
+
+    override fun onUnbind(intent: android.content.Intent?): Boolean {
+        if (instance === this) instance = null
+        _isConnected.value = false
+        runCatching { serviceScope.cancel() }
+        AgentHudBus.updateState(AgentHudState.Hidden)
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
-        markDisconnected()
+        if (instance === this) instance = null
+        _isConnected.value = false
+        runCatching { serviceScope.cancel() }
         super.onDestroy()
     }
 
-    private fun markDisconnected() {
-        if (instance === this) {
-            instance = null
-            agentNodes = emptyList()
-            agentNodeLabels = emptyList()
-            agentScreenCaptureGranted = false
-            _isConnected.value = false
-        }
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onInterrupt() {
+        AgentHudBus.updateState(AgentHudState.Hidden)
     }
 
     companion object {
         @Volatile
-        private var instance: PanduAccessibilityService? = null
-
-        @Volatile
-        private var agentScreenCaptureGranted = false
-
-        private val BLOCKED_AGENT_PACKAGES = setOf(
-            "com.whatsapp",
-            "com.whatsapp.w4b",
-            "com.google.android.apps.messaging",
-            "com.google.android.gm",
-            "com.google.android.apps.authenticator2",
-            "com.google.android.apps.walletnfcrel",
-            "com.phonepe.app",
-            "net.one97.paytm",
-            "com.google.android.apps.nbu.paisa.user"
-        )
-
-        fun setAgentScreenCaptureConsent(granted: Boolean) {
-            agentScreenCaptureGranted = granted
-            if (!granted) {
-                instance?.agentNodes = emptyList()
-                instance?.agentNodeLabels = emptyList()
-            }
-        }
-
-        fun captureAgentScreen(): String? = instance?.captureVisibleAgentScreen()
-
-        fun describeAgentAction(name: String, args: JSONObject): String? =
-            instance?.describeAgentAction(name, args)
-
-        fun executeAgentAction(name: String, argsJson: String): CommandExecutionResult =
-            instance?.executeAgentAction(name, argsJson)
-                ?: CommandExecutionResult(false, "Accessibility Service కనెక్ట్ కాలేదు బాస్.")
+        var instance: PanduAccessibilityService? = null
+            private set
 
         private val _isConnected = MutableStateFlow(false)
         val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
-
-        fun performGlobalNav(action: GlobalNavigationAction): Boolean {
-            val service = instance ?: return false
-            val globalConstant = when (action) {
-                GlobalNavigationAction.BACK -> GLOBAL_ACTION_BACK
-                GlobalNavigationAction.HOME -> GLOBAL_ACTION_HOME
-                GlobalNavigationAction.RECENTS -> GLOBAL_ACTION_RECENTS
-                GlobalNavigationAction.NOTIFICATIONS -> GLOBAL_ACTION_NOTIFICATIONS
-            }
-            return runCatching {
-                service.performGlobalAction(globalConstant)
-            }.getOrDefault(false)
-        }
     }
 }

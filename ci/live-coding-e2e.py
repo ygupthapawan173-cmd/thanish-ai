@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Live free-provider code-generation proof using an independent bounded interpreter.
+
+Never import, compile, exec or launch provider-generated Python. Only the
+arithmetic function grammar below is interpreted; trusted tests are fixed here.
+"""
+from __future__ import annotations
+
+import ast
+import json
+import sys
+from pathlib import Path
+
+SYSTEM = (
+    "Return exactly one JSON object with a single code string containing Python source. "
+    "Define only safe_div(a, b), no annotations, imports, calls or assignments. "
+    "Return None when b is zero, otherwise a / b. Use if/return or a conditional expression."
+)
+TASK = "Implement safe_div(a, b) according to the specification. Return JSON with the code key."
+
+# Exact permitted node types: no attributes, calls, indexing, loops, imports,
+# comprehensions, decorators, default values or arbitrary statement execution.
+NODES = {
+    ast.Module, ast.FunctionDef, ast.arguments, ast.arg, ast.Return, ast.If,
+    ast.IfExp, ast.Compare, ast.Eq, ast.NotEq, ast.Name, ast.Load, ast.Constant,
+    ast.BinOp, ast.Div, ast.UnaryOp, ast.Not,
+}
+
+
+def expression(node, a, b):
+    if type(node) is ast.Name and node.id in {"a", "b"}:
+        return a if node.id == "a" else b
+    if type(node) is ast.Constant and (node.value is None or
+            type(node.value) is int and node.value == 0):
+        return node.value
+    if type(node) is ast.UnaryOp and type(node.op) is ast.Not:
+        return not expression(node.operand, a, b)
+    if type(node) is ast.Compare and len(node.ops) == len(node.comparators) == 1:
+        left, right = expression(node.left, a, b), expression(node.comparators[0], a, b)
+        if type(node.ops[0]) is ast.Eq:
+            return left == right
+        if type(node.ops[0]) is ast.NotEq:
+            return left != right
+    if type(node) is ast.IfExp:
+        return expression(node.body if expression(node.test, a, b) else node.orelse, a, b)
+    if type(node) is ast.BinOp and type(node.op) is ast.Div:
+        return expression(node.left, a, b) / expression(node.right, a, b)
+    raise ValueError("Unsupported expression")
+
+
+def statements(nodes, a, b):
+    for node in nodes:
+        if type(node) is ast.Return and node.value is not None:
+            return True, expression(node.value, a, b)
+        if type(node) is ast.If:
+            found, value = statements(node.body if expression(node.test, a, b) else node.orelse, a, b)
+            if found:
+                return found, value
+        else:
+            raise ValueError("Unsupported statement")
+    return False, None
+
+
+def verify_generated_code(raw: str) -> bool:
+    """Validate the entire AST, then check unseen fixed cases; no model-authored tests."""
+    try:
+        if not isinstance(raw, str) or len(raw.encode()) > 8000:
+            return False
+        text = raw.strip()
+        if text.startswith("```json") and text.endswith("```"):
+            text = text[7:-3].strip()
+        payload = json.loads(text)
+        if not isinstance(payload, dict) or set(payload) != {"code"}:
+            return False
+        code = payload["code"]
+        if not isinstance(code, str) or len(code.encode()) > 2000:
+            return False
+        tree = ast.parse(code)
+        nodes = list(ast.walk(tree))
+        if len(nodes) > 80 or any(type(n) not in NODES for n in nodes):
+            return False
+        if len(tree.body) != 1 or type(tree.body[0]) is not ast.FunctionDef:
+            return False
+        fn = tree.body[0]
+        args = fn.args
+        if (fn.name != "safe_div" or fn.decorator_list or fn.returns or fn.type_comment or
+                getattr(fn, "type_params", []) or args.posonlyargs or args.kwonlyargs or
+                args.vararg or args.kwarg or args.defaults or args.kw_defaults or
+                [arg.arg for arg in args.args] != ["a", "b"] or
+                any(arg.annotation for arg in args.args)):
+            return False
+        if any(type(n) is ast.Name and n.id not in {"a", "b"} for n in nodes):
+            return False
+        if any(type(n) is ast.Constant and not (n.value is None or type(n.value) is int and n.value == 0) for n in nodes):
+            return False
+        for a, b in ((8, 2), (7, 2), (3, 0), (0, 0), (-9, 3), (9, -3),
+                     (-9, -3), (0, 7), (1.25, 0.5), (123456, 17)):
+            found, actual = statements(fn.body, a, b)
+            expected = None if b == 0 else a / b
+            if not found or type(actual) is not type(expected) or actual != expected:
+                return False
+        return True
+    except (ValueError, TypeError, SyntaxError, ArithmeticError, RecursionError, OverflowError):
+        return False
+
+
+if __name__ == "__main__":
+    # Retain the standalone entry point, using the same single-request live probe.
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from tools.evo.coding_network import main
+    sys.argv = [sys.argv[0], "--probe-all", "--coding-e2e"]
+    main()

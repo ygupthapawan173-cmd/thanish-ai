@@ -16,3 +16,9 @@
 local.properties
 .env
 debug.keystore
+
+# Generated caches and local patch archives
+__pycache__/
+*.py[cod]
+/*.zip
+/jarvis_report.txt

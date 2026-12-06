@@ -1,0 +1,32 @@
+package com.example.voice
+
+enum class StreamingVoiceEngineKind(val label: String) {
+    GEMINI_TRANSCRIBE_LIVE("Gemini Live transcription"),
+    LOCAL_KEYWORD_WAKE("Online speech unavailable")
+}
+data class VoiceEngineBenchmark(
+    val geminiLatencyMs: Long = 0L,
+    val selectedEngine: StreamingVoiceEngineKind = StreamingVoiceEngineKind.LOCAL_KEYWORD_WAKE,
+    val reason: String = "Evaluating available voice engines"
+)
+object VoiceEngineSelector {
+    private val samples = mutableMapOf<StreamingVoiceEngineKind, Long>()
+    @Synchronized fun recordLatency(engine: StreamingVoiceEngineKind, ms: Long) {
+        if (engine == StreamingVoiceEngineKind.LOCAL_KEYWORD_WAKE || ms <= 0) return
+        val prior = samples[engine]
+        samples[engine] = if (prior == null) ms else (prior * 3 + ms) / 4
+    }
+    @Synchronized fun selectBest(
+        hasInternet: Boolean, isLocked: Boolean, cloudConsentGranted: Boolean,
+        hasGeminiKey: Boolean
+    ): VoiceEngineBenchmark {
+        val gemini = samples[StreamingVoiceEngineKind.GEMINI_TRANSCRIBE_LIVE] ?: 0L
+        val available = listOfNotNull(
+            StreamingVoiceEngineKind.GEMINI_TRANSCRIBE_LIVE.takeIf { hasGeminiKey })
+        if (isLocked || !hasInternet || !cloudConsentGranted || available.isEmpty()) return VoiceEngineBenchmark(
+            gemini, StreamingVoiceEngineKind.LOCAL_KEYWORD_WAKE, "No permitted online speech engine")
+        val selected = if (available.all { samples.containsKey(it) }) available.minByOrNull { samples[it] ?: Long.MAX_VALUE }!! else available.first()
+        return VoiceEngineBenchmark(gemini, selected,
+            if (available.all { samples.containsKey(it) }) "Lowest measured connection latency" else "Configured engine priority; not all latencies measured")
+    }
+}

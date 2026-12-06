@@ -1,0 +1,314 @@
+package com.example
+
+import com.example.ai.ComputeBudget
+import com.example.ai.EnergyThermalPolicy
+import com.example.ai.EngineHealthState
+import com.example.ai.EngineId
+import com.example.ai.MasterAiBrain
+import com.example.ai.MasterIntelligenceCore
+import com.example.ai.SystemResourceSnapshot
+import com.example.ai.WebResearchClient
+import com.example.ai.WebSourceReference
+import com.example.control.VisionEncodingPolicy
+import com.example.data.IntelligenceMode
+import com.example.data.RenderQuality
+import com.example.omega.AutomationTaskGraph
+import com.example.omega.ScheduledTaskNode
+import com.example.security.SecurityExecutionPolicy
+import com.example.voice.PcmVadWindow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancel
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class V112MasterIntelligenceCoreTest {
+    @org.junit.Test fun searchRewritePreservesNumericEvidenceAndEntityKeywords() {
+        val original = "2026 వాతావరణం విజయవాడ"
+        org.junit.Assert.assertEquals("weather in Vijayawada 2026", com.example.ai.WebResearchClient.acceptEnglishRewrite(original, "weather in Vijayawada 2026"))
+        org.junit.Assert.assertEquals(original, com.example.ai.WebResearchClient.acceptEnglishRewrite(original, "weather in Vijayawada 2027"))
+        org.junit.Assert.assertEquals(original, com.example.ai.WebResearchClient.acceptEnglishRewrite(original, "https://example.com"))
+        org.junit.Assert.assertEquals("Albert Einstein", com.example.ai.WebResearchClient.entitySearchQuery("Who was Albert Einstein?"))
+    }
+
+
+    @Test fun optionalOptimizationRespectsVoiceAndThermalState() {
+        assertTrue(EnergyThermalPolicy.allowOptionalNetworkWarmup(ComputeBudget.FULL, false))
+        assertFalse(EnergyThermalPolicy.allowOptionalNetworkWarmup(ComputeBudget.FULL, true))
+        assertFalse(EnergyThermalPolicy.allowOptionalNetworkWarmup(ComputeBudget.THERMAL_GUARD, false))
+        assertTrue(EnergyThermalPolicy.optionalMaintenanceIntervalMs(ComputeBudget.THERMAL_GUARD) >
+            EnergyThermalPolicy.optionalMaintenanceIntervalMs(ComputeBudget.FULL))
+    }
+
+    @Test
+    fun energyThermalPolicy_allocatesBudgetByDeviceState() {
+        assertEquals(
+            ComputeBudget.FULL,
+            EnergyThermalPolicy.evaluateBudget(SystemResourceSnapshot(batteryPercent = 85, isCharging = false))
+        )
+        assertEquals(
+            ComputeBudget.BALANCED,
+            EnergyThermalPolicy.evaluateBudget(SystemResourceSnapshot(batteryPercent = 30, isCharging = false))
+        )
+        assertEquals(
+            ComputeBudget.ECO,
+            EnergyThermalPolicy.evaluateBudget(SystemResourceSnapshot(batteryPercent = 12, isCharging = false))
+        )
+        assertEquals(
+            ComputeBudget.THERMAL_GUARD,
+            EnergyThermalPolicy.evaluateBudget(SystemResourceSnapshot(batteryPercent = 90, thermalSevere = true))
+        )
+    }
+
+    @Test
+    fun masterIntelligenceCore_isolatesRepeatedFailuresAndRecoversOnDiagnosticReset() {
+        val testEngine = EngineId.VISION
+        MasterIntelligenceCore.resetCircuit(testEngine)
+        assertTrue(MasterIntelligenceCore.isEngineAvailable(testEngine))
+
+        repeat(3) {
+            MasterIntelligenceCore.recordFailure(testEngine, "Simulated failure $it", 12L)
+        }
+        val isolatedSnap = MasterIntelligenceCore.snapshot.value
+        assertEquals(EngineHealthState.ISOLATED, isolatedSnap.engines[testEngine]?.health)
+        assertFalse(MasterIntelligenceCore.isEngineAvailable(testEngine))
+
+        // Advance time past 30s cooldown and run self-diagnostics
+        val futureSnap = MasterIntelligenceCore.runSelfDiagnostics(System.currentTimeMillis() + 35_000L)
+        assertEquals(EngineHealthState.STANDBY, futureSnap.engines[testEngine]?.health)
+        assertTrue(MasterIntelligenceCore.isEngineAvailable(testEngine))
+    }
+
+    @Test
+    fun masterAiBrain_respectsThermalBudgetCap() {
+        MasterIntelligenceCore.updateResources(SystemResourceSnapshot(batteryPercent = 80, thermalSevere = true))
+        val plan = MasterAiBrain.classifyAndPlan(
+            userMessage = "Explain Kotlin coroutines and SQL indexing",
+            configuredMode = IntelligenceMode.DEEP
+        )
+        assertEquals(IntelligenceMode.SMART, plan.intelligenceMode)
+        MasterIntelligenceCore.updateResources(SystemResourceSnapshot(batteryPercent = 95, thermalSevere = false))
+    }
+
+    @Test
+    fun adaptiveAcousticProcessor_handlesNoiseAndEmitsVadFrames() {
+        val window = PcmVadWindow()
+        val pcm = ByteArray(1024) { idx -> if (idx % 2 == 0) 0x20 else 0x01 }
+        var frames = 0
+        window.feed(pcm, pcm.size) { frames++ }
+        assertEquals(1, frames)
+        assertTrue(window.lastFrameRms >= 0f)
+    }
+
+    @Test
+    fun visionAndRenderQuality_adaptToComputeBudget() {
+        val fullProfile = VisionEncodingPolicy.adaptiveProfile(ComputeBudget.FULL, highDetailText = true)
+        val guardProfile = VisionEncodingPolicy.adaptiveProfile(ComputeBudget.THERMAL_GUARD, highDetailText = true)
+        assertTrue(fullProfile.maxDimension > guardProfile.maxDimension)
+        assertTrue(fullProfile.jpegQuality > guardProfile.jpegQuality)
+        assertTrue(RenderQuality.ADAPTIVE.adaptiveParticleScale(ComputeBudget.FULL) > RenderQuality.ADAPTIVE.adaptiveParticleScale(ComputeBudget.THERMAL_GUARD))
+    }
+
+    @Test
+    fun webResearch_ranksAndDeduplicatesHttpsSources() {
+        val ranked = WebResearchClient.rankAndVerifySources(
+            listOf(
+                WebSourceReference("Blog", "https://example.com/post/", "Web"),
+                WebSourceReference("Duplicate", "https://example.com/post", "Web"),
+                WebSourceReference("Insecure", "http://example.com/bad", "Web"),
+                WebSourceReference("Official Docs", "https://developer.android.com/guide", "Google Search")
+            )
+        )
+        assertEquals(2, ranked.size)
+        assertTrue(ranked.none { it.url.startsWith("http://") })
+    }
+
+    @Test
+    fun automationTaskGraph_executesDependenciesInOrder() = runBlocking {
+        val log = mutableListOf<String>()
+        val results = AutomationTaskGraph.execute(
+            listOf(
+                ScheduledTaskNode("step1") { log.add("1"); "ok1" },
+                ScheduledTaskNode("step2", dependencies = setOf("step1")) { log.add("2"); "ok2" }
+            )
+        )
+        assertEquals(listOf("1", "2"), log)
+        assertEquals("ok2", results["step2"])
+    }
+
+    @Test
+    fun securityExecutionPolicy_blocksCloudAudioWhenLockedOrMuted() {
+        assertFalse(SecurityExecutionPolicy.validateCloudAudioAccess(micGranted = true, micMuted = true, deviceLocked = false, cloudConsentGranted = true))
+        assertFalse(SecurityExecutionPolicy.validateCloudAudioAccess(micGranted = true, micMuted = false, deviceLocked = true, cloudConsentGranted = true))
+        assertTrue(SecurityExecutionPolicy.validateCloudAudioAccess(micGranted = true, micMuted = false, deviceLocked = false, cloudConsentGranted = true))
+    }
+
+    @Test
+    fun diagnosticReadinessRequiresRuntimeProof() {
+        val policy = com.example.ai.EngineReadinessPolicy
+        assertEquals(com.example.ai.EngineReadiness.UNCONFIGURED, policy.evaluate(false, false, false))
+        assertEquals(com.example.ai.EngineReadiness.CONFIGURED_UNVERIFIED, policy.evaluate(true, false, false))
+        assertEquals(com.example.ai.EngineReadiness.READY, policy.evaluate(true, true, false))
+        assertEquals(com.example.ai.EngineReadiness.DEGRADED, policy.evaluate(true, true, true))
+    }
+
+    @Test
+    fun diagnosticRedactionMasksHeadersAndQueryCredentials() {
+        val secret = "private-test-token-123"
+        val raw = "Authorization: Bearer " + secret + "\n" +
+            "https://example.invalid/?key=" + secret + "&token=" + secret + "\n" +
+            "Api-Subscription-Key: " + secret + "\n" +
+            "AIza" + "a".repeat(35) + " sk-" + "b".repeat(24)
+        val safe = com.example.security.DiagnosticRedaction.clean(raw)
+        assertFalse(safe.contains(secret))
+        assertFalse(safe.contains("AIza"))
+        assertFalse(safe.contains("sk-"))
+        assertTrue(safe.contains("[REDACTED]"))
+    }
+
+    @Test
+    fun providerFallbackHistoryRetainsOrderedErrors() {
+        val chain = java.util.UUID.randomUUID().toString()
+        val tracker = com.example.security.CrashRecoveryHandler
+        tracker.recordProviderFailure(chain, "Sarvam TTS", "HTTP 429")
+        tracker.recordProviderFailure(chain, "Gemini TTS", "HTTP 503")
+        val errors = tracker.attempts.value.filter { it.chainId == chain }
+        assertEquals(listOf("Sarvam TTS", "Gemini TTS"), errors.map { it.provider })
+        assertEquals(listOf(429, 503), errors.map { it.httpStatus })
+    }
+
+    @Test
+    fun engineFailureIsolatedFromSiblingAndReported() = runBlocking {
+        val provider = "Supervisor regression " + java.util.UUID.randomUUID()
+        val handled = kotlinx.coroutines.CompletableDeferred<Throwable>()
+        val tracker = com.example.security.CrashRecoveryHandler
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() +
+            kotlinx.coroutines.Dispatchers.Default + tracker.engineExceptionHandler(provider) { handled.complete(it) })
+        try {
+            scope.launch { throw IllegalStateException("Synthetic engine failure") }
+            val failure = kotlinx.coroutines.withTimeout(5_000L) { handled.await() }
+            assertEquals("Synthetic engine failure", failure.message)
+            val sibling = kotlinx.coroutines.CompletableDeferred<Boolean>()
+            scope.launch { sibling.complete(true) }
+            assertTrue(kotlinx.coroutines.withTimeout(5_000L) { sibling.await() })
+            assertTrue(tracker.attempts.value.any { it.provider == provider && it.message == "Synthetic engine failure" })
+        } finally { scope.cancel() }
+    }
+
+    @Test
+    fun normalCancellationIsNotAnEngineFailure() {
+        val provider = "Cancellation regression " + java.util.UUID.randomUUID()
+        val tracker = com.example.security.CrashRecoveryHandler
+        tracker.reportEngineFailure(provider, kotlinx.coroutines.CancellationException("Normal cancellation"))
+        assertFalse(tracker.attempts.value.any { it.provider == provider })
+    }
+    @org.junit.Test fun sourceDomainsDoNotDoubleCountSubdomains() {
+        val refs = listOf(
+            com.example.ai.WebSourceReference("A", "https://news.example.com/story", "one"),
+            com.example.ai.WebSourceReference("B", "https://www.example.com/other", "two"),
+            com.example.ai.WebSourceReference("C", "https://example.org/article", "three"),
+            com.example.ai.WebSourceReference("D", "http://another.org/article", "four")
+        )
+        org.junit.Assert.assertEquals(2, com.example.ai.WebResearchClient.independentHostCount(refs))
+    }
+    @org.junit.Test fun quoteValidationRejectsInventedCitations() {
+        val source = com.example.ai.WebSourceReference("A", "https://example.org/story", "test", "The documented event took place on Monday.")
+        val evidence = listOf(source)
+        fun answer(url: String, quote: String): String = org.json.JSONObject().put("claims", org.json.JSONArray().put(
+            org.json.JSONObject().put("text", "The event was on Monday.").put("citations", org.json.JSONArray().put(
+                org.json.JSONObject().put("url", url).put("quote", quote))))).toString()
+        org.junit.Assert.assertNotNull(com.example.ai.WebResearchClient.validateCitedClaims(answer(source.url, "took place on Monday"), evidence))
+        org.junit.Assert.assertNull(com.example.ai.WebResearchClient.validateCitedClaims(answer(source.url, "took place on Tuesday"), evidence))
+        org.junit.Assert.assertNull(com.example.ai.WebResearchClient.validateCitedClaims(answer("https://other.org/story", "took place on Monday"), evidence))
+    }
+    @org.junit.Test fun webNumericClaimsRequireActualQuotedEvidence() {
+        val source = com.example.ai.WebSourceReference("Report", "https://example.org/report", "test",
+            "The reported total in 2026 was 42 units.")
+        val other = com.example.ai.WebSourceReference("Other", "https://example.net/report", "test",
+            "The reported total was 17 units.")
+        val evidence = listOf(source, other)
+        fun claim(statement: String, quote: String): String = org.json.JSONObject().put("claims", org.json.JSONArray().put(
+            org.json.JSONObject().put("text", statement).put("citations", org.json.JSONArray().put(
+                org.json.JSONObject().put("url", source.url).put("quote", quote))))).toString()
+        val validate = com.example.ai.WebResearchClient.Companion
+        org.junit.Assert.assertNotNull(validate.validateCitedClaims(claim("In 2026: 42 units", source.excerpt), evidence))
+        org.junit.Assert.assertNull(validate.validateCitedClaims(claim("In 2026: 43 units", source.excerpt), evidence))
+        org.junit.Assert.assertNull(validate.validateCitedClaims(claim("In 2027: 42 units", source.excerpt), evidence))
+        org.junit.Assert.assertEquals(setOf("42", "2026"), validate.numericEvidenceTokens("తెలుగు ౪౨ ౨౦౨౬"))
+    }
+    @org.junit.Test fun retiredTeluguWakeFallsBackToEnglish() {
+        val policy = com.example.voice.AudioCapturePolicy
+        val phrase = "హలో మిత్రమా"
+        val tokens = listOf("హలో" to 0.90, "మిత్రమా" to 0.92)
+        org.junit.Assert.assertEquals("", policy.normalizeCustomWake(phrase))
+        org.junit.Assert.assertTrue(policy.acceptsConfiguredWake(true, "hey jarvis", listOf("hey" to 0.9, "jarvis" to 0.9), phrase))
+        org.junit.Assert.assertFalse(policy.acceptsConfiguredWake(true, phrase, tokens, phrase))
+        org.junit.Assert.assertEquals("", policy.normalizeCustomWake("హలో jarvis"))
+    }
+    @Test fun invalidAutomationGraphCannotRunAnySideEffects() = runBlocking {
+        var executed = false
+        val result = runCatching {
+            AutomationTaskGraph.execute(listOf(
+                ScheduledTaskNode("ready") { executed = true; "ok" },
+                ScheduledTaskNode("broken", setOf("missing")) { "not run" }
+            ))
+        }
+        assertTrue(result.isFailure)
+        assertFalse(executed)
+    }
+
+    @Test fun automationFailureSkipsDependentActions() = runBlocking {
+        var executed = false
+        val results = AutomationTaskGraph.execute(listOf(
+            ScheduledTaskNode("first") { error("test failure") },
+            ScheduledTaskNode("second", setOf("first")) { executed = true; "ok" }
+        ))
+        assertFalse(executed)
+        assertTrue(results.getValue("second").startsWith("Skipped:"))
+        MasterIntelligenceCore.resetCircuit(EngineId.AUTOMATION)
+    }
+
+    @Test fun searchSourcesPreferDistinctDomains() {
+        val refs = listOf(WebSourceReference("A", "https://example.com/a", "Web"),
+            WebSourceReference("B", "https://example.com/b", "Web"),
+            WebSourceReference("C", "https://example.org/c", "Web"))
+        assertEquals(listOf(refs[0], refs[2]), WebResearchClient.diverseSources(refs, 2))
+    }
+
+    @Test fun voiceCacheSeparatesKeysAndOwnsBytes() {
+        val cache = com.example.voice.VoiceResponseCache
+        cache.clear()
+        try {
+            val bytes = byteArrayOf(1, 2, 3)
+            cache.put("a::b", "c", bytes)
+            bytes[0] = 9
+            org.junit.Assert.assertNull(cache.get("a", "b::c"))
+            val retrieved = requireNotNull(cache.get("a::b", "c"))
+            assertEquals(1, retrieved[0].toInt())
+            retrieved[0] = 8
+            assertEquals(1, requireNotNull(cache.get("a::b", "c"))[0].toInt())
+        } finally { cache.clear() }
+    }
+
+    @Test fun explicitFactCheckRequiresTwoDistinctSupportingDomains() {
+        val a = WebSourceReference("A", "https://example.com/a", "Web", "The report records 42 units in 2026.")
+        val b = WebSourceReference("B", "https://example.org/b", "Web", "Official records show 42 units in 2026.")
+        val same = WebSourceReference("Copy", "https://example.net/c", "Web", a.excerpt)
+        fun claim(vararg refs: WebSourceReference): String = org.json.JSONObject().put("claims", org.json.JSONArray().put(
+            org.json.JSONObject().put("text", "42 units in 2026").put("citations", org.json.JSONArray().apply {
+                refs.forEach { put(org.json.JSONObject().put("url", it.url).put("quote", it.excerpt)) }
+            }))).toString()
+        org.junit.Assert.assertNull(WebResearchClient.validateCitedClaims(claim(a), listOf(a), true))
+        org.junit.Assert.assertNull(WebResearchClient.validateCitedClaims(claim(a, same), listOf(a, same), true))
+        org.junit.Assert.assertNotNull(WebResearchClient.validateCitedClaims(claim(a, b), listOf(a, b), true))
+    }
+
+    @Test fun explicitTeluguVolumeDigitsAreBounded() {
+        val parser = com.example.ai.DirectDeviceCommand
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("set_media_volume", 50), parser.parse("వాల్యూమ్ ౫౦ శాతం"))
+        org.junit.Assert.assertNull(parser.parse("వాల్యూమ్ ౧౦౧ శాతం"))
+        org.junit.Assert.assertNull(parser.parse("if volume ౫౦"))
+    }
+}

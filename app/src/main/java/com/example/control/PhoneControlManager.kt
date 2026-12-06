@@ -1,581 +1,742 @@
 package com.example.control
 
-import android.content.ComponentName
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
-import android.os.Build
-import android.os.Handler
-import android.os.Looper
-import android.provider.MediaStore
+import android.os.BatteryManager
+import android.provider.AlarmClock
+import android.provider.CalendarContract
 import android.provider.Settings
-import android.util.Log
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import androidx.core.content.ContextCompat
+import com.example.ai.SmartActionPolicy
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
-import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
-private const val TAG = "PhoneControlManager"
+class PhoneControlManager(private val context: Context) {
 
-class PhoneControlManager(
-    private val context: Context,
-    private val canWriteSettingsProvider: () -> Boolean = {
-        Settings.System.canWrite(context.applicationContext)
-    }
-) {
+    private val contactsHelper = ContactsHelper(context)
+    private companion object { val torchMutex = Mutex() }
 
-    private val appContext = context.applicationContext
-    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private val cameraManager = appContext.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-    private val mainHandler = Handler(Looper.getMainLooper())
-
-    private var torchCameraId: String? = null
-
-    private val _state = MutableStateFlow(DeviceControlState())
-    val state: StateFlow<DeviceControlState> = _state.asStateFlow()
-
-    private val torchCallback = object : CameraManager.TorchCallback() {
-        override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
-            if (cameraId == torchCameraId) {
-                _state.update { it.copy(isTorchOn = enabled) }
-            }
-        }
-
-        override fun onTorchModeUnavailable(cameraId: String) {
-            if (cameraId == torchCameraId) {
-                _state.update { it.copy(isTorchOn = false) }
-            }
-        }
+    fun getBatterySummary(): String {
+        val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+        val pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        if (pct !in 0..100) return "Battery status unavailable."
+        return "Battery is at $pct% (${if (bm.isCharging) "charging" else "on battery"})."
     }
 
-    private val batteryMonitor = BatteryMonitorHelper(appContext)
-    private val batteryListener: (BatteryStatusInfo) -> Unit = { info ->
-        _state.update { it.copy(battery = info) }
+    fun getBatteryPercent(): Int {
+        val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+        return bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100)
     }
 
-    init {
-        discoverTorchCamera()
-        runCatching {
-            cameraManager.registerTorchCallback(torchCallback, mainHandler)
-        }.onFailure { Log.w(TAG, "Unable to register TorchCallback", it) }
-
-        batteryMonitor.addListener(batteryListener)
-        batteryMonitor.startMonitoring()
-
-        refreshState()
-    }
-
-    private fun discoverTorchCamera() {
-        try {
-            val ids = cameraManager.cameraIdList
-            for (id in ids) {
-                val chars = cameraManager.getCameraCharacteristics(id)
-                val hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-                val facing = chars.get(CameraCharacteristics.LENS_FACING)
-                if (hasFlash && facing == CameraCharacteristics.LENS_FACING_BACK) {
-                    torchCameraId = id
-                    break
-                }
-            }
-            if (torchCameraId == null) {
-                torchCameraId = ids.firstOrNull { id ->
-                    cameraManager.getCameraCharacteristics(id)
-                        .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-                }
-            }
-            _state.update { it.copy(hasFlashUnit = torchCameraId != null) }
-        } catch (e: Exception) {
-            Log.w(TAG, "Error discovering camera flash unit", e)
-            torchCameraId = null
-            _state.update { it.copy(hasFlashUnit = false) }
-        }
-    }
-
-    fun refreshState() {
-        val currentVol = runCatching { audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(0)
-        val maxVol = runCatching { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(15).coerceAtLeast(1)
-        val canWrite = canWriteSettingsProvider()
-        val brightnessPercent = readSystemBrightnessPercent()
-        val isMuted = currentVol == 0
-        val batteryInfo = batteryMonitor.refresh()
-
-        _state.update {
-            it.copy(
-                hasFlashUnit = torchCameraId != null,
-                currentVolume = currentVol,
-                maxVolume = maxVol,
-                isMuted = isMuted,
-                canWriteSystemSettings = canWrite,
-                brightnessPercent = brightnessPercent,
-                battery = batteryInfo,
-                isAccessibilityEnabled = isAccessibilityServiceEnabled(),
-                isAccessibilityConnected = PanduAccessibilityService.isConnected.value
-            )
-        }
-    }
-
-    private fun isAccessibilityServiceEnabled(): Boolean {
+    fun getInstalledLauncherApps(): List<SmartActionPolicy.App> {
+        val pm = context.packageManager
         return runCatching {
-            val component = ComponentName(appContext, PanduAccessibilityService::class.java)
-            val enabledServices = Settings.Secure.getString(
-                appContext.contentResolver,
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-            ).orEmpty()
-            val expectedNames = setOf(
-                component.flattenToString(),
-                component.flattenToShortString()
-            )
-            enabledServices.split(':').any { it in expectedNames }
-        }.getOrDefault(false)
+            pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+                .map { SmartActionPolicy.App(it.loadLabel(pm).toString(), it.activityInfo.packageName) }
+                .distinctBy { it.packageId }
+                .sortedBy { it.label.lowercase(Locale.ROOT) }
+        }.getOrDefault(emptyList())
     }
 
-    private fun readSystemBrightnessPercent(): Int {
+    internal suspend fun ensureRuntimePermission(permission: String): Boolean {
+        if (permission !in setOf(Manifest.permission.CAMERA, Manifest.permission.CALL_PHONE,
+                Manifest.permission.READ_CONTACTS, Manifest.permission.SEND_SMS)) return false
+        if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) return true
+        return com.example.MainActivity.requestRuntimePermissionAwait(permission) &&
+            ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+    }
+
+    internal suspend fun ensureRecipientPermission(target: String): Boolean {
+        val value = target.trim()
+        if (value.length !in 1..80) return false
+        if (value.matches(Regex("[+0-9 ()-]{7,30}"))) return true
+        return ensureRuntimePermission(Manifest.permission.READ_CONTACTS)
+    }
+
+    private fun torchCameraPermissionGranted(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    private fun requestMissingTorchCameraPermission(): String =
+        if (com.example.MainActivity.requestTorchCameraPermission())
+            "Camera permission not granted. Allow Camera if prompted, then repeat the flashlight command. If no prompt appears, enable Camera in app settings."
+        else "Camera permission not granted. Open unlocked JARVIS and repeat the flashlight command to request permission."
+
+    fun setFlashlight(enabled: Boolean): String {
+        if (!torchCameraPermissionGranted()) return requestMissingTorchCameraPermission()
         return try {
-            val raw = Settings.System.getInt(
-                appContext.contentResolver,
-                Settings.System.SCREEN_BRIGHTNESS,
-                128
-            ).coerceIn(0, 255)
-            ((raw / 255f) * 100f).roundToInt().coerceIn(5, 100)
+            val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val camId = cm.cameraIdList.firstOrNull { id ->
+                val c = cm.getCameraCharacteristics(id)
+                c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
+                    c.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+            } ?: return "No rear flashlight found."
+            cm.setTorchMode(camId, enabled)
+            "Flashlight request submitted; state not verified."
         } catch (e: Exception) {
-            50
+            "Flashlight error: ${e.message}"
         }
     }
 
-    fun openApp(target: AppControlTarget): CommandExecutionResult {
-        val pm = appContext.packageManager
-        val result: CommandExecutionResult = when (target) {
-            AppControlTarget.YOUTUBE,
-            AppControlTarget.WHATSAPP,
-            AppControlTarget.INSTAGRAM -> {
-                val pkgIntent = target.primaryPackage?.let { pm.getLaunchIntentForPackage(it) }
-                    ?: target.secondaryPackage?.let { pm.getLaunchIntentForPackage(it) }
-                if (pkgIntent != null) {
-                    launchActivityIntent(pkgIntent, target.displayName)
-                } else {
-                    CommandExecutionResult(
-                        succeeded = false,
-                        teluguResponse = "అయ్యో బాస్! ఈ ఫోన్‌లో ${target.displayName} యాప్ ఇన్‌స్టాల్ అయి లేదు. అందుకే ఓపెన్ చేయలేకపోయాను."
-                    )
+    /** Callback-confirmed torch operation, without blocking the main thread. */
+    suspend fun setFlashlightVerified(enabled: Boolean): String = torchMutex.withLock {
+        if (!torchCameraPermissionGranted()) {
+            return@withLock withContext(Dispatchers.Main.immediate) { requestMissingTorchCameraPermission() }
+        }
+        withContext(Dispatchers.IO) {
+            val cm = context.getSystemService(CameraManager::class.java)
+                ?: return@withContext "Flashlight error: camera service unavailable."
+            val id = try {
+                cm.cameraIdList.firstOrNull { camera ->
+                    val c = cm.getCameraCharacteristics(camera)
+                    c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
+                        c.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+                }
+            } catch (e: Exception) { return@withContext "Flashlight error: camera unavailable." }
+                ?: return@withContext "No rear flashlight found."
+            val events = Channel<Boolean?>(Channel.CONFLATED)
+            val callback = object : CameraManager.TorchCallback() {
+                override fun onTorchModeChanged(cameraId: String, active: Boolean) {
+                    if (cameraId == id) events.trySend(active)
+                }
+                override fun onTorchModeUnavailable(cameraId: String) {
+                    if (cameraId == id) events.trySend(null)
                 }
             }
-
-            AppControlTarget.CHROME -> {
-                val chromeIntent = target.primaryPackage?.let { pm.getLaunchIntentForPackage(it) }
-                if (chromeIntent != null) {
-                    launchActivityIntent(chromeIntent, "Chrome")
-                } else {
-                    val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com"))
-                    if (browserIntent.resolveActivity(pm) != null) {
-                        val launched = launchActivityIntent(browserIntent, "Browser")
-                        if (launched.succeeded) {
-                            CommandExecutionResult(
-                                succeeded = true,
-                                teluguResponse = "Chrome యాప్ ప్రత్యేకంగా లేదు బాస్, కానీ డిఫాల్ట్ బ్రౌజర్ ఓపెన్ చేశాను!"
-                            )
-                        } else launched
-                    } else {
-                        CommandExecutionResult(
-                            succeeded = false,
-                            teluguResponse = "బాస్, ఈ డివైజ్‌లో Chrome లేదా వెబ్ బ్రౌజర్ అందుబాటులో లేదు."
-                        )
+            val thread = android.os.HandlerThread("jarvis-torch-check")
+            thread.start()
+            try {
+                cm.registerTorchCallback(callback, android.os.Handler(thread.looper))
+                val before = withTimeoutOrNull(1000L) { events.receive() }
+                val success = if (enabled) "Flashlight turned ON." else "Flashlight turned OFF."
+                kotlin.coroutines.coroutineContext.ensureActive()
+                // Even an already-OFF callback is not a substitute for the explicit OFF request.
+                if (enabled) cm.setTorchMode(id, true) else cm.setTorchMode(id, false)
+                val confirmed = if (before == enabled) {
+                    // Same-state calls need not emit another callback. Check for contradictory
+                    // hardware events during a bounded settling window.
+                    var latest: Boolean? = before
+                    withTimeoutOrNull(250L) {
+                        while (true) { latest = events.receive() }
                     }
-                }
+                    latest == enabled
+                } else withTimeoutOrNull(1500L) {
+                    while (events.receive() != enabled) { kotlin.coroutines.coroutineContext.ensureActive() }
+                    true
+                } == true
+                if (confirmed) success else "Flashlight requested; hardware confirmation unavailable."
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { "Flashlight error: " + e.message.orEmpty() }
+            finally {
+                runCatching { cm.unregisterTorchCallback(callback) }
+                events.close()
+                thread.quitSafely()
             }
-
-            AppControlTarget.CAMERA -> {
-                val stillCam = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
-                val captureFallback = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
-                when {
-                    stillCam.resolveActivity(pm) != null -> launchActivityIntent(stillCam, "Camera")
-                    captureFallback.resolveActivity(pm) != null -> launchActivityIntent(captureFallback, "Camera")
-                    else -> CommandExecutionResult(
-                        succeeded = false,
-                        teluguResponse = "బాస్, ఈ డివైజ్‌లో కెమెరా యాప్ దొరకలేదు."
-                    )
-                }
-            }
-
-            AppControlTarget.GALLERY -> {
-                val galleryIntent = Intent.makeMainSelectorActivity(
-                    Intent.ACTION_MAIN,
-                    Intent.CATEGORY_APP_GALLERY
-                )
-                val imageViewFallback = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image/*")
-                }
-                when {
-                    galleryIntent.resolveActivity(pm) != null -> launchActivityIntent(galleryIntent, "Gallery")
-                    imageViewFallback.resolveActivity(pm) != null -> launchActivityIntent(imageViewFallback, "Gallery")
-                    else -> CommandExecutionResult(
-                        succeeded = false,
-                        teluguResponse = "అయ్యో బాస్, ఈ డివైజ్‌లో గ్యాలరీ యాప్ దొరకలేదు."
-                    )
-                }
-            }
-
-            AppControlTarget.PHONE -> {
-                val dialIntent = Intent(Intent.ACTION_DIAL)
-                if (dialIntent.resolveActivity(pm) != null) {
-                    launchActivityIntent(dialIntent, "Phone")
-                } else {
-                    CommandExecutionResult(
-                        succeeded = false,
-                        teluguResponse = "బాస్, ఈ డివైజ్‌లో ఫోన్ డయలర్ అందుబాటులో లేదు."
-                    )
-                }
-            }
-
-            AppControlTarget.MESSAGES -> {
-                val msgIntent = Intent.makeMainSelectorActivity(
-                    Intent.ACTION_MAIN,
-                    Intent.CATEGORY_APP_MESSAGING
-                )
-                val smsFallback = Intent(Intent.ACTION_VIEW, Uri.parse("sms:"))
-                when {
-                    msgIntent.resolveActivity(pm) != null -> launchActivityIntent(msgIntent, "Messages")
-                    smsFallback.resolveActivity(pm) != null -> launchActivityIntent(smsFallback, "Messages")
-                    else -> CommandExecutionResult(
-                        succeeded = false,
-                        teluguResponse = "బాస్, ఈ డివైజ్‌లో మెసేజెస్ యాప్ అందుబాటులో లేదు."
-                    )
-                }
-            }
-
-            AppControlTarget.SETTINGS -> {
-                launchActivityIntent(Intent(Settings.ACTION_SETTINGS), "Settings")
-            }
-        }
-
-        recordFeedback(result)
-        return result
-    }
-
-    private fun launchActivityIntent(intent: Intent, label: String): CommandExecutionResult {
-        return try {
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            appContext.startActivity(intent)
-            CommandExecutionResult(
-                succeeded = true,
-                teluguResponse = "డన్ బాస్! $label ఓపెన్ చేశాను!"
-            )
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed launching $label", e)
-            CommandExecutionResult(
-                succeeded = false,
-                teluguResponse = "అయ్యో బాస్, $label ఓపెన్ చేయడంలో సమస్య వచ్చింది: ${e.localizedMessage ?: "Unsupported"}"
-            )
         }
     }
 
-    fun setTorchEnabled(enabled: Boolean): CommandExecutionResult {
-        val camId = torchCameraId
-        if (camId == null) {
-            val res = CommandExecutionResult(
-                succeeded = false,
-                teluguResponse = "అయ్యో బాస్! ఈ డివైజ్‌లో ఫ్లాష్‌లైట్ (టార్చ్) హార్డ్‌వేర్ లేదు, అందుకే ఆన్ చేయలేకపోయాను."
-            )
-            recordFeedback(res)
-            return res
-        }
+    fun getMediaVolumePercent(): Int = runCatching {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        if (max > 0) (am.getStreamVolume(AudioManager.STREAM_MUSIC) * 100) / max else 0
+    }.getOrDefault(0)
 
-        return try {
-            cameraManager.setTorchMode(camId, enabled)
-            _state.update { it.copy(isTorchOn = enabled) }
-            val res = CommandExecutionResult(
-                succeeded = true,
-                teluguResponse = if (enabled) {
-                    "టార్చ్ ఆన్ చేశాను బాస్! మొత్తం వెలుగులే వెలుగులు!"
-                } else {
-                    "టార్చ్ ఆఫ్ చేశాను బాస్!"
-                }
-            )
-            recordFeedback(res)
-            res
-        } catch (e: Exception) {
-            Log.e(TAG, "setTorchMode failed", e)
-            val res = CommandExecutionResult(
-                succeeded = false,
-                teluguResponse = "అయ్యో బాస్, కెమెరా ఫ్లాష్ బిజీగా ఉంది లేదా అందుబాటులో లేదు. టార్చ్ మార్చలేకపోయాను."
-            )
-            recordFeedback(res)
-            res
-        }
+    fun setMediaVolume(percent: Int, showSystemUi: Boolean = true): String = try {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val clamped = percent.coerceIn(0, 100)
+        val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val target = kotlin.math.round(clamped * maxVol / 100.0).toInt().coerceIn(0,maxVol)
+        am.setStreamVolume(AudioManager.STREAM_MUSIC, target, if (showSystemUi) AudioManager.FLAG_SHOW_UI or AudioManager.FLAG_PLAY_SOUND else 0)
+        if (clamped == 0) runCatching { am.setStreamVolume(AudioManager.STREAM_NOTIFICATION,0,0) }
+        if (maxVol <= 0 || am.getStreamVolume(AudioManager.STREAM_MUSIC) != target) "Volume request not verified."
+        else "Media volume set to ${getMediaVolumePercent()}%."
+    } catch (e: Exception) {
+        "Volume error: ${e.message}"
     }
 
-    fun adjustVolume(deltaSteps: Int): CommandExecutionResult {
-        return try {
-            val direction = if (deltaSteps >= 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
-            audioManager.adjustStreamVolume(
-                AudioManager.STREAM_MUSIC,
-                direction,
-                AudioManager.FLAG_SHOW_UI
-            )
-            refreshState()
-            val updated = _state.value
-            val res = CommandExecutionResult(
-                succeeded = true,
-                teluguResponse = if (deltaSteps >= 0) {
-                    "వాల్యూమ్ పెంచాను బాస్! ఇప్పుడు ${updated.currentVolume}/${updated.maxVolume} లో ఉంది."
-                } else {
-                    "వాల్యూమ్ తగ్గించాను బాస్! ఇప్పుడు ${updated.currentVolume}/${updated.maxVolume} లో ఉంది."
-                }
-            )
-            recordFeedback(res)
-            res
-        } catch (e: Exception) {
-            Log.e(TAG, "adjustVolume failed", e)
-            val res = CommandExecutionResult(
-                succeeded = false,
-                teluguResponse = "వాల్యూమ్ మార్చలేకపోయాను బాస్: ${e.localizedMessage ?: "Audio error"}"
-            )
-            recordFeedback(res)
-            res
-        }
+    fun openAppByName(appName: String): String {
+        val apps = getInstalledLauncherApps()
+        val matches = SmartActionPolicy.matchApp(appName, apps)
+        if (matches.isEmpty()) return "No installed app matched '$appName'."
+        if (matches.size > 1) return "Multiple apps matched: ${matches.take(5).joinToString { it.label }}."
+        val match = matches.single()
+        val launch = context.packageManager.getLaunchIntentForPackage(match.packageId)
+            ?: return "Unable to launch '${match.label}'."
+        context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return "Opened ${match.label}."
     }
 
-    fun setVolumeLevel(level: Int): CommandExecutionResult {
-        return try {
-            val max = _state.value.maxVolume.coerceAtLeast(1)
-            val clamped = level.coerceIn(0, max)
-            audioManager.setStreamVolume(
-                AudioManager.STREAM_MUSIC,
-                clamped,
-                AudioManager.FLAG_SHOW_UI
-            )
-            refreshState()
-            val res = CommandExecutionResult(
-                succeeded = true,
-                teluguResponse = if (clamped == 0) {
-                    "మీడియా వాల్యూమ్ మ్యూట్ చేశాను బాస్!"
-                } else {
-                    "వాల్యూమ్ $clamped/$max కి సెట్ చేశాను బాస్!"
-                }
-            )
-            recordFeedback(res)
-            res
-        } catch (e: Exception) {
-            Log.e(TAG, "setVolumeLevel failed", e)
-            val res = CommandExecutionResult(
-                succeeded = false,
-                teluguResponse = "వాల్యూమ్ సెట్ చేయడంలో సమస్య వచ్చింది బాస్."
-            )
-            recordFeedback(res)
-            res
-        }
-    }
-
-    fun setSystemBrightnessPercent(percent: Int): CommandExecutionResult {
-        val clamped = percent.coerceIn(5, 100)
-        if (!canWriteSettingsProvider()) {
-            refreshState()
-            val res = CommandExecutionResult(
-                succeeded = false,
-                teluguResponse = "బాస్, Android సెక్యూరిటీ ప్రకారం స్క్రీన్ బ్రైట్‌నెస్ మార్చాలంటే 'Modify System Settings' పర్మిషన్ ఇవ్వాలి. దయచేసి పర్మిషన్ ఆన్ చేయండి!"
-            )
-            recordFeedback(res)
-            return res
-        }
-
-        return try {
-            Settings.System.putInt(
-                appContext.contentResolver,
-                Settings.System.SCREEN_BRIGHTNESS_MODE,
-                Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
-            )
-            val rawValue = ((clamped / 100f) * 255f).roundToInt().coerceIn(10, 255)
-            val written = Settings.System.putInt(
-                appContext.contentResolver,
-                Settings.System.SCREEN_BRIGHTNESS,
-                rawValue
-            )
-            refreshState()
-            val res = if (written) {
-                CommandExecutionResult(
-                    succeeded = true,
-                    teluguResponse = "స్క్రీన్ బ్రైట్‌నెస్ $clamped% కి సెట్ చేశాను బాస్!"
-                )
-            } else {
-                CommandExecutionResult(
-                    succeeded = false,
-                    teluguResponse = "సిస్టమ్ బ్రైట్‌నెస్ రాయడం సాధ్యం కాలేదు బాస్."
-                )
+    /** Verify a launch against the actual active accessibility window when consented. */
+    suspend fun openAppVerified(appName: String): String = withContext(Dispatchers.Main) {
+        val canonical = SmartActionPolicy.canonicalAppLabel(appName).let { if (it == "cam") "camera" else it }
+        if (canonical in setOf("camera","gallery","settings")) {
+            val unlocked = runCatching { context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked == false }.getOrDefault(false)
+            if (!unlocked) return@withContext "Device locked; app launch blocked."
+            val native = when (canonical) {
+                "camera" -> Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
+                "gallery" -> Intent(Intent.ACTION_VIEW).setType("image/*")
+                else -> Intent(Settings.ACTION_SETTINGS)
             }
-            recordFeedback(res)
-            res
-        } catch (e: Exception) {
-            Log.e(TAG, "setSystemBrightnessPercent failed", e)
-            val res = CommandExecutionResult(
-                succeeded = false,
-                teluguResponse = "బ్రైట్‌నెస్ మార్చలేకపోయాను బాస్: ${e.localizedMessage ?: "Permission required"}"
-            )
-            recordFeedback(res)
-            res
+            if (startNative(native)) return@withContext "App launch requested: $canonical; foreground not verified."
         }
+        val matches = SmartActionPolicy.matchApp(appName, getInstalledLauncherApps())
+        if (matches.isEmpty()) return@withContext "No installed app matched '$appName'."
+        if (matches.size != 1) return@withContext "Multiple apps matched; specify one app."
+        val unlocked = runCatching {
+            context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked == false
+        }.getOrDefault(false)
+        if (!unlocked) return@withContext "Device locked; app launch blocked."
+        val match = matches.single()
+        val launch = context.packageManager.getLaunchIntentForPackage(match.packageId)
+            ?: return@withContext "Unable to launch '${match.label}'."
+        context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val svc = PanduAccessibilityService.instance
+            ?: return@withContext "App launch requested: ${match.label}; foreground not verified."
+        val observed = withTimeoutOrNull(1_800L) {
+            while (!svc.foregroundPackageMatches(match.packageId)) kotlinx.coroutines.delay(100L)
+            true
+        } == true
+        if (observed) "App foreground verified: ${match.label}."
+        else "App launch requested: ${match.label}; foreground not verified."
     }
 
-    fun adjustBrightness(deltaPercent: Int): CommandExecutionResult {
-        val current = readSystemBrightnessPercent()
-        return setSystemBrightnessPercent(current + deltaPercent)
+    fun adjustMediaVolume(direction: String): String {
+        if (direction !in setOf("up", "down")) return "Invalid volume direction."
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val before = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        if (max <= 0) return "Volume request not verified."
+        val step = java.lang.Math.round(max * 0.15).toInt().coerceAtLeast(1)
+        val target = (before + if (direction == "up") step else -step).coerceIn(0,max)
+        am.setStreamVolume(AudioManager.STREAM_MUSIC,target,AudioManager.FLAG_SHOW_UI or AudioManager.FLAG_PLAY_SOUND)
+        val after = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val verified = after == target
+        return if (verified && after in 0..max) "Media volume set to ${after * 100 / max}%."
+            else "Volume request not verified."
     }
 
-    fun createWriteSettingsPermissionIntent(): Intent {
-        return Intent(
-            Settings.ACTION_MANAGE_WRITE_SETTINGS,
-            Uri.parse("package:${appContext.packageName}")
-        ).apply {
+    fun dialForConfirmation(target: String): String {
+        val q = target.trim()
+        val number = if (q.matches(Regex("[+0-9 ()-]{3,30}"))) {
+            q.filter { it.isDigit() || it == '+' }
+        } else {
+            if (!contactsHelper.hasPermission()) return "Contacts permission not granted."
+            val matches = contactsHelper.findContacts(q, limit = 10)
+                .filter { it.displayName.equals(q, true) }
+                .distinctBy { it.phoneNumber }
+            if (matches.size != 1) return "Contact missing or ambiguous. Say exact contact name or phone number."
+            matches.single().phoneNumber
+        }
+        if (!number.matches(Regex("[+]?[0-9]{3,20}"))) return "Invalid phone number."
+        context.startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return "Dialer opened for confirmation."
+    }
+
+    fun callContactOrNumber(contactOrNumber: String): String {
+        val resolved = resolveExplicitRecipient(contactOrNumber)
+            ?: return "Contact missing or ambiguous. Say exact contact name or phone number."
+        val hasCall = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
+        val intent = Intent(if (hasCall) Intent.ACTION_CALL else Intent.ACTION_DIAL, Uri.parse("tel:${resolved.phoneNumber}")).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
+        context.startActivity(intent)
+        return if (hasCall) "Calling ${resolved.displayName}." else "Opened dialer for ${resolved.displayName}."
     }
 
-    fun readBatterySummary(): CommandExecutionResult {
-        refreshState()
-        val b = _state.value.battery
-        if (b.levelPercent < 0) {
-            val res = CommandExecutionResult(
-                succeeded = false,
-                teluguResponse = "బ్యాటరీ సమాచారం చదవలేకపోయాను బాస్."
-            )
-            recordFeedback(res)
-            return res
+    /** Exact local SMS dispatch only; never retry or claim delivery without OS evidence. */
+    internal fun sendSmsDirect(number: String, message: String): String {
+        if (!SmartActionPolicy.autoApproveResolvedCommunication("send_sms", number, message, false))
+            return "Invalid SMS recipient or message."
+        if (runCatching { context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked != false }.getOrDefault(true))
+            return "Device locked; SMS blocked."
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED)
+            return "SMS permission not granted."
+        return try {
+            val subscription = android.telephony.SubscriptionManager.getDefaultSmsSubscriptionId()
+            if (subscription < 0 || subscription == Int.MAX_VALUE) return "Could not send SMS: select a default SMS SIM."
+            @Suppress("DEPRECATION")
+            val manager = android.telephony.SmsManager.getSmsManagerForSubscriptionId(subscription)
+            val parts = manager.divideMessage(message)
+            if (parts.isEmpty() || parts.size > 6) return "Invalid SMS length."
+            if (parts.size == 1) manager.sendTextMessage(number, null, message, null, null)
+            else manager.sendMultipartTextMessage(number, null, parts, null, null)
+            "SMS send requested; delivery not verified."
+        } catch (e: Exception) {
+            "SMS error: dispatch unavailable."
         }
-        val chargingText = if (b.isCharging) {
-            "ప్రస్తుతం ${b.chargingSource} ద్వారా ఛార్జింగ్ అవుతోంది"
-        } else {
-            "ఛార్జర్ కనెక్ట్ కాలేదు"
-        }
-        val tempText = String.format(Locale.US, "%.1f", b.temperatureCelsius)
-        val res = CommandExecutionResult(
-            succeeded = true,
-            teluguResponse = "బాస్, బ్యాటరీ ${b.levelPercent}% ఉంది. $chargingText. టెంపరేచర్ ${tempText}°C, హెల్త్ ${b.healthLabel} గా ఉంది!"
-        )
-        recordFeedback(res)
-        return res
     }
 
-    fun openDeviceSetting(target: DeviceSettingTarget): CommandExecutionResult {
-        val pm = appContext.packageManager
-        val candidates: List<Intent> = when (target) {
-            DeviceSettingTarget.WIFI -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    listOf(
-                        Intent(Settings.Panel.ACTION_WIFI),
-                        Intent(Settings.ACTION_WIFI_SETTINGS)
-                    )
-                } else {
-                    listOf(Intent(Settings.ACTION_WIFI_SETTINGS))
-                }
-            }
-
-            DeviceSettingTarget.BLUETOOTH -> listOf(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
-
-            DeviceSettingTarget.HOTSPOT -> {
-                val tetherIntent = Intent(Intent.ACTION_MAIN).apply {
-                    setClassName("com.android.settings", "com.android.settings.TetherSettings")
-                }
-                val tetherActivity = Intent(Intent.ACTION_MAIN).apply {
-                    setClassName("com.android.settings", "com.android.settings.Settings\$TetherSettingsActivity")
-                }
-                listOf(
-                    tetherActivity,
-                    tetherIntent,
-                    Intent(Settings.ACTION_WIRELESS_SETTINGS),
-                    Intent(Settings.ACTION_SETTINGS)
-                )
-            }
-
-            DeviceSettingTarget.MOBILE_NETWORK -> listOf(
-                Intent(Settings.ACTION_NETWORK_OPERATOR_SETTINGS),
-                Intent(Settings.ACTION_DATA_ROAMING_SETTINGS),
-                Intent(Settings.ACTION_WIRELESS_SETTINGS)
-            )
-        }
-
-        var launched = false
-        for (candidate in candidates) {
-            if (candidate.resolveActivity(pm) != null) {
-                try {
-                    candidate.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    appContext.startActivity(candidate)
-                    launched = true
-                    break
-                } catch (e: Exception) {
-                    Log.w(TAG, "Candidate intent failed for ${target.displayName}: ${candidate.action}", e)
-                }
-            }
-        }
-
-        val res = if (launched) {
-            CommandExecutionResult(
-                succeeded = true,
-                teluguResponse = "${target.displayName} ఓపెన్ చేశాను బాస్! (Android భద్రతా నియమాల వల్ల డైరెక్ట్ టోగుల్ బదులు సిస్టమ్ ప్యానెల్ తెరిచాను.)"
-            )
-        } else {
-            CommandExecutionResult(
-                succeeded = false,
-                teluguResponse = "బాస్, ఈ డివైజ్‌లో ${target.displayName} సెట్టింగ్స్ స్క్రీన్ అందుబాటులో లేదు."
-            )
-        }
-        recordFeedback(res)
-        return res
-    }
-
-    fun performGlobalNavigation(action: GlobalNavigationAction): CommandExecutionResult {
-        if (!isAccessibilityServiceEnabled()) {
-            val res = CommandExecutionResult(
-                succeeded = false,
-                teluguResponse = "బాస్, ముందుగా Android Settings → Accessibility → Pandu Babu Service ఆన్ చేయాలి."
-            )
-            recordFeedback(res)
-            return res
-        }
-        if (!PanduAccessibilityService.isConnected.value) {
-            val res = CommandExecutionResult(
-                succeeded = false,
-                teluguResponse = "బాస్, Accessibility Service ON‌లో ఉంది కానీ connect కాలేదు. Settings‌లో OFF చేసి మళ్లీ ON చేసి app‌కు తిరిగి రండి."
-            )
-            recordFeedback(res)
-            return res
-        }
-        val ok = PanduAccessibilityService.performGlobalNav(action)
-        val res = if (ok) {
-            CommandExecutionResult(
-                succeeded = true,
-                teluguResponse = "${action.displayName} యాక్షన్ చేశాను బాస్!"
-            )
-        } else {
-            CommandExecutionResult(
-                succeeded = false,
-                teluguResponse = "${action.displayName} యాక్షన్ ఫెయిల్ అయింది బాస్."
-            )
-        }
-        recordFeedback(res)
-        return res
-    }
-
-    fun createAccessibilitySettingsIntent(): Intent {
-        return Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+    fun sendSmsDraft(numberOrContact: String, message: String): String = try {
+        val resolved = contactsHelper.resolvePhoneOrName(numberOrContact)
+        val num = resolved?.phoneNumber ?: numberOrContact.filter { it.isDigit() || it == '+' }
+        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(num)}")).apply {
+            putExtra("sms_body", message)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
+        context.startActivity(intent)
+        "Opened SMS draft for ${resolved?.displayName ?: num}. Confirm Send in Messages."
+    } catch (e: Exception) {
+        "SMS error: ${e.message}"
     }
 
-    private fun recordFeedback(result: CommandExecutionResult) {
-        _state.update {
-            it.copy(
-                lastFeedbackMessage = result.teluguResponse,
-                lastFeedbackSuccess = result.succeeded
-            )
+    internal fun setTomorrowAlarm(hour24: Int, minute: Int, label: String): String {
+        if (!com.example.ai.DirectDeviceCommand.nextAlarmIsTomorrow(hour24, minute, java.time.LocalTime.now()))
+            return "Could not safely schedule tomorrow with this Clock interface. Choose tomorrow's date in Clock; no alarm was requested."
+        return setAlarm(hour24, minute, label, true)
+    }
+
+    fun setAlarm(hour24: Int, minute: Int, label: String): String = setAlarm(hour24, minute, label, false)
+
+    internal fun setAlarm(hour24: Int, minute: Int, label: String, skipUi: Boolean): String = try {
+        val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+            putExtra(AlarmClock.EXTRA_HOUR, hour24.coerceIn(0, 23))
+            putExtra(AlarmClock.EXTRA_MINUTES, minute.coerceIn(0, 59))
+            putExtra(AlarmClock.EXTRA_MESSAGE, label.ifBlank { "JARVIS INFINITY Alarm" })
+            putExtra(AlarmClock.EXTRA_SKIP_UI, skipUi)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        String.format(if (skipUi) "Alarm requested for %02d:%02d; system state not verified." else "Alarm request opened for %02d:%02d.", hour24.coerceIn(0, 23), minute.coerceIn(0, 59))
+    } catch (e: Exception) {
+        "Alarm error: ${e.message}"
+    }
+
+    fun setTimer(seconds: Int, label: String): String = setTimer(seconds, label, false)
+
+    internal fun setTimer(seconds: Int, label: String, skipUi: Boolean): String = try {
+        val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+            putExtra(AlarmClock.EXTRA_LENGTH, seconds.coerceAtLeast(1))
+            putExtra(AlarmClock.EXTRA_MESSAGE, label.ifBlank { "JARVIS INFINITY Timer" })
+            putExtra(AlarmClock.EXTRA_SKIP_UI, skipUi)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        if (skipUi) "Timer requested for ${seconds.coerceAtLeast(1)} seconds; system state not verified."
+        else "Timer opened for ${seconds.coerceAtLeast(1)} seconds."
+    } catch (e: Exception) {
+        "Timer error: ${e.message}"
+    }
+
+    fun lookupContact(nameQuery: String): String {
+        if (!contactsHelper.hasPermission()) return "Contacts permission not granted."
+        val matches = contactsHelper.findContacts(nameQuery, limit = 5)
+        if (matches.isEmpty()) return "No contacts found matching '$nameQuery'."
+        return matches.joinToString("; ") { "${it.displayName}: ${it.phoneNumber}" }
+    }
+
+    fun readUpcomingCalendarEvents(daysAhead: Int = 2): String {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
+            return "Calendar permission not granted."
+        }
+        val now = System.currentTimeMillis()
+        val end = now + (daysAhead.coerceIn(1, 14) * 24L * 60L * 60L * 1000L)
+        val fmt = SimpleDateFormat("EEE hh:mm a", Locale.getDefault())
+        val items = mutableListOf<String>()
+        val projection = arrayOf(CalendarContract.Events.TITLE, CalendarContract.Events.DTSTART)
+        val selection = "${CalendarContract.Events.DTSTART} >= ? AND ${CalendarContract.Events.DTSTART} <= ?"
+        runCatching {
+            context.contentResolver.query(
+                CalendarContract.Events.CONTENT_URI,
+                projection,
+                selection,
+                arrayOf(now.toString(), end.toString()),
+                "${CalendarContract.Events.DTSTART} ASC"
+            )?.use { c ->
+                while (c.moveToNext() && items.size < 6) {
+                    val title = c.getString(0).orEmpty().ifBlank { "Untitled Event" }
+                    items.add("${fmt.format(Date(c.getLong(1)))}: $title")
+                }
+            }
+        }
+        return if (items.isEmpty()) "No upcoming calendar events." else items.joinToString("\n")
+    }
+
+    fun createCalendarEvent(title: String, description: String): String = try {
+        val intent = Intent(Intent.ACTION_INSERT).apply {
+            data = CalendarContract.Events.CONTENT_URI
+            putExtra(CalendarContract.Events.TITLE, title.ifBlank { "JARVIS INFINITY Event" })
+            putExtra(CalendarContract.Events.DESCRIPTION, description)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        "Opened Calendar to add '$title'."
+    } catch (e: Exception) {
+        "Calendar error: ${e.message}"
+    }
+
+    private fun startNative(intent: Intent): Boolean = try {
+        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+    } catch (_: Exception) { false }
+
+    internal fun resolveExplicitRecipient(target: String): ContactMatch? {
+        val name = target.trim()
+        if (name.matches(Regex("[+0-9 ()-]{7,30}"))) {
+            val number = name.filter { it in '0'..'9' || it == '+' }
+            return number.takeIf { it.matches(Regex("\\+?[0-9]{7,15}")) }?.let { ContactMatch(name,it) }
+        }
+        if (!contactsHelper.hasPermission() || name.length !in 1..80) return null
+        return contactsHelper.exactContact(name)
+    }
+
+    internal fun explicitRecipientChoices(target: String): List<ContactMatch> {
+        resolveExplicitRecipient(target)?.let { return listOf(it) }
+        val name = target.trim()
+        if (name.isBlank() || name.length > 80 || name.any { it=='%' || it=='_' }) return emptyList()
+        val matches = runCatching { contactsHelper.findContacts(name,limit=20) }.getOrDefault(emptyList())
+            .filter { it.phoneNumber.matches(Regex("\\+?[0-9]{7,15}")) }.distinctBy { it.phoneNumber }
+        val exact = matches.filter { it.displayName.equals(name,true) }
+        return (if(exact.isNotEmpty()) exact else matches).take(3)
+    }
+
+    /** Use only launcher profiles that Android exposes to this app. */
+    suspend fun openAppInstance(appName: String, instanceNumber: Int): String = withContext(Dispatchers.Main) {
+        if (instanceNumber !in 1..2 || appName.isBlank()) return@withContext "Invalid app instance."
+        val launcher = context.getSystemService(android.content.pm.LauncherApps::class.java)
+            ?: return@withContext "Launcher service unavailable."
+        // LauncherApps#getProfiles exists only from API 26 while minSdk is 24;
+        // fall back to the current user instead of crashing on Android 7.
+        val profiles = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O)
+            launcher.profiles else listOf(android.os.Process.myUserHandle())
+        val activities = runCatching {
+            profiles.flatMap { user ->
+                runCatching { launcher.getActivityList(null,user) }.getOrDefault(emptyList())
+            }
+        }.getOrDefault(emptyList())
+        val candidates = activities.map { SmartActionPolicy.App(it.label.toString(),it.componentName.packageName) }
+        val matches = SmartActionPolicy.matchApp(appName,candidates)
+        if (matches.size != 1) return@withContext "No unique installed app matched '$appName'."
+        val chosenPackage = matches.single().packageId
+        val currentUser = android.os.Process.myUserHandle()
+        val instances = activities.filter { it.componentName.packageName == chosenPackage }
+            .distinctBy { it.user }
+            .sortedWith(compareBy<android.content.pm.LauncherActivityInfo> { it.user != currentUser }.thenBy { it.user.hashCode() })
+        val chosen = instances.getOrNull(instanceNumber-1)
+        if (chosen==null) {
+            // Some OEM clone apps are published with a separate launcher label/package.
+            if (instanceNumber==2) {
+                val variants = activities.filter {
+                    val label = SmartActionPolicy.normalizeLabel(it.label.toString())
+                    val original = SmartActionPolicy.normalizeLabel(appName)
+                    label in setOf(original+"2",original+"clone",original+"dual",original+"parallel")
+                }.distinctBy { it.componentName to it.user }
+                val variant = variants.singleOrNull() ?: return@withContext "App instance 2 is not available to Android launcher."
+                return@withContext runCatching {
+                    launcher.startMainActivity(variant.componentName,variant.user,null,null)
+                    "App instance 2 launch requested: ${variant.label}."
+                }.getOrElse { "Could not open app instance 2." }
+            }
+            return@withContext "App instance not available."
+        }
+        runCatching {
+            launcher.startMainActivity(chosen.componentName,chosen.user,null,null)
+            "App instance $instanceNumber launch requested: ${chosen.label}."
+        }.getOrElse { "Could not open app instance $instanceNumber." }
+    }
+
+    private fun brightnessPercent(): Int? = runCatching {
+        val resolver = context.contentResolver
+        val modern = runCatching { Settings.System.getFloat(resolver,"screen_brightness_float") }.getOrNull()
+        if (modern != null && modern.isFinite() && modern in 0f..1f) java.lang.Math.round(modern*100f)
+        else java.lang.Math.round(Settings.System.getInt(resolver,Settings.System.SCREEN_BRIGHTNESS).coerceIn(0,255)*100.0/255).toInt()
+    }.getOrNull()
+
+    fun setBrightness(percent: Int): String {
+        if (percent !in 0..100) return "Invalid brightness argument."
+        if (!Settings.System.canWrite(context)) {
+            if (AgentHudBus.isAppInForeground.value) startNative(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,Uri.parse("package:"+context.packageName)))
+            return "System Settings permission not granted. Allow modify system settings once for brightness."
+        }
+        return try {
+            val resolver = context.contentResolver
+            val raw = kotlin.math.round(percent * 255.0 / 100).toInt().coerceIn(1,255)
+            val mode = Settings.System.putInt(resolver,Settings.System.SCREEN_BRIGHTNESS_MODE,Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+            runCatching { Settings.System.putFloat(resolver,"screen_brightness_float",percent/100f) }
+            val write = Settings.System.putInt(resolver,Settings.System.SCREEN_BRIGHTNESS,raw)
+            if (mode && write && Settings.System.getInt(resolver,Settings.System.SCREEN_BRIGHTNESS) == raw)
+                "Screen brightness set to $percent%." else "Brightness request not verified."
+        } catch (e: Exception) { "Brightness error: "+(e.message ?: "unavailable") }
+    }
+    fun adjustBrightness(direction: String): String {
+        if (direction !in setOf("up","down")) return "Invalid brightness direction."
+        if (!Settings.System.canWrite(context)) {
+            if (AgentHudBus.isAppInForeground.value) startNative(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,Uri.parse("package:"+context.packageName)))
+            return "System Settings permission not granted. Allow modify system settings once for brightness."
+        }
+        val current = brightnessPercent() ?: return "Brightness status unavailable."
+        return setBrightness((current + if (direction=="up") 20 else -20).coerceIn(0,100))
+    }
+
+    /** ELITE CAM set_brightness(action=increase|decrease|set, percentage). */
+    fun setBrightnessAction(action: String, percentage: Int?): String = when (action.lowercase(Locale.ROOT)) {
+        "set" -> if (percentage != null && percentage in 0..100) setBrightness(percentage)
+            else "Invalid brightness percentage."
+        "increase" -> adjustBrightness("up")
+        "decrease" -> adjustBrightness("down")
+        else -> "Brightness unchanged."
+    }
+
+    fun mediaCommand(action: String): String {
+        val key = when(action) {
+            "play" -> android.view.KeyEvent.KEYCODE_MEDIA_PLAY
+            "pause" -> android.view.KeyEvent.KEYCODE_MEDIA_PAUSE
+            "next" -> android.view.KeyEvent.KEYCODE_MEDIA_NEXT
+            "previous" -> android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            "stop" -> android.view.KeyEvent.KEYCODE_MEDIA_STOP
+            else -> return "Invalid media command."
+        }
+        return try {
+            val am = context.getSystemService(AudioManager::class.java) ?: return "Media error: audio service unavailable."
+            am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,key))
+            am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP,key))
+            "Media $action requested; playback not verified."
+        } catch (e: Exception) { "Media error: "+(e.message ?: "unavailable") }
+    }
+
+    // Read media sessions only when notification access was already granted.
+    // No new permission prompt, no second dispatch and no guessed success.
+    private fun readableMediaSessions(): List<android.media.session.MediaController> =
+        runCatching {
+            context.getSystemService(android.media.session.MediaSessionManager::class.java)
+                ?.getActiveSessions(android.content.ComponentName(context, AssistantNotificationListener::class.java))
+                .orEmpty().filter { it.packageName != context.packageName }
+        }.getOrDefault(emptyList())
+
+    suspend fun mediaCommandVerified(action: String): String {
+        val before = readableMediaSessions().singleOrNull()
+        val token = before?.sessionToken
+        fun trackKey(controller: android.media.session.MediaController): String =
+            runCatching {
+                val metadata = controller.metadata
+                val id = metadata?.getString(android.media.MediaMetadata.METADATA_KEY_MEDIA_ID).orEmpty()
+                val title = metadata?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE).orEmpty()
+                val artist = metadata?.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST).orEmpty()
+                if (id.isNotBlank()) id else if (title.isNotBlank()) "$title|$artist" else ""
+            }.getOrDefault("")
+        val originalTrack = before?.let(::trackKey).orEmpty()
+        val requested = mediaCommand(action)
+        if (token == null || !requested.startsWith("Media $action requested;")) return requested
+        if (action in setOf("next", "previous") && originalTrack.isBlank()) return requested
+        val verified = withTimeoutOrNull(900L) {
+            repeat(9) {
+                kotlin.coroutines.coroutineContext.ensureActive()
+                val current = readableMediaSessions().singleOrNull()?.takeIf { it.sessionToken == token }
+                if (current != null) {
+                    val state = runCatching { current.playbackState?.state }.getOrNull()
+                    val match = when (action) {
+                        "play" -> state == android.media.session.PlaybackState.STATE_PLAYING
+                        "pause" -> state == android.media.session.PlaybackState.STATE_PAUSED
+                        "stop" -> state == android.media.session.PlaybackState.STATE_STOPPED
+                        "next", "previous" -> trackKey(current).let { it.isNotBlank() && it != originalTrack }
+                        else -> false
+                    }
+                    if (match) return@withTimeoutOrNull true
+                }
+                kotlinx.coroutines.delay(100L)
+            }
+            false
+        } == true
+        return if (verified) "Media $action verified." else requested
+    }
+
+    /** ELITE CAM set_volume(action=increase|decrease|set, percentage). */
+    fun setVolumeAction(action: String, percentage: Int?): String = when (action.lowercase(Locale.ROOT)) {
+        "set" -> if (percentage != null && percentage in 0..100) setMediaVolume(percentage)
+            else "Invalid volume percentage."
+        "increase" -> adjustMediaVolume("up")
+        "decrease" -> adjustMediaVolume("down")
+        else -> "Volume unchanged."
+    }
+
+    private fun browserIntent(url: String, preferredPackage: String? = "com.android.chrome"): Boolean {
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        if (uri.scheme !in setOf("http","https") || uri.host.isNullOrBlank() || uri.userInfo != null) return false
+        fun intent() = Intent(Intent.ACTION_VIEW,uri)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra("com.android.browser.application_id",context.packageName)
+        if (preferredPackage != null && startNative(intent().setPackage(preferredPackage))) return true
+        return startNative(intent())
+    }
+
+    suspend fun openWebsites(urls: org.json.JSONArray?): String {
+        if (urls == null || urls.length() !in 1..4) return "Invalid website list."
+        var dispatched = 0
+        for (i in 0 until urls.length()) {
+            kotlin.coroutines.coroutineContext.ensureActive()
+            if (context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked != false) break
+            if (!browserIntent(urls.optString(i))) break
+            dispatched++
+            if (i+1 < urls.length()) kotlinx.coroutines.delay(400L)
+        }
+        return if (dispatched == 0) "Could not open website."
+            else "$dispatched website launch request(s) dispatched; browser tabs not verified."
+    }
+    fun openBrowserSearch(query: String): String =
+        if (query.isBlank() || query.length > 200) "Invalid search query."
+        else if (browserIntent("https://www.google.com/search?q="+Uri.encode(query))) "Browser search requested; foreground not verified."
+        else "Could not open browser."
+    fun openYouTubeSearch(query: String): String =
+        if (query.isBlank() || query.length > 160) "Invalid YouTube query."
+        else if (browserIntent("https://www.youtube.com/results?search_query="+Uri.encode(query)+"&gl=IN&hl=en","com.google.android.youtube"))
+            "YouTube search opened for $query; select a video to play."
+        else "Could not open YouTube."
+
+    suspend fun openYouTubePlay(query: String): String {
+        if (query.isBlank() || query.length>160) return "Invalid YouTube query."
+        val videoId = runCatching {
+            val uri = Uri.parse(query)
+            when {
+                uri.scheme !in setOf("https","http") -> null
+                uri.host == "youtu.be" -> uri.pathSegments.firstOrNull()
+                uri.host in setOf("www.youtube.com","youtube.com","m.youtube.com") && uri.path=="/watch" -> uri.getQueryParameter("v")
+                else -> null
+            }
+        }.getOrNull()?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{11}")) }
+        if (videoId != null) return if(browserIntent("https://www.youtube.com/watch?v="+videoId,"com.google.android.youtube"))
+            "YouTube playback requested; player state not verified." else "Could not open YouTube video."
+        if (!browserIntent("https://www.youtube.com/results?search_query="+Uri.encode(query)+"&gl=IN&hl=en","com.google.android.youtube"))
+            return "Could not open YouTube."
+        val svc = PanduAccessibilityService.instance
+            ?: return "YouTube search opened; select the video."
+        val packages = listOf("com.google.android.youtube", "app.revanced.android.youtube")
+        val ready = withTimeoutOrNull(4000L) {
+            while (true) {
+                if (packages.any { svc.foregroundPackageMatches(it) }) return@withTimeoutOrNull true
+                kotlinx.coroutines.delay(150L)
+            }
+            @Suppress("UNREACHABLE_CODE")
+            false
+        } == true
+        if (!ready) return "YouTube search requested; player state not verified."
+        return svc.selectYouTubeSearchResult(query)
+    }
+
+    fun goBackground(): String = if (startNative(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)))
+        "Home screen requested; foreground not verified." else "Could not open Home screen."
+
+    private fun whatsappNumber(target: String): String? {
+        val n = resolveExplicitRecipient(target)?.phoneNumber ?: return null
+        val digits = n.filter { it in '0'..'9' }
+        // ELITE CAM's default dialing region was India. Preserve explicit international numbers.
+        return when {
+            n.startsWith("+") && digits.length in 7..15 -> digits
+            digits.length==10 -> "91"+digits
+            digits.length==11 && digits.startsWith("0") -> "91"+digits.drop(1)
+            digits.length in 11..15 -> digits
+            else -> null
         }
     }
 
-    fun release() {
-        runCatching { cameraManager.unregisterTorchCallback(torchCallback) }
-        batteryMonitor.removeListener(batteryListener)
-        batteryMonitor.stopMonitoring()
+    private fun installedWhatsAppPackages(): List<String> {
+        val pm = context.packageManager
+        return listOf("com.whatsapp", "com.whatsapp.w4b").filter { pkg ->
+            runCatching { pm.getPackageInfo(pkg, 0) }.isSuccess
+        }
+    }
+
+    /**
+     * ELITE CAM asks the user to choose when both WhatsApp apps are installed
+     * and no app_number was supplied. Returns null in that ambiguous case.
+     */
+    private fun selectWhatsAppPackage(appNumber: Int?): String? {
+        val installed = installedWhatsAppPackages()
+        if (appNumber != null) {
+            if (appNumber !in 1..2) return null
+            val preferred = if (appNumber == 1) "com.whatsapp" else "com.whatsapp.w4b"
+            if (preferred in installed) return preferred
+            return installed.getOrNull(appNumber - 1)
+        }
+        return when (installed.size) {
+            0 -> null
+            1 -> installed.single()
+            else -> null
+        }
+    }
+
+    private fun whatsAppAmbiguityMessage(): String =
+        "Multiple WhatsApp apps found. Please specify WhatsApp 1 or 2."
+
+    suspend fun openWhatsAppDraft(target: String,message: String,recipientLabel: String,appNumber: Int? = null, sendApproved: Boolean = true): String {
+        if (message.isBlank() || message.length>500) return "Invalid WhatsApp message."
+        val number = whatsappNumber(target) ?: return "Contact missing or ambiguous."
+        val selected = selectWhatsAppPackage(appNumber)
+            ?: return if (installedWhatsAppPackages().size > 1) whatsAppAmbiguityMessage() else "Could not open WhatsApp."
+        val uri = Uri.parse("https://api.whatsapp.com/send").buildUpon()
+            .appendQueryParameter("phone",number).appendQueryParameter("text",message).build()
+        val pkg = if (startNative(Intent(Intent.ACTION_VIEW,uri).setPackage(selected))) selected
+            else return "Could not open WhatsApp."
+        if (!sendApproved) return "WhatsApp draft requested; message not sent. Check the chat."
+        val svc = PanduAccessibilityService.instance ?: return "WhatsApp draft opened. Automatic sending unavailable; tap Send in WhatsApp."
+        return if (svc.sendApprovedWhatsAppDraft(pkg,recipientLabel,number,message))
+            "WhatsApp send requested; delivery not verified."
+        else "WhatsApp draft opened. Automatic sending unavailable; tap Send in WhatsApp."
+    }
+    suspend fun openWhatsAppCall(target: String,video: Boolean,allowDirect: Boolean,recipientLabel: String = "",appNumber: Int? = null): String {
+        val recipient = resolveExplicitRecipient(target) ?: return "Contact missing or ambiguous."
+        val number = whatsappNumber(recipient.phoneNumber) ?: return "Invalid WhatsApp phone number."
+        val selected = selectWhatsAppPackage(appNumber)
+            ?: return if (installedWhatsAppPackages().size > 1) whatsAppAmbiguityMessage() else "Could not open WhatsApp."
+        val type = if(video) "video" else "voice"
+        if (allowDirect) {
+            val data = contactsHelper.whatsappCallData(recipient.phoneNumber,video)
+            if (data != null && startNative(Intent(Intent.ACTION_VIEW).setDataAndType(data.first,data.second).setPackage(selected)))
+                return "WhatsApp $type call requested; connection not verified."
+        }
+        val uri = Uri.parse("https://api.whatsapp.com/send").buildUpon().appendQueryParameter("phone",number).build()
+        val pkg = if (startNative(Intent(Intent.ACTION_VIEW,uri).setPackage(selected))) selected
+            else return "Could not open WhatsApp."
+        if (allowDirect) {
+            val svc = PanduAccessibilityService.instance
+            if (svc != null && svc.requestWhatsAppCall(pkg,recipientLabel.ifBlank { recipient.displayName },number,video))
+                return "WhatsApp $type call requested; connection not verified."
+        }
+        return "WhatsApp chat opened. Tap the $type call button."
+    }
+
+    suspend fun openWhatsAppDelete(target: String,recipientLabel: String,everyone: Boolean): String {
+        val mode = if(everyone) "Delete for everyone" else "Delete for me"
+        val svc = PanduAccessibilityService.instance ?: return "Accessibility Automation Service is OFF."
+        if (target.isBlank()) return svc.openSelectedWhatsAppDelete(mode)
+        val number = whatsappNumber(target) ?: return "Contact missing or ambiguous."
+        val uri = Uri.parse("https://api.whatsapp.com/send").buildUpon().appendQueryParameter("phone",number).build()
+        val pkg = when {
+            startNative(Intent(Intent.ACTION_VIEW,uri).setPackage("com.whatsapp")) -> "com.whatsapp"
+            startNative(Intent(Intent.ACTION_VIEW,uri).setPackage("com.whatsapp.w4b")) -> "com.whatsapp.w4b"
+            else -> return "Could not open WhatsApp."
+        }
+        // WhatsApp may restore a scrolled-up chat; do not guess that its last visible
+        // bubble is the intended message. Open the exact chat and native deletion UI.
+        return if (svc.waitForWhatsAppChat(pkg,recipientLabel,number))
+            "Select the message in this chat, then choose $mode."
+        else "WhatsApp chat requested. Select the intended message, then choose $mode."
+    }
+
+    fun openSystemSetting(section: String): String {
+        val action = when (section.lowercase()) {
+            "wifi", "wi-fi" -> Settings.ACTION_WIFI_SETTINGS
+            "internet" -> Settings.ACTION_WIRELESS_SETTINGS
+            "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
+            "brightness", "display" -> Settings.ACTION_DISPLAY_SETTINGS
+            "sound", "volume", "dnd" -> Settings.ACTION_SOUND_SETTINGS
+            "battery" -> Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS
+            "accessibility" -> Settings.ACTION_ACCESSIBILITY_SETTINGS
+            else -> Settings.ACTION_SETTINGS
+        }
+        context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return "Opened $section settings."
     }
 }

@@ -1,0 +1,43 @@
+package com.example.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.ui.theme.OmegaColors
+
+@Composable
+internal fun OfflineHdVoiceSettings(uiState: PanduUiState, viewModel: PanduViewModel) {
+    val context = LocalContext.current
+    var note by remember { mutableStateOf("") }
+    val s = uiState.settings
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Command Reply Audio", color = OmegaColors.IceWhite, fontSize = 16.sp)
+        Text("Gemini voice · installed Android fallback", color = OmegaColors.EmeraldLive, fontSize = 13.sp)
+        Text("Offline Telugu availability depends on the installed Android speech engine and local voice data.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        Text(uiState.ttsStatusNote, color = OmegaColors.NeonCyan, fontSize = 12.sp)
+        OutlinedButton(onClick = {
+            runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS)) }
+                .onFailure { note = "Open Android Settings → Languages & input → Voice input." }
+        }, modifier = Modifier.fillMaxWidth()) { Text("Android speech settings (system)") }
+        OutlinedButton(onClick = {
+            runCatching { context.startActivity(android.content.Intent(android.speech.tts.TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)) }
+                .onFailure { note = "Open Android Settings → Text-to-speech output → Install voice data." }
+        }, modifier = Modifier.fillMaxWidth()) { Text("Install Android voice data") }
+        Row {
+            Text("Prefer offline voice", color = OmegaColors.IceWhite, modifier = Modifier.weight(1f))
+            Switch(checked = s.offlineVoicePreferred, onCheckedChange = { checked -> viewModel.updateSettings { it.copy(offlineVoicePreferred = checked) } }, colors = com.example.ui.theme.omegaSwitchColors())
+        }
+        OutlinedButton(onClick = { viewModel.previewOfflineVoice(true) }, modifier = Modifier.fillMaxWidth()) { Text("Test offline Telugu") }
+        OutlinedButton(onClick = { viewModel.previewOfflineVoice(false) }, modifier = Modifier.fillMaxWidth()) { Text("Test offline English") }
+    }
+    Text("Cloud audio consent is required for Gemini command reply speech.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+    OutlinedButton(onClick = { viewModel.openSettingsPage(1) }, modifier = Modifier.fillMaxWidth()) { Text("Voice & Language settings") }
+    if (note.isNotBlank()) Text(note, color = OmegaColors.NeonCyan, fontSize = 12.sp)
+    Text(uiState.ttsStatusNote, color = OmegaColors.MutedSlate, fontSize = 11.sp)
+    Text("Voice quality and language availability depend on your installed Android speech engine.", color = OmegaColors.MutedSlate, fontSize = 10.sp)
+}
+

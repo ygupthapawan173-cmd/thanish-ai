@@ -1,0 +1,119 @@
+package com.example.voice
+
+/** Shared bounded recovery rules for PCM capture and wake confidence. */
+internal object AudioCapturePolicy {
+    // Three seconds of PCM while a consented speech session connects; never persisted.
+    const val PRECONNECT_SECONDS = 3
+    fun speechEnergy(rms: Double, floor: Double): Boolean = rms.isFinite() && floor.isFinite() && rms > maxOf(90.0, floor * 1.65)
+    fun nextNoiseFloor(rms: Double, floor: Double): Double = if (rms.isFinite()) (floor * 0.95 + rms * 0.05).coerceIn(20.0, 600.0) else floor
+    const val MAX_EMPTY_READS = 100
+    const val EMPTY_READ_DELAY_MS = 20L
+    // Standby silence is normal. Recover only a recorder that stops delivering PCM.
+    const val WAKE_PCM_STALL_MS = 8_000L
+    fun wakeCaptureStalled(lastReadAtMs: Long, now: Long): Boolean =
+        lastReadAtMs > 0L && now >= lastReadAtMs && now - lastReadAtMs >= WAKE_PCM_STALL_MS
+    fun validPcmRead(read: Int, capacity: Int) = read > 0 && read <= capacity && read % 2 == 0
+    fun emptyReadLimit(count: Int) = count >= MAX_EMPTY_READS
+    fun wakeThreshold(sensitivity: Float): Double {
+        val safe = if (sensitivity.isFinite()) sensitivity.coerceIn(0.2f, 1f) else 0.5f
+        return (0.85 - 0.35 * safe.toDouble()).coerceIn(0.5, 0.8)
+    }
+    fun confidenceAccepted(confidence: Double, threshold: Double) =
+        confidence.isFinite() && threshold.isFinite() && confidence in 0.0..1.0 && threshold in 0.0..1.0 && confidence >= threshold
+    // Vosk word confidence is meaningful only for a finalized hypothesis.
+    fun acceptsFinalJarvisWord(final: Boolean, confidence: Double) =
+        final && confidenceAccepted(confidence, 0.70)
+    // Recovered Elite CAM grammar and confidence thresholds. Reject partial hypotheses
+    // and unknown words rather than executing on an unverified partial wake.
+    val eliteWakePhrases = listOf("jarvis", "hey jarvis", "hi jarvis", "hello jarvis",
+        "ok jarvis", "okay jarvis", "wake up jarvis", "sun jarvis", "suno jarvis", "jarvis jarvis")
+    fun acceptsEliteWake(final: Boolean, phrase: String, words: List<Pair<String, Double>>): Boolean {
+        val normalized = phrase.trim().lowercase(java.util.Locale.ROOT)
+        if (!final || normalized !in eliteWakePhrases || words.isEmpty()) return false
+        if (words.joinToString(" ") { it.first.lowercase(java.util.Locale.ROOT) } != normalized) return false
+        if (words.any { !confidenceAccepted(it.second, 0.0) }) return false
+        val jarvis = words.filter { it.first.equals("jarvis", true) }.maxOfOrNull { it.second } ?: return false
+        return acceptsFinalJarvisWord(true, jarvis) &&
+            words.map { it.second }.average() >= if (words.size == 1) 0.75 else 0.65
+    }
+    // English custom phrases depend on the bundled model vocabulary. Telugu conversation is handled after wake.
+    fun normalizeCustomWake(raw: String): String {
+        val normalized = java.text.Normalizer.normalize(raw.trim().lowercase(java.util.Locale.ROOT), java.text.Normalizer.Form.NFC).replace(Regex("\\s+"), " ")
+        if (normalized.length !in 5..48) return ""
+        return normalized.takeIf { Regex("[a-z]{2,16}(?: [a-z]{2,16}){1,3}").matches(it) }.orEmpty()
+    }
+    const val FRIDAY_WAKE_PHRASE = "hey friday"
+    fun acceptsFridayWake(final: Boolean, phrase: String, words: List<Pair<String, Double>>): Boolean =
+        phrase.trim().equals(FRIDAY_WAKE_PHRASE, ignoreCase = true) &&
+            acceptsConfiguredWake(final, phrase, words, FRIDAY_WAKE_PHRASE)
+
+    fun acceptsConfiguredWake(final: Boolean, phrase: String, words: List<Pair<String, Double>>, custom: String): Boolean {
+        if (acceptsEliteWake(final, phrase, words)) return true
+        val selected = normalizeCustomWake(custom)
+        val normalized = phrase.trim().lowercase(java.util.Locale.ROOT)
+        if (!final || selected.isBlank() || normalized != selected || words.size !in 2..4) return false
+        if (words.joinToString(" ") { it.first.lowercase(java.util.Locale.ROOT) } != selected) return false
+        return words.all { confidenceAccepted(it.second, 0.70) } && words.map { it.second }.average() >= 0.80
+    }
+    fun ownerWakeAllowed(filterEnabled: Boolean, verified: Boolean) = !filterEnabled || verified
+}
+
+/** Capture-thread-only FIFO. Bounded memory, chronological frames, no disk or retained audio. */
+internal class PreconnectPcmBuffer(private val maxBytes: Int) {
+    private val frames = ArrayDeque<ByteArray>()
+    private var bytes = 0
+    fun offer(pcm: ByteArray, count: Int) {
+        if (!AudioCapturePolicy.validPcmRead(count, pcm.size) || count > maxBytes) return
+        while (bytes + count > maxBytes && frames.isNotEmpty()) bytes -= frames.removeFirst().size
+        frames.addLast(pcm.copyOf(count))
+        bytes += count
+    }
+    fun clear() { frames.clear(); bytes = 0 }
+    fun drain(send: (ByteArray) -> Boolean): Boolean {
+        while (frames.isNotEmpty()) {
+            val frame = frames.removeFirst()
+            bytes -= frame.size
+            if (!send(frame)) { frames.clear(); bytes = 0; return false }
+        }
+        return true
+    }
+}
+
+// Capture-thread-only buffer for a fresh speech burst during a blocking tool.
+// Keep the input gate closed until the response, never persist or retry a tool.
+internal class DeferredToolPcmBuffer(maxBytes: Int = 96_000) {
+    private val queue = PreconnectPcmBuffer(maxBytes)
+    private var epoch = Long.MIN_VALUE
+    private var quietSamples = 0
+    private var lastSpeechAt = -1L
+    private var capturing = false
+
+    fun clear() {
+        queue.clear()
+        epoch = Long.MIN_VALUE
+        quietSamples = 0
+        lastSpeechAt = -1L
+        capturing = false
+    }
+
+    fun offer(pcm: ByteArray, count: Int, rms: Float, now: Long, turnEpoch: Long) {
+        if (!AudioCapturePolicy.validPcmRead(count, pcm.size) || !rms.isFinite()) return
+        if (epoch != turnEpoch) {
+            clear()
+            epoch = turnEpoch
+        }
+        if (rms <= 150f) {
+            quietSamples = (quietSamples + count / 2).coerceAtMost(3200)
+        } else {
+            if (quietSamples >= 3200) capturing = true
+            quietSamples = 0
+            if (capturing) lastSpeechAt = now
+        }
+        if (capturing) queue.offer(pcm, count)
+    }
+
+    fun drain(now: Long, turnEpoch: Long, send: (ByteArray) -> Boolean): Boolean {
+        val recent = capturing && epoch == turnEpoch && lastSpeechAt >= 0L && now - lastSpeechAt in 0L..2500L
+        return try { !recent || queue.drain(send) } finally { clear() }
+    }
+}

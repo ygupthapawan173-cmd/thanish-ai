@@ -1,0 +1,279 @@
+import importlib.util
+import pathlib
+import unittest
+import subprocess
+import tempfile
+from unittest.mock import patch
+spec=importlib.util.spec_from_file_location("qa_recovery",pathlib.Path(__file__).with_name("qa-recovery-policy.py"))
+m=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+class RecoveryPolicyTest(unittest.TestCase):
+    def test_discovery_restricts_models_and_generation_methods(self):
+        catalog = {"models": [
+            {"name": "models/gemini-2.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-3.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-2.5-pro", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-3.1-flash-lite", "supportedGenerationMethods": ["embedContent"]},
+            None]}
+        self.assertEqual(m.proposal_model_queue(catalog), ("gemini-3.5-flash-lite", "gemini-2.5-flash-lite"))
+        self.assertEqual(m.proposal_model_queue({"models": []}), ())
+        with self.assertRaises(ValueError):
+            m.proposal_model_queue({"models": "invalid"})
+
+    def test_provider_response_is_complete_structured_and_cost_checked(self):
+        gateway = {"choices": [{"finish_reason": "stop", "message": {"content": '{"review":"ok"}'}}], "usage": {"cost": 0}}
+        self.assertEqual(m.parse_proposal_response(gateway, True), {"review": "ok"})
+        gateway["usage"]["cost"] = 0.01
+        with self.assertRaises(RuntimeError):
+            m.parse_proposal_response(gateway, True)
+        self.assertIsNone(m.parse_proposal_response({"choices": []}, True))
+        gemini = {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"thought": True, "text": "hidden"}, {"text": '{"review":"ok"}'}]}}]}
+        self.assertEqual(m.parse_proposal_response(gemini, False), {"review": "ok"})
+        gemini["candidates"][0]["finishReason"] = "MAX_TOKENS"
+        self.assertIsNone(m.parse_proposal_response(gemini, False))
+        self.assertIsNone(m.parse_proposal_response(None, False))
+
+    def test_proposal_queue_cannot_select_unapproved_model(self):
+        source = {m.REPAIR_FILE: "package com.example.ai\n"}
+        with self.assertRaises(ValueError):
+            m.refine_proposal(source, lambda *args: None, lambda patch: True, models=("gemini-2.5-pro",))
+
+    def test_provider_failure_actions_are_bounded(self):
+        for status in (400, 401, 403, 404, 408, 422, 429, 500, 502, 503, 504, 0):
+            self.assertEqual(m.proposal_failure_action("Gemini", status, True), "gateway")
+            self.assertEqual(m.proposal_failure_action("LLM Gateway", status, True), "stop")
+        for status in (401, 403, 429, 0):
+            self.assertEqual(m.proposal_failure_action("Gemini", status, False), "stop")
+        self.assertEqual(m.proposal_failure_action("Gemini", 400, False), "alternate")
+        self.assertEqual(m.proposal_failure_action("Gemini", 418, True), "stop")
+
+    def test_repository_overview_is_bounded_and_read_only(self):
+        path = "app/src/main/java/com/example/ai/PanduAiRepository.kt"
+        sample = {"path": path, "source": "590: test", "first_line": 590, "last_line": 590, "total_lines": 600}
+        listing = (path + "\0../secret.kt\0.github/workflows/build-apk.yml\0").encode()
+        with patch.object(m.subprocess, "check_output", return_value=listing), patch.object(m, "review_source_excerpt", return_value=sample):
+            result = m.repository_review_context()
+        self.assertEqual(result["indexed_paths"], [path])
+        self.assertEqual(result["indexed_file_count"], 1)
+        self.assertLessEqual(len(result["excerpts"]), 5)
+        self.assertFalse(m.checked_paths([path]))
+
+    def test_torch_review_related_sources_do_not_expand_patch_scope(self):
+        path = "app/src/main/java/com/example/control/DeviceActionExecutor.kt:377"
+        related = m.related_review_specs(path)
+        self.assertEqual(len(related), 3)
+        self.assertIn("app/src/main/java/com/example/control/PhoneControlManager.kt:96", related)
+        self.assertTrue(all(m.REVIEW_SPEC.fullmatch(spec) for spec in related))
+        self.assertFalse(m.checked_paths([path.split(":")[0]]))
+        self.assertEqual(m.related_review_specs("../private.kt"), [])
+        self.assertEqual(m.related_review_specs("app/src/main/java/com/example/voice/MicLease.kt:10"), [])
+    def test_quota_is_not_code_error(self):
+        self.assertEqual(m.classify("provider-api","Gemini Telugu TTS FAIL HTTP 429"),"provider_credentials_billing_or_quota")
+    def test_failed_acceptance_is_never_retried_alone(self):
+        self.assertEqual(m.decision([{"category":"acceptance_evidence_required"}]),"report")
+    def test_retry_only_transient(self):
+        self.assertEqual(m.classify("build-and-verify","temporary failure in name resolution"),"transient_infrastructure")
+        self.assertEqual(m.decision([{"category":"transient_infrastructure"}]),"retry")
+        self.assertEqual(m.decision([{"category":"transient_infrastructure"},{"category":"regression_needs_diagnosis"}]),"report")
+    def test_retry_is_single_attempt_and_strictly_transient(self):
+        transient = {"category": "transient_infrastructure"}
+        self.assertTrue(m.retry_eligible([transient], 1))
+        self.assertFalse(m.retry_eligible([transient], 2))
+        self.assertFalse(m.retry_eligible([transient], None))
+        self.assertFalse(m.retry_eligible([], 1))
+        for category in ("bounded_source_repair", "provider_credentials_billing_or_quota",
+                         "signing_or_security_blocker", "logs_unavailable", "acceptance_evidence_required"):
+            self.assertFalse(m.retry_eligible([transient, {"category": category}], 1))
+
+    def test_security_failure_precedes_compiler_proposal(self):
+        log = "e: file:///runner/app/src/main/java/com/example/ai/FinancialPulseEngine.kt:12:4 error\nSigning certificate mismatch"
+        self.assertEqual(m.classify("build", log), "signing_or_security_blocker")
+
+    def test_assertion_not_transient(self):
+        self.assertEqual(m.classify("build-and-verify","AssertionError: device offline"),"technical_failure_needs_diagnosis")
+    def test_explicit_compiler_failure(self):
+        self.assertEqual(m.classify("build-and-verify","e: file:///x/app/src/main/java/com/example/voice/PreloadedAckPlayer.kt:12: unresolved"),"bounded_source_repair")
+    def test_signature_failure(self):
+        self.assertEqual(m.classify("build-and-verify","Signing certificate mismatch"),"signing_or_security_blocker")
+
+    def test_actual_apk_build_compiler_diagnosis(self):
+        log = "e: file:///runner/app/src/main/java/com/example/ai/FinancialPulseEngine.kt:12:4 Unresolved reference hidden"
+        self.assertEqual(m.classify("build", log), "bounded_source_repair")
+        locations = m.compiler_locations(log)
+        self.assertEqual(locations, [(m.REPAIR_FILE, 12, 4)])
+        task = m.repair_task([{"category": "bounded_source_repair", "locations": locations}])
+        self.assertIn("12:4", task)
+        self.assertNotIn("hidden", task)
+
+    def test_protected_and_mixed_failures_cannot_propose(self):
+        good = {"category": "bounded_source_repair", "locations": [(m.REPAIR_FILE, 3, 2)]}
+        protected = {"category": "bounded_source_repair", "locations": [("app/src/main/java/com/example/voice/MicLease.kt", 3, 2)]}
+        self.assertEqual(m.repair_task([protected]), "")
+        self.assertEqual(m.repair_task([good, protected]), "")
+        self.assertEqual(m.repair_task([good, {"category": "provider_credentials_billing_or_quota", "locations": []}]), "")
+        self.assertEqual(m.repair_task([{"category": "bounded_source_repair", "locations": []}]), "")
+        self.assertEqual(m.classify("build", "HTTP 429"), "provider_credentials_billing_or_quota")
+
+    def test_read_only_diagnosis_includes_test_and_protected_sources(self):
+        protected = "app/src/main/java/com/example/voice/MicLease.kt"
+        test = "app/src/test/java/com/example/ExampleTest.kt"
+        log = f"e: file:///runner/{protected}:12:4 private message\ne: file:///runner/{test}:9: more private text"
+        locations = m.compiler_locations(log)
+        self.assertEqual(locations, [(protected, 12, 4), (test, 9, 0)])
+        rows = [{"category": m.classify("build", log), "locations": locations}]
+        self.assertEqual(m.repair_disposition(rows), "protected_or_out_of_scope_source_review")
+        self.assertEqual(m.repair_task(rows), "")
+        self.assertEqual(m.repair_disposition([{"category": "bounded_source_repair", "locations": [(m.REPAIR_FILE, 3, 0)]}]), "insufficient_or_mixed_source_evidence")
+        self.assertEqual(m.repair_disposition([{"category": "bounded_source_repair", "locations": [(m.REPAIR_FILE, 3, 1)]}]), "owner_reviewed_utility_proposal")
+
+    def test_multi_file_scope_and_candidate(self):
+        second = "app/src/main/java/com/example/ai/OfflineUnitConverter.kt"
+        self.assertTrue(m.checked_paths([m.REPAIR_FILE, second]))
+        self.assertFalse(m.checked_paths([m.REPAIR_FILE, m.REPAIR_FILE]))
+        self.assertFalse(m.checked_paths(["app/src/main/java/com/example/voice/MicLease.kt"]))
+        rows = [{"category": "bounded_source_repair", "locations": [(m.REPAIR_FILE, 2, 1), (second, 3, 1)]}]
+        self.assertIn("OfflineUnitConverter.kt:3:1", m.repair_task(rows))
+        old = "package com.example.ai\n\ninternal object Example { val x = 1 }\n"
+        new = old.replace("= 1", "= 2")
+        sources = {m.REPAIR_FILE: old, second: old}
+        self.assertEqual(m.candidate_sources({"files": {m.REPAIR_FILE: new, second: new}}, sources), {m.REPAIR_FILE: new, second: new})
+        with self.assertRaises(ValueError):
+            m.candidate_sources({"files": {"MicLease.kt": new}}, sources)
+        with self.assertRaises(ValueError):
+            m.candidate_sources({"files": {m.REPAIR_FILE: old}}, sources)
+        with self.assertRaises(ValueError):
+            m.candidate_sources({"files": {m.REPAIR_FILE: new.replace("internal object", "import java.io.File\ninternal object")}}, sources)
+        self.assertEqual(m.severity("signing_or_security_blocker"), "critical")
+        self.assertEqual(m.severity("bounded_source_repair"), "high")
+
+    def test_bounded_proposal_refinement_and_receipt(self):
+        old = "package com.example.ai\n\ninternal object Example { val x = 1 }\n"
+        new = old.replace("= 1", "= 2")
+        source = {m.REPAIR_FILE: old}
+        candidate = {"files": {m.REPAIR_FILE: new}}
+        calls = []
+        def request(model, feedback):
+            calls.append((model, feedback))
+            return None if len(calls) == 1 else candidate
+        result = m.refine_proposal(source, request, lambda patch: True)
+        self.assertEqual(result["attempts"], 2)
+        self.assertEqual(result["paths"], [m.REPAIR_FILE])
+        self.assertEqual(result["patch_sha256"], m.hashlib.sha256(result["patch"].encode()).hexdigest())
+        self.assertTrue(calls[1][1])
+        self.assertEqual(source[m.REPAIR_FILE], old)
+
+    def test_free_coding_network_route_retains_patch_validation(self):
+        old = "package com.example.ai\n\ninternal object Example { val x = 1 }\n"
+        source = {m.REPAIR_FILE: old}
+        candidate = {"files": {m.REPAIR_FILE: old.replace("= 1", "= 2")}}
+        result = m.refine_proposal(source, lambda route, feedback: candidate, lambda patch: True,
+                                   models=("free-coding-network",))
+        self.assertEqual(result["model"], "free-coding-network")
+        self.assertEqual(result["paths"], [m.REPAIR_FILE])
+
+    def test_refinement_stops_on_abstention_quota_or_invalid_candidate(self):
+        from unittest.mock import Mock
+        old = "package com.example.ai\n\ninternal object Example { val x = 1 }\n"
+        source = {m.REPAIR_FILE: old}
+        request = Mock(return_value={"files": {m.REPAIR_FILE: "bad"}})
+        with self.assertRaises(ValueError):
+            m.refine_proposal(source, request, lambda patch: True)
+        self.assertEqual(request.call_count, 3)
+        request = Mock(return_value={"files": {}})
+        with self.assertRaises(ValueError):
+            m.refine_proposal(source, request, lambda patch: True)
+        self.assertEqual(request.call_count, 1)
+        request = Mock(side_effect=RuntimeError("quota"))
+        with self.assertRaises(RuntimeError):
+            m.refine_proposal(source, request, lambda patch: True)
+        self.assertEqual(request.call_count, 1)
+
+    def test_refinement_fallback_is_bounded_and_check_only(self):
+        from unittest.mock import Mock
+        old = "package com.example.ai\n\ninternal object Example { val x = 1 }\n"
+        source = {m.REPAIR_FILE: old}
+        candidate = {"files": {m.REPAIR_FILE: old.replace("= 1", "= 2")}}
+        request = Mock(side_effect=[m.ProposalUnavailable(), candidate])
+        check = Mock(return_value=True)
+        result = m.refine_proposal(source, request, check)
+        self.assertEqual(result["attempts"], 2)
+        self.assertEqual(result["model"], "gemini-3.1-flash-lite")
+        check.assert_called_once()
+        request = Mock(side_effect=m.ProposalUnavailable())
+        with self.assertRaises(ValueError):
+            m.refine_proposal(source, request, check)
+        self.assertEqual(request.call_count, 2)
+
+    def test_read_only_review_scope_and_response(self):
+        path = "app/src/main/java/com/example/voice/MicLease.kt"
+        listing = ("100644 blob " + "a"*40 + "\t" + path + "\0").encode()
+        data = b"package com.example.voice\n" + b"// source line\n"*180
+        with patch.object(m.subprocess, "check_output", side_effect=[listing, data]):
+            excerpt = m.review_source_excerpt(path + ":100")
+            self.assertEqual(excerpt["first_line"], 20)
+            self.assertEqual(excerpt["last_line"], 180)
+            self.assertEqual(excerpt["total_lines"], 181)
+        for invalid in ("../secret.kt", ".github/workflows/build-apk.yml", path + ":0", path + ":1:2"):
+            with self.assertRaises(ValueError):
+                m.review_source_excerpt(invalid)
+        with patch.object(m.subprocess, "check_output", side_effect=[listing, b"AIza" + b"A"*35]):
+            with self.assertRaises(ValueError):
+                m.review_source_excerpt(path)
+        with self.assertRaises(ValueError):
+            m.validated_review({"files": {path: "replacement"}})
+        self.assertEqual(m.validated_review({"review": "Inspect null handling."}), "Inspect null handling.")
+        self.assertFalse(m.checked_paths([path]))
+
+    def test_real_git_patch_and_reverse_contract(self):
+        # No provider, credentials, network, or production checkout required.
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            def git(*args):
+                return subprocess.check_output(["git", "-C", directory, *args], stderr=subprocess.STDOUT)
+            git("init", "-q")
+            git("config", "user.name", "QA fixture")
+            git("config", "user.email", "qa@example.invalid")
+            old = "package com.example.ai\n\ninternal object Example { val x = 1 }\n"
+            allowed = sorted(m.REPAIR_FILES)
+            for rel in allowed + ["ci/qa-recovery-policy.py"]:
+                path = root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(old, encoding="utf-8")
+            git("add", ".")
+            git("commit", "-qm", "fixture")
+            baseline = git("rev-parse", "HEAD").strip()
+            for rel in allowed:
+                (root / rel).write_text(old.replace("= 1", "= 2"), encoding="utf-8")
+            git("add", *allowed)
+            diff = git("diff", "--cached", "--binary")
+            git("reset", "--hard", baseline.decode())
+            patch_file = root / "candidate.diff"
+            patch_file.write_bytes(diff)
+            git("apply", "--check", "--index", str(patch_file))
+            git("apply", "--index", str(patch_file))
+            original = subprocess.check_output
+            original_run = subprocess.run
+            def scoped_out(args, **kwargs):
+                return original(args, cwd=directory, **kwargs)
+            def scoped_run(args, **kwargs):
+                kwargs.setdefault("cwd", directory)
+                return original_run(args, **kwargs)
+            with patch.object(m.subprocess, "check_output", scoped_out), patch.object(m.subprocess, "run", scoped_run):
+                self.assertEqual(sorted(m.validate_staged()), allowed)
+                (root / "ci/qa-recovery-policy.py").write_text("tampered\n", encoding="utf-8")
+                original(["git", "-C", directory, "add", "ci/qa-recovery-policy.py"])
+                with self.assertRaises(SystemExit):
+                    m.validate_staged()
+                original(["git", "-C", directory, "restore", "--staged", "--worktree", "ci/qa-recovery-policy.py"])
+                (root / allowed[0]).write_text(old.replace("internal object", "import java.io.File\ninternal object"), encoding="utf-8")
+                original(["git", "-C", directory, "add", allowed[0]])
+                with self.assertRaises(SystemExit):
+                    m.validate_staged()
+            git("reset", "--hard", baseline.decode())
+            git("apply", "--index", str(patch_file))
+            git("commit", "-qm", "verified fixture")
+            reverse = git("diff", "HEAD", "HEAD^", "--", *allowed)
+            patch_file.write_bytes(reverse)
+            git("apply", "--check", "--index", str(patch_file))
+            git("apply", "--index", str(patch_file))
+            self.assertEqual(git("write-tree").strip(), git("rev-parse", baseline.decode() + "^{tree}").strip())
