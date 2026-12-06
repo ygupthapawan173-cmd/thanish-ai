@@ -7,13 +7,16 @@ class V1000LocalCapabilitiesTest {
     @Test fun inventoryReportsReadinessHonestlyAndRecognizesRequests() {
         val manifest = JarvisCapabilityManifest
         assertEquals(10, manifest.modules.size)
-        assertEquals(listOf(10, 11, 10, 10, 10, 11, 10, 10, 13, 10), manifest.modules.map { it.capabilities.size })
+        assertEquals(listOf(10, 11, 10, 10, 10, 11, 10, 10, 14, 10), manifest.modules.map { it.capabilities.size })
         val all = manifest.modules.flatMap { it.capabilities }
-        assertEquals(105, all.size)
+        assertEquals(106, all.size)
         assertEquals(33, all.count { it.status == JarvisCapabilityManifest.Status.IMPLEMENTED })
-        assertEquals(62, all.count { it.status == JarvisCapabilityManifest.Status.CONDITIONAL })
+        assertEquals(63, all.count { it.status == JarvisCapabilityManifest.Status.CONDITIONAL })
         assertEquals(JarvisCapabilityManifest.Status.CONDITIONAL,
             all.single { it.name == "Public source index and read-only voice review" }.status)
+        listOf("Owner-authorized feature execution queue", "Bounded core-module repair", "Local daily Telugu reports").forEach { name ->
+            assertEquals(name, JarvisCapabilityManifest.Status.CONDITIONAL, all.single { it.name == name }.status)
+        }
         assertEquals(10, all.count { it.status == JarvisCapabilityManifest.Status.PLANNED })
         listOf("what features do you have", "list your capabilities", "నీలో ఏమేమి ఫీచర్లు ఉన్నాయి",
             "నువ్వు ఏమేమి చేయగలవు", "Hey Jarvis, what can you do?", "nee features cheppu").forEach {

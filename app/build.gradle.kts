@@ -10,7 +10,8 @@ val evoReportUrl = (System.getenv("EVO_REPORT_URL")
     ?: (project.findProperty("EVO_REPORT_URL") as String?)
     ?: "").trim()
 // One monotonic V1000 version per workflow run; reruns keep the same code.
-val finalRunNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: System.getenv("JARVIS_FINAL_RUN_NUMBER") ?: "1").let { raw ->
+// Local builds without CI metadata use the next integration build version.
+val finalRunNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: System.getenv("JARVIS_FINAL_RUN_NUMBER") ?: "473").let { raw ->
     require(raw.matches(Regex("[1-9][0-9]{0,9}"))) { "Invalid final QA run number" }
     raw.toLong().also { require(it <= 2099999000L) { "Android version code limit exceeded" } }
 }
