@@ -16,6 +16,11 @@ on:
         description: "Candidate task identifier"
         required: false
         default: "manual-dispatch"
+      build_candidate:
+        description: "Assemble one non-production APK only after all required tests pass"
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
   group: jarvis-v1000-evo-${{ github.ref }}
@@ -63,6 +68,9 @@ jobs:
       - name: Verify Zero Gemini Coding Requests On Every Route
         run: python3 ci/check-coding-route-isolation.py
 
+      - name: Verify Level 6 SQL Guard
+        run: python3 ci/check-level6-sql.py
+
       - name: Run Security & Protected Voice/Mic Invariant Gate
         shell: bash
         run: |
@@ -99,20 +107,14 @@ jobs:
         run: |
           python3 -c "import tools.evo.supervisor, tools.evo.intelligence_engine, tools.evo.repair_engine, tools.evo.perf_gate, tools.evo.security_qa_gate, tools.evo.release_manager, tools.evo.daily_telugu_report, tools.evo.future_intelligence; print('ALL_8_MODULES_OK')"
 
-      - name: Run Stage-Specific Evolution Unit Tests
-        run: python3 -m unittest discover -s ci -p 'test_evo_*.py' -v
-
-      - name: Run Free Coding Network Tests
-        run: python3 -m unittest ci.test_coding_network ci.test_coding_ban_matrix -v
-
-      - name: Verify reviewed proposal policy
-        run: python3 -m unittest ci.test_qa_recovery_policy -v
+      - name: Run Complete Python Regression Suite
+        run: python3 -m unittest discover -s ci -p 'test_*.py' -v
 
       - name: Free Coding Provider Status (no live call without credentials)
         run: python3 -m tools.evo.coding_network --status
 
   # Independent required job: external provider outages must not prevent
-  # deterministic APK/unit tests from running. Failure still fails this workflow.
+  # deterministic Android compilation/unit tests from running. Failure still fails this workflow.
   live-coding-provider-verification:
     name: Live Free Coding Provider Verification
     needs: [source-and-security-guard, evo-module-self-test]
@@ -186,7 +188,7 @@ jobs:
           if-no-files-found: error
 
   build-and-unit-test:
-    name: Build Candidate APK & Run Unit Tests
+    name: Android Compilation, Unit Tests & Lint (No APK)
     needs: [source-and-security-guard, evo-module-self-test]
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -231,6 +233,42 @@ jobs:
           path: app/build/reports/lint-results-debug.*
           retention-days: 14
           if-no-files-found: ignore
+
+      - name: Test-only result
+        run: echo "Android compilation, unit tests and lint passed; APK assembly requires explicit final dispatch." >> "$GITHUB_STEP_SUMMARY"
+
+  assemble-final-candidate:
+    name: Assemble Final Candidate APK (Explicit Request Only)
+    if: github.event_name == 'workflow_dispatch' && inputs.build_candidate == true
+    needs: [source-and-security-guard, evo-module-self-test, live-coding-provider-verification, build-and-unit-test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout Candidate Commit
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Install Android SDK 36
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+            'platforms;android-36' 'build-tools;35.0.0' 'platform-tools'
+
+      - name: Provision Offline Wake Assets
+        run: |
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y ffmpeg; }
+          bash ci/provision-neural-wake.sh
 
       - name: Assemble Unsigned Candidate Debug APK
         run: gradle :app:assembleDebug --no-daemon --stacktrace
