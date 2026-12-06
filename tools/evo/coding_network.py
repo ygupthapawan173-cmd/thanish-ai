@@ -736,26 +736,40 @@ class CodingNetwork:
         if provider.requires_key and not self.credential(provider):
             return {"provider": provider.slug, "status": "NO_CREDENTIALS", "live": False}
         models = self.free_models(provider)
+        if not models and (not provider.requires_key or self.credential(provider)):
+            # Keyless providers (Kilo) must be discovered before they can be probed.
+            try:
+                self.discover_models(provider)
+            except (CodingBlocked, CodingDisabled) as exc:
+                return {"provider": provider.slug, "status": "NO_FREE_MODEL", "live": False, "detail": str(exc)[:160]}
+            except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+                return {"provider": provider.slug, "status": "PROBE_FAILED", "detail": type(exc).__name__, "live": False}
+            models = self.free_models(provider)
         if not models:
             return {"provider": provider.slug, "status": "NO_FREE_MODEL", "live": False}
-        try:
-            response = self._call(provider, models[0], "Reply with the single word OK.", "ping", 0.0, 8)
-        except urllib.error.HTTPError as exc:
+        last: Dict[str, object] = {"provider": provider.slug, "status": "PROBE_FAILED", "detail": "no free model answered", "live": False}
+        for model in models[:3]:
+            try:
+                response = self._call(provider, model, "Reply with the single word OK.", "ping", 0.0, 64)
+            except urllib.error.HTTPError as exc:
+                if exc.code in (401, 403):
+                    return {"provider": provider.slug, "status": "CREDENTIAL_REJECTED", "http_status": exc.code, "live": False}
+                # A stale/removed model id must not fail the whole provider probe.
+                last = {"provider": provider.slug, "status": "PROBE_FAILED", "http_status": exc.code, "live": False}
+                continue
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                return {"provider": provider.slug, "status": "PROBE_FAILED", "detail": type(exc).__name__, "live": False}
+            except ValueError as exc:
+                last = {"provider": provider.slug, "status": "PROBE_FAILED", "detail": str(exc)[:120], "live": False}
+                continue
             return {
                 "provider": provider.slug,
-                "status": "CREDENTIAL_REJECTED" if exc.code in (401, 403) else "PROBE_FAILED",
-                "http_status": exc.code,
-                "live": False,
+                "status": "LIVE_OK",
+                "live": True,
+                "model_used": response.model_used,
+                "latency_ms": response.latency_ms,
             }
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-            return {"provider": provider.slug, "status": "PROBE_FAILED", "detail": type(exc).__name__, "live": False}
-        return {
-            "provider": provider.slug,
-            "status": "LIVE_OK",
-            "live": True,
-            "model_used": response.model_used,
-            "latency_ms": response.latency_ms,
-        }
+        return last
 
     def probe_all(self) -> List[Dict[str, object]]:
         """Probe every automated provider that has credentials; never invent a result."""
@@ -812,7 +826,7 @@ def main() -> None:
             elif status == "MANUAL_ONLY":
                 print(f"::notice::{result['provider']} is manual-only.")
             elif status == "NO_FREE_MODEL":
-                print(f"::warning::{result['provider']} has no registered free model; run discovery before probing.")
+                print(f"::warning::{result['provider']} exposes no provably free model after discovery.")
             elif status == "CREDENTIAL_REJECTED":
                 print(f"::warning::{result['provider']} rejected its credential (HTTP {result.get('http_status')}).")
         if failures:

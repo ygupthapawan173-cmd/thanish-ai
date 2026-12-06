@@ -271,6 +271,21 @@ class NetworkRoutingTest(unittest.TestCase):
         self.assertIn("NO_CREDENTIALS", statuses)
         self.assertIn("PROBE_FAILED", statuses)
 
+    def test_probe_discovers_keyless_free_models_then_calls_live(self):
+        with mock.patch.dict(os.environ, {"KILO_API_KEY": "", "EVO_FREE_MODEL_ALLOWLIST": ""}):
+            transport = FakeTransport(
+                gets=[(200, {}, json.dumps({"data": [{"id": "paid/model"}, {"id": "z-ai/glm-5:free"}]}))],
+                posts=[chat_ok("OK", model="z-ai/glm-5:free")],
+            )
+            net = CodingNetwork(state_dir=Path(self.dir.name), transport=transport, clock=lambda: self.now)
+            result = net.probe(KILO)
+            self.assertEqual(result["status"], "LIVE_OK", result)
+            self.assertTrue(result["live"])
+            self.assertEqual(result["model_used"], "z-ai/glm-5:free")
+            self.assertEqual(len(transport.get_calls), 1)
+            self.assertIn("/models", transport.get_calls[0][0])
+            self.assertNotIn("authorization", {k.lower() for k in transport.get_calls[0][1]})
+
     def test_status_reports_zero_gemini_coding(self):
         status = self.network(FakeTransport()).status()
         self.assertFalse(status["gemini_coding_enabled"])
