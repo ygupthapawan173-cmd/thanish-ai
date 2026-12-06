@@ -7,6 +7,9 @@ class OmegaApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         CrashRecoveryHandler.install(this)
+        // Durable once-per-day Telugu report delivery through the verified speech pipeline.
+        runCatching { com.example.evo.TeluguReportScheduling.schedule(this) }
+            .onFailure { CrashRecoveryHandler.reportEngineFailure("Daily Telugu report scheduling", it) }
         com.example.data.ApiQuotaTracker.attach(com.example.data.PersistentApiTelemetry(this))
         com.example.data.ApiQuotaTracker.attachModelBudget(this)
         Thread({

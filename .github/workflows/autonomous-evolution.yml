@@ -1,0 +1,209 @@
+name: JARVIS V1000 Autonomous Evolution Candidate Gate
+
+on:
+  push:
+    branches:
+      - v113-autonomous-evolution
+      - v115-omega-brain
+  schedule:
+    # 03:30 UTC == 09:00 IST, the daily Telugu reporting window.
+    - cron: "30 3 * * *"
+  workflow_dispatch:
+    inputs:
+      task_id:
+        description: "Candidate task identifier"
+        required: false
+        default: "manual-dispatch"
+
+concurrency:
+  group: jarvis-v1000-evo-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  source-and-security-guard:
+    name: Independent Source & Security Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Refuse Protected Stable Branch
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == "refs/heads/v113-final-master-single-phase" ]]; then
+            echo "::error::The autonomous evolution gate must never run on the protected stable branch."
+            exit 1
+          fi
+
+      - name: Checkout Candidate Commit
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Provision Offline Wake Assets
+        run: |
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y ffmpeg; }
+          bash ci/provision-neural-wake.sh
+
+      - name: Verify Protected V113 Master Source Guard
+        run: python3 ci/check-v113-master-source.py
+
+      - name: Run Security & Protected Voice/Mic Invariant Gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git rev-parse --verify -q HEAD~1 >/dev/null; then
+            CHANGED=$(git diff --name-only HEAD~1 HEAD)
+            ADDED=$(git diff --name-only --diff-filter=A HEAD~1 HEAD)
+          else
+            CHANGED=$(git ls-files)
+            ADDED=$(git ls-files)
+          fi
+          printf '%s\n' "Changed: ${CHANGED//$'\n'/, }"
+          python3 -m tools.evo.security_qa_gate \
+            --repo-root . \
+            --changed-files "$CHANGED" \
+            --added-files "$ADDED"
+
+  evo-module-self-test:
+    name: Evolution Engine Module Verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Candidate Commit
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Smoke Test All 8 Evolution Modules
+        run: |
+          python3 -c "import tools.evo.supervisor, tools.evo.intelligence_engine, tools.evo.repair_engine, tools.evo.perf_gate, tools.evo.security_qa_gate, tools.evo.release_manager, tools.evo.daily_telugu_report, tools.evo.future_intelligence; print('ALL_8_MODULES_OK')"
+
+      - name: Run Stage-Specific Evolution Unit Tests
+        run: python3 -m unittest discover -s ci -p 'test_evo_*.py' -v
+
+      - name: Live Gemini Coding Adapter Probe (optional)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GEMINI_API_KEY}" ]; then
+            echo "::notice::GEMINI_API_KEY is not configured; live repair/feature generation remains credential-blocked."
+            exit 0
+          fi
+          python3 -m tools.evo.ai_adapter --probe
+
+  daily-telugu-report:
+    name: Daily Telugu Report (09:00 IST)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Candidate Commit
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Restore Evolution Memory
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/evo-state
+          key: evo-report-state-${{ github.run_id }}
+          restore-keys: |
+            evo-report-state-
+
+      - name: Emit Telugu Report Payload
+        run: |
+          set -euo pipefail
+          python3 -m tools.evo.daily_telugu_report \
+            --state-dir "$RUNNER_TEMP/evo-state" \
+            --emit --force \
+            --json-out "$RUNNER_TEMP/telugu_report.json"
+          python3 - <<'PY'
+          import json, os
+          payload = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "telugu_report.json"), encoding="utf-8"))
+          assert payload["spoken_telugu_text"].strip(), "empty Telugu text"
+          assert payload["voice_route"] == "JARVIS_V1000_VERIFIED_TTS_PIPELINE"
+          print("report_date_ist=", payload["date_ist"], "chars=", len(payload["spoken_telugu_text"]))
+          PY
+
+      - name: Upload Daily Report Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-daily-telugu-report-${{ github.run_id }}
+          path: ${{ runner.temp }}/telugu_report.json
+          retention-days: 14
+          if-no-files-found: error
+
+  build-and-unit-test:
+    name: Build Candidate APK & Run Unit Tests
+    needs: [source-and-security-guard, evo-module-self-test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout Candidate Commit
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Install Android SDK 36
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+            'platforms;android-36' 'build-tools;35.0.0' 'platform-tools'
+
+      - name: Provision Offline Wake Assets
+        run: |
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y ffmpeg; }
+          bash ci/provision-neural-wake.sh
+
+      - name: Run Unit Tests
+        run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Assemble Unsigned Candidate Debug APK
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Compute Candidate Checksum
+        run: |
+          python3 -m tools.evo.release_manager \
+            --repo-root . \
+            --apk-dir app/build/outputs/apk/debug \
+            --commit-sha "${{ github.sha }}" \
+            --state-file app/build/evo/v1000_candidate_manifest.json
+
+      - name: Upload Candidate Artifacts (Non-Production)
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-v1000-candidate-${{ github.sha }}
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            app/build/evo/v1000_candidate_manifest.json
+          retention-days: 14
+          if-no-files-found: error

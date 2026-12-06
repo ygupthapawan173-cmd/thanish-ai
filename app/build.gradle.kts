@@ -6,6 +6,10 @@ plugins {
 
 // API keys are entered on-device; never embed Gemini or GitHub secrets in APKs.
 val geminiApiKey = ""
+// Public HTTPS location of the daily Telugu report JSON. Never a credential.
+val evoReportUrl = (System.getenv("EVO_REPORT_URL")
+    ?: (project.findProperty("EVO_REPORT_URL") as String?)
+    ?: "").trim()
 // One monotonic V1000 version per workflow run; reruns keep the same code.
 val finalRunNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: System.getenv("JARVIS_FINAL_RUN_NUMBER") ?: "1").let { raw ->
     require(raw.matches(Regex("[1-9][0-9]{0,9}"))) { "Invalid final QA run number" }
@@ -33,6 +37,7 @@ android {
 
         buildConfigField("String", "SOURCE_COMMIT", "\"$sourceCommit\"")
         buildConfigField("String", "GEMINI_API_KEY", "\"$geminiApiKey\"")
+        buildConfigField("String", "EVO_REPORT_URL", "\"$evoReportUrl\"")
     }
 
     val ownerKeystorePath = System.getenv("RELEASE_KEYSTORE_PATH")?.trim().orEmpty()
