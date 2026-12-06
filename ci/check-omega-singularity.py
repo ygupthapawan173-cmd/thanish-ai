@@ -124,8 +124,9 @@ def check_gemini_coding(root: Path, report: Report) -> None:
     report.check("gemini_coding_disabled", '"gemini"' in network and "FORBIDDEN_MODEL_MARKERS" in network,
                  "Gemini model ids are rejected")
     report.check("paid_fallback_disabled", '"paid_fallback_enabled": False' in network)
-    adapter = read(root, "tools/evo/ai_adapter.py")
-    report.check("conversation_adapter_retained", "--probe" in adapter and "conversation" in adapter.lower())
+    report.check("legacy_gemini_coding_adapter_removed",
+                 not (root / "tools/evo/ai_adapter.py").exists(),
+                 "engineering routes must not ship a Gemini coding adapter")
 
 
 def check_protected(root: Path, report: Report, base: str) -> None:
@@ -149,6 +150,16 @@ def check_hardening(root: Path, report: Report) -> None:
     policy = read(root, "app/src/main/java/com/example/ai/CodingRequestPolicy.kt")
     report.check("android_gemini_coding_ban", "GEMINI_CODING_PROHIBITED = true" in policy,
                  "coding-request policy marker")
+    report.check("oversized_coding_guard", "text.length > 8_000" not in policy and "100_000" in policy,
+                 "large coding requests must not bypass the ban")
+    report.check("telugu_coding_guard", "teluguGeneration" in policy and "teluguSubject" in policy)
+    activity = read(root, "app/src/main/java/com/example/MainActivity.kt")
+    service = read(root, "app/src/main/java/com/example/omega/OnlineBackgroundVoiceService.kt")
+    wake_policy = read(root, "app/src/main/java/com/example/voice/HandsFreeWakePolicy.kt")
+    report.check("screen_lock_voice_continuity",
+                 "shouldPreserveVoiceAcrossLock" in activity and "foregroundVoiceContinues" in activity
+                 and "foregroundVoiceContinues" in service and "activeTurnSurvivesLock" in wake_policy,
+                 "authorized turn handed to the existing foreground service on lock")
     repository = read(root, "app/src/main/java/com/example/ai/PanduAiRepository.kt")
     report.check("coding_ban_enforced", "CodingRequestPolicy.isCodingRequest" in repository,
                  "repository routes coding away from Gemini")

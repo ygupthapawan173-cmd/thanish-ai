@@ -31,6 +31,7 @@ class MainActivity : ComponentActivity() {
     private var approvalDialog: AlertDialog? = null
     private var runtimePermissionPending: String? = null
     private var runtimePermissionResult: kotlinx.coroutines.CompletableDeferred<Boolean>? = null
+    private var voiceContinuesOnLock = false
     private val runtimePermissionLauncher = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
     ) { approved: Boolean ->
@@ -123,6 +124,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        voiceContinuesOnLock = false
         activeHost = WeakReference(this)
         AgentHudBus.setAppInForeground(true)
         viewModel.restoreWakeIfEnabled()
@@ -136,13 +138,22 @@ class MainActivity : ComponentActivity() {
         if (activeHost?.get() === this) activeHost = null
         approvalDialog?.dismiss()
         approvalDialog = null
-        viewModel.releaseForegroundVoice()
-        com.example.omega.OnlineBackgroundVoiceService.foregroundReleased()
+        // Screen lock during an authorized turn hands the session to the existing
+        // foreground microphone service instead of tearing it down.
+        val locked = getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked ||
+            !getSystemService(android.os.PowerManager::class.java).isInteractive
+        voiceContinuesOnLock = locked && viewModel.shouldPreserveVoiceAcrossLock()
+        if (voiceContinuesOnLock) {
+            com.example.omega.OnlineBackgroundVoiceService.foregroundVoiceContinues()
+        } else {
+            viewModel.releaseForegroundVoice()
+            com.example.omega.OnlineBackgroundVoiceService.foregroundReleased()
+        }
         super.onPause()
     }
 
     override fun onStop() {
-        com.example.omega.OnlineBackgroundVoiceService.foregroundReleased()
+        if (!voiceContinuesOnLock) com.example.omega.OnlineBackgroundVoiceService.foregroundReleased()
         super.onStop()
     }
 

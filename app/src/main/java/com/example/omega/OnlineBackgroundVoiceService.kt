@@ -191,6 +191,12 @@ class OnlineBackgroundVoiceService : Service() {
         )
     }
 
+    private fun onForegroundVoiceContinuing() {
+        if (!started || closed) return
+        // Keep the existing bounded wake CPU lease; never start a new capture session.
+        if (prefs.settings.value.screenLockWakeEnabled) holdWakeCpu()
+    }
+
     private fun resumeAfterForeground() {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             main.post { resumeAfterForeground() }
@@ -1163,6 +1169,11 @@ class OnlineBackgroundVoiceService : Service() {
 
         fun foregroundReleased() {
             instance?.resumeAfterForeground()
+        }
+
+        /** The activity paused only because the screen locked during an authorized turn. */
+        fun foregroundVoiceContinues() {
+            instance?.onForegroundVoiceContinuing()
         }
 
         fun stop(context: Context) {

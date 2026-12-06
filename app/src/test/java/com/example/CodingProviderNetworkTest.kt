@@ -105,6 +105,20 @@ class CodingProviderNetworkTest {
     }
 
     @Test
+    fun `oversized coding requests are still blocked`() {
+        assertTrue(CodingRequestPolicy.isCodingRequest("write a kotlin function " + "x".repeat(9_000)))
+        assertTrue(CodingRequestPolicy.isCodingRequest("x".repeat(110_000) + " write kotlin code"))
+        assertFalse(CodingRequestPolicy.isCodingRequest("x".repeat(9_000) + " how are you?"))
+    }
+
+    @Test
+    fun `Telugu and mixed coding requests are blocked`() {
+        assertTrue(CodingRequestPolicy.isCodingRequest("నాకు ఒక కోడ్ రాయి"))
+        assertTrue(CodingRequestPolicy.isCodingRequest("ఈ function ని fix చేయి"))
+        assertFalse(CodingRequestPolicy.isCodingRequest("ఈ రోజు వాతావరణం ఎలా ఉంది?"))
+    }
+
+    @Test
     fun `conversation review and release intents are not coding`() {
         assertFalse(CodingRequestPolicy.isCodingRequest("what is kotlin?"))
         assertFalse(CodingRequestPolicy.isCodingRequest("read your code and explain the wake pipeline"))

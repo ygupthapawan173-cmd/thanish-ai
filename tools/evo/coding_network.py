@@ -1,8 +1,8 @@
 """Provider-neutral free coding network: discovery, quota, health, fallback.
 
 This module is the single authorised coding path. Gemini is deliberately absent:
-conversation/voice keeps using :mod:`tools.evo.ai_adapter`, while every coding
-request is routed here. Only providers with a documented, official automation
+conversation/voice keeps its own pipeline, while every coding request is routed
+here. Only providers with a documented, official automation
 interface are contacted, and only models proven to be free are selectable.
 
 Nothing in this module purchases credits, bypasses rate limits, scrapes chat

@@ -4,22 +4,19 @@ Covers:
 - measurement-driven bounded performance optimization (never fabricated),
 - scheduler daemon bounds/failure tolerance and the independent watchdog,
 - durable queue recovery from a corrupt file,
-- live Gemini adapter routing/credential handling,
+- durable queue recovery and coding-network-only engineering routes,
 - gradle toolchain resolution and dated daily report emission.
 """
 
-import io
 import json
 import os
 import tempfile
 import time
 import unittest
-import urllib.error
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from tools.evo.ai_adapter import GeminiCodingAdapter
 from tools.evo.daily_telugu_report import EvolutionMemoryAndReporter
 from tools.evo.perf_optimizer import LEVER_INDEX, PerformanceOptimizer
 from tools.evo.repair_engine import AutonomousRepairEngine
@@ -282,110 +279,6 @@ class DurableQueueTest(unittest.TestCase):
         self.assertEqual(1, len(quarantined))
 
 
-class GeminiAdapterTest(unittest.TestCase):
-    def _response(self, text="OK"):
-        payload = json.dumps(
-            {
-                "candidates": [{"content": {"parts": [{"text": text}]}}],
-                "usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 1},
-            }
-        ).encode("utf-8")
-
-        class _Ctx:
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *_a):
-                return False
-
-            def read(self):
-                return payload
-
-        return _Ctx()
-
-    def test_probe_reports_missing_credentials_without_network(self):
-        adapter = GeminiCodingAdapter(api_key="")
-        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": ""}):
-            result = adapter.probe_live()
-        self.assertFalse(result["live"])
-        self.assertEqual("NO_CREDENTIALS", result["status"])
-
-    def test_api_key_travels_in_header_never_in_url(self):
-        # Assembled at runtime so the repository secret scanner sees no credential literal.
-        key = "test" + "-header-key"
-        adapter = GeminiCodingAdapter(api_key=key)
-        captured = {}
-
-        def fake_urlopen(request, timeout=60):
-            captured["url"] = request.full_url
-            captured["headers"] = {k.lower(): v for k, v in request.header_items()}
-            return self._response()
-
-        with mock.patch("tools.evo.ai_adapter.urllib.request.urlopen", fake_urlopen):
-            response = adapter.generate("system", "user")
-        self.assertEqual("OK", response.text)
-        self.assertNotIn(key, captured["url"])
-        self.assertEqual(key, captured["headers"].get("x-goog-api-key"))
-
-    def test_probe_surfaces_http_status_without_leaking_the_key(self):
-        key = "probe" + "-secret-key"
-        adapter = GeminiCodingAdapter(
-            api_key=key, primary_model="only-model", fallback_model="only-model"
-        )
-
-        def fake_urlopen(request, timeout=60):
-            raise urllib.error.HTTPError(
-                request.full_url, 404, "not found", None, io.BytesIO(b'{"error":"model not found"}')
-            )
-
-        with mock.patch("tools.evo.ai_adapter.urllib.request.urlopen", fake_urlopen), \
-                mock.patch("tools.evo.ai_adapter.time.sleep", lambda _s: None):
-            result = adapter.probe_live()
-        self.assertFalse(result["live"])
-        self.assertEqual(404, result["http_status"])
-        self.assertIn("model not found", result["detail"])
-        self.assertEqual([], result["available_models"])
-        self.assertNotIn(key, json.dumps(result))
-
-    def test_rejected_credential_is_distinguished_from_a_broken_integration(self):
-        adapter = GeminiCodingAdapter(
-            api_key="k", primary_model="only-model", fallback_model="only-model"
-        )
-
-        def fake_urlopen(request, timeout=60):
-            raise urllib.error.HTTPError(
-                request.full_url, 401, "unauthorized", None,
-                io.BytesIO(b'{"error":"API key not valid"}')
-            )
-
-        with mock.patch("tools.evo.ai_adapter.urllib.request.urlopen", fake_urlopen), \
-                mock.patch("tools.evo.ai_adapter.time.sleep", lambda _s: None):
-            result = adapter.probe_live()
-        self.assertEqual("CREDENTIAL_REJECTED", result["status"])
-        self.assertEqual(401, result["http_status"])
-
-    def test_rate_limit_falls_back_to_secondary_model(self):
-        adapter = GeminiCodingAdapter(
-            api_key="k", primary_model="primary-model", fallback_model="fallback-model"
-        )
-        calls = []
-
-        def fake_urlopen(request, timeout=60):
-            calls.append(request.full_url)
-            if "primary-model" in request.full_url:
-                raise urllib.error.HTTPError(request.full_url, 429, "rate", None, io.BytesIO(b""))
-            return self._response()
-
-        with mock.patch("tools.evo.ai_adapter.urllib.request.urlopen", fake_urlopen), \
-                mock.patch("tools.evo.ai_adapter.time.sleep", lambda _s: None):
-            response = adapter.generate("system", "user")
-        self.assertEqual("fallback-model", response.model_used)
-        # Primary is attempted twice (bounded retry), then the fallback model succeeds.
-        self.assertEqual(3, len(calls))
-        self.assertIn("primary-model", calls[0])
-        self.assertIn("fallback-model", calls[-1])
-
-
 class GradleAndReportTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -397,7 +290,7 @@ class GradleAndReportTest(unittest.TestCase):
 
     def _engine(self) -> AutonomousRepairEngine:
         intel = RepoIntelligenceEngine(repo_root=self.root, state_dir=self.root / "state")
-        return AutonomousRepairEngine(repo_root=self.root, intelligence=intel, adapter=GeminiCodingAdapter(api_key=""))
+        return AutonomousRepairEngine(repo_root=self.root, intelligence=intel)
 
     def test_falls_back_to_installed_gradle_without_wrapper(self):
         engine = self._engine()

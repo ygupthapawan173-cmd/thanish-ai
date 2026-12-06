@@ -30,22 +30,30 @@ object CodingRequestPolicy {
             "review your (?:code|source)|audit your (?:code|source)|your (?:codebase|architecture))\\b"
     )
     private val codeFence = Regex("```+\\s*(?:kotlin|java|python|javascript|typescript|sql|gradle|xml|json)?")
+    // Telugu and Telugu-English mixed coding requests must not slip through the English-only patterns.
+    private val teluguGeneration = Regex("(రాయి|రాయండి|రాయాలి|రాసి|సృష్టించు|సృష్టించండి|మార్చు|మార్చండి|ఫిక్స్|బాగుచేయి|ఇంప్లిమెంట్|జనరేట్)")
+    private val teluguSubject = Regex("(కోడ్|కోడింగ్|ఫంక్షన్|ప్రోగ్రామ్|బగ్|టెస్ట్|క్లాస్|మాడ్యూల్|స్క్రిప్ట్)")
 
     fun isCodingRequest(raw: String): Boolean {
         val text = raw.trim()
-        if (text.isEmpty() || text.length > 8_000) return false
-        val lower = text.lowercase(java.util.Locale.ROOT).replace(Regex("\\s+"), " ")
+        if (text.isEmpty()) return false
+        // Oversized messages are scanned end-to-end (head + tail beyond the bound) so a
+        // large coding request can never be silently forwarded to the conversation model.
+        val scanned = if (text.length <= 100_000) text
+            else text.take(50_000) + " " + text.takeLast(50_000)
+        val lower = scanned.lowercase(java.util.Locale.ROOT).replace(Regex("\\s+"), " ")
         // Release/update and read-only source review have their own verified routes.
         if (releaseOrReview.containsMatchIn(lower)) return false
         if (explicitCoding.containsMatchIn(lower)) return true
+        if (teluguGeneration.containsMatchIn(lower) && teluguSubject.containsMatchIn(lower)) return true
         if (codeFence.containsMatchIn(lower) && generationVerb.containsMatchIn(lower)) return true
         return generationVerb.containsMatchIn(lower) && codeSubject.containsMatchIn(lower)
     }
 
     fun refusal(languageTag: String): String =
         if (languageTag.startsWith("te")) {
-            "కోడింగ్ అభ్యర్థనలు Gemini కు పంపబడవు. ఇంజనీరింగ్ పని ఉచిత కోడింగ్ నెట్‌వర్క్ ద్వారా అధీకృత రన్నర్‌లో నిర్వహించబడుతుంది."
+            "కోడింగ్ అభ్యర్థనలు Gemini కు పంపబడవు. అధీకృత ఇంజనీరింగ్ పని ఉచిత కోడింగ్ నెట్‌వర్క్ ద్వారా Evolution వర్క్‌ఫ్లోలో నడుస్తుంది. Settings లో Evolution Actions టోకెన్ ఇవ్వండి; APK లో రిపాజిటరీ రైట్ టోకెన్ నిల్వ ఉండదు."
         } else {
-            "Coding requests are not sent to Gemini. Engineering work runs through the verified free coding network on an authorized runner, never on the conversation quota."
+            "Coding requests are not sent to Gemini. Authorized engineering runs on the verified free coding network through the Evolution workflow; add the owner Evolution Actions token in Settings to enable submission. No repository write token is stored in the APK."
         }
 }

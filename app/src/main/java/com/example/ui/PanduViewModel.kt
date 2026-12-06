@@ -1139,6 +1139,20 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** True only for an already-authorized in-progress turn; never starts listening. */
+    fun shouldPreserveVoiceAcrossLock(): Boolean {
+        val s = preferences.settings.value
+        val state = _uiState.value
+        val active = activeQueryJob?.isActive == true || state.isListening ||
+            state.isThinking || state.isSpeaking || state.aiActivityState != AiActivityState.STANDBY
+        return com.example.voice.HandsFreeWakePolicy.activeTurnSurvivesLock(
+            active = active,
+            cloudConsent = s.cloudAudioConsentGranted,
+            lockedConversationConsent = s.lockedVoiceConversationEnabled,
+            micMuted = s.micPrivacyMuted
+        )
+    }
+
     fun releaseForegroundVoice() {
         ackPrepareJob?.cancel()
         ackPrepareJob = null

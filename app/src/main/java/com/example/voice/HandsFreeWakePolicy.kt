@@ -113,6 +113,14 @@ internal object HandsFreeWakePolicy {
     fun onlineConversationAllowed(screenReady: Boolean, lockedWakeSession: Boolean, lockedOptIn: Boolean): Boolean =
         if (lockedWakeSession) lockedOptIn else screenReady
 
+    /**
+     * A turn already authorized before the screen locked may finish in the
+     * existing foreground service. This never starts a new locked session and
+     * never overrides a muted microphone or missing cloud consent.
+     */
+    fun activeTurnSurvivesLock(active: Boolean, cloudConsent: Boolean, lockedConversationConsent: Boolean,
+        micMuted: Boolean): Boolean = active && cloudConsent && lockedConversationConsent && !micMuted
+
     // A new locked wake can answer public questions; it never authorizes device actions.
     fun localActionAllowed(screenReady: Boolean, lockedWakeSession: Boolean, biometricLock: Boolean): Boolean =
         screenReady && !lockedWakeSession && !biometricLock

@@ -104,6 +104,20 @@ class V113VoiceDeadlineTest {
         assertEquals(0L, P.remaining(Long.MAX_VALUE, -1L))
         assertEquals(0L, P.remaining(Long.MIN_VALUE, Long.MAX_VALUE))
     }
+    @Test fun authorizedActiveTurnSurvivesScreenLock() {
+        val p = com.example.voice.HandsFreeWakePolicy
+        assertTrue(p.activeTurnSurvivesLock(active = true, cloudConsent = true,
+            lockedConversationConsent = true, micMuted = false))
+        assertFalse(p.activeTurnSurvivesLock(true, cloudConsent = false,
+            lockedConversationConsent = true, micMuted = false))
+        assertFalse(p.activeTurnSurvivesLock(true, cloudConsent = true,
+            lockedConversationConsent = false, micMuted = false))
+        assertFalse(p.activeTurnSurvivesLock(true, cloudConsent = true,
+            lockedConversationConsent = true, micMuted = true))
+        assertFalse(p.activeTurnSurvivesLock(false, cloudConsent = true,
+            lockedConversationConsent = true, micMuted = false))
+    }
+
     @Test fun transcriptionPartsAreBounded() {
         val parts = org.json.JSONArray()
         repeat(200) { parts.put(org.json.JSONObject().put("text", "x".repeat(100))) }
