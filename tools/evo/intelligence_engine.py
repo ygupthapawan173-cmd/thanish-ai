@@ -69,12 +69,14 @@ class RepoIntelligenceEngine:
             raw_bytes = full_path.read_bytes()
             digest = hashlib.sha256(raw_bytes).hexdigest()
 
-            if rel in prev_files and prev_files[rel].get("sha256") == digest:
+            if (rel in prev_files and prev_files[rel].get("sha256") == digest
+                    and "retired_provider_warnings" in prev_files[rel]):
                 entry = prev_files[rel]
             else:
                 text = raw_bytes.decode("utf-8", errors="ignore")
                 syms: List[str] = []
                 imports: List[str] = []
+                file_warnings: List[str] = []
                 for line in text.splitlines():
                     m_sym = SYMBOL_REGEX.match(line)
                     if m_sym:
@@ -84,9 +86,11 @@ class RepoIntelligenceEngine:
                         imports.append(m_imp.group(1))
                     for rpat in RETIRED_PROVIDER_PATTERNS:
                         if rpat.search(line):
-                            retired_hits.append(f"{rel}: {line.strip()[:120]}")
-                entry = {"sha256": digest, "symbols": syms, "imports": imports}
+                            file_warnings.append(f"{rel}: {line.strip()[:120]}")
+                entry = {"sha256": digest, "symbols": syms, "imports": imports,
+                         "retired_provider_warnings": file_warnings}
 
+            retired_hits.extend(entry["retired_provider_warnings"])
             updated_files[rel] = entry
             symbols_map[rel] = list(entry.get("symbols", []))
 

@@ -25,10 +25,12 @@ STABLE_BRANCH = "v113-final-master-single-phase"
 class _RunsHandler(BaseHTTPRequestHandler):
     runs = []
     requests = []
+    jobs = []
 
     def do_GET(self):  # noqa: N802 - stdlib handler naming
         _RunsHandler.requests.append(self.path)
-        body = json.dumps({"workflow_runs": _RunsHandler.runs}).encode("utf-8")
+        payload = {"jobs": _RunsHandler.jobs} if "/jobs?" in self.path else {"workflow_runs": _RunsHandler.runs}
+        body = json.dumps(payload).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -142,6 +144,15 @@ class CiVerificationTest(unittest.TestCase):
             runs = [run]
             self.assertFalse(ReleaseManager.is_exact_commit_ci_green(runs, self.sha, WORKFLOW))
 
+    def test_skipped_required_job_is_not_green(self):
+        _RunsHandler.runs = [_run(self.sha)]
+        _RunsHandler.jobs = [{"name": "required", "status": "completed", "conclusion": "skipped"}]
+        with FakeCiServer() as server, mock.patch.dict(os.environ, {"GITHUB_TOKEN": "fake-token"}):
+            manager = self._manager(server.base)
+            self.assertFalse(manager.wait_for_ci_green("owner/repo", self.sha, WORKFLOW, required_jobs=("required",)))
+            _RunsHandler.jobs[0]["conclusion"] = "success"
+            self.assertTrue(manager.wait_for_ci_green("owner/repo", self.sha, WORKFLOW, required_jobs=("required",)))
+
     def test_missing_token_is_refused_instead_of_guessing(self):
         with mock.patch.dict(os.environ, {"GITHUB_TOKEN": ""}):
             with self.assertRaises(RuntimeError):
@@ -203,6 +214,12 @@ class RecoveryTest(unittest.TestCase):
         )
         with self.assertRaises(RuntimeError):
             guard.assert_push_target()
+
+    def test_main_and_production_are_never_autonomous_push_targets(self):
+        for branch in ("main", "master", "v115-omega-brain"):
+            guard = ReleaseManager(self.repo.root, Path(self.state_tmp.name), dev_branch=branch)
+            with self.assertRaises(RuntimeError):
+                guard.assert_push_target()
 
     def test_candidate_commit_refuses_signing_material(self):
         (self.repo.root / "release.jks").write_bytes(b"fake-keystore")

@@ -126,6 +126,15 @@ class Stage1SupervisorTest(unittest.TestCase):
         self.store.recover_interrupted_tasks()
         self.assertEqual(self.store.load_tasks()["t1"].state, "QUARANTINED")
 
+    def test_restart_preserves_awaiting_ci_checkpoint(self):
+        self.store.enqueue("t1", "Candidate")
+        for nxt in ("ANALYZING", "IMPLEMENTING", "BUILDING", "TESTING", "VALIDATING"):
+            self.store.transition("t1", nxt)
+        self.store.transition("t1", "AWAITING_CI", candidate_sha="a" * 40)
+        self.assertEqual([], self.store.recover_interrupted_tasks())
+        self.assertEqual("a" * 40, self.store.load_tasks()["t1"].candidate_commit_sha)
+        self.assertIsNone(self.store.next_runnable())
+
     def test_emergency_stop_blocks_mutation(self):
         self.store.enqueue("t1", "Blocked work")
         os.environ["EVO_EMERGENCY_STOP"] = "true"

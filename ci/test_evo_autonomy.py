@@ -161,6 +161,18 @@ class SchedulerAndWatchdogTest(unittest.TestCase):
         self.assertEqual(3, len(results))
         self.assertEqual(3, len(calls))
 
+    def test_daemon_yields_before_running_next_cycle(self):
+        calls = []
+        def cycle(*_args):
+            calls.append(1)
+            return {"status": "IDLE"}
+        scheduler = AutonomousScheduler(Path(self.tmp.name), self.state, Path(self.tmp.name) / "lock",
+                                        max_cycles=2, cycle=cycle, sleep=lambda _: None)
+        stream = scheduler.iter_results()
+        self.assertEqual("IDLE", next(stream)["status"])
+        self.assertEqual(1, len(calls))
+        self.assertEqual(1, len(list(stream)))
+
     def test_failing_cycle_does_not_kill_the_daemon(self):
         state = {"calls": 0}
 

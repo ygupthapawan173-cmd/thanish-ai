@@ -16,7 +16,7 @@ import signal
 import sys
 import time
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, Iterator, List, Optional
 
 from tools.evo.supervisor import run_single_cycle
 
@@ -180,8 +180,8 @@ class AutonomousScheduler:
             return float(base)
         return float(base + self.rng.uniform(0, self.jitter_sec))
 
-    def run(self) -> List[Dict[str, object]]:
-        results: List[Dict[str, object]] = []
+    def iter_results(self) -> Iterator[Dict[str, object]]:
+        """Yield each completed cycle immediately; a daemon retains no result history."""
         cycles = 0
         while not self.stop_requested:
             if self.max_cycles is not None and cycles >= self.max_cycles:
@@ -190,13 +190,15 @@ class AutonomousScheduler:
                 result = self.cycle(self.repo_root, self.state_dir, self.lock_path)
             except Exception as exc:  # noqa: BLE001 - a failed cycle must not kill the daemon
                 result = {"status": "CYCLE_FAILED", "error": f"{type(exc).__name__}: {exc}"}
-            results.append(result)
             cycles += 1
+            yield result
             if self.max_cycles is not None and cycles >= self.max_cycles:
                 break
             if not self.stop_requested:
                 self.sleep(self.delay())
-        return results
+    def run(self) -> List[Dict[str, object]]:
+        """Compatibility API for finite callers; daemon entry points stream instead."""
+        return list(self.iter_results())
 
     def request_stop(self, *_args: object) -> None:
         self.stop_requested = True
@@ -217,8 +219,9 @@ def main() -> None:
     state_dir = Path(args.state_dir).resolve()
     if args.check_watchdog:
         watchdog = HealthWatchdog(state_dir=state_dir, stale_after_sec=args.stale_after)
-        print(json.dumps(watchdog.inspect(), indent=2, default=str))
-        sys.exit(watchdog.check())
+        result = watchdog.inspect()
+        print(json.dumps(result, indent=2, default=str))
+        sys.exit(0 if result["status"] == "HEALTHY" else 3 if result["status"] == "EMERGENCY_STOP" else 2)
 
     scheduler = AutonomousScheduler(
         repo_root=Path(args.repo_root).resolve(),
@@ -230,7 +233,7 @@ def main() -> None:
     )
     signal.signal(signal.SIGTERM, scheduler.request_stop)
     signal.signal(signal.SIGINT, scheduler.request_stop)
-    for result in scheduler.run():
+    for result in scheduler.iter_results():
         print(json.dumps(result, default=str), flush=True)
 
 

@@ -49,7 +49,7 @@ class ReleaseManager:
         target = self.dev_branch.strip()
         if not target:
             raise RuntimeError("Refusing to push: dev branch is empty.")
-        if target == self.stable_branch or target.startswith("v113-final-master") or target.startswith("v1000-final-master"):
+        if target in {self.stable_branch, "main", "master", "v115-omega-brain"} or target.startswith("v113-final-master") or target.startswith("v1000-final-master"):
             raise RuntimeError(f"Refusing to push: '{target}' is a protected stable branch.")
         return target
 
@@ -66,7 +66,11 @@ class ReleaseManager:
     def current_head_sha(self) -> str:
         return self._git("rev-parse", "HEAD")
 
+    def is_clean_worktree(self) -> bool:
+        return not self._git("status", "--porcelain")
+
     def ensure_isolated_dev_branch(self) -> None:
+        self.assert_push_target()
         branch = self._git("rev-parse", "--abbrev-ref", "HEAD")
         if branch == self.stable_branch:
             raise RuntimeError(
@@ -217,6 +221,25 @@ class ReleaseManager:
             for r in payload.get("workflow_runs", [])
         ]
 
+    def required_jobs_green(self, repo_slug: str, run_id: str, required_jobs: tuple[str, ...]) -> bool:
+        if not run_id.isdigit():
+            return False
+        token = os.environ.get("GITHUB_TOKEN", "").strip()
+        if not token:
+            return False
+        url = f"{self.api_base}/repos/{repo_slug}/actions/runs/{run_id}/jobs?filter=latest&per_page=100"
+        req = urllib.request.Request(url, headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        })
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        jobs = payload.get("jobs", [])
+        return all(any(j.get("name") == name and j.get("status") == "completed"
+                       and j.get("conclusion") == "success" for j in jobs)
+                   for name in required_jobs)
+
     def wait_for_ci_green(
         self,
         repo_slug: str,
@@ -224,6 +247,7 @@ class ReleaseManager:
         workflow_name: str,
         timeout_sec: int = 2400,
         poll_sec: int = 30,
+        required_jobs: tuple[str, ...] = (),
     ) -> bool:
         """Block until the exact commit SHA has a completed, fully successful workflow run."""
         deadline = time.monotonic() + max(60, timeout_sec)
@@ -240,7 +264,9 @@ class ReleaseManager:
             ):
                 return False
             if self.is_exact_commit_ci_green(runs, commit_sha, workflow_name):
-                return True
+                if not required_jobs:
+                    return True
+                return all(self.required_jobs_green(repo_slug, r["id"], required_jobs) for r in matching)
             time.sleep(max(10, poll_sec))
         return False
 

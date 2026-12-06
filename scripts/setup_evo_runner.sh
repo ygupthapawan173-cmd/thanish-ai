@@ -12,6 +12,11 @@ EVO_STABLE_BRANCH="${EVO_STABLE_BRANCH:-v113-final-master-single-phase}"
 EVO_DEV_BRANCH="${EVO_DEV_BRANCH:-v113-autonomous-evolution}"
 GITHUB_REPO_URL="${GITHUB_REPO_URL:-https://github.com/ygupthapawan173-cmd/thanish-ai.git}"
 
+if [[ "$EVO_DEV_BRANCH" == "$EVO_STABLE_BRANCH" || "$EVO_DEV_BRANCH" == main || "$EVO_DEV_BRANCH" == master || "$EVO_DEV_BRANCH" == v115-omega-brain || "$EVO_DEV_BRANCH" == v113-final-master* || "$EVO_DEV_BRANCH" == v1000-final-master* ]]; then
+  echo "ERROR: Refusing protected runner target." >&2
+  exit 1
+fi
+
 echo "[1/5] Creating isolated runner directories under ${EVO_BASE_DIR}..."
 mkdir -p "${EVO_BASE_DIR}" "${EVO_STATE_DIR}" "${EVO_STATE_DIR}/logs" "${EVO_STATE_DIR}/reports"
 chmod 700 "${EVO_STATE_DIR}"
@@ -31,6 +36,10 @@ fi
 
 cd "${EVO_REPO_DIR}"
 git fetch origin --prune
+if [[ -n "$(git status --porcelain)" ]]; then
+  echo "ERROR: Runner checkout contains local work; refusing reset." >&2
+  exit 1
+fi
 
 if git show-ref --verify --quiet "refs/remotes/origin/${EVO_DEV_BRANCH}"; then
   git checkout -B "${EVO_DEV_BRANCH}" "origin/${EVO_DEV_BRANCH}"
@@ -56,8 +65,6 @@ Environment=EVO_DEV_BRANCH=${EVO_DEV_BRANCH}
 Environment=EVO_EMERGENCY_STOP=false
 Environment=EVO_MAX_REPAIR_ATTEMPTS=3
 Environment=EVO_DAILY_REPORT_TZ=Asia/Kolkata
-Environment=CODING_MODEL_PRIMARY=gemini-2.5-flash
-Environment=CODING_MODEL_FALLBACK=gemini-2.5-flash-lite
 Environment=EVO_REPO_SLUG=ygupthapawan173-cmd/thanish-ai
 EnvironmentFile=-${EVO_BASE_DIR}/evo.env
 ExecStart=/usr/bin/python3 -m tools.evo.supervisor --daemon --interval 120
@@ -73,7 +80,12 @@ EOF
 if [ ! -f "${EVO_BASE_DIR}/evo.env" ]; then
   cat <<'EOF' > "${EVO_BASE_DIR}/evo.env"
 # Populate secrets locally; never commit this file.
-GEMINI_API_KEY=
+KILO_API_KEY=
+NVIDIA_API_KEY=
+AIHUBMIX_API_KEY=
+OPENCODE_ZEN_API_KEY=
+# Optional explicitly authorized free-model allowlist (provider:model,provider:model).
+EVO_FREE_MODEL_ALLOWLIST=
 # A fine-grained token scoped to this repository with actions:read and contents:write.
 GITHUB_TOKEN=
 EOF

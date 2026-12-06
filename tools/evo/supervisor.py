@@ -7,6 +7,7 @@ import fcntl
 import hashlib
 import json
 import os
+import signal
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -212,6 +213,9 @@ class SupervisorStore:
         tasks = self.load_tasks()
         recovered: List[str] = []
         for tid, task in tasks.items():
+            # A committed candidate must retain its exact SHA and CI state across restarts.
+            if task.state in {"AWAITING_CI", "GREEN"}:
+                continue
             if task.state in ACTIVE_STATES:
                 task.attempts += 1
                 if task.attempts > task.max_attempts:
@@ -304,6 +308,45 @@ def _ensure_green(
     return True
 
 
+def _resume_candidate_ci(store: SupervisorStore, reporter: EvolutionMemoryAndReporter,
+                         release_mgr: ReleaseManager, task: TaskRecord) -> Dict[str, object]:
+    candidate_sha = task.candidate_commit_sha
+    result = {"task_id": task.task_id, "candidate_sha": candidate_sha}
+    if not candidate_sha or release_mgr.current_head_sha() != candidate_sha:
+        store.transition(task.task_id, "QUARANTINED", error="Candidate SHA missing or worktree HEAD changed")
+        return {"status": "QUARANTINED", **result}
+    if not release_mgr.is_clean_worktree():
+        return {"status": "BLOCKED", "detail": "Candidate worktree is not clean", **result}
+    if task.state == "AWAITING_CI":
+        repo_slug = os.environ.get("EVO_REPO_SLUG", "").strip()
+        token = os.environ.get("GITHUB_TOKEN", "").strip()
+        if not repo_slug or not token:
+            return {"status": "AWAITING_CI", **result}
+        release_mgr.push_candidate()
+        workflow_name = os.environ.get("EVO_REQUIRED_WORKFLOW", DEFAULT_REQUIRED_WORKFLOW)
+        required_jobs = (
+            "Independent Source & Security Gate",
+            "Evolution Engine Module Verification",
+            "Android Compilation, Unit Tests & Lint (No APK)",
+            "Live Free Coding Provider Verification",
+        )
+        if not release_mgr.wait_for_ci_green(
+            repo_slug, candidate_sha, workflow_name,
+            timeout_sec=int(os.environ.get("EVO_CI_TIMEOUT_SEC", "2400")),
+            required_jobs=required_jobs,
+        ):
+            # A pushed commit must not be reset locally and subsequently pushed over
+            # the remote history. Freeze the queue until reviewed recovery instead.
+            store.transition(task.task_id, "QUARANTINED", error=f"Required CI not green for {candidate_sha}")
+            return {"status": "CI_FAILED", **result}
+        store.transition(task.task_id, "GREEN", candidate_sha=candidate_sha)
+    store.transition(task.task_id, "COMPLETED", candidate_sha=candidate_sha)
+    reporter.record_event("CANDIDATE_VERIFIED", {"task_id": task.task_id, "commit_sha": candidate_sha})
+    if reporter.is_daily_report_due():
+        reporter.emit_daily_report_payload()
+    return {"status": "COMPLETED", **result}
+
+
 def run_single_cycle(repo_root: Path, state_dir: Path, lock_path: Path) -> Dict[str, object]:
     if os.environ.get("EVO_EMERGENCY_STOP", "").lower() == "true":
         return {"status": "EMERGENCY_STOP"}
@@ -320,12 +363,24 @@ def run_single_cycle(repo_root: Path, state_dir: Path, lock_path: Path) -> Dict[
             reporter.record_event("RECOVERY", {"task_id": tid})
 
         intel = RepoIntelligenceEngine(repo_root=repo_root, state_dir=state_dir)
-        release_mgr = ReleaseManager(repo_root=repo_root, state_dir=state_dir)
+        release_mgr = ReleaseManager(repo_root=repo_root, state_dir=state_dir,
+                                     stable_branch=os.environ.get("EVO_STABLE_BRANCH", "v113-final-master-single-phase"),
+                                     dev_branch=os.environ.get("EVO_DEV_BRANCH", "v113-autonomous-evolution"))
+        release_mgr.assert_push_target()
+        release_mgr.ensure_isolated_dev_branch()
         repair_eng = AutonomousRepairEngine(repo_root=repo_root, intelligence=intel)
         future_eng = FutureIntelligenceEngine(state_dir=state_dir)
         perf_gate = PerformanceGate(state_dir=state_dir)
         optimizer = PerformanceOptimizer(repo_root=repo_root, state_dir=state_dir)
 
+        # Resume a durable CI checkpoint before starting any later task.
+        pending_ci = [t for t in store.load_tasks().values() if t.state in {"AWAITING_CI", "GREEN"}]
+        if pending_ci:
+            checkpoint = min(pending_ci, key=lambda t: t.updated_at)
+            store.write_heartbeat(checkpoint.task_id)
+            return _resume_candidate_ci(store, reporter, release_mgr, checkpoint)
+        if any(t.state == "QUARANTINED" and t.candidate_commit_sha for t in store.load_tasks().values()):
+            return {"status": "BLOCKED", "detail": "A committed candidate is quarantined; reviewed recovery required."}
         task = store.next_runnable()
         if not task:
             scan = intel.scan_repository()
@@ -334,6 +389,8 @@ def run_single_cycle(repo_root: Path, state_dir: Path, lock_path: Path) -> Dict[
                 reporter.emit_daily_report_payload()
             return {"status": "IDLE", "kotlin_files": scan["kotlin_file_count"]}
 
+        if not release_mgr.is_clean_worktree():
+            return {"status": "BLOCKED", "detail": "Candidate worktree is not clean; no automatic changes applied."}
         store.write_heartbeat(task.task_id)
         base_sha = release_mgr.current_head_sha()
         store.transition(task.task_id, "ANALYZING", source_sha=base_sha)
@@ -348,7 +405,9 @@ def run_single_cycle(repo_root: Path, state_dir: Path, lock_path: Path) -> Dict[
             if opt_state.get("applied"):
                 optimizer.revert_last()
                 opt_state["applied"] = False
-            store.transition(task.task_id, "QUARANTINED", error=error)
+            current = store.load_tasks()[task.task_id]
+            if current.state != "QUARANTINED":
+                store.transition(task.task_id, "QUARANTINED", error=error)
             return {"status": "QUARANTINED", "task_id": task.task_id, "stage": stage}
 
         # Measurement-driven optimization happens before the build so the candidate
@@ -414,36 +473,8 @@ def run_single_cycle(repo_root: Path, state_dir: Path, lock_path: Path) -> Dict[
         candidate_sha = release_mgr.commit_candidate_atomically(task.task_id, task.title)
         reporter.record_event("CANDIDATE_COMMITTED", {"task_id": task.task_id, "commit_sha": candidate_sha})
 
-        repo_slug = os.environ.get("EVO_REPO_SLUG", "").strip()
-        token = os.environ.get("GITHUB_TOKEN", "").strip()
-        if not repo_slug or not token:
-            store.transition(
-                task.task_id,
-                "AWAITING_CI",
-                candidate_sha=candidate_sha,
-                error=(
-                    "Candidate committed locally. GREEN requires genuine CI success for this exact SHA; "
-                    "set EVO_REPO_SLUG and GITHUB_TOKEN on the runner to enable verification."
-                ),
-            )
-            return {"status": "AWAITING_CI", "task_id": task.task_id, "candidate_sha": candidate_sha}
-
-        store.transition(task.task_id, "AWAITING_CI", candidate_sha=candidate_sha)
-
-        release_mgr.push_candidate()
-        workflow_name = os.environ.get("EVO_REQUIRED_WORKFLOW", DEFAULT_REQUIRED_WORKFLOW)
-        ci_timeout = int(os.environ.get("EVO_CI_TIMEOUT_SEC", "2400"))
-        if not release_mgr.wait_for_ci_green(repo_slug, candidate_sha, workflow_name, timeout_sec=ci_timeout):
-            release_mgr.rollback_candidate_commit(base_sha)
-            store.transition(task.task_id, "REPAIRING", error=f"CI not green for exact SHA {candidate_sha}")
-            return {"status": "CI_FAILED", "task_id": task.task_id, "candidate_sha": candidate_sha}
-
-        store.transition(task.task_id, "GREEN", candidate_sha=candidate_sha)
-        release_mgr.record_last_known_good(commit_sha=candidate_sha, version_code=1000)
-        store.transition(task.task_id, "COMPLETED", candidate_sha=candidate_sha)
-        if reporter.is_daily_report_due():
-            reporter.emit_daily_report_payload()
-        return {"status": "COMPLETED", "task_id": task.task_id, "candidate_sha": candidate_sha}
+        checkpoint = store.transition(task.task_id, "AWAITING_CI", candidate_sha=candidate_sha)
+        return _resume_candidate_ci(store, reporter, release_mgr, checkpoint)
     finally:
         store.write_heartbeat(None)
         store.release_lock()
@@ -475,7 +506,9 @@ def main() -> None:
             jitter_sec=args.jitter,
             max_cycles=args.max_cycles,
         )
-        for cycle_result in scheduler.run():
+        signal.signal(signal.SIGTERM, scheduler.request_stop)
+        signal.signal(signal.SIGINT, scheduler.request_stop)
+        for cycle_result in scheduler.iter_results():
             print(json.dumps(cycle_result), flush=True)
     else:
         print(json.dumps(run_single_cycle(repo_root=repo_root, state_dir=state_dir, lock_path=lock_path)))
