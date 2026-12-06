@@ -237,6 +237,46 @@ jobs:
       - name: Test-only result
         run: echo "Android compilation, unit tests and lint passed; APK assembly requires explicit final dispatch." >> "$GITHUB_STEP_SUMMARY"
 
+  final-release-readiness:
+    name: Final Release Readiness (No APK)
+    if: github.ref == 'refs/heads/v1000-verified-self-coding-completion'
+    needs: [source-and-security-guard, evo-module-self-test, live-coding-provider-verification, build-and-unit-test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout verified candidate
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Verify exact source and protected release baseline
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          candidate=$(gh api "repos/$GITHUB_REPOSITORY/branches/v1000-verified-self-coding-completion" --jq '.commit.sha')
+          production=$(gh api "repos/$GITHUB_REPOSITORY/branches/v115-omega-brain" --jq '.commit.sha')
+          test "$candidate" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/compare/$production...$candidate" --jq '.status == "ahead" and .behind_by == 0')" = true
+          for sha in "$production" "$candidate"; do
+            gh api "repos/$GITHUB_REPOSITORY/git/trees/$sha?recursive=1" > "$RUNNER_TEMP/tree-$sha.json"
+            jq -e '.truncated == false' "$RUNNER_TEMP/tree-$sha.json" >/dev/null
+            jq -e '[.tree[] | select(.type == "blob") | select(.path | test("(^|/)(OnlineBackgroundVoiceService|MicLease|WakeOrbActivity|SarvamVoiceClient|TeluguTtsController|GeminiLiveDuplexEngine)\\.kt$") or . == "app/src/main/AndroidManifest.xml" or . == ".github/workflows/build-apk.yml") | {path, sha, mode}] | sort_by(.path) | select(length >= 7)' "$RUNNER_TEMP/tree-$sha.json" > "$RUNNER_TEMP/protected-$sha.json"
+          done
+          cmp "$RUNNER_TEMP/protected-$production.json" "$RUNNER_TEMP/protected-$candidate.json"
+          {
+            echo "### Candidate verified for owner-controlled fast-forward promotion"
+            echo "Candidate: $candidate"
+            echo "Production base: $production"
+            echo "Source tree: $(git rev-parse 'HEAD^{tree}')"
+            echo "All four required test jobs passed for this exact candidate."
+            echo "Protected voice, manifest and production APK workflow unchanged."
+            echo "No APK assembled, signed or published by this readiness job."
+            echo "Physical-device voice and live Google Search verification remain separate."
+          } >> "$GITHUB_STEP_SUMMARY"
+
   assemble-final-candidate:
     name: Assemble Final Candidate APK (Explicit Request Only)
     if: github.event_name == 'workflow_dispatch' && inputs.build_candidate == true
