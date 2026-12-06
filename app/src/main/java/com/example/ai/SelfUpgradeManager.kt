@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
 /**
  * Source repair and signed release installation are distinct capabilities.
  * APKs have no source checkout or repository write credential. Source repair
- * uses a separate owner-reviewed Evolution workflow; voice requests stay read-only.
+ * uses a separate owner-reviewed Evolution workflow; explicit authorized voice requests can submit proposals.
  */
 object SelfUpgradeManager {
     private const val REPO = "ygupthapawan173-cmd/thanish-ai"
@@ -392,11 +392,11 @@ object SelfUpgradeManager {
         return if (telugu) {
             val evidence = if (hasRecordedIssue) "డయాగ్నస్టిక్స్‌లో గతంలో నమోదైన సమస్య ఉంది. " else
                 "చివరి exception నమోదు కాలేదు; అన్ని సమస్యలు పరిష్కారమయ్యాయని దీని అర్థం కాదు. "
-            evidence + "ఈ voice request సోర్స్ కోడ్ మార్చదు లేదా GitHubకి పుష్ చేయదు. ఏ కోడ్ మార్పూ జరగలేదు. Settings > Updateలో owner-reviewed Evolution CI తెరవండి. Configured Gemini లేదా LLM Gateway secret తో proposal తయారు చేయవచ్చు; review, compile, tests తర్వాతే publish. FRIDAY branch QA APK మాత్రమే ఇస్తుంది."
+            evidence + "ఈ డయాగ్నస్టిక్ రిపోర్ట్ కోడ్ మార్చలేదు. కోడింగ్ పని కోసం సెల్ఫ్ కోడింగ్ అని నిర్దిష్ట బగ్ చెప్పండి. అధీకృత ఉచిత కోడింగ్ రన్నర్ అనుమతించిన యుటిలిటీ ప్యాచ్ ప్రతిపాదనను తయారు చేయగలదు; సమీక్ష మరియు ధృవీకరణ తర్వాతే V1000లో విడుదల."
         } else {
             val evidence = if (hasRecordedIssue) "Diagnostics contains a previously recorded issue. " else
                 "No last exception is recorded; this does not prove the app is bug-free. "
-            evidence + "No code was changed or pushed. Open the owner-reviewed Evolution CI in Settings > Update. A configured free Gemini or LLM Gateway credential can propose a patch for approved offline utilities. Select the intended branch; eligible transient infrastructure failures may retry once. Review, compilation and regression checks are required before publishing. FRIDAY builds remain isolated QA APKs."
+            evidence + "No code was changed or pushed by this diagnosis. Say Self coding: followed by the specific bug to submit an authorized free-network proposal for an approved utility. Review, compilation and regression checks are required before V1000 publishing."
         }
     }
 
