@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
+import re
+import urllib.request
+from urllib.parse import urlsplit
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -42,6 +46,9 @@ class EvolutionMemoryAndReporter:
         now = (now_utc or datetime.now(IST)).astimezone(IST)
         day_key = now.strftime("%Y-%m-%d")
         mem = self.load_memory()
+        event_id = details.get("event_id")
+        if event_id and event_id in mem.setdefault("verified_event_ids", {}):
+            return
         daily = mem.setdefault("daily_metrics", {}).setdefault(
             day_key,
             {
@@ -62,8 +69,20 @@ class EvolutionMemoryAndReporter:
             daily["files_inspected"] = max(int(daily["files_inspected"]), int(details.get("count", 0)))
         elif event_type == "BUG_FOUND":
             daily["bugs_found"] = int(daily["bugs_found"]) + 1
-        elif event_type == "BUG_FIXED":
-            daily["bugs_fixed"] = int(daily["bugs_fixed"]) + 1
+        elif event_type == "BUG_FIXED_VERIFIED":
+            if not event_id or not re.fullmatch(r"[a-f0-9]{40}", str(details.get("commit_sha", ""))):
+                raise ValueError("Verified repair event requires exact commit and event identity")
+            daily["verified_repairs"] = int(daily.get("verified_repairs", 0)) + 1
+        elif event_type == "CANDIDATE_VERIFIED":
+            if not event_id or not re.fullmatch(r"[a-f0-9]{40}", str(details.get("commit_sha", ""))):
+                raise ValueError("Verified candidate event requires exact commit and event identity")
+            daily["verified_candidates"] = int(daily.get("verified_candidates", 0)) + 1
+            if details.get("feature"):
+                daily["verified_features"] = int(daily.get("verified_features", 0)) + 1
+                title = str(details.get("title", ""))
+                daily["features_in_testing"] = [t for t in daily["features_in_testing"] if t != title]
+        elif event_type == "REPAIR_LOCAL_PASS":
+            daily["local_repair_passes"] = int(daily.get("local_repair_passes", 0)) + 1
         elif event_type == "REPAIR_FAILED":
             daily["failed_repairs"] = int(daily["failed_repairs"]) + 1
         elif event_type == "FEATURE_DISCOVERED":
@@ -85,6 +104,8 @@ class EvolutionMemoryAndReporter:
             {"ts_ist": now.isoformat(), "event_type": event_type, "details": details}
         )
         mem["history"] = mem["history"][-500:]
+        if event_id:
+            mem.setdefault("verified_event_ids", {})[str(event_id)] = day_key
         self.save_memory(mem)
 
     def is_daily_report_due(self, now_utc: Optional[datetime] = None, schedule_hour_ist: int = 9) -> bool:
@@ -96,7 +117,11 @@ class EvolutionMemoryAndReporter:
     def format_telugu_report(self, day_metrics: Dict[str, object]) -> str:
         inspected = int(day_metrics.get("files_inspected", 0))
         found = int(day_metrics.get("bugs_found", 0))
-        fixed = int(day_metrics.get("bugs_fixed", 0))
+        fixed = int(day_metrics.get("verified_repairs", 0))
+        candidates = int(day_metrics.get("verified_candidates", 0))
+        features = int(day_metrics.get("verified_features", 0))
+        failed = int(day_metrics.get("failed_repairs", 0))
+        pending = int(day_metrics.get("pending_tasks", 0))
         testing_features: List[str] = list(day_metrics.get("features_in_testing", []))
         stable_ok = bool(day_metrics.get("stable_protected", True))
 
@@ -115,12 +140,13 @@ class EvolutionMemoryAndReporter:
         return (
             f"బాస్, ఈరోజు నా V1000 కోడ్‌బేస్‌ను ({inspected} ఫైళ్లు) పరిశీలించాను. "
             f"{found} సమస్యలను గుర్తించాను. "
-            f"{fixed} సమస్యలను విజయవంతంగా పరిష్కరించాను. "
+            f"CI ద్వారా నిర్ధారించిన పరిష్కారాలు {fixed}. నిర్ధారించిన కాండిడేట్లు {candidates}, కొత్త ఫీచర్లు {features}. "
+            f"విఫలమైన మరమ్మతు ప్రయత్నాలు {failed}. తదుపరి పని కోసం క్యూలో {pending} పనులు ఉన్నాయి. "
             f"{feature_clause} "
             f"{stable_clause}"
         )
 
-    def emit_daily_report_payload(self, now_utc: Optional[datetime] = None) -> Dict[str, object]:
+    def emit_daily_report_payload(self, now_utc: Optional[datetime] = None, queue_counts: Optional[Dict[str, int]] = None) -> Dict[str, object]:
         ist_now = (now_utc or datetime.now(IST)).astimezone(IST)
         today_str = ist_now.strftime("%Y-%m-%d")
         mem = self.load_memory()
@@ -134,6 +160,9 @@ class EvolutionMemoryAndReporter:
                 "stable_protected": True,
             },
         )
+        day_metrics = dict(day_metrics)
+        day_metrics["bugs_fixed"] = int(day_metrics.get("verified_repairs", 0))
+        day_metrics["pending_tasks"] = int((queue_counts or {}).get("PENDING", 0))
         telugu_text = self.format_telugu_report(day_metrics)
         payload = {
             "date_ist": today_str,
@@ -143,13 +172,64 @@ class EvolutionMemoryAndReporter:
             "verified_metrics": day_metrics,
         }
         serialized = json.dumps(payload, indent=2, ensure_ascii=False)
-        self.outbox_file.write_text(serialized, encoding="utf-8")
+        self._atomic_text(self.outbox_file, serialized)
         # Dated copy: the Android delivery path rejects a report whose date is not today,
         # so yesterday's text can never be spoken again after a missed schedule.
-        (self.reports_dir / f"telugu_report_{today_str}.json").write_text(serialized, encoding="utf-8")
+        self._atomic_text(self.reports_dir / f"telugu_report_{today_str}.json", serialized)
         mem["last_reported_date_ist"] = today_str
         self.save_memory(mem)
         return payload
+
+    @staticmethod
+    def _atomic_text(path: Path, value: str) -> None:
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        with tmp.open("w", encoding="utf-8") as handle:
+            handle.write(value)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+
+    def deliver_due_report(self, queue_counts: Optional[Dict[str, int]] = None,
+                           now_utc: Optional[datetime] = None) -> str:
+        now = now_utc or datetime.now(IST)
+        if self.is_daily_report_due(now):
+            self.emit_daily_report_payload(now, queue_counts=queue_counts)
+        if not self.report_is_fresh(now):
+            return "NOT_DUE"
+        url = os.environ.get("EVO_REPORT_PUBLISH_URL", "").strip()
+        token = os.environ.get("EVO_REPORT_PUBLISH_TOKEN", "").strip()
+        if not url or not token:
+            return "LOCAL_ONLY"
+        parsed = urlsplit(url)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.fragment:
+            raise ValueError("Report publisher requires an owner-configured HTTPS endpoint")
+        payload = self.load_latest_payload()
+        if not payload:
+            return "NOT_DUE"
+        day = payload["date_ist"]
+        mem = self.load_memory()
+        if mem.get("last_published_date_ist") == day:
+            return "PUBLISHED"
+        metrics = payload.get("verified_metrics", {})
+        public_metrics = {key: int(metrics.get(key, 0)) for key in (
+            "files_inspected", "bugs_found", "bugs_fixed", "verified_candidates",
+            "verified_features", "failed_repairs", "pending_tasks")}
+        body = {key: payload[key] for key in ("date_ist", "generated_at_ist", "spoken_telugu_text", "voice_route")}
+        body["verified_metrics"] = public_metrics
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        request = urllib.request.Request(url, data=data, method="PUT", headers={
+            "Authorization": "Bearer " + token, "Content-Type": "application/json; charset=utf-8",
+            "Idempotency-Key": "jarvis-report-" + day,
+        })
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+        with urllib.request.build_opener(NoRedirect()).open(request, timeout=15) as response:
+            if response.status not in (200, 201, 204):
+                raise RuntimeError("Report publisher did not acknowledge delivery")
+        mem["last_published_date_ist"] = day
+        self.save_memory(mem)
+        return "PUBLISHED"
 
     def load_latest_payload(self) -> Optional[Dict[str, object]]:
         if not self.outbox_file.exists():

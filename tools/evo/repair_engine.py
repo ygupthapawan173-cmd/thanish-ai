@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import hashlib
 import re
 import shutil
 import subprocess
@@ -258,12 +259,14 @@ class AutonomousRepairEngine:
             }
 
         summary = f"Repaired {signature} via {response.model_used}"
-        # Local verification is not proof of exact-SHA CI acceptance.
-        self.intelligence.record_outcome(signature, summary, verified_green=False, commit_sha=commit_sha)
+        # The exact candidate CI gate, not this local result, promotes repair evidence.
+        evidence = {"signature": signature, "summary": summary, "path": diag.target_file,
+                    "sha256": hashlib.sha256((self.repo_root / diag.target_file).read_bytes()).hexdigest()}
         return {
             "repaired": True,
             "stage": "VALIDATED",
             "summary": summary,
+            "evidence": evidence,
             "model_used": response.model_used,
             "diagnosis": diag.category,
         }

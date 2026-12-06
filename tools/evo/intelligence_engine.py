@@ -139,6 +139,8 @@ class RepoIntelligenceEngine:
             {"verified_fixes": [], "failed_attempts": 0, "last_green_sha": None},
         )
         if verified_green:
+            if not commit_sha or not re.fullmatch(r"[a-f0-9]{40}", commit_sha):
+                raise ValueError("Verified learning requires an exact commit SHA")
             if fix_patch_summary not in rec["verified_fixes"]:
                 rec["verified_fixes"].append(fix_patch_summary)
             if commit_sha:

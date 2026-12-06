@@ -77,6 +77,7 @@ class TaskRecord:
     fingerprint: str = ""
     recovery_commit_sha: Optional[str] = None
     recovery_verified: bool = False
+    local_repairs: List[Dict[str, str]] = field(default_factory=list)
     updated_at: float = field(default_factory=time.time)
 
 
@@ -230,6 +231,7 @@ class SupervisorStore:
                     task.last_error = "Quarantined after interrupted runner recovery exceeded max_attempts"
                 else:
                     task.state = "PENDING"
+                    task.local_repairs = []
                     task.last_error = "Recovered from interrupted execution"
                 task.updated_at = time.time()
                 recovered.append(tid)
@@ -278,6 +280,15 @@ class SupervisorStore:
         self.save_tasks(tasks)
         return task
 
+    def remember_local_repair(self, task_id: str, evidence: Dict[str, str]) -> None:
+        tasks = self.load_tasks()
+        task = tasks[task_id]
+        if task.state != "REPAIRING":
+            raise ValueError("Local repair requires REPAIRING state")
+        task.local_repairs = [item for item in task.local_repairs if item["signature"] != evidence["signature"]]
+        task.local_repairs.append(evidence)
+        self.save_tasks(tasks)
+
     def complete_discovery(self, task_id: str) -> None:
         if os.environ.get("EVO_EMERGENCY_STOP", "").lower() == "true":
             raise RuntimeError("Emergency stop is engaged")
@@ -322,7 +333,8 @@ def _ensure_green(
             return False
         outcome = repair_eng.attempt_repair_cycle(log, commit_sha=base_sha)
         if outcome.get("repaired"):
-            reporter.record_event("BUG_FIXED", {"task_id": task.task_id})
+            store.remember_local_repair(task.task_id, outcome["evidence"])
+            reporter.record_event("REPAIR_LOCAL_PASS", {"task_id": task.task_id})
         else:
             reporter.record_event("REPAIR_FAILED", {"task_id": task.task_id, "stage": outcome.get("stage")})
             if outcome.get("stage") == "BLOCKED":
@@ -417,10 +429,19 @@ def _resume_candidate_ci(store: SupervisorStore, reporter: EvolutionMemoryAndRep
             checkpoint = store.transition(task.task_id, "RECOVERING_CI", error=f"CI failed for {candidate_sha}")
             return _resume_recovery(store, release_mgr, checkpoint, repo_slug, workflow_name)
         store.transition(task.task_id, "GREEN", candidate_sha=candidate_sha)
+    verified = store.load_tasks()[task.task_id]
+    intelligence = RepoIntelligenceEngine(repo_root=release_mgr.repo_root, state_dir=release_mgr.state_dir)
+    for repair in verified.local_repairs:
+        path = release_mgr.repo_root / repair["path"]
+        if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != repair["sha256"]:
+            continue
+        intelligence.record_outcome(repair["signature"], repair["summary"], verified_green=True, commit_sha=candidate_sha)
+        event_id = hashlib.sha256(f"{task.task_id}:{candidate_sha}:{repair['signature']}".encode()).hexdigest()
+        reporter.record_event("BUG_FIXED_VERIFIED", {"task_id": task.task_id, "commit_sha": candidate_sha, "event_id": event_id})
+    reporter.record_event("CANDIDATE_VERIFIED", {"task_id": task.task_id, "commit_sha": candidate_sha,
+                          "feature": task.task_type == "FEATURE", "title": task.title,
+                          "event_id": f"candidate:{task.task_id}:{candidate_sha}"})
     store.transition(task.task_id, "COMPLETED", candidate_sha=candidate_sha)
-    reporter.record_event("CANDIDATE_VERIFIED", {"task_id": task.task_id, "commit_sha": candidate_sha})
-    if reporter.is_daily_report_due():
-        reporter.emit_daily_report_payload()
     return {"status": "COMPLETED", **result}
 
 
@@ -433,9 +454,10 @@ def run_single_cycle(repo_root: Path, state_dir: Path, lock_path: Path) -> Dict[
         store.acquire_lock()
     except SupervisorLocked as exc:
         return {"status": "LOCKED", "detail": str(exc)}
+    reporter = None
     try:
-        recovered = store.recover_interrupted_tasks()
         reporter = EvolutionMemoryAndReporter(state_dir=state_dir)
+        recovered = store.recover_interrupted_tasks()
         for tid in recovered:
             reporter.record_event("RECOVERY", {"task_id": tid})
 
@@ -467,8 +489,6 @@ def run_single_cycle(repo_root: Path, state_dir: Path, lock_path: Path) -> Dict[
         if not task:
             scan = intel.scan_repository()
             reporter.record_event("INSPECTED", {"count": scan["kotlin_file_count"]})
-            if reporter.is_daily_report_due():
-                reporter.emit_daily_report_payload()
             return {"status": "IDLE", "kotlin_files": scan["kotlin_file_count"]}
 
         if not release_mgr.is_clean_worktree():
@@ -564,8 +584,17 @@ def run_single_cycle(repo_root: Path, state_dir: Path, lock_path: Path) -> Dict[
         checkpoint = store.transition(task.task_id, "AWAITING_CI", candidate_sha=candidate_sha)
         return _resume_candidate_ci(store, reporter, release_mgr, checkpoint)
     finally:
-        store.write_heartbeat(None)
-        store.release_lock()
+        try:
+            if reporter is not None:
+                counts = {}
+                for record in store.load_tasks().values():
+                    counts[record.state] = counts.get(record.state, 0) + 1
+                reporter.deliver_due_report(queue_counts=counts)
+        except (OSError, ValueError, RuntimeError):
+            print("Daily report delivery unavailable; retained local outbox.", flush=True)
+        finally:
+            store.write_heartbeat(None)
+            store.release_lock()
 
 
 def main() -> None:

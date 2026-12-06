@@ -488,7 +488,10 @@ class Stage7TeluguReportTest(unittest.TestCase):
     def test_telugu_report_uses_real_daily_metrics(self):
         self.reporter.record_event("INSPECTED", {"count": 240}, now_utc=self.nine_am_ist)
         self.reporter.record_event("BUG_FOUND", {}, now_utc=self.nine_am_ist)
-        self.reporter.record_event("BUG_FIXED", {}, now_utc=self.nine_am_ist)
+        self.reporter.record_event("REPAIR_LOCAL_PASS", {}, now_utc=self.nine_am_ist)
+        evidence = {"commit_sha": "a" * 40, "event_id": "repair-1"}
+        self.reporter.record_event("BUG_FIXED_VERIFIED", evidence, now_utc=self.nine_am_ist)
+        self.reporter.record_event("BUG_FIXED_VERIFIED", evidence, now_utc=self.nine_am_ist)
         self.reporter.record_event("FEATURE_TESTING", {"title": "Offline calculator"}, now_utc=self.nine_am_ist)
         payload = self.reporter.emit_daily_report_payload(self.nine_am_ist)
         text = payload["spoken_telugu_text"]
@@ -500,6 +503,14 @@ class Stage7TeluguReportTest(unittest.TestCase):
         self.assertTrue(
             (Path(self.tmp.name) / "reports" / "latest_telugu_report.json").exists()
         )
+
+    def test_local_pass_never_counts_as_verified(self):
+        self.reporter.record_event("REPAIR_LOCAL_PASS", {}, now_utc=self.nine_am_ist)
+        payload = self.reporter.emit_daily_report_payload(self.nine_am_ist, queue_counts={"PENDING": 3})
+        self.assertEqual(0, payload["verified_metrics"]["bugs_fixed"])
+        self.assertEqual(3, payload["verified_metrics"]["pending_tasks"])
+        with self.assertRaises(ValueError):
+            self.reporter.record_event("BUG_FIXED_VERIFIED", {}, now_utc=self.nine_am_ist)
 
     def test_event_counters_accumulate_and_are_bounded(self):
         for _ in range(3):
