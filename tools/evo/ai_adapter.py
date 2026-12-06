@@ -13,6 +13,15 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional
 
 
+class GeminiCallError(RuntimeError):
+    """API failure carrying a status code and a sanitized detail string."""
+
+    def __init__(self, message: str, status_code: Optional[int] = None, detail: str = "") -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.detail = detail
+
+
 @dataclass
 class ModelResponse:
     model_used: str
@@ -59,6 +68,8 @@ class GeminiCodingAdapter:
             raise RuntimeError("GEMINI_API_KEY is not configured in runner environment.")
 
         last_err: Optional[Exception] = None
+        status_code: Optional[int] = None
+        detail = ""
         for model_name in self.candidate_models():
             for attempt in range(2):
                 try:
@@ -71,6 +82,8 @@ class GeminiCodingAdapter:
                     )
                 except urllib.error.HTTPError as exc:
                     last_err = exc
+                    status_code = exc.code
+                    detail = self._read_error_detail(exc)
                     if exc.code in (429, 503):
                         self._cooldown_until[model_name] = time.time() + (30 * (attempt + 1))
                         time.sleep(2 * (attempt + 1))
@@ -78,12 +91,49 @@ class GeminiCodingAdapter:
                     if exc.code == 404:
                         self._cooldown_until[model_name] = time.time() + 3600
                         break
-                    raise
+                    raise GeminiCallError(
+                        f"Gemini model {model_name} rejected the request ({exc.code})",
+                        status_code=exc.code,
+                        detail=detail,
+                    ) from exc
                 except (urllib.error.URLError, TimeoutError) as exc:
                     last_err = exc
+                    detail = type(exc).__name__
                     time.sleep(2 * (attempt + 1))
 
-        raise RuntimeError(f"All configured Gemini coding models failed: {last_err}")
+        raise GeminiCallError(
+            f"All configured Gemini coding models failed: {last_err}",
+            status_code=status_code,
+            detail=detail,
+        )
+
+    @staticmethod
+    def _read_error_detail(exc: urllib.error.HTTPError) -> str:
+        try:
+            body = exc.read().decode("utf-8", errors="ignore")
+        except Exception:  # noqa: BLE001 - diagnostics must never raise
+            return ""
+        return body[:300]
+
+    def list_models(self) -> List[str]:
+        """Return the model ids this credential can actually use (diagnostic only)."""
+        if not self.api_key:
+            return []
+        req = urllib.request.Request(
+            url="https://generativelanguage.googleapis.com/v1beta/models?pageSize=50",
+            headers={"x-goog-api-key": self.api_key},
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+        except Exception:  # noqa: BLE001
+            return []
+        return [
+            str(item.get("name", "")).removeprefix("models/")
+            for item in payload.get("models", [])
+            if isinstance(item, dict)
+        ][:25]
 
     def probe_live(self) -> Dict[str, object]:
         """Perform one real, minimal API call to prove credentials and routing work.
@@ -99,6 +149,17 @@ class GeminiCodingAdapter:
                 temperature=0.0,
                 max_output_tokens=8,
             )
+        except GeminiCallError as exc:
+            result: Dict[str, object] = {
+                "live": False,
+                "status": "PROBE_FAILED",
+                "http_status": exc.status_code,
+                "detail": exc.detail,
+            }
+            if exc.status_code in (400, 403, 404):
+                # Surface which models the credential really has, without the key.
+                result["available_models"] = self.list_models()
+            return result
         except (RuntimeError, urllib.error.URLError, urllib.error.HTTPError) as exc:
             return {"live": False, "status": "PROBE_FAILED", "detail": type(exc).__name__}
         return {
