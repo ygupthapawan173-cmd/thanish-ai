@@ -5,7 +5,6 @@ plugins {
 }
 
 // API keys are entered on-device; never embed Gemini or GitHub secrets in APKs.
-val geminiApiKey = ""
 // Public HTTPS location of the daily Telugu report JSON. Never a credential.
 val evoReportUrl = (System.getenv("EVO_REPORT_URL")
     ?: (project.findProperty("EVO_REPORT_URL") as String?)
@@ -36,7 +35,6 @@ android {
         }
 
         buildConfigField("String", "SOURCE_COMMIT", "\"$sourceCommit\"")
-        buildConfigField("String", "GEMINI_API_KEY", "\"$geminiApiKey\"")
         buildConfigField("String", "EVO_REPORT_URL", "\"$evoReportUrl\"")
     }
 

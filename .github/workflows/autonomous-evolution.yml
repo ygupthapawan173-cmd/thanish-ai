@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - v113-autonomous-evolution
+      - v113-omega-singularity
       - v115-omega-brain
   schedule:
     # 03:30 UTC == 09:00 IST, the daily Telugu reporting window.
@@ -55,6 +56,9 @@ jobs:
       - name: Verify Protected V113 Master Source Guard
         run: python3 ci/check-v113-master-source.py
 
+      - name: Verify OMEGA Singularity Source, Voice & Credential Gate
+        run: python3 ci/check-omega-singularity.py --repo-root . --base HEAD~1
+
       - name: Run Security & Protected Voice/Mic Invariant Gate
         shell: bash
         run: |
@@ -94,16 +98,19 @@ jobs:
       - name: Run Stage-Specific Evolution Unit Tests
         run: python3 -m unittest discover -s ci -p 'test_evo_*.py' -v
 
-      - name: Live Gemini Coding Adapter Probe (optional)
+      - name: Run Free Coding Network Tests
+        run: python3 -m unittest ci.test_coding_network -v
+
+      - name: Free Coding Provider Status (no live call without credentials)
+        run: python3 -m tools.evo.coding_network --status
+
+      - name: Live Free Coding Provider Probes (authorized keys only)
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: |
-          set -euo pipefail
-          if [ -z "${GEMINI_API_KEY}" ]; then
-            echo "::notice::GEMINI_API_KEY is not configured; live repair/feature generation remains credential-blocked."
-            exit 0
-          fi
-          python3 -m tools.evo.ai_adapter --probe
+          KILO_API_KEY: ${{ secrets.KILO_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          AIHUBMIX_API_KEY: ${{ secrets.AIHUBMIX_API_KEY }}
+          OPENCODE_ZEN_API_KEY: ${{ secrets.OPENCODE_ZEN_API_KEY }}
+        run: python3 -m tools.evo.coding_network --probe-all
 
   daily-telugu-report:
     name: Daily Telugu Report (09:00 IST)
