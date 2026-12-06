@@ -8,6 +8,8 @@ import com.example.data.OmegaSettings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -29,7 +31,7 @@ import java.util.concurrent.TimeUnit
  */
 class CodingDispatchBridge(
     context: Context,
-    @Suppress("UNUSED_PARAMETER") preferences: OmegaPreferences
+    @Suppress("UNUSED_PARAMETER") preferences: OmegaPreferences? = null
 ) {
     private val appContext = context.applicationContext
     private val store = appContext.getSharedPreferences(STORE, Context.MODE_PRIVATE)
@@ -56,14 +58,23 @@ class CodingDispatchBridge(
     /** Submits one bounded coding/review task and records the exact run for reconnection. */
     suspend fun submit(actionToken: String, task: String, source: String): Result<String> =
         withContext(Dispatchers.IO) {
+          submissionMutex.withLock {
             val token = actionToken.trim()
             if (!OmegaSettings.validEvolutionToken(token)) {
-                return@withContext Result.failure(IllegalArgumentException(INVALID_TOKEN))
+                return@withLock Result.failure(IllegalArgumentException(INVALID_TOKEN))
             }
             val reason = CodingDispatchPolicy.validateTask(task, source)
-            if (reason != null) return@withContext Result.failure(IllegalArgumentException(reason))
+            if (reason != null) return@withLock Result.failure(IllegalArgumentException(reason))
             val inputs = SecureSelfUpdater.evolutionProposalInputs(task, source)
-                ?: return@withContext Result.failure(IllegalArgumentException(TASK_REJECTED))
+                ?: return@withLock Result.failure(IllegalArgumentException(TASK_REJECTED))
+            val existing = storedReceipt()
+            if (existing != null && CodingDispatchPolicy.cancelAllowed(existing.phase)) {
+                val previous = snapshot(token, existing.runId)
+                    ?: return@withLock Result.failure(IllegalStateException("Previous task status unavailable; refresh before submitting another."))
+                if (previous.status != "completed")
+                    return@withLock Result.failure(IllegalStateException("A coding task is still active. Refresh or cancel it first."))
+                persist(existing, CodingDispatchPolicy.phaseOf(previous, existing.readOnly))
+            }
             val readOnly = source.trim().isNotEmpty()
             runCatching {
                 val body = JSONObject()
@@ -101,7 +112,8 @@ class CodingDispatchBridge(
                     "Coding task #$runId submitted on ${CodingDispatchPolicy.BRANCH} " +
                         "(read-only review: $readOnly). Tracking is active; no code is applied on this device."
                 }
-            }
+            }.onFailure { if (it is CancellationException) throw it }
+          }
         }
 
     /** Refreshes the tracked run (or an explicit run ID) and persists the verified phase. */
@@ -119,7 +131,7 @@ class CodingDispatchBridge(
                 val phase = CodingDispatchPolicy.phaseOf(snapshot, readOnly)
                 receipt?.takeIf { it.runId == id }?.let { persist(it, phase) }
                 CodingDispatchPolicy.summary(snapshot, readOnly)
-            }
+            }.onFailure { if (it is CancellationException) throw it }
         }
 
     /** Cancels the tracked run only while GitHub can still cancel it. */
@@ -146,7 +158,7 @@ class CodingDispatchBridge(
             client.newCall(request).awaitParsed { response ->
                 when (response.code) {
                     202 -> {
-                        persist(receipt, CodingRunPhase.CANCELLED)
+                        // GitHub accepted cancellation; keep receipt until final status is confirmed.
                         "Cancellation requested for run #${receipt.runId}. " +
                             "Refresh to confirm GitHub's final state; no code is applied on this device."
                     }
@@ -156,11 +168,12 @@ class CodingDispatchBridge(
                     else -> throw IllegalStateException("Cancellation outcome unknown (HTTP ${response.code}). Refresh status.")
                 }
             }
-        }
+        }.onFailure { if (it is CancellationException) throw it }
     }
 
     private suspend fun snapshot(token: String, runId: Long): CodingRunSnapshot? {
         val run = get(runUrl(runId), token)?.let(CodingDispatchPolicy::parseRun) ?: return null
+        if (!CodingDispatchPolicy.matchesTrackedWorkflow(run, runId)) return null
         val jobs = get("${runUrl(runId)}/jobs?per_page=50", token)
             ?.let(CodingDispatchPolicy::parseJobs).orEmpty()
         val artifacts = get("${runUrl(runId)}/artifacts?per_page=100", token)
@@ -201,6 +214,7 @@ class CodingDispatchBridge(
     }
 
     companion object {
+        private val submissionMutex = Mutex()
         private const val STORE = "coding_dispatch_v1"
         private const val KEY_RECEIPT = "receipt"
         private const val JSON = "application/json"

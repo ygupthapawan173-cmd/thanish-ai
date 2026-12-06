@@ -139,6 +139,22 @@ class CodingProviderNetworkTest {
     }
 
     @Test
+    fun `explicit self coding commands authorize only specific engineering intents`() {
+        val submit = CodingRequestPolicy.SelfCodingAction.SUBMIT
+        assertEquals(submit, CodingRequestPolicy.selfCodingAction("self coding"))
+        assertEquals(submit, CodingRequestPolicy.selfCodingAction("సెల్ఫ్ కోడింగ్ చేయి"))
+        assertEquals(submit, CodingRequestPolicy.selfCodingAction("Self coding: fix utility conversion bug"))
+        assertEquals(submit, CodingRequestPolicy.selfCodingAction("review your code and fix the bug"))
+        assertEquals(submit, CodingRequestPolicy.selfCodingAction("నీ code ఫిక్స్ చేయి"))
+        assertEquals(CodingRequestPolicy.SelfCodingAction.STATUS, CodingRequestPolicy.selfCodingAction("coding task status"))
+        assertEquals(CodingRequestPolicy.SelfCodingAction.CANCEL, CodingRequestPolicy.selfCodingAction("cancel coding task"))
+        assertNull(CodingRequestPolicy.selfCodingAction("do not self coding"))
+        assertNull(CodingRequestPolicy.selfCodingAction("how to self coding"))
+        assertNull(CodingRequestPolicy.selfCodingAction("write a kotlin function"))
+        assertNull(CodingRequestPolicy.selfCodingAction("read your code and explain the wake pipeline"))
+    }
+
+    @Test
     fun `coding refusal is localized and never claims Gemini work`() {
         assertTrue(CodingRequestPolicy.refusal("te-IN").contains("Gemini"))
         assertTrue(CodingRequestPolicy.refusal("en-IN").contains("not sent to Gemini"))

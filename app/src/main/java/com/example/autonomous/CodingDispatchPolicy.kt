@@ -72,7 +72,8 @@ data class CodingRunSnapshot(
     val runAttempt: Int,
     val htmlUrl: String,
     val jobs: List<CodingJob>,
-    val artifacts: List<CodingArtifact>
+    val artifacts: List<CodingArtifact>,
+    val workflowPath: String = ""
 )
 
 /**
@@ -100,6 +101,11 @@ object CodingDispatchPolicy {
             .joinToString("") { "%02x".format(it) }
 
     fun validRunId(id: Long): Boolean = id > 0L
+
+    fun matchesTrackedWorkflow(snapshot: CodingRunSnapshot, expectedRunId: Long): Boolean =
+        snapshot.runId == expectedRunId && validRunId(expectedRunId) &&
+            snapshot.branch == BRANCH && snapshot.event == "workflow_dispatch" &&
+            snapshot.workflowPath.substringBefore('@') == ".github/workflows/$WORKFLOW"
 
     fun expectedArtifacts(readOnly: Boolean): Set<String> =
         if (readOnly) REVIEW_ARTIFACTS else PATCH_ARTIFACTS
@@ -186,7 +192,8 @@ object CodingDispatchPolicy {
             runAttempt = json.optInt("run_attempt", 1),
             htmlUrl = json.optString("html_url"),
             jobs = emptyList(),
-            artifacts = emptyList()
+            artifacts = emptyList(),
+            workflowPath = json.optString("path")
         )
     }.getOrNull()
 

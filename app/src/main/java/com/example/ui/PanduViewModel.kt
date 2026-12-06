@@ -1502,8 +1502,11 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
 
     suspend fun testLlmGateway(): String = repository.testLlmGateway()
 
+    suspend fun requestEvolutionProposalResult(actionToken: String, task: String, source: String): Result<String> =
+        codingBridge.submit(actionToken, task, source)
+
     suspend fun requestEvolutionProposal(actionToken: String, task: String, source: String): String =
-        codingBridge.submit(actionToken, task, source).getOrElse {
+        requestEvolutionProposalResult(actionToken, task, source).getOrElse {
             it.message ?: "Coding task was not submitted."
         }
 
