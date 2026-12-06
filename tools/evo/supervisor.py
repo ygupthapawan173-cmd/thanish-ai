@@ -10,6 +10,7 @@ import os
 import signal
 import sys
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -98,6 +99,8 @@ class TaskRecord:
     candidate_commit_sha: Optional[str] = None
     ci_run_id: Optional[str] = None
     ci_requested_at: float = 0.0
+    ci_request_nonce: str = ""
+    ci_dispatch_attempts: int = 0
     last_error: Optional[str] = None
     fingerprint: str = ""
     recovery_commit_sha: Optional[str] = None
@@ -297,12 +300,34 @@ class SupervisorStore:
             task.recovery_commit_sha = recovery_sha
         if recovery_verified:
             task.recovery_verified = True
+        if next_state == "ANALYZING":
+            task.candidate_commit_sha = None
+            task.ci_run_id = None
+            task.ci_request_nonce = ""
+            task.ci_requested_at = 0.0
+            task.ci_dispatch_attempts = 0
+            task.recovery_commit_sha = None
+            task.recovery_verified = False
+            task.local_repairs = []
         if next_state == "REPAIRING":
             task.attempts += 1
             if task.attempts > task.max_attempts:
                 task.state = "QUARANTINED"
                 task.last_error = (error or "") + " | max repair attempts exhausted"
         self.save_tasks(tasks)
+        return task
+
+    def prepare_ci_request(self, task_id: str) -> TaskRecord:
+        tasks = self.load_tasks()
+        task = tasks[task_id]
+        if task.state != "AWAITING_CI":
+            raise ValueError("CI request requires AWAITING_CI")
+        if not task.ci_request_nonce:
+            task.ci_request_nonce = uuid.uuid4().hex
+            task.ci_run_id = None
+            task.ci_requested_at = 0.0
+            task.ci_dispatch_attempts = 0
+            self.save_tasks(tasks)
         return task
 
     def remember_ci_request(self, task_id: str, run_id: Optional[str] = None) -> None:
@@ -314,6 +339,7 @@ class SupervisorStore:
             task.ci_run_id = run_id
         else:
             task.ci_requested_at = time.time()
+            task.ci_dispatch_attempts += 1
         self.save_tasks(tasks)
 
     def remember_local_repair(self, task_id: str, evidence: Dict[str, str]) -> None:
@@ -454,11 +480,14 @@ def _resume_candidate_ci(store: SupervisorStore, reporter: EvolutionMemoryAndRep
         release_mgr.push_candidate()
         required_jobs = REQUIRED_CANDIDATE_JOBS
         if task.task_type == "PATCH_GATE" or candidate_sha == task.source_commit_sha:
-            label = f"{task.task_id}-{candidate_sha}"
+            task = store.prepare_ci_request(task.task_id)
+            label = f"{task.task_id}-{candidate_sha}-{task.ci_request_nonce}"
             run = release_mgr.find_task_ci_run(repo_slug, candidate_sha, workflow_name, label,
                                                expected_run_id=task.ci_run_id)
             if run is None:
                 if not task.ci_run_id and time.time() - task.ci_requested_at > 180:
+                    if task.ci_dispatch_attempts >= 3:
+                        return {"status": "BLOCKED", "detail": "CI dispatch not observable after three attempts", **result}
                     store.remember_ci_request(task.task_id)
                     release_mgr.dispatch_task_ci(repo_slug, label)
                 return {"status": "AWAITING_STAGE_CI", **result}
@@ -468,7 +497,10 @@ def _resume_candidate_ci(store: SupervisorStore, reporter: EvolutionMemoryAndRep
                 return {"status": "AWAITING_STAGE_CI", **result}
             ci_green = run["conclusion"] == "success" and release_mgr.required_jobs_green(
                 repo_slug, run["id"], required_jobs)
-            ci_failed = not ci_green
+            # Infrastructure cancellation is not proof of a defective source tree.
+            ci_failed = run["conclusion"] == "failure"
+            if not ci_green and not ci_failed:
+                return {"status": "BLOCKED", "detail": "Stage CI did not pass all required jobs", **result}
         else:
             ci_green = release_mgr.wait_for_ci_green(
                 repo_slug, candidate_sha, workflow_name,

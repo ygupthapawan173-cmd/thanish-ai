@@ -135,6 +135,16 @@ class Stage1SupervisorTest(unittest.TestCase):
         self.assertEqual("a" * 40, self.store.load_tasks()["t1"].candidate_commit_sha)
         self.assertIsNone(self.store.next_runnable())
 
+    def test_ci_request_nonce_survives_restart(self):
+        self.store.enqueue("nonce", "Unique CI request")
+        for state in ("ANALYZING", "IMPLEMENTING", "BUILDING", "TESTING", "VALIDATING", "AWAITING_CI"):
+            self.store.transition("nonce", state)
+        first = self.store.prepare_ci_request("nonce")
+        self.assertEqual(32, len(first.ci_request_nonce))
+        self.store.remember_ci_request("nonce")
+        self.assertEqual(first.ci_request_nonce, self.store.prepare_ci_request("nonce").ci_request_nonce)
+        self.assertEqual(1, self.store.load_tasks()["nonce"].ci_dispatch_attempts)
+
     def test_daily_discovery_is_idempotent(self):
         from datetime import datetime, timezone
         from tools.evo.supervisor import enqueue_daily_discovery

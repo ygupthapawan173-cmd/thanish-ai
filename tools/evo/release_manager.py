@@ -216,9 +216,8 @@ class ReleaseManager:
     def confirmed_ci_failure(self, repo_slug: str, commit_sha: str, workflow_name: str) -> bool:
         matching = [r for r in self.fetch_github_workflow_runs(repo_slug, commit_sha)
                     if r.get("head_sha") == commit_sha and r.get("workflow_name") == workflow_name]
-        return (bool(matching) and not any(r.get("status") != "completed" for r in matching)
-                and not any(r.get("conclusion") == "success" for r in matching)
-                and any(r.get("conclusion") == "failure" for r in matching))
+        latest = self.latest_completed_run(matching)
+        return latest is not None and latest.get("conclusion") == "failure"
 
     def rollback_to_last_known_good(self) -> Dict[str, object]:
         """Return the worktree to the recorded last-known-good commit, if it still exists."""
@@ -261,6 +260,21 @@ class ReleaseManager:
         return res.returncode == 0
 
     @staticmethod
+    def latest_completed_run(runs: List[Dict[str, str]]) -> Optional[Dict[str, str]]:
+        if not runs or any(r.get("status") != "completed" for r in runs):
+            return None
+        # GitHub IDs increase for new runs. Missing or tied IDs in older
+        # receipts are accepted only if their conclusions agree.
+        def order(row):
+            value = str(row.get("id", ""))
+            return int(value) if value.isdigit() else 0
+        newest = max(order(row) for row in runs)
+        latest = [row for row in runs if order(row) == newest]
+        if len({row.get("conclusion") for row in latest}) != 1:
+            return None
+        return latest[0]
+
+    @staticmethod
     def is_exact_commit_ci_green(
         runs: List[Dict[str, str]],
         expected_sha: str,
@@ -271,16 +285,8 @@ class ReleaseManager:
             for r in runs
             if r.get("head_sha") == expected_sha and r.get("workflow_name") == expected_workflow
         ]
-        if not matching:
-            return False
-        if any(r.get("status") in PENDING_CI_STATUSES for r in matching):
-            return False
-        completed = [r for r in matching if r.get("status") == "completed"]
-        if not completed:
-            return False
-        if any(r.get("conclusion") in FAILED_CI_CONCLUSIONS for r in completed):
-            return False
-        return all(r.get("conclusion") == "success" for r in completed)
+        latest = ReleaseManager.latest_completed_run(matching)
+        return latest is not None and latest.get("conclusion") == "success"
 
     def fetch_github_workflow_runs(self, repo_slug: str, commit_sha: str) -> List[Dict[str, str]]:
         token = os.environ.get("GITHUB_TOKEN", "").strip()
@@ -375,14 +381,13 @@ class ReleaseManager:
                 for r in runs
                 if r.get("head_sha") == commit_sha and r.get("workflow_name") == workflow_name
             ]
-            if matching and not any(r.get("status") in PENDING_CI_STATUSES for r in matching):
-                latest = max(matching, key=lambda r: int(r["id"]) if r["id"].isdigit() else 0)
-                if latest.get("status") == "completed":
-                    if latest.get("conclusion") != "success":
-                        return False
-                    if not required_jobs:
-                        return True
-                    return self.required_jobs_green(repo_slug, latest["id"], required_jobs)
+            latest = self.latest_completed_run(matching)
+            if latest is not None:
+                if latest.get("conclusion") != "success":
+                    return False
+                if not required_jobs:
+                    return True
+                return self.required_jobs_green(repo_slug, latest["id"], required_jobs)
             time.sleep(max(10, poll_sec))
         return False
 

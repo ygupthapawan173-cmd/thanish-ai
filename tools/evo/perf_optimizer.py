@@ -314,6 +314,8 @@ class PerformanceOptimizer:
 
     def measure_build(self, gradle_command: List[str], destination: Path) -> Optional[Dict[str, float]]:
         """Measure actual repeatable local builds; never infer device or runtime metrics."""
+        # Never leave a stale measurement available after an unsuccessful sample.
+        destination.unlink(missing_ok=True)
         durations = []
         sizes = []
         # Warm once, then measure two identical incremental build invocations.
@@ -336,8 +338,11 @@ class PerformanceOptimizer:
                 sizes.append(apks[0].stat().st_size)
         metrics = {"build_time_ms": statistics.median(durations), "apk_size_bytes": statistics.median(sizes)}
         tmp = destination.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps({"metrics": metrics, "samples": 2, "measured_at": time.time(),
-                                   "method": "local-gradle-warm-incremental"}, sort_keys=True), encoding="utf-8")
+        with tmp.open("w", encoding="utf-8") as handle:
+            json.dump({"metrics": metrics, "samples": 2, "measured_at": time.time(),
+                       "method": "local-gradle-warm-incremental"}, handle, sort_keys=True, allow_nan=False)
+            handle.flush()
+            os.fsync(handle.fileno())
         os.replace(tmp, destination)
         return metrics
 

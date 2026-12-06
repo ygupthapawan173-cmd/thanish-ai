@@ -2,6 +2,7 @@ package com.example.evo
 
 import android.content.Context
 import com.example.BuildConfig
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -25,8 +26,8 @@ class TeluguReportStore(
     private val reportFile: File
         get() = File(File(appContext.filesDir, "evo"), FILE_NAME)
 
-    fun readLocal(): String? {
-        return runCatching {
+    fun readLocal(): String? = synchronized(CACHE_LOCK) {
+        runCatching {
             AtomicFile(reportFile).openRead().use { stream ->
                 val buffer = java.io.ByteArrayOutputStream()
                 val chunk = ByteArray(4096)
@@ -41,10 +42,10 @@ class TeluguReportStore(
         }.getOrNull()
     }
 
-    fun writeLocal(raw: String): Boolean {
+    fun writeLocal(raw: String): Boolean = synchronized(CACHE_LOCK) {
         val bytes = raw.toByteArray(Charsets.UTF_8)
-        if (bytes.size > MAX_REPORT_BYTES || DailyTeluguReport.parse(raw) == null) return false
-        return runCatching {
+        if (bytes.size > MAX_REPORT_BYTES || DailyTeluguReport.parse(raw) == null) return@synchronized false
+        runCatching {
             val file = reportFile
             file.parentFile?.mkdirs()
             val atomic = AtomicFile(file)
@@ -60,7 +61,9 @@ class TeluguReportStore(
         }.getOrDefault(false)
     }
 
-    fun hasRemoteSource(): Boolean = remoteUrl.startsWith("https://")
+    fun hasRemoteSource(): Boolean = remoteUrl.toHttpUrlOrNull()?.let {
+        it.isHttps && it.username.isEmpty() && it.password.isEmpty() && it.fragment == null
+    } == true
 
     /** Refresh only today's payload from the owner-configured HTTPS URL. */
     fun refreshFromRemote(today: LocalDate = LocalDate.now(ZoneId.of("Asia/Kolkata"))): Boolean {
@@ -83,6 +86,7 @@ class TeluguReportStore(
     companion object {
         const val FILE_NAME = "latest_telugu_report.json"
         private const val MAX_REPORT_BYTES = 65_536L
+        private val CACHE_LOCK = Any()
         val DEFAULT_CLIENT: OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)

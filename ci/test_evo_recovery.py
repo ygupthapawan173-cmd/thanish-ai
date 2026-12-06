@@ -148,6 +148,15 @@ class CiVerificationTest(unittest.TestCase):
             manager = self._manager(server.base)
             self.assertFalse(manager.wait_for_ci_green("owner/repo", self.sha, WORKFLOW, timeout_sec=5))
 
+    def test_newer_success_supersedes_historical_failure(self):
+        first = dict(_run(self.sha, conclusion="failure"), id=1)
+        second = dict(_run(self.sha), id=2)
+        _RunsHandler.runs = [first, second]
+        with FakeCiServer() as server, mock.patch.dict(os.environ, {"GITHUB_TOKEN": "fake-token"}):
+            manager = self._manager(server.base)
+            self.assertTrue(manager.wait_for_ci_green("owner/repo", self.sha, WORKFLOW))
+            self.assertFalse(manager.confirmed_ci_failure("owner/repo", self.sha, WORKFLOW))
+
     def test_pending_and_cancelled_runs_are_not_green(self):
         for run in (_run(self.sha, status="in_progress", conclusion=""), _run(self.sha, conclusion="cancelled")):
             runs = [run]
