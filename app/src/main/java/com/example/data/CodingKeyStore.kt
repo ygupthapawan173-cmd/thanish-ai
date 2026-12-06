@@ -39,7 +39,7 @@ data class CodingCredential(
 /**
  * Compact, Keystore-encrypted credentials for the free coding network.
  *
- * Only providers that actually require a key have a slot. Gemini conversation
+ * Documented automated providers may have required or optional key slots. Gemini conversation
  * credentials stay in [ApiSlotManager]; no key is ever written in plaintext,
  * logged, embedded in BuildConfig, or sent to a model prompt.
  */
@@ -54,7 +54,7 @@ class CodingKeyStore(context: Context) {
     fun saveKey(slug: String, rawKey: String): Result<Unit> = runCatching {
         val provider = CodingProviderCatalog.bySlug(slug)
             ?: error("Unknown provider")
-        require(provider.automated && provider.requiresKey) { "Provider does not use a key slot" }
+        require(provider.supportsKeySlot) { "Provider does not use a key slot" }
         val key = rawKey.trim()
         CodingProviderPolicy.validateKey(key)?.let { error(it) }
         val encrypted = KeystoreCryptoManager.encrypt(key)
@@ -108,7 +108,12 @@ class CodingKeyStore(context: Context) {
     private fun upsert(credential: CodingCredential, encrypted: String) {
         val current = _credentials.value
         val list = current.filterNot { it.provider.slug == credential.provider.slug } + credential
-        writeEncrypted(list, mapOf(credential.provider.slug to encrypted))
+        // Preserve every other provider credential when adding or replacing one key.
+        val encryptedKeys = list.associate { entry ->
+            entry.provider.slug to if (entry.provider.slug == credential.provider.slug) encrypted
+            else KeystoreCryptoManager.encrypt(entry.apiKey)
+        }
+        writeEncrypted(list, encryptedKeys)
     }
 
     private fun persist(credentials: List<CodingCredential>) {
@@ -147,7 +152,7 @@ class CodingKeyStore(context: Context) {
             (0 until array.length()).mapNotNull { index ->
                 val item = array.optJSONObject(index) ?: return@mapNotNull null
                 val provider = CodingProviderCatalog.bySlug(item.optString("slug"))
-                    ?.takeIf { it.automated && it.requiresKey } ?: return@mapNotNull null
+                    ?.takeIf { it.supportsKeySlot } ?: return@mapNotNull null
                 val key = KeystoreCryptoManager.decrypt(item.optString("key"))
                 CodingCredential(
                     provider = provider,

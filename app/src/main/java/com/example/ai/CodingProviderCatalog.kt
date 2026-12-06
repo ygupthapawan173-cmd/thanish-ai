@@ -25,6 +25,7 @@ data class CodingProvider(
 ) {
     val automated: Boolean get() = access == CodingAccess.OPENAI_COMPATIBLE
     val requiresKey: Boolean get() = automated && !keyless
+    val supportsKeySlot: Boolean get() = automated && authEnv.isNotBlank()
 }
 
 object CodingProviderCatalog {
@@ -99,6 +100,7 @@ object CodingProviderCatalog {
     val automated: List<CodingProvider> = all.filter { it.automated }
     val manualOnly: List<CodingProvider> = all.filterNot { it.automated }
     val keyed: List<CodingProvider> = automated.filter { it.requiresKey }
+    val keySlots: List<CodingProvider> = automated.filter { it.supportsKeySlot }
 
     fun bySlug(slug: String): CodingProvider? = all.firstOrNull { it.slug == slug }
 }

@@ -588,7 +588,7 @@ private fun CodingNetworkSection() {
     val context = LocalContext.current
     val store = remember { CodingKeyStore(context.applicationContext) }
     val credentials by store.credentials.collectAsState()
-    val keyedProviders = CodingProviderCatalog.keyed
+    val keyedProviders = CodingProviderCatalog.keySlots
     val configured = credentials.count { it.apiKey.isNotBlank() && it.status != CodingCredentialStatus.INVALID_AUTH }
     Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("FREE CODING NETWORK", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -614,8 +614,8 @@ private fun CodingNetworkSection() {
                         Text(provider.name, color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         Text(
                             when {
-                                saved == null || saved.apiKey.isBlank() -> "Not configured"
-                                !saved.enabled -> "Disabled"
+                                saved != null && !saved.enabled -> "Disabled"
+                                saved == null || saved.apiKey.isBlank() -> if (provider.keyless) "Key optional" else "Not configured"
                                 else -> saved.status.label
                             },
                             color = if (saved?.status == CodingCredentialStatus.VERIFIED) OmegaColors.EmeraldLive else OmegaColors.MutedSlate,
@@ -628,7 +628,11 @@ private fun CodingNetworkSection() {
                     OutlinedTextField(
                         value = draft,
                         onValueChange = { draft = it.take(512); message = "" },
-                        label = { Text(if (saved == null) "API key · auto-saves" else "New key (blank keeps current)") },
+                        label = { Text(when {
+                            saved != null && saved.apiKey.isNotBlank() -> "New key (blank keeps current)"
+                            provider.keyless -> "Optional API key · auto-saves"
+                            else -> "API key · auto-saves"
+                        }) },
                         singleLine = true,
                         visualTransformation = if (revealed) VisualTransformation.None else PasswordVisualTransformation(),
                         colors = omegaTextFieldColors(),
@@ -650,6 +654,7 @@ private fun CodingNetworkSection() {
                     if (saved != null && saved.apiKey.isNotBlank()) {
                         BrainToggleRow("Enabled", saved.enabled) { store.setEnabled(provider.slug, it) }
                     }
+                    if (provider.keyless) Text("Anonymous access remains supported; a key is optional. Cloud coding uses the separate KILO_API_KEY repository secret.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
                     if (message.isNotBlank()) Text(message, color = OmegaColors.MutedSlate, fontSize = 11.sp)
                 }
             }

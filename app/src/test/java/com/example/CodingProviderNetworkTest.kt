@@ -183,11 +183,16 @@ class CodingProviderNetworkTest {
     }
 
     @Test
-    fun `only providers requiring credentials own a key slot`() {
-        // Kilo allows anonymous access, so it must not demand a key slot.
+    fun `required credentials and optional Kilo key slot are distinct`() {
+        // Kilo permits anonymous access but also accepts an optional stored key.
         assertTrue(CodingProviderCatalog.keyed.all { it.requiresKey })
         assertEquals(setOf("nvidia_nim", "aihubmix", "opencode_zen"), CodingProviderCatalog.keyed.map { it.slug }.toSet())
-        assertFalse(CodingProviderCatalog.bySlug("kilo")!!.requiresKey)
+        val kilo = CodingProviderCatalog.bySlug("kilo")!!
+        assertFalse(kilo.requiresKey)
+        assertTrue(kilo.supportsKeySlot)
+        assertEquals(setOf("kilo", "nvidia_nim", "aihubmix", "opencode_zen"), CodingProviderCatalog.keySlots.map { it.slug }.toSet())
+        assertTrue(CodingProviderCatalog.manualOnly.none { it.supportsKeySlot })
+        assertTrue(CodingProviderPolicy.eligible(kilo, false, listOf("test:free")))
         assertTrue(CodingProviderCatalog.all.none { it.slug == "gemini" })
     }
 }
