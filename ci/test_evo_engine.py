@@ -304,6 +304,16 @@ class Stage3RepairEngineTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("rejected", reason)
 
+    def test_core_repair_allowlist_preserves_privileged_components(self):
+        from tools.evo.repair_engine import REPAIR_PATHS
+        names = {Path(path).name for path in REPAIR_PATHS}
+        self.assertIn("MasterIntelligenceCore.kt", names)
+        self.assertIn("RenderQuality.kt", names)
+        self.assertIn("VisionEncodingPolicy.kt", names)
+        self.assertTrue(names.isdisjoint({"OnlineBackgroundVoiceService.kt", "MicLease.kt",
+            "WakeOrbActivity.kt", "GeminiLiveDuplexEngine.kt", "TeluguTtsController.kt",
+            "SarvamVoiceClient.kt", "SecureSelfUpdater.kt", "CodingDispatchPolicy.kt"}))
+
     def test_protected_failure_is_blocked_without_provider_call(self):
         result = self.repair.attempt_repair_cycle("e: app/src/main/java/com/example/VoiceCore.kt:12:9 Unresolved reference: foo")
         self.assertFalse(result["repaired"])

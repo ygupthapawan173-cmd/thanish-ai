@@ -191,7 +191,7 @@ class AutonomousRepairEngine:
         # DETECT -> REPRODUCE -> RCA -> GENERATE FIX -> REVIEW DIFF -> BUILD -> TEST -> VALIDATE
         diag = self.diagnose(failure_log)
         if diag.target_file not in REPAIR_PATHS or diag.category not in {"KOTLIN_UNRESOLVED_REF", "KOTLIN_TYPE_MISMATCH", "KOTLIN_NULL_SAFETY"}:
-            return {"repaired": False, "stage": "BLOCKED", "reason": "Requires read-only diagnosis or owner review; not an eligible utility compiler repair", "diagnosis": diag.category}
+            return {"repaired": False, "stage": "BLOCKED", "reason": "Requires read-only diagnosis or owner review; not an eligible core compiler repair", "diagnosis": diag.category}
         signature = f"{diag.category}:{diag.matched_token}"
         prior_fixes = self.intelligence.lookup_verified_fixes(signature)
 
@@ -206,7 +206,10 @@ class AutonomousRepairEngine:
                 start = max(0, (diag.target_line or 1) - 45)
                 end = min(len(lines), (diag.target_line or 1) + 45)
                 numbered = [f"{idx + 1}: {lines[idx]}" for idx in range(start, end)]
-                target_context = f"File: {diag.target_file}\n" + "\n".join(numbered)
+                safe_context, findings = sanitize_untrusted_text("\n".join(numbered), max_chars=30000)
+                if findings:
+                    return {"repaired": False, "stage": "BLOCKED", "reason": "Untrusted source instructions require review", "diagnosis": diag.category}
+                target_context = f"File: {diag.target_file}\n" + safe_context
 
         sys_prompt = (
             "You are a Principal Android & Kotlin Engineer repairing JARVIS V1000. "

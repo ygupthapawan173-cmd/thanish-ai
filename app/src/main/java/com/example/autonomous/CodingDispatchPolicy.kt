@@ -140,8 +140,10 @@ object CodingDispatchPolicy {
         if (snapshot.event != "workflow_dispatch" || snapshot.branch != BRANCH ||
             !snapshot.headSha.matches(Regex("[a-f0-9]{40}"))) return CodingRunPhase.UNKNOWN
         val jobs = snapshot.jobs.associateBy { it.name }
-        if (!readOnly && jobs["owner_feature_intake"] != null) {
-            return if (jobs["owner_feature_intake"]?.conclusion == "success") CodingRunPhase.VERIFIED else CodingRunPhase.FAILED
+        val featureIntake = jobs["owner_feature_intake"]
+        if (!readOnly && featureIntake != null && featureIntake.conclusion != "skipped") {
+            return if (featureIntake.status == "completed" && featureIntake.conclusion == "success")
+                CodingRunPhase.VERIFIED else CodingRunPhase.FAILED
         }
         val propose = jobs["propose"] ?: return CodingRunPhase.UNKNOWN
         if (propose.conclusion != "success") return CodingRunPhase.FAILED
@@ -176,7 +178,7 @@ object CodingDispatchPolicy {
         return when (phase) {
             CodingRunPhase.VERIFIED -> {
                 val artifacts = expectedArtifacts(readOnly).joinToString(", ")
-                if (!readOnly && snapshot.jobs.any { it.name == "owner_feature_intake" })
+                if (!readOnly && snapshot.jobs.any { it.name == "owner_feature_intake" && it.status == "completed" && it.conclusion == "success" })
                     "$base · feature queue receipt accepted · implementation pending on isolated runner"
                 else if (readOnly) "$base · review artifact verified ($artifacts) · no code changed"
                 else "$base · compile + unit tests passed on ${snapshot.headSha.take(7)} · " +

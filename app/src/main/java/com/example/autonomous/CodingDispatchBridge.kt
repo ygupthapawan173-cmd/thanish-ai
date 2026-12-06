@@ -109,8 +109,13 @@ class CodingDispatchBridge(
                         phase = CodingRunPhase.SUBMITTED
                     )
                     persist(receipt, CodingRunPhase.SUBMITTED)
-                    "Coding task #$runId submitted on ${CodingDispatchPolicy.BRANCH} " +
-                        "(read-only review: $readOnly). Tracking is active; feature requests enter the durable queue only after preflight and queue receipt succeed. No code is applied on this device."
+                    val detail = when {
+                        task.startsWith(CodingDispatchPolicy.FEATURE_EXECUTE_PREFIX) ->
+                            "Feature execution requested; the isolated runner receives the task after owner intake succeeds."
+                        readOnly -> "Read-only review requested."
+                        else -> "Utility correction requested; preflight and queue intake are required."
+                    }
+                    "Coding task #$runId submitted on ${CodingDispatchPolicy.BRANCH}. $detail Tracking is active. No code is applied on this device."
                 }
             }.onFailure { if (it is CancellationException) throw it }
           }

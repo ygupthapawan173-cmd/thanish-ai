@@ -52,6 +52,13 @@ class CodingDispatchPolicyTest {
             queued.copy(jobs = listOf(com.example.autonomous.CodingJob("owner_feature_intake", "completed", "failure", null))), false))
     }
 
+    @Test fun skippedFeatureIntakeDoesNotInvalidateOrdinaryProposal() {
+        val ordinary = snapshot(jobs = listOf("owner_feature_intake" to "skipped",
+            "propose" to "success", "proposal_preflight" to "success", "owner_queue_intake" to "success"))
+        assertEquals(CodingRunPhase.VERIFIED, CodingDispatchPolicy.phaseOf(ordinary, false))
+        assertFalse(CodingDispatchPolicy.summary(ordinary, false).contains("implementation pending"))
+    }
+
     @Test fun successIsOnlyVerifiedWithJobsAndArtifacts() {
         assertEquals(CodingRunPhase.VERIFIED, CodingDispatchPolicy.phaseOf(snapshot(), false))
         // Missing compile/test job must not be reported as verified.

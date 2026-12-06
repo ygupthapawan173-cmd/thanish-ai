@@ -15,7 +15,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
-import java.time.LocalDateTime
 import java.time.ZoneId
 
 /**
@@ -31,8 +30,9 @@ class DailyTeluguVoiceWorker(
 
     override suspend fun doWork(): Result {
         val zone = ZoneId.of("Asia/Kolkata")
-        val today = LocalDate.now(zone)
-        val now = LocalDateTime.now(zone)
+        val started = ZonedDateTime.now(zone)
+        val today = started.toLocalDate()
+        val now = started.toLocalDateTime()
         val prefs = applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val lastSpoken = prefs.getString(KEY_LAST_SPOKEN_DATE, null)
 
@@ -47,7 +47,7 @@ class DailyTeluguVoiceWorker(
                 if (store.hasRemoteSource()) store.refreshFromRemote(today)
                 DailyTeluguReport.parse(store.readLocal())?.takeIf { it.isForDate(today) }
             } else null
-        } ?: localReport(ZonedDateTime.now(zone), preferences.settings.value)
+        } ?: localReport(started, preferences.settings.value)
 
         val locked = runCatching {
             applicationContext.getSystemService(KeyguardManager::class.java).isDeviceLocked
@@ -73,6 +73,7 @@ class DailyTeluguVoiceWorker(
             }
         }
 
+        if (LocalDate.now(zone) != today) return Result.retry()
         val spoken = speakLocalOnly(report.spokenTeluguText)
         return if (spoken) {
             prefs.edit().putString(KEY_LAST_SPOKEN_DATE, today.toString()).apply()
