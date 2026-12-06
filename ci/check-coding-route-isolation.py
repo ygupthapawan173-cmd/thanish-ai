@@ -53,6 +53,8 @@ for label, body, guard_text in (
         fail(f"{label} conversation entry point not found")
         continue
     guard = body.find(guard_text)
+    if "engineeringReply(" not in body:
+        fail(f"{label} coding guard must dispatch, not only refuse")
     if guard < 0:
         fail(f"{label} coding guard missing ({guard_text})")
         continue
@@ -61,6 +63,13 @@ for label, body, guard_text in (
         if position >= 0 and position < guard:
             fail(f"{label} provider call {marker} precedes the coding guard")
 
+route = function_body(repository, "internal fun requiresCommandRouting(") or ""
+if "CodingRequestPolicy.selfCodingAction(prompt)" not in route or "CodingRequestPolicy.isCodingRequest(prompt)" not in route:
+    fail("Live confirmed coding requests missing engineering routing")
+engineering = function_body(repository, "private suspend fun engineeringReply(") or ""
+for marker in ("codingDispatch.submit(", "codingDispatch.refresh(", "codingDispatch.cancel(", "evolutionActionsToken", "foregroundActionAllowed()"):
+    if marker not in engineering:
+        fail("missing authorized engineering dispatch marker: " + marker)
 vm = read(MAIN / "ui/PanduViewModel.kt")
 if vm.count("repository.sendMessage(") != 1:
     fail("unexpected direct repository.sendMessage calls; review every conversation route")
