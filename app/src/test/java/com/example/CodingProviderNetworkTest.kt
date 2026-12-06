@@ -165,6 +165,10 @@ class CodingProviderNetworkTest {
         assertEquals("app/src/main/java/com/example/ai/PanduAiRepository.kt", CodingRequestPolicy.sourceAnalysisTarget("AI review your code"))
         val path = "app/src/main/java/com/example/ai/SelfUpgradeManager.kt:70"
         assertEquals(path, CodingRequestPolicy.sourceAnalysisTarget("self code analysis: $path"))
+        assertEquals(CodingRequestPolicy.SelfCodingAction.SUBMIT, CodingRequestPolicy.selfCodingAction("self code analysis: $path"))
+        assertEquals(path, CodingRequestPolicy.sourceAnalysisTarget("Hey JARVIS, self code analysis: $path"))
+        assertNull(CodingRequestPolicy.sourceAnalysisTarget("example self code analysis: $path"))
+        assertNull(CodingRequestPolicy.sourceAnalysisTarget("self code analysis: $path; do not execute"))
         assertNull(CodingRequestPolicy.sourceAnalysisTarget("self code analysis: ../../secrets"))
         assertNull(CodingRequestPolicy.sourceAnalysisTarget("do not AI review your code"))
     }

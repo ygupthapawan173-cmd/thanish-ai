@@ -199,7 +199,7 @@ class V110MasterIntelligenceTest {
     fun spokenPublicQuestionsAlwaysRouteToSearchWithoutChangingTextOrDevicePolicy() {
         for (q in listOf("గోల్డ్ ప్రైస్ చెక్ చేసి చెప్పు", "gold price check chesi cheppu",
             "సిల్వర్ రేట్ ఎంత", "Who invented the telephone?", "కాకతీయుల గురించి చెప్పు",
-            "What is gold?", "weather in Vijayawada")) {
+            "What is gold?", "weather in Vijayawada", "Vijayawada temperature", "live cricket", "విజయవాడ ఉష్ణోగ్రత")) {
             assertTrue(q, SmartAiTaskRouter.isPublicVoiceLookup(q))
             assertTrue(q, MasterAiBrain.classifyAndPlan(q, voicePublicSearch = true).requiresWebSearch)
             assertFalse(q, MasterAiBrain.classifyAndPlan(q, webSearchEnabled = false, voicePublicSearch = true).requiresWebSearch)

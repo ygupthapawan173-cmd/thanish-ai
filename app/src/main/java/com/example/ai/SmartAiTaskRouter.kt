@@ -140,7 +140,7 @@ object SmartAiTaskRouter {
         val q = raw.trim().replace(searchWakePrefix, "").trim()
         if (DirectDeviceCommand.parsePlan(q) != null || OfflineUnitConverter.answer(q) != null) return false
         if (explicitPublicSearchQuery(q) != null) return true
-        val publicFact = Regex("""(?i)\b(?:what|who|when|where|why|how many|how much|which|explain|tell me about|look up|search|check|price|prices|rate|rates|news|weather|score|latest|current|today|entha|emiti|enti|evaru|eppudu|epudu|ekkada|enduku)\b|(?:ఎంత|ఏమిటి|ఏంటి|ఎవరు|ఎప్పుడు|ఎక్కడ|ఎందుకు|గురించి|వివరించు|చెక్|సెర్చ్|వెతుకు|వెతికి|ధర|రేటు|రేట్|ప్రైస్|వార్తలు|న్యూస్|వాతావరణం|వెదర్|స్కోర్|తాజా|ఈరోజు)""")
+        val publicFact = Regex("""(?i)\b(?:what|who|when|where|why|how many|how much|which|explain|tell me about|look up|search|check|price|prices|rate|rates|news|weather|score|latest|current|today|live|now|temperature|forecast|real[- ]time|entha|emiti|enti|evaru|eppudu|epudu|ekkada|enduku)\b|(?:ఎంత|ఏమిటి|ఏంటి|ఎవరు|ఎప్పుడు|ఎక్కడ|ఎందుకు|గురించి|వివరించు|చెక్|సెర్చ్|వెతుకు|వెతికి|ధర|రేటు|రేట్|ప్రైస్|వార్తలు|న్యూస్|వాతావరణం|వెదర్|స్కోర్|తాజా|ఈరోజు|ఈ రోజు|ఇప్పుడు|లైవ్|ఉష్ణోగ్రత)""")
         return publicFact.containsMatchIn(q)
     }
 

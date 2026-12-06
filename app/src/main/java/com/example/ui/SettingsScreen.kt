@@ -168,7 +168,7 @@ fun SettingsTabScreen(
                     BrainToggleRow("Zero-quota web search (public excerpts)", s.zeroQuotaWebSearch) { enabled ->
                         viewModel.updateSettings { it.copy(zeroQuotaWebSearch = enabled) }
                     }
-                    Text("Native retrieval does not use Gemini synthesis; Gemini Live itself still requires its API.",
+                    Text("ON: Google News public excerpts only. OFF: permits Google Search grounding when excerpts fail (uses API quota; free-model guards remain active). Gemini Live still needs its API.",
                         color = OmegaColors.MutedSlate, fontSize = 12.sp)
                     BrainToggleRow("Native Live Device Control", s.nativeLiveDeviceControl) { enabled ->
                         viewModel.updateSettings { it.copy(nativeLiveDeviceControl = enabled) }

@@ -38,23 +38,26 @@ object CodingRequestPolicy {
 
     /** Explicit read-only AI analysis uses the existing reviewed workflow, never a write proposal. */
     internal fun sourceAnalysisTarget(raw: String): String? {
-        if (!SmartActionPolicy.permits(raw)) return null
+        if (raw.length !in 1..400 || raw.any { it.isISOControl() }) return null
         val command = com.example.voice.HandsFreeWakePolicy.commandAfterWake(raw)
             .replace(Regex("(?i)^(?:jarvis|friday|జార్విస్|ఫ్రైడే)[,:\\s]+"), "")
             .trim().trimEnd('.', '!', '?').trim()
         val lower = command.lowercase(java.util.Locale.ROOT)
-        if (lower in setOf("ai review your code", "ai analyze your code", "ai analyse your code",
+        if (SmartActionPolicy.permits(command) && lower in setOf("ai review your code", "ai analyze your code", "ai analyse your code",
                 "నీ కోడ్ ఏఐ విశ్లేషణ చేయి", "నీ కోడ్ ai విశ్లేషణ చేయి", "సెల్ఫ్ కోడ్ విశ్లేషణ"))
             return "app/src/main/java/com/example/ai/PanduAiRepository.kt"
         val match = Regex("(?i)^(?:self code analysis|ai source review|సెల్ఫ్ కోడ్ విశ్లేషణ)\\s*:\\s*(.+)$")
             .matchEntire(command) ?: return null
+        // The exact allowlisted prefix is a command, not the path. The generic
+        // action filter rejects the word "example", which is part of our package.
+        if (!SmartActionPolicy.permits(command.substringBefore(':').trim())) return null
         val path = match.groupValues[1].trim()
         return path.takeIf { it.matches(Regex("""app/src/(?:main|test|androidTest)/(?:java|kotlin)/com/example/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.kt(?::[1-9][0-9]{0,5})?""")) }
     }
 
     fun selfCodingAction(raw: String): SelfCodingAction? {
-        if (!SmartActionPolicy.permits(raw)) return null
         if (sourceAnalysisTarget(raw) != null) return SelfCodingAction.SUBMIT
+        if (!SmartActionPolicy.permits(raw)) return null
         val q = com.example.voice.HandsFreeWakePolicy.commandAfterWake(raw)
             .lowercase(java.util.Locale.ROOT)
             .replace(Regex("^(?:jarvis|friday|జార్విస్|ఫ్రైడే)[,:\\s]+"), "")

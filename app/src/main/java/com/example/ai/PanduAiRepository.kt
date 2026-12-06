@@ -431,7 +431,7 @@ class PanduAiRepository(
         }
     }
 
-    internal fun requiresCommandRouting(prompt: String, preferNativeSearch: Boolean = false): Boolean {
+    internal fun requiresCommandRouting(prompt: String, @Suppress("UNUSED_PARAMETER") preferNativeSearch: Boolean = false): Boolean {
         if (CodingRequestPolicy.isCodingRequest(prompt) || CodingRequestPolicy.selfCodingAction(prompt) != null) return true
         if (SmartAiTaskRouter.fridayResearchRequest(prompt) ||
             com.example.cognitive.AssistantSelection.parseCommand(prompt) != null ||
@@ -453,10 +453,9 @@ class PanduAiRepository(
             webSearchEnabled = s.webSearchGrounding, deepResearchEnabled = s.deepResearchEnabled, voicePublicSearch = true)
         if (localRouter.handlesFollowUp(prompt) ||
             DirectDeviceCommand.parsePlan(prompt) != null || OfflineUnitConverter.answer(prompt) != null || plan.releaseAction != null) return true
-        // Keep a public lookup on the native Live voice when its search tool is registered.
-        if (SmartAiTaskRouter.isPublicVoiceLookup(prompt)) return !(preferNativeSearch && s.webSearchGrounding)
-        if (preferNativeSearch && s.webSearchGrounding && plan.requiresWebSearch &&
-            SmartAiTaskRouter.safeAutomaticVoiceSearch(prompt)) return false
+        // Confirmed public lookups must enter the evidence pipeline even if Live
+        // registered a search tool: registration alone does not guarantee tool use.
+        if (SmartAiTaskRouter.isPublicVoiceLookup(prompt)) return true
         return plan.requiresWebSearch || plan.prefersDeepResearch || plan.intelligenceMode == IntelligenceMode.DEEP
     }
 
@@ -719,7 +718,7 @@ class PanduAiRepository(
         return@withContext runCatching {
             if (plan.requiresWebSearch) {
                 val answer = runSearchPipeline(slots, prompt, plan, s) { _, _ -> }
-                    .fold(onSuccess = { it.answerText }, onFailure = { liveSearchUnavailable(plan) })
+                    .fold(onSuccess = { it.answerText }, onFailure = { liveSearchUnavailable(plan, s, it) })
                 BackgroundSearchReply(answer, nativeWebReply = s.zeroQuotaWebSearch, offlineSpeechOnly = false)
             } else if (SmartAiTaskRouter.isFastVoiceQuestion(prompt, plan)) {
                 // Background replies remain a single text result; the service itself is unchanged.
@@ -1009,7 +1008,7 @@ class PanduAiRepository(
             }
             // A failed live lookup must not silently become an ungrounded current-facts answer.
             return@withContext Result.success(AgentReplyResult(
-                replyText = liveSearchUnavailable(plan),
+                replyText = liveSearchUnavailable(plan, s, search.exceptionOrNull()),
                 providerUsed = "Live web search unavailable: " + WebResearchClient.searchFailureDetail(search.exceptionOrNull()),
                 nativeWebReply = s.zeroQuotaWebSearch,
                 offlineSpeechOnly = false,
@@ -1096,9 +1095,18 @@ class PanduAiRepository(
         if (plan.responseLanguage == "te-IN") "ఇంటర్నెట్ సెర్చ్ సెట్టింగ్ ఆఫ్‌లో ఉంది. సెట్టింగ్స్‌లో వెబ్ సెర్చ్ ఆన్ చేయండి."
         else "Web search is switched off in Settings. Turn it on to look up public information."
 
-    private fun liveSearchUnavailable(plan: BrainTaskPlan): String =
-        if (plan.responseLanguage == "te-IN") "ప్రస్తుతం తాజా సమాచారాన్ని నిర్ధారించలేకపోయాను. మళ్లీ అడగండి లేదా యాప్‌లో Google Search (browser) ఎంపికను ఉపయోగించండి."
-        else "I couldn't verify the latest information right now. Try again or use Google Search (browser) in the app."
+    private fun liveSearchUnavailable(plan: BrainTaskPlan, settings: OmegaSettings, error: Throwable?): String {
+        val reason = WebResearchClient.searchFailureDetail(error)
+        return if (plan.responseLanguage == "te-IN") {
+            "తాజా సమాచారం నిర్ధారించలేకపోయాను ($reason). " +
+                if (settings.zeroQuotaWebSearch) "Zero-quota search ఆన్‌లో ఉంది. Gemini Google Search fallback కావాలంటే Settingsలో ఆ ఎంపికను ఆఫ్ చేయండి; అది API quota వాడుతుంది. లేదా Google Search browser ఉపయోగించండి."
+                else "API key, search quota లేదా internet చెక్ చేయండి. Google Search browser కూడా ఉపయోగించవచ్చు."
+        } else {
+            "Live search could not verify current information ($reason). " +
+                if (settings.zeroQuotaWebSearch) "Zero-quota search is on. Turn it off in Settings to permit Gemini Google Search fallback, which uses API quota, or use Google Search in the browser."
+                else "Check your API key, search quota or connection, or use Google Search in the browser."
+        }
+    }
 
     private suspend fun fastVoiceReply(
         slots: List<ApiSlot>, query: String, plan: BrainTaskPlan, s: OmegaSettings,
@@ -1353,7 +1361,7 @@ class PanduAiRepository(
             // Honest source excerpts remain available even when the AI synthesis fails.
             return Result.success(evidence)
         }
-        val failure = builtIn.exceptionOrNull() ?: IOException("Search returned no grounding sources")
+        var failure = builtIn.exceptionOrNull() ?: IOException("Search returned no grounding sources")
         val detail = WebResearchClient.searchFailureDetail(failure)
         MasterIntelligenceCore.recordFailure(EngineId.INTERNET_SEARCH, detail, searchElapsed)
         // Grounding consumes provider quota: only use when the owner explicitly disables
@@ -1376,6 +1384,7 @@ class PanduAiRepository(
                             requireGrounding = true, allowPaid = allowPaid)
                         val error = response.exceptionOrNull()
                         if (error != null) {
+                            failure = error
                             val message = error.message.orEmpty()
                             if (GeminiModelSelectionPolicy.isQuota(message)) markQuota(slot, model, message)
                             else markUnavailable(slot, model, message)
