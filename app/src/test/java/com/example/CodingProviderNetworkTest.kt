@@ -194,13 +194,18 @@ class CodingProviderNetworkTest {
 
     @Test
     fun `feature requests are distinct from repair and general code drafts`() {
-        val commands = listOf("Add feature: offline calculator", "Add an offline calculator to your app",
+        val commands = listOf("Add feature: offline calculator", "Add an offline calculator to your app", "Add feature offline calculator", "Self-feature-adding: offline calculator",
             "నీ యాప్ లో ఆఫ్లైన్ కాలిక్యులేటర్ ఫీచర్ యాడ్ చేయి")
         for (q in commands) {
             assertNotNull(q, CodingRequestPolicy.featureProposalRequest(q))
             assertEquals(CodingRequestPolicy.SelfCodingAction.SUBMIT, CodingRequestPolicy.selfCodingAction(q))
             assertFalse(CodingRequestPolicy.codeDraftAllowed(q))
+            assertTrue(com.example.ai.SelfUpgradeManager.isUpgradeTrigger(q))
         }
+        assertEquals(CodingRequestPolicy.SelfCodingAction.SUBMIT, CodingRequestPolicy.selfCodingAction("self-repair"))
+        assertEquals(CodingRequestPolicy.SelfCodingAction.STATUS, CodingRequestPolicy.selfCodingAction("self feature status"))
+        assertNotNull(com.example.ai.JarvisCapabilityManifest.engineeringAnswer("do you have self repair", "en-IN"))
+        assertNotNull(com.example.ai.JarvisCapabilityManifest.engineeringAnswer("do you have self upgrade", "en-IN"))
         for (q in listOf("do not add feature: offline calculator", "Can you add new features?",
             "Add feature:", "what if add feature: test", "write a kotlin function")) {
             assertNull(q, CodingRequestPolicy.featureProposalRequest(q))

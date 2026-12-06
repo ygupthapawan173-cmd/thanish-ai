@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit
  */
 object SelfUpgradeManager {
     private const val REPO = "ygupthapawan173-cmd/thanish-ai"
-    private const val BRANCH = "v115-omega-brain"
+    private const val BRANCH = "main"
     private const val ROOT = "app/src/main/java/com/example/"
     private val shaPattern = Regex("[a-f0-9]{40}")
     private val sourcePath = Regex("app/src/main/(?:java|kotlin)/com/example/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\\.kt")
@@ -373,6 +373,7 @@ object SelfUpgradeManager {
 
     fun isUpgradeTrigger(text: String): Boolean {
         if (!SmartActionPolicy.permits(text)) return false
+        if (CodingRequestPolicy.selfCodingAction(text) != null) return true
         val command = HandsFreeWakePolicy.commandAfterWake(text)
             .lowercase(Locale.ROOT)
             .replace(Regex("[\\u200C\\u200D]"), "")

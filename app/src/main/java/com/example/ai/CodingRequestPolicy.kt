@@ -63,9 +63,11 @@ object CodingRequestPolicy {
         val q = com.example.voice.HandsFreeWakePolicy.commandAfterWake(raw)
             .replace(Regex("(?i)^(?:jarvis|friday|జార్విస్|ఫ్రైడే)[,:\\s]+"), "")
             .trim().trimEnd('.', '!').trim()
-        if (q.endsWith('?')) return null
-        val match = Regex("""(?i)^(?:please\s+)?(?:add (?:a )?(?:new )?feature|implement (?:a )?(?:new )?feature|self development|సెల్ఫ్ డెవలప్మెంట్|కొత్త ఫీచర్ యాడ్ చేయి|కొత్త ఫీచర్ జోడించు)\s*:\s*(.+)$""").matchEntire(q)
-        if (match != null) return match.groupValues[1].trim().takeIf { it.length in 3..600 }
+        if (q.endsWith('?') || q.lowercase(java.util.Locale.ROOT) in setOf(
+                "self feature status", "self-feature status", "self feature adding", "self-feature-adding",
+                "self feature", "self-feature", "add feature", "feature task status")) return null
+        val match = Regex("""(?i)^(?:please\s+)?(?:add (?:a )?(?:new )?feature|implement (?:a )?(?:new )?feature|self[- ]feature(?:[- ]adding)?|self development|సెల్ఫ్ డెవలప్మెంట్|కొత్త ఫీచర్ యాడ్ చేయి|కొత్త ఫీచర్ జోడించు)(?:\s*:\s*|\s+)(.+)$""").matchEntire(q)
+        if (match != null) return match.groupValues[1].trim().takeIf { it.length in 3..600 && !it.startsWith(":") }
         val natural = Regex("""(?i)^(?:please\s+)?(?:add|implement)\s+(.{3,600}?)\s+(?:to|in)\s+your (?:app|codebase|repository)$""").matchEntire(q)
         if (natural != null) return natural.groupValues[1].trim()
         val telugu = Regex("""^(?:నీ యాప్‌లో|నీ యాప్ లో|నీలో|నీ కోడ్ లో)\s+(.{3,600}?)\s+(?:ఫీచర్ యాడ్ చేయి|ఫీచర్ జోడించు|ఫీచర్ ఇంప్లిమెంట్ చేయి|యాడ్ చేసుకో|జోడించు)$""").matchEntire(q)
@@ -86,11 +88,11 @@ object CodingRequestPolicy {
             .trim().trimEnd('.', '!', '?').trim()
             .removePrefix("please ").removeSuffix(" please")
             .replace(Regex("\\s+"), " ")
-        if (q in setOf("self coding status", "coding task status", "self repair status",
+        if (q in setOf("self coding status", "coding task status", "self repair status", "self feature status", "self-feature status", "feature task status",
                 "సెల్ఫ్ కోడింగ్ స్టేటస్", "కోడింగ్ టాస్క్ స్టేటస్")) return SelfCodingAction.STATUS
         if (q in setOf("cancel self coding", "cancel coding task", "stop self coding",
                 "సెల్ఫ్ కోడింగ్ ఆపు", "కోడింగ్ టాస్క్ ఆపు", "సెల్ఫ్ కోడింగ్ క్యాన్సిల్ చేయి")) return SelfCodingAction.CANCEL
-        if (q in setOf("self coding", "self-coding", "start self coding", "self repair",
+        if (q in setOf("self coding", "self-coding", "start self coding", "self repair", "self-repair", "start self repair",
                 "repair yourself", "repair your code", "fix your own code", "fix your code",
                 "self upgrade code", "automatic bug repair", "auto repair your code",
                 "సెల్ఫ్ కోడింగ్", "సెల్ఫ్ కోడింగ్ చేయి", "సెల్ఫ్ రిపేర్", "సెల్ఫ్ రిపేర్ చేయి",

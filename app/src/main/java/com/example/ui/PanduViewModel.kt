@@ -1519,7 +1519,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
 
     fun trackedCodingTaskSummary(): String = codingBridge.storedReceipt()?.let { receipt ->
         "#${receipt.runId} · ${receipt.phase.name.lowercase()} · " +
-            (if (receipt.readOnly) "read-only review" else "patch proposal") +
+            (if (receipt.readOnly) "read-only review" else "repair / feature request") +
             " · " + receipt.branch
     } ?: "No tracked cloud coding task."
 
@@ -1537,11 +1537,11 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             val repo = "ygupthapawan173-cmd/thanish-ai"
             val token = preferences.settings.value.releaseAuthToken
             if (!automatic) {
-                val v115 = async { updater.latestWorkflowStatus(repo, "build-apk.yml", token) }
+                val mainBuild = async { updater.latestWorkflowStatus(repo, "build-apk.yml", token) }
                 val evolution = async { updater.latestWorkflowStatus(repo, "autonomous-self-upgrade.yml", token) }
                 val qaApk = async { updater.latestWorkflowStatus(repo, "build-apk.yml", token, isolatedQa = true) }
                 val qaEvolution = async { updater.latestWorkflowStatus(repo, "autonomous-self-upgrade.yml", token, isolatedQa = true) }
-                val summary = "JARVIS V1000 APK CI: " + (v115.await() ?: "unavailable") +
+                val summary = "JARVIS V1000 APK CI: " + (mainBuild.await() ?: "unavailable") +
                     " • Evolution CI: " + (evolution.await() ?: "no accessible run") +
                     "\nFRIDAY QA APK (not a signed release): " + (qaApk.await() ?: "unavailable") +
                     "\nFRIDAY Evolution QA (newest first, up to 5 runs): " + (qaEvolution.await() ?: "no accessible run")

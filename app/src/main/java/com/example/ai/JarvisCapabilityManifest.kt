@@ -34,6 +34,10 @@ internal object JarvisCapabilityManifest {
             "can you read your own source code", "can you add new features",
             "can you add features to yourself", "can you implement new features",
             "do you have self coding", "do you have self development", "can you improve yourself",
+            "do you have self repair", "do you have self upgrade", "do you have self feature adding",
+            "can you repair yourself", "can you upgrade yourself", "can you add a feature",
+            "self feature adding", "self-feature-adding", "add feature", "self feature",
+            "నీకు సెల్ఫ్ రిపేర్ ఉందా", "నీకు సెల్ఫ్ అప్‌గ్రేడ్ ఉందా", "నీలో కొత్త ఫీచర్లు యాడ్ చేసుకోగలవా",
             "నీ కోడ్ నువ్వు రీడ్ చేసుకోగలవా", "నీ కోడ్ నువ్వు చదవగలవా",
             "నీ కోడ్ నువ్వు చదువుకోగలవా", "నీ కోడ్ నువ్వు రీడ్ చేసుకోగలవు",
             "ఏదైనా ఫీచర్ యాడ్ చేసుకోగలవా", "కొత్త ఫీచర్ యాడ్ చేసుకోగలవా",
@@ -45,8 +49,8 @@ internal object JarvisCapabilityManifest {
     internal fun engineeringAnswer(raw: String, locale: String): String? {
         if (!engineeringQuestion(raw)) return null
         return if (locale.startsWith("te"))
-            "అవును. నా GitHub సోర్స్ ఇండెక్స్ చదవగలను; ఒక్క రివ్యూలో గరిష్ఠంగా మూడు ఫైళ్లు పరిశీలిస్తాను. AI review your code అని అడిగితే అధీకృత free coding runner ద్వారా పరిమిత AI విశ్లేషణ చేయగలను. కొత్త ఫీచర్ కోసం Add feature: అని చెప్పి వివరించండి; అధీకృత candidate runner అమలు క్యూలో పనిని నమోదు చేస్తాను. పని విజయవంతమైతేనే verified candidate సిద్ధమవుతుంది. స్వయంగా ఏ ఫైల్‌నైనా మార్చే సామర్థ్యం లేదు. GitHub Actions token మరియు runner provider అవసరం."
-        else "Yes. I can index my GitHub source and inspect up to three files per local review. Say AI review your code for bounded AI analysis through an authorized free coding runner. Say Add feature: followed by your requirement to queue source-backed feature implementation on the isolated candidate runner. Completion requires the candidate gates. Unrestricted self-modification is not supported. Cloud tasks require an Actions token and an authorized runner provider."
+            "అవును. Self Upgrade కోసం upgrade yourself అని చెప్పండి; సంతకం ధృవీకరించిన APK కోసం తనిఖీ చేస్తాను. Self Repair కోసం self repair లేదా self repair: అని సమస్య చెప్పండి; పరిమిత మరమ్మతు అభ్యర్థనను పంపుతాను. నా GitHub సోర్స్ ఇండెక్స్ చదవగలను; ఒక్క రివ్యూలో గరిష్ఠంగా మూడు ఫైళ్లు పరిశీలిస్తాను. AI review your code అని అడిగితే అధీకృత free coding runner ద్వారా పరిమిత AI విశ్లేషణ చేయగలను. కొత్త ఫీచర్ కోసం Add feature: అని చెప్పి వివరించండి; అధీకృత candidate runner అమలు క్యూలో పనిని నమోదు చేస్తాను. పని విజయవంతమైతేనే verified candidate సిద్ధమవుతుంది. స్వయంగా ఏ ఫైల్‌నైనా మార్చే సామర్థ్యం లేదు. GitHub Actions token మరియు runner provider అవసరం."
+        else "Yes. Self-Upgrade checks verified signed releases (say upgrade yourself). Self-Repair submits a bounded repair request (say self repair or self repair: followed by the bug). I can index my GitHub source and inspect up to three files per local review. Say AI review your code for bounded AI analysis through an authorized free coding runner. Say Add feature: followed by your requirement to queue source-backed feature implementation on the isolated candidate runner. Completion requires the candidate gates. Unrestricted self-modification is not supported. Cloud tasks require an Actions token and an authorized runner provider."
     }
 
     internal fun isRequest(raw: String): Boolean {

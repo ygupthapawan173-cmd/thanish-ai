@@ -92,7 +92,7 @@ private val SETTINGS_SECTIONS = listOf(
     SettingsSectionMeta(3, "Background Service", "Foreground microphone service & battery optimization", "battery background service ram"),
     SettingsSectionMeta(4, "System Permissions", "Microphone, Notifications, Camera, Contacts, Accessibility", "permissions mic notification camera accessibility"),
     SettingsSectionMeta(5, "Privacy & Data Shield", "Privacy, optional biometric lock & secure storage", "privacy security biometric keystore"),
-    SettingsSectionMeta(6, "App Update", "Verified APK", "update release sha256 apk"),
+    SettingsSectionMeta(6, "App Update", "Self-Upgrade · Self-Repair · Add Feature", "update release sha256 apk evolution self coding repair feature adding upgrade"),
     SettingsSectionMeta(7, "About", "Version · Developer · Licenses", "about guptha version developer license"),
     SettingsSectionMeta(8, "JARVIS / FRIDAY & Background", "Offline dual wake · Gemini Live Telugu · screen lock", "wake friday jarvis yes boss listening online background telugu model"),
     SettingsSectionMeta(9, "Voice & Language", "Same voice settings · compatibility navigation", "offline english telugu voice preview"),
@@ -1042,10 +1042,10 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
                 color = OmegaColors.MutedSlate, fontSize = 11.sp)
             Text("Owner-reviewed Evolution CI: baseline QA or approved candidate patches. Core voice, signing and build files stay locked.",
                 color = OmegaColors.MutedSlate, fontSize = 12.sp)
-            Text("AI repair: configure authorized free coding providers in GitHub Actions. Select the correct branch in Evolution CI; enter failed_run_id to diagnose or proposal_task for an approved offline utility correction. Eligible transient failures can retry once. Utility proposals and read-only reviews use up to three bounded model requests. Torch reviews include related tracked source excerpts when available. Provider readiness and HTTP status appear in the Evolution CI job summary. Review the patch receipt before separate compilation, verification and publishing. FRIDAY branch builds are isolated QA APKs; signed releases remain separate.",
+            Text("Self-Repair and Add Feature submit owner-authorized requests to main. Repairs need a verified proposal and candidate checks; features enter the candidate runner queue. Configure authorized free coding providers in GitHub Actions. Queue acceptance is not implementation. Signed release installation remains a separate verified action.",
                 color = OmegaColors.MutedSlate, fontSize = 11.sp)
-            Text("DIRECT EVOLUTION REQUEST • owner-reviewed proposal", color = OmegaColors.NeonCyan, fontSize = 12.sp)
-            Text("Use a repository-scoped owner GitHub token with Actions write access. Optional encrypted storage is separate from release credentials. GitHub uses authorized free coding providers. Enable Remember Actions token to authorize explicit voice coding requests. Proposals do not apply or publish code. Do not enter private logs or secrets.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+            Text("SELF-REPAIR / SELF-FEATURE-ADDING • main", color = OmegaColors.NeonCyan, fontSize = 12.sp)
+            Text("Use a repository-scoped owner GitHub token with Actions write access. Optional encrypted storage is separate from release credentials. GitHub uses authorized free coding providers. Enable Remember Actions token to authorize explicit voice coding requests. Requests do not directly change the installed app. Do not enter private logs or secrets.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
             OutlinedTextField(value = evolutionToken,
                 onValueChange = { evolutionToken = it.take(512) },
                 label = { Text(if (uiState.settings.evolutionActionsToken.isBlank()) "GitHub Actions token" else "New token (blank uses saved)") }, singleLine = true,
@@ -1063,17 +1063,24 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
             }) { Text("Remove saved Actions token") }
             OutlinedTextField(value = evolutionTask,
                 onValueChange = { evolutionTask = it.take(1200) },
-                label = { Text("Describe the bug or requested review") }, enabled = !evolutionBusy,
+                label = { Text("Describe a bug, feature or source review") }, enabled = !evolutionBusy,
                 modifier = Modifier.fillMaxWidth(), colors = omegaTextFieldColors())
             OutlinedTextField(value = evolutionSource,
                 onValueChange = { evolutionSource = it.take(250) },
                 label = { Text("Kotlin path:line / repository-overview / code-draft") }, singleLine = true,
                 enabled = !evolutionBusy, modifier = Modifier.fillMaxWidth(), colors = omegaTextFieldColors())
-            OutlinedButton(onClick = {
+            fun submitEvolution(feature: Boolean) {
                 val token = evolutionToken.trim().ifBlank { uiState.settings.evolutionActionsToken }
                 val persistToken = rememberEvolutionToken
-                val task = evolutionTask
-                val source = evolutionSource
+                val task = if (feature) {
+                    val request = com.example.ai.CodingRequestPolicy.featureProposalRequest("Add feature: " + evolutionTask)
+                    if (request == null) {
+                        workflowNotice = "Describe a specific non-private feature (3–600 characters)."
+                        return
+                    }
+                    com.example.autonomous.CodingDispatchPolicy.FEATURE_EXECUTE_PREFIX + request
+                } else evolutionTask
+                val source = if (feature) "" else evolutionSource
                 evolutionToken = ""
                 evolutionBusy = true
                 workflowNotice = "Submitting owner request…"
@@ -1089,14 +1096,18 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
                         evolutionBusy = false
                     }
                 }
-            }, enabled = !evolutionBusy && com.example.data.OmegaSettings.validEvolutionToken(evolutionToken.trim().ifBlank { uiState.settings.evolutionActionsToken }) && evolutionTask.isNotBlank(),
-                modifier = Modifier.fillMaxWidth()) {
-                Text(if (evolutionBusy) "SUBMITTING…" else if (evolutionSource.isBlank()) "REQUEST UTILITY PATCH PROPOSAL" else "REQUEST READ-ONLY SOURCE REVIEW")
             }
+            val canSubmit = !evolutionBusy && com.example.data.OmegaSettings.validEvolutionToken(evolutionToken.trim().ifBlank { uiState.settings.evolutionActionsToken }) && evolutionTask.isNotBlank()
+            OutlinedButton(onClick = { submitEvolution(false) }, enabled = canSubmit,
+                modifier = Modifier.fillMaxWidth()) {
+                Text(if (evolutionBusy) "SUBMITTING…" else if (evolutionSource.isBlank()) "SELF-REPAIR • REQUEST PATCH" else "REQUEST READ-ONLY SOURCE REVIEW")
+            }
+            OutlinedButton(onClick = { submitEvolution(true) }, enabled = canSubmit && evolutionSource.isBlank(),
+                modifier = Modifier.fillMaxWidth()) { Text("SELF-FEATURE-ADDING • ADD FEATURE") }
             Text("TRACKED CLOUD CODING TASK", color = OmegaColors.NeonCyan, fontSize = 12.sp)
-            Text("Voice: AI review your code (read-only), Self coding: [bug], coding task status, cancel coding task. Unlock before issuing these commands.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+            Text("Voice: Upgrade yourself; Self repair: [bug]; Add feature: [requirement]; AI review your code; coding task status; cancel coding task. Unlock before issuing commands.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
             Text(viewModel.trackedCodingTaskSummary(), color = OmegaColors.IceWhite, fontSize = 12.sp)
-            Text("Status is read back from GitHub. A verified run means compile and unit tests passed and the review artifact exists; nothing is applied or installed on this device.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+            Text("Status is read back from GitHub. Feature intake means queued, not implemented. Repair preflight means compile and tests passed; it does not mean installed. Signed updates are separate.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
             androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = {
                     val token = evolutionToken.trim().ifBlank { uiState.settings.evolutionActionsToken }
@@ -1185,7 +1196,7 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
             enabled = !uiState.isCheckingUpdate,
             shape = RoundedCornerShape(24.dp),
             colors = ButtonDefaults.buttonColors(containerColor = OmegaColors.NeonBlue),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(if (uiState.isCheckingUpdate) "Verifying…" else if (uiState.availableRelease != null) "INSTALL NEW EVOLUTION" else "CHECK VERIFIED RELEASE") }
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(if (uiState.isCheckingUpdate) "Verifying…" else if (uiState.availableRelease != null) "SELF-UPGRADE • INSTALL SIGNED UPDATE" else "SELF-UPGRADE • CHECK SIGNED UPDATE") }
     }
 }
 

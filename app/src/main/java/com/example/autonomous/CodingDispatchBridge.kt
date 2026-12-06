@@ -115,7 +115,7 @@ class CodingDispatchBridge(
                         readOnly -> "Read-only review requested."
                         else -> "Utility correction requested; preflight and queue intake are required."
                     }
-                    "Coding task #$runId submitted on ${CodingDispatchPolicy.BRANCH}. $detail Tracking is active. No code is applied on this device."
+                    "Coding task #$runId submitted on ${CodingDispatchPolicy.BRANCH}. $detail Tracking is active. Queue acceptance is not implementation or installation."
                 }
             }.onFailure { if (it is CancellationException) throw it }
           }

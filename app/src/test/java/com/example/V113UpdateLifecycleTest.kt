@@ -27,10 +27,13 @@ class V113UpdateLifecycleTest {
 
     @Test fun workflowStatusIgnoresIsolatedQaAndNonOwnerEvents() {
         val eligible = com.example.autonomous.SecureSelfUpdater.Companion::workflowRunEligible
-        assertTrue(eligible("build-apk.yml", "v115-omega-brain", "push"))
+        assertTrue(eligible("build-apk.yml", "main", "push"))
+        assertTrue(eligible("build-apk.yml", "main", "workflow_dispatch"))
+        assertFalse(eligible("build-apk.yml", "v115-omega-brain", "push"))
         assertFalse(eligible("build-apk.yml", "friday-ultimate-integration-398", "push"))
         assertTrue(eligible("autonomous-self-upgrade.yml", "main", "repository_dispatch"))
-        assertTrue(eligible("autonomous-self-upgrade.yml", "v115-omega-brain", "workflow_dispatch"))
+        assertTrue(eligible("autonomous-self-upgrade.yml", "main", "workflow_dispatch"))
+        assertFalse(eligible("autonomous-self-upgrade.yml", "v115-omega-brain", "workflow_dispatch"))
         assertFalse(eligible("autonomous-self-upgrade.yml", "friday-ultimate-integration-398", "push"))
         assertFalse(eligible("autonomous-self-upgrade.yml", "v115-omega-brain", "push"))
         assertFalse(eligible("other.yml", "main", "workflow_dispatch"))

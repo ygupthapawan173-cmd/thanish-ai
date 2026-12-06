@@ -84,14 +84,14 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.ref == 'refs/heads/friday-ultimate-integration-398' && github.sha || 'v115-omega-brain' }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Diagnose exact failed APK run
         id: diagnosis
         env:
           GH_TOKEN: ${{ github.token }}
           JARVIS_DIAGNOSE_RUN_ID: ${{ inputs.failed_run_id }}
-          JARVIS_TARGET_BRANCH: ${{ github.ref == 'refs/heads/friday-ultimate-integration-398' && 'friday-ultimate-integration-398' || 'v115-omega-brain' }}
+          JARVIS_TARGET_BRANCH: ${{ github.ref_name }}
         shell: bash
         run: |
           set -euo pipefail
@@ -118,7 +118,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           FAILED_RUN: ${{ inputs.failed_run_id }}
           EXPECTED_SHA: ${{ needs.diagnose.outputs.base_sha }}
-          TARGET_BRANCH: ${{ github.ref == 'refs/heads/friday-ultimate-integration-398' && 'friday-ultimate-integration-398' || 'v115-omega-brain' }}
+          TARGET_BRANCH: ${{ github.ref_name }}
         shell: bash
         run: |
           set -euo pipefail
@@ -150,7 +150,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ needs.diagnose.outputs.base_sha || (github.ref == 'refs/heads/main' && 'v115-omega-brain' || github.sha) }}
+          ref: ${{ needs.diagnose.outputs.base_sha || github.sha }}
           persist-credentials: false
       - name: FRIDAY reviewed proposal or read-only source analysis (no execution or push)
         id: proposal
@@ -610,7 +610,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.ref == 'refs/heads/friday-ultimate-integration-398' && github.sha || 'v115-omega-brain' }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - id: base
         env:
@@ -712,7 +712,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.ref == 'refs/heads/friday-ultimate-integration-398' && 'friday-ultimate-integration-398' || 'v115-omega-brain' }}
+          ref: ${{ github.ref_name }}
           persist-credentials: false
       - name: Reconstruct verified candidate and enforce immutable core
         env:
@@ -777,12 +777,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TARGET_BRANCH: ${{ github.ref == 'refs/heads/friday-ultimate-integration-398' && 'friday-ultimate-integration-398' || 'v115-omega-brain' }}
+          TARGET_BRANCH: ${{ github.ref_name }}
         shell: bash
         run: |
           set -euo pipefail
           case "$TARGET_BRANCH" in
-            friday-ultimate-integration-398|v115-omega-brain) ;;
+            main|friday-ultimate-integration-398|v115-omega-brain) ;;
             *) exit 1 ;;
           esac
           gh auth setup-git

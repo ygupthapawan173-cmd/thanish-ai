@@ -68,7 +68,7 @@ class SecureSelfUpdater(
                     .url("https://api.github.com/repos/ygupthapawan173-cmd/thanish-ai/actions/workflows/autonomous-self-upgrade.yml/dispatches")
                     .addHeader("Accept", "application/vnd.github+json")
                     .addHeader("Authorization", "Bearer $token")
-                    .post(JSONObject().put("ref", "v115-omega-brain").put("inputs", inputs)
+                    .post(JSONObject().put("ref", CodingDispatchPolicy.BRANCH).put("inputs", inputs)
                         .toString().toRequestBody("application/json".toMediaType()))
                     .build()
                 val proposalClient = client.newBuilder().followRedirects(false)
@@ -95,8 +95,8 @@ class SecureSelfUpdater(
                 try {
                     val query = when {
                         isolatedQa -> "?branch=friday-ultimate-integration-398&per_page=20"
-                        workflow == "build-apk.yml" -> "?branch=v115-omega-brain&per_page=10"
-                        else -> "?per_page=20"
+                        workflow == "build-apk.yml" -> "?branch=${CodingDispatchPolicy.BRANCH}&per_page=10"
+                        else -> "?branch=${CodingDispatchPolicy.BRANCH}&per_page=20"
                     }
                     val req = Request.Builder()
                         .url("https://api.github.com/repos/$repoSlug/actions/workflows/$workflow/runs$query")
@@ -153,8 +153,8 @@ class SecureSelfUpdater(
 
         internal fun workflowRunEligible(workflow: String, branch: String, event: String): Boolean =
             when (workflow) {
-                "build-apk.yml" -> branch == "v115-omega-brain" && event in setOf("push", "workflow_dispatch")
-                "autonomous-self-upgrade.yml" -> branch in setOf("main", "v115-omega-brain") &&
+                "build-apk.yml" -> branch == CodingDispatchPolicy.BRANCH && event in setOf("push", "workflow_dispatch")
+                "autonomous-self-upgrade.yml" -> branch == CodingDispatchPolicy.BRANCH &&
                     event in setOf("workflow_dispatch", "repository_dispatch")
                 else -> false
             }
