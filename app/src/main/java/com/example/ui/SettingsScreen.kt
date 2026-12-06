@@ -1035,6 +1035,27 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
                 modifier = Modifier.fillMaxWidth()) {
                 Text(if (evolutionBusy) "SUBMITTING…" else if (evolutionSource.isBlank()) "REQUEST UTILITY PATCH PROPOSAL" else "REQUEST READ-ONLY SOURCE REVIEW")
             }
+            Text("TRACKED CLOUD CODING TASK", color = OmegaColors.NeonCyan, fontSize = 12.sp)
+            Text(viewModel.trackedCodingTaskSummary(), color = OmegaColors.IceWhite, fontSize = 12.sp)
+            Text("Status is read back from GitHub. A verified run means compile and unit tests passed and the review artifact exists; nothing is applied or installed on this device.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+            androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = {
+                    val token = evolutionToken.trim().ifBlank { uiState.settings.evolutionActionsToken }
+                    evolutionToken = ""; evolutionBusy = true
+                    evolutionScope.launch {
+                        try { workflowNotice = viewModel.refreshCodingTask(token) } finally { evolutionBusy = false }
+                    }
+                }, enabled = !evolutionBusy, modifier = Modifier.weight(1f)) { Text("REFRESH TASK") }
+                OutlinedButton(onClick = {
+                    val token = evolutionToken.trim().ifBlank { uiState.settings.evolutionActionsToken }
+                    evolutionToken = ""; evolutionBusy = true
+                    evolutionScope.launch {
+                        try { workflowNotice = viewModel.cancelCodingTask(token) } finally { evolutionBusy = false }
+                    }
+                }, enabled = !evolutionBusy &&
+                    com.example.data.OmegaSettings.validEvolutionToken(evolutionToken.trim().ifBlank { uiState.settings.evolutionActionsToken }),
+                    modifier = Modifier.weight(1f)) { Text("CANCEL TASK") }
+            }
             Text("BUILD DIAGNOSIS & BASELINE QA", color = OmegaColors.NeonCyan, fontSize = 12.sp)
             Text("Use a failed GitHub APK run ID from the current source. Diagnosis can retry eligible infrastructure failures once. Baseline QA does not publish patches or install an APK.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
             OutlinedTextField(value = failedRunId, onValueChange = { failedRunId = it.filter { c -> c in '0'..'9' }.take(20) },

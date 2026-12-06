@@ -151,6 +151,15 @@ class RecoveryPolicyTest(unittest.TestCase):
         self.assertTrue(calls[1][1])
         self.assertEqual(source[m.REPAIR_FILE], old)
 
+    def test_free_coding_network_route_retains_patch_validation(self):
+        old = "package com.example.ai\n\ninternal object Example { val x = 1 }\n"
+        source = {m.REPAIR_FILE: old}
+        candidate = {"files": {m.REPAIR_FILE: old.replace("= 1", "= 2")}}
+        result = m.refine_proposal(source, lambda route, feedback: candidate, lambda patch: True,
+                                   models=("free-coding-network",))
+        self.assertEqual(result["model"], "free-coding-network")
+        self.assertEqual(result["paths"], [m.REPAIR_FILE])
+
     def test_refinement_stops_on_abstention_quota_or_invalid_candidate(self):
         from unittest.mock import Mock
         old = "package com.example.ai\n\ninternal object Example { val x = 1 }\n"

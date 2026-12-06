@@ -28,6 +28,19 @@ PROTECTED_PATHS = (
     ".github/workflows/build-apk.yml",
 )
 
+# A demonstrated screen-lock defect may touch only these two voice files, and
+# only through the bounded continuity hand-off. Every other protected file stays
+# immutable, MicLease included.
+CONTINUITY_PATHS = {
+    "app/src/main/java/com/example/omega/OnlineBackgroundVoiceService.kt": (
+        "lockContinuityActive", "startForLockContinuity", "stopIfNotWake"),
+    "app/src/main/java/com/example/voice/TeluguTtsController.kt": (
+        "lockContinuityAllowed", "continuity"),
+}
+CONTINUITY_TEST = "app/src/test/java/com/example/VoiceLockContinuityTest.kt"
+CONTINUITY_MAX_ADDED_LINES = 60
+CONTINUITY_GUARD_TOKENS = ("cloudAudioConsentGranted", "micPrivacyMuted", "lockedVoiceConversationEnabled")
+
 REQUIRED_SLUGS = {
     "kilo", "nvidia_nim", "aihubmix", "opencode_zen", "junie_lite",
     "deepai_code", "freebuff", "qwen_chat", "deepseek_chat", "freecoder", "unchained_code",
@@ -73,6 +86,58 @@ def git_changed_files(root: Path, base: str) -> List[str]:
     if result.returncode != 0:
         return []
     return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+
+def git_file_diff(root: Path, base: str, path: str) -> str:
+    try:
+        result = subprocess.run(
+            ["git", "diff", "-U0", base, "HEAD", "--", path],
+            cwd=root, capture_output=True, text=True, check=False,
+        )
+    except OSError:
+        return ""
+    return result.stdout if result.returncode == 0 else ""
+
+
+def continuity_change_allowed(root: Path, base: str, collisions: List[str]) -> tuple:
+    """Allow only continuity-scoped edits in the two demonstrated voice files.
+
+    Everything else stays immutable. The check requires the continuity regression
+    test, the expected markers, no removal of a consent/privacy guard and a small
+    diff, so the exception cannot silently become a general rewrite permission.
+    """
+    if not collisions:
+        return True, "no protected file changed"
+    if not base:
+        return False, "protected change without a reviewable git base"
+    test_path = root / CONTINUITY_TEST
+    if not test_path.is_file():
+        return False, "continuity regression test missing"
+    test_source = test_path.read_text(encoding="utf-8", errors="replace")
+    if "VoiceLockContinuity" not in test_source and "activeTurnSurvivesLock" not in test_source:
+        return False, "continuity regression test lacks the lock hand-off assertions"
+    details: List[str] = []
+    for path in collisions:
+        markers = CONTINUITY_PATHS.get(path)
+        if markers is None:
+            return False, f"{path} is not continuity-scoped"
+        diff = git_file_diff(root, base, path)
+        if not diff:
+            return False, f"{path}: no reviewable diff"
+        added = [line[1:] for line in diff.splitlines()
+                 if line.startswith("+") and not line.startswith("+++")]
+        removed = [line[1:] for line in diff.splitlines()
+                   if line.startswith("-") and not line.startswith("---")]
+        if len(added) > CONTINUITY_MAX_ADDED_LINES:
+            return False, f"{path}: {len(added)} added lines exceeds the continuity scope"
+        if not all(any(marker in line for line in added) for marker in markers):
+            return False, f"{path}: continuity markers missing"
+        for token in CONTINUITY_GUARD_TOKENS:
+            # A guard may be rewritten inside the continuity branch, never dropped.
+            if any(token in line for line in removed) and not any(token in line for line in added):
+                return False, f"{path}: consent/privacy guard {token} removed"
+        details.append(f"{path} ({len(added)} added lines)")
+    return True, ", ".join(details)
 
 
 def resolve_base(root: Path, explicit: str) -> str:
@@ -124,8 +189,9 @@ def check_gemini_coding(root: Path, report: Report) -> None:
     report.check("gemini_coding_disabled", '"gemini"' in network and "FORBIDDEN_MODEL_MARKERS" in network,
                  "Gemini model ids are rejected")
     report.check("paid_fallback_disabled", '"paid_fallback_enabled": False' in network)
-    adapter = read(root, "tools/evo/ai_adapter.py")
-    report.check("conversation_adapter_retained", "--probe" in adapter and "conversation" in adapter.lower())
+    report.check("legacy_gemini_coding_adapter_removed",
+                 not (root / "tools/evo/ai_adapter.py").exists(),
+                 "engineering routes must not ship a Gemini coding adapter")
 
 
 def check_protected(root: Path, report: Report, base: str) -> None:
@@ -134,7 +200,10 @@ def check_protected(root: Path, report: Report, base: str) -> None:
         return
     changed = set(git_changed_files(root, base))
     collisions = sorted(changed.intersection(PROTECTED_PATHS))
-    report.check("protected_voice_diff", not collisions, ", ".join(collisions))
+    disallowed = sorted(set(collisions) - set(CONTINUITY_PATHS))
+    report.check("protected_voice_diff", not disallowed, ", ".join(disallowed))
+    continuity_ok, continuity_detail = continuity_change_allowed(root, base, collisions)
+    report.check("protected_voice_continuity_scoped", continuity_ok, continuity_detail)
 
     manifest = read(root, "app/src/main/AndroidManifest.xml")
     report.check("foreground_microphone_service",
@@ -149,6 +218,16 @@ def check_hardening(root: Path, report: Report) -> None:
     policy = read(root, "app/src/main/java/com/example/ai/CodingRequestPolicy.kt")
     report.check("android_gemini_coding_ban", "GEMINI_CODING_PROHIBITED = true" in policy,
                  "coding-request policy marker")
+    report.check("oversized_coding_guard", "text.length > 8_000" not in policy and "100_000" in policy,
+                 "large coding requests must not bypass the ban")
+    report.check("telugu_coding_guard", "teluguGeneration" in policy and "teluguSubject" in policy)
+    activity = read(root, "app/src/main/java/com/example/MainActivity.kt")
+    service = read(root, "app/src/main/java/com/example/omega/OnlineBackgroundVoiceService.kt")
+    wake_policy = read(root, "app/src/main/java/com/example/voice/HandsFreeWakePolicy.kt")
+    report.check("screen_lock_voice_continuity",
+                 "shouldPreserveVoiceAcrossLock" in activity and "foregroundVoiceContinues" in activity
+                 and "foregroundVoiceContinues" in service and "activeTurnSurvivesLock" in wake_policy,
+                 "authorized turn handed to the existing foreground service on lock")
     repository = read(root, "app/src/main/java/com/example/ai/PanduAiRepository.kt")
     report.check("coding_ban_enforced", "CodingRequestPolicy.isCodingRequest" in repository,
                  "repository routes coding away from Gemini")

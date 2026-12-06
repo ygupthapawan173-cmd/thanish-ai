@@ -175,14 +175,34 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     private val actionExecutor = DeviceActionExecutor(appContext, database, preferences)
     private val repository = PanduAiRepository({ preferences.settings.value }, slotManager, actionExecutor)
     private val updater = SecureSelfUpdater(appContext, preferences)
+    private val codingBridge = com.example.autonomous.CodingDispatchBridge(appContext, preferences)
     private val haptics = runCatching { HapticFeedbackHelper(appContext) }.getOrNull()
 
     private val ttsController = TeluguTtsController(
         context = appContext,
         backgroundOwned = false,
         cloudSettings = { preferences.settings.value },
-        slotManager = slotManager
+        slotManager = slotManager,
+        lockContinuityAllowed = { foregroundLockContinuityActive() }
     )
+
+    /**
+     * Foreground voice owner is available either because the app is visible or
+     * because an already-authorized turn is finishing after the screen locked.
+     * Consent and privacy are re-checked here; MicLease still governs the mic.
+     */
+    private fun foregroundLockContinuityActive(): Boolean {
+        if (AgentHudBus.isAppInForeground.value) return true
+        val s = preferences.settings.value
+        return com.example.voice.VoiceLockContinuity.active(android.os.SystemClock.elapsedRealtime()) &&
+            com.example.voice.HandsFreeWakePolicy.activeTurnSurvivesLock(
+                true, s.cloudAudioConsentGranted, s.lockedVoiceConversationEnabled, s.micPrivacyMuted)
+    }
+
+    private fun foregroundScreensReady(): Boolean = AgentHudBus.isAppInForeground.value || runCatching {
+        appContext.getSystemService(PowerManager::class.java).isInteractive &&
+            !appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked
+    }.getOrDefault(false) || foregroundLockContinuityActive()
 
     private var wakeCommandPending = false
 
@@ -190,7 +210,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         context = appContext,
         owner = "foreground-main",
         geminiKeyProvider = { slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty() },
-        cloudConsentProvider = { preferences.settings.value.cloudAudioConsentGranted && !preferences.settings.value.micPrivacyMuted }
+        cloudConsentProvider = { preferences.settings.value.cloudAudioConsentGranted && !preferences.settings.value.micPrivacyMuted },
+        lockContinuityAllowed = { foregroundLockContinuityActive() }
     ) { spokenText ->
         val command = com.example.voice.HandsFreeWakePolicy.commandAfterWake(spokenText)
         val afterWake = wakeCommandPending
@@ -211,9 +232,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         backgroundOwned = false,
         playbackGainProvider = { com.example.voice.VocalStressRadar.currentNightGain(preferences.settings.value.nightWhisperEnabled) },
         allowedProvider = { preferences.settings.value.cloudAudioConsentGranted && !preferences.settings.value.micPrivacyMuted &&
-            AgentHudBus.isAppInForeground.value &&
-            runCatching { appContext.getSystemService(PowerManager::class.java).isInteractive &&
-                !appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked }.getOrDefault(false) },
+            foregroundScreensReady() },
         voiceNameProvider = { preferences.settings.value.geminiTtsVoice },
         personaProvider = { preferences.settings.value.activePersona },
         languageProvider = { preferences.settings.value.languageTag },
@@ -223,15 +242,11 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         searchEnabledProvider = { preferences.settings.value.webSearchGrounding },
         searchTool = { query -> repository.searchLiveWeb(query) },
         deviceEnabledProvider = { preferences.settings.value.nativeLiveDeviceControl && preferences.settings.value.geminiEnabled &&
-            AgentHudBus.isAppInForeground.value &&
-            runCatching { appContext.getSystemService(PowerManager::class.java).isInteractive &&
-                !appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked }.getOrDefault(false) },
+            foregroundScreensReady() },
         deviceTool = { command, allowed -> repository.executeLiveDeviceCommand(command, allowed) },
         silentExecutionProvider = { preferences.settings.value.silentExecution },
         liveToolEnabledProvider = { preferences.settings.value.nativeLiveDeviceControl && preferences.settings.value.geminiEnabled &&
-            AgentHudBus.isAppInForeground.value &&
-            runCatching { appContext.getSystemService(PowerManager::class.java).isInteractive &&
-                !appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked }.getOrDefault(false) },
+            foregroundScreensReady() },
         liveTool = { name, args, allowed -> repository.executeLiveTool(name, args, allowed) },
         onRoutedInput = { command -> askAssistant(command, voiceTurn = true, acknowledge = false) },
         onAuthRejected = { key, code ->
@@ -440,7 +455,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                     // Only the foreground engine can start foreground recovery; the service owns its fallback.
                     if (manualEnded && manual.error != null && manual.recaptureAllowed &&
                         OnlineBackgroundVoiceService.serviceLiveState.value == null &&
-                        geminiLiveEngine.state.value == manual && AgentHudBus.isAppInForeground.value &&
+                        geminiLiveEngine.state.value == manual && foregroundScreensReady() &&
                         s.geminiEnabled && s.cloudAudioConsentGranted && !s.micPrivacyMuted &&
                         !AgentHudBus.isTtsBusy.value) {
                         geminiLiveEngine.disconnect()
@@ -767,10 +782,9 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         voiceInputController.stopListening()
         val speechToken = ++querySpeechGeneration
         val ackReady = CompletableDeferred<Unit>()
-        val canSpeak = { speechToken == querySpeechGeneration && AgentHudBus.isAppInForeground.value &&
+        val canSpeak = { speechToken == querySpeechGeneration && foregroundScreensReady() &&
             !preferences.settings.value.micPrivacyMuted && preferences.settings.value.autoSpeak &&
-            !AgentHudBus.isMainMicBusy.value &&
-            !runCatching { appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked }.getOrDefault(true) }
+            !AgentHudBus.isMainMicBusy.value }
         if (voiceTurn && acknowledge && canSpeak() && !AgentHudBus.isMainMicBusy.value && !AgentHudBus.isTtsBusy.value) {
             val now = android.os.SystemClock.elapsedRealtime()
             val ended = voiceInputController.lastSpeechEndedAtMs.takeIf { it > 0L && now - it in 0L..10_000L } ?: now
@@ -1139,6 +1153,25 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** True only for an already-authorized in-progress turn; never starts listening. */
+    fun shouldPreserveVoiceAcrossLock(): Boolean {
+        val s = preferences.settings.value
+        val state = _uiState.value
+        val active = activeQueryJob?.isActive == true || state.isListening ||
+            state.isThinking || state.isSpeaking || state.aiActivityState != AiActivityState.STANDBY ||
+            geminiLiveEngine.state.value.isConnected || geminiLiveEngine.state.value.isConnecting
+        // A foreground microphone service must exist or be startable, otherwise Android
+        // blocks background capture and a "continuation" would only look alive.
+        val foregroundMicAvailable = s.onlineWakePriority ||
+            OnlineBackgroundVoiceService.status.value !in setOf("Idle", "Stopped")
+        return foregroundMicAvailable && com.example.voice.HandsFreeWakePolicy.activeTurnSurvivesLock(
+            active = active,
+            cloudConsent = s.cloudAudioConsentGranted,
+            lockedConversationConsent = s.lockedVoiceConversationEnabled,
+            micMuted = s.micPrivacyMuted
+        )
+    }
+
     fun releaseForegroundVoice() {
         ackPrepareJob?.cancel()
         ackPrepareJob = null
@@ -1470,7 +1503,22 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun testLlmGateway(): String = repository.testLlmGateway()
 
     suspend fun requestEvolutionProposal(actionToken: String, task: String, source: String): String =
-        updater.requestEvolutionProposal(actionToken, task, source)
+        codingBridge.submit(actionToken, task, source).getOrElse {
+            it.message ?: "Coding task was not submitted."
+        }
+
+    /** Reconnects to the tracked cloud run after a restart and reports GitHub's actual state. */
+    suspend fun refreshCodingTask(actionToken: String): String =
+        codingBridge.refresh(actionToken).getOrElse { it.message ?: "Tracked coding task not readable." }
+
+    suspend fun cancelCodingTask(actionToken: String): String =
+        codingBridge.cancel(actionToken).getOrElse { it.message ?: "Cancellation was not confirmed." }
+
+    fun trackedCodingTaskSummary(): String = codingBridge.storedReceipt()?.let { receipt ->
+        "#${receipt.runId} · ${receipt.phase.name.lowercase()} · " +
+            (if (receipt.readOnly) "read-only review" else "patch proposal") +
+            " · " + receipt.branch
+    } ?: "No tracked cloud coding task."
 
     suspend fun requestBuildDiagnosis(actionToken: String, runId: String): String =
         updater.requestBuildDiagnosis(actionToken, runId)

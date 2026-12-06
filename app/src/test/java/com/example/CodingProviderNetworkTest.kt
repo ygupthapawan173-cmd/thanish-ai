@@ -105,6 +105,31 @@ class CodingProviderNetworkTest {
     }
 
     @Test
+    fun `oversized coding requests are still blocked`() {
+        assertTrue(CodingRequestPolicy.isCodingRequest("write a kotlin function " + "x".repeat(9_000)))
+        assertTrue(CodingRequestPolicy.isCodingRequest("x".repeat(110_000) + " write kotlin code"))
+        assertFalse(CodingRequestPolicy.isCodingRequest("x".repeat(9_000) + " how are you?"))
+    }
+
+    @Test
+    fun `Telugu and mixed coding requests are blocked`() {
+        assertTrue(CodingRequestPolicy.isCodingRequest("నాకు ఒక కోడ్ రాయి"))
+        assertTrue(CodingRequestPolicy.isCodingRequest("ఈ function ని fix చేయి"))
+        assertFalse(CodingRequestPolicy.isCodingRequest("ఈ రోజు వాతావరణం ఎలా ఉంది?"))
+    }
+
+    @Test
+    fun `background and Live voice phrasing is blocked identically`() {
+        // The background service feeds raw STT text into answerBackgroundQuestion.
+        assertTrue(CodingRequestPolicy.isCodingRequest("hey jarvis write a python script to scrape this page"))
+        assertTrue(CodingRequestPolicy.isCodingRequest("generate unit tests for the login module"))
+        assertTrue(CodingRequestPolicy.isCodingRequest("JARVIS, debug this stack trace NullPointerException"))
+        // Live routed input keeps ordinary spoken questions conversational.
+        assertFalse(CodingRequestPolicy.isCodingRequest("what time is it in Hyderabad?"))
+        assertFalse(CodingRequestPolicy.isCodingRequest("explain what a stack trace is"))
+    }
+
+    @Test
     fun `conversation review and release intents are not coding`() {
         assertFalse(CodingRequestPolicy.isCodingRequest("what is kotlin?"))
         assertFalse(CodingRequestPolicy.isCodingRequest("read your code and explain the wake pipeline"))

@@ -79,7 +79,8 @@ class OnlineBackgroundVoiceService : Service() {
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (!started || closed || !wakeMode) return
-            if (intent?.action == Intent.ACTION_SCREEN_OFF && !lockedVoiceSession && phase !in setOf("Wake idle", "Locked acknowledgement")) {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF && !lockedVoiceSession && !lockContinuityActive() &&
+                phase !in setOf("Wake idle", "Locked acknowledgement")) {
                 returnToWake("Screen off — restoring offline wake")
             }
             // A screen transition must not stop an already armed offline recognizer.
@@ -180,8 +181,21 @@ class OnlineBackgroundVoiceService : Service() {
             s.lockedVoiceConversationEnabled, s.cloudAudioConsentGranted, s.onlineWakePriority, s.micPrivacyMuted)
     }
 
+    /**
+     * True only while an already-authorized turn is finishing after the screen
+     * locked. Consent, privacy mute, lock-screen opt-in and MicLease still apply;
+     * this never authorizes a new wake, device action or biometric bypass.
+     */
+    private fun lockContinuityActive(): Boolean {
+        val s = prefs.settings.value
+        return com.example.voice.VoiceLockContinuity.active(SystemClock.elapsedRealtime()) &&
+            HandsFreeWakePolicy.activeTurnSurvivesLock(
+                true, s.cloudAudioConsentGranted, s.lockedVoiceConversationEnabled, s.micPrivacyMuted)
+    }
+
     private fun allowedOnlineAction(): Boolean = wakeAllowed() &&
-        HandsFreeWakePolicy.onlineConversationAllowed(screenReady(), lockedVoiceSession, lockedConversationAllowed()) &&
+        (lockContinuityActive() ||
+            HandsFreeWakePolicy.onlineConversationAllowed(screenReady(), lockedVoiceSession, lockedConversationAllowed())) &&
         prefs.settings.value.geminiEnabled && prefs.settings.value.cloudAudioConsentGranted && hasValidatedInternet()
 
     private fun offlineWakeAllowed(): Boolean {
@@ -189,6 +203,12 @@ class OnlineBackgroundVoiceService : Service() {
         return wakeAllowed() && wakeMode && HandsFreeWakePolicy.offlineCaptureAllowed(
             s.onlineWakePriority, screenReady(), s.screenLockWakeEnabled, wakeAudioBusy()
         )
+    }
+
+    private fun onForegroundVoiceContinuing() {
+        if (!started || closed) return
+        // Keep the existing bounded wake CPU lease; never start a new capture session.
+        if (prefs.settings.value.screenLockWakeEnabled || lockContinuityActive()) holdWakeCpu()
     }
 
     private fun resumeAfterForeground() {
@@ -204,8 +224,8 @@ class OnlineBackgroundVoiceService : Service() {
 
     @Suppress("DEPRECATION")
     private fun holdWakeCpu() {
-        if (!started || closed || !wakeMode || !wakeAllowed() ||
-            (!screenReady() && !prefs.settings.value.screenLockWakeEnabled)) return
+        if (!started || closed || (!wakeMode && !lockContinuityActive()) || !wakeAllowed() ||
+            (!screenReady() && !prefs.settings.value.screenLockWakeEnabled && !lockContinuityActive())) return
         runCatching {
             val lock = listeningWakeLock ?: getSystemService(PowerManager::class.java)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:offline-wake").apply {
@@ -684,7 +704,8 @@ class OnlineBackgroundVoiceService : Service() {
                     finish("Stopped by privacy / permission setting")
                     break
                 }
-                if (!screenReady() && !(lockedVoiceSession && lockedConversationAllowed()) && (!wakeMode || phase !in listOf("Wake idle", "Wake loading", "Locked acknowledgement"))) {
+                if (!screenReady() && !lockContinuityActive() && !(lockedVoiceSession && lockedConversationAllowed()) &&
+                    (!wakeMode || phase !in listOf("Wake idle", "Wake loading", "Locked acknowledgement"))) {
                     if (!wakeMode) {
                         finish("Stopped on screen lock")
                         break
@@ -693,8 +714,8 @@ class OnlineBackgroundVoiceService : Service() {
                 }
                 if (lockedVoiceSession && !lockedConversationAllowed()) returnToWake("Locked voice consent revoked — wake rearmed")
                 val now = SystemClock.elapsedRealtime()
-                if (!screenReady() && !prefs.settings.value.screenLockWakeEnabled) releasePowerLocks()
-                if (wakeMode && (screenReady() || prefs.settings.value.screenLockWakeEnabled) &&
+                if (!screenReady() && !lockContinuityActive() && !prefs.settings.value.screenLockWakeEnabled) releasePowerLocks()
+                if (wakeMode && (screenReady() || lockContinuityActive() || prefs.settings.value.screenLockWakeEnabled) &&
                     (listeningWakeLock?.isHeld != true || now >= powerRenewAt || now >= wifiCheckAt)) holdWakeCpu()
                 if (ackPlaying && ackDeadline != 0L && now >= ackDeadline) {
                     voiceFailure("Acknowledgement completion callback timed out")
@@ -1129,6 +1150,26 @@ class OnlineBackgroundVoiceService : Service() {
         private val _wakeAckResult = MutableStateFlow(0L to false)
         val wakeAckResult = _wakeAckResult.asStateFlow()
 
+        /**
+         * Starts the existing foreground microphone service so an authorized turn keeps
+         * microphone access after the activity pauses for a lock. It does not start a
+         * wake recognizer or capture session.
+         */
+        fun startForLockContinuity(context: Context): Boolean {
+            if (instance?.started == true) return true
+            return runCatching {
+                ContextCompat.startForegroundService(context,
+                    Intent(context, OnlineBackgroundVoiceService::class.java).setAction(START))
+                true
+            }.getOrDefault(false)
+        }
+
+        /** Stops a service that was started only to hold microphone access across a lock. */
+        fun stopIfNotWake(context: Context) {
+            val running = instance ?: return
+            if (!running.wakeMode) stop(context)
+        }
+
         fun start(context: Context): Boolean {
             if (!AgentHudBus.isAppInForeground.value) return false
             return runCatching {
@@ -1163,6 +1204,11 @@ class OnlineBackgroundVoiceService : Service() {
 
         fun foregroundReleased() {
             instance?.resumeAfterForeground()
+        }
+
+        /** The activity paused only because the screen locked during an authorized turn. */
+        fun foregroundVoiceContinues() {
+            instance?.onForegroundVoiceContinuing()
         }
 
         fun stop(context: Context) {

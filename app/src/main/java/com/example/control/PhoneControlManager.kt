@@ -408,8 +408,12 @@ class PhoneControlManager(private val context: Context) {
         if (instanceNumber !in 1..2 || appName.isBlank()) return@withContext "Invalid app instance."
         val launcher = context.getSystemService(android.content.pm.LauncherApps::class.java)
             ?: return@withContext "Launcher service unavailable."
+        // LauncherApps#getProfiles exists only from API 26 while minSdk is 24;
+        // fall back to the current user instead of crashing on Android 7.
+        val profiles = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O)
+            launcher.profiles else listOf(android.os.Process.myUserHandle())
         val activities = runCatching {
-            launcher.profiles.flatMap { user ->
+            profiles.flatMap { user ->
                 runCatching { launcher.getActivityList(null,user) }.getOrDefault(emptyList())
             }
         }.getOrDefault(emptyList())

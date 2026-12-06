@@ -1,0 +1,211 @@
+package com.example.autonomous
+
+import android.content.Context
+import com.example.ai.awaitParsed
+import com.example.ai.boundedJsonText
+import com.example.data.OmegaPreferences
+import com.example.data.OmegaSettings
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+/**
+ * Owner-authorized Android-to-cloud coding dispatch bridge.
+ *
+ * Submission uses the same bounded workflow inputs as the reviewed Evolution
+ * pipeline. The APK never contains or persists a repository write credential:
+ * the owner supplies an Actions token per session, and only the non-secret run
+ * receipt is stored so status can be refreshed after a restart (reconnection).
+ *
+ * Cancellation, status and verification are read back from GitHub. A verified
+ * run means GitHub reports successful compile/unit-test jobs and the expected
+ * review artifact; nothing is downloaded, applied or installed by this bridge.
+ */
+class CodingDispatchBridge(
+    context: Context,
+    @Suppress("UNUSED_PARAMETER") preferences: OmegaPreferences
+) {
+    private val appContext = context.applicationContext
+    private val store = appContext.getSharedPreferences(STORE, Context.MODE_PRIVATE)
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .callTimeout(30, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .retryOnConnectionFailure(false)
+        .build()
+
+    fun storedReceipt(): CodingRunReceipt? = CodingRunReceipt.decode(store.getString(KEY_RECEIPT, null))
+
+    private fun persist(receipt: CodingRunReceipt, phase: CodingRunPhase) {
+        val updated = receipt.copy(phase = phase)
+        store.edit().putString(KEY_RECEIPT, updated.encode().toString()).apply()
+    }
+
+    private fun clear() {
+        store.edit().remove(KEY_RECEIPT).apply()
+    }
+
+    /** Submits one bounded coding/review task and records the exact run for reconnection. */
+    suspend fun submit(actionToken: String, task: String, source: String): Result<String> =
+        withContext(Dispatchers.IO) {
+            val token = actionToken.trim()
+            if (!OmegaSettings.validEvolutionToken(token)) {
+                return@withContext Result.failure(IllegalArgumentException(INVALID_TOKEN))
+            }
+            val reason = CodingDispatchPolicy.validateTask(task, source)
+            if (reason != null) return@withContext Result.failure(IllegalArgumentException(reason))
+            val inputs = SecureSelfUpdater.evolutionProposalInputs(task, source)
+                ?: return@withContext Result.failure(IllegalArgumentException(TASK_REJECTED))
+            val readOnly = source.trim().isNotEmpty()
+            runCatching {
+                val body = JSONObject()
+                    .put("ref", CodingDispatchPolicy.BRANCH)
+                    .put("return_run_details", true)
+                    .put("inputs", inputs)
+                    .toString().toRequestBody(JSON.toMediaType())
+                val request = Request.Builder()
+                    .url(dispatchUrl())
+                    .addHeader("Accept", "application/vnd.github+json")
+                    .addHeader("Authorization", "Bearer $token")
+                    .post(body)
+                    .build()
+                client.newCall(request).awaitParsed { response ->
+                    if (response.code !in setOf(200, 201, 202, 204)) {
+                        throw IllegalStateException(dispatchFailure(response.code))
+                    }
+                    val raw = if (response.code == 204) "" else response.boundedJsonText(262_144L)
+                    val runId = runCatching { JSONObject(raw).optLong("workflow_run_id", -1L) }.getOrDefault(-1L)
+                    if (!CodingDispatchPolicy.validRunId(runId)) {
+                        throw IllegalStateException(
+                            "GitHub accepted the request but did not return a run ID. " +
+                                "Open Evolution CI; this task cannot be tracked locally."
+                        )
+                    }
+                    val receipt = CodingRunReceipt(
+                        runId = runId,
+                        taskSha256 = CodingDispatchPolicy.sha256(task.trim() + "\n" + source.trim()),
+                        submittedAtEpochMs = System.currentTimeMillis(),
+                        branch = CodingDispatchPolicy.BRANCH,
+                        readOnly = readOnly,
+                        phase = CodingRunPhase.SUBMITTED
+                    )
+                    persist(receipt, CodingRunPhase.SUBMITTED)
+                    "Coding task #$runId submitted on ${CodingDispatchPolicy.BRANCH} " +
+                        "(read-only review: $readOnly). Tracking is active; no code is applied on this device."
+                }
+            }
+        }
+
+    /** Refreshes the tracked run (or an explicit run ID) and persists the verified phase. */
+    suspend fun refresh(actionToken: String, runId: Long? = null): Result<String> =
+        withContext(Dispatchers.IO) {
+            val receipt = storedReceipt()
+            val id = runId ?: receipt?.runId
+            if (id == null || !CodingDispatchPolicy.validRunId(id)) {
+                return@withContext Result.failure(IllegalStateException("No tracked coding task. Submit one first."))
+            }
+            val readOnly = receipt?.takeIf { it.runId == id }?.readOnly ?: runId?.let { false } ?: false
+            runCatching {
+                val snapshot = snapshot(actionToken, id)
+                    ?: throw IllegalStateException("GitHub did not return run #$id. Check the token and network.")
+                val phase = CodingDispatchPolicy.phaseOf(snapshot, readOnly)
+                receipt?.takeIf { it.runId == id }?.let { persist(it, phase) }
+                CodingDispatchPolicy.summary(snapshot, readOnly)
+            }
+        }
+
+    /** Cancels the tracked run only while GitHub can still cancel it. */
+    suspend fun cancel(actionToken: String): Result<String> = withContext(Dispatchers.IO) {
+        val token = actionToken.trim()
+        if (!OmegaSettings.validEvolutionToken(token)) {
+            return@withContext Result.failure(IllegalArgumentException(INVALID_TOKEN))
+        }
+        val receipt = storedReceipt()
+            ?: return@withContext Result.failure(IllegalStateException("No tracked coding task to cancel."))
+        runCatching {
+            val snapshot = snapshot(token, receipt.runId)
+                ?: throw IllegalStateException("Run #${receipt.runId} is not readable; cancellation not sent.")
+            val phase = CodingDispatchPolicy.phaseOf(snapshot, receipt.readOnly)
+            if (!CodingDispatchPolicy.cancelAllowed(phase)) {
+                throw IllegalStateException("Run #${receipt.runId} is already ${phase.name.lowercase()}; nothing to cancel.")
+            }
+            val request = Request.Builder()
+                .url("${runUrl(receipt.runId)}/cancel")
+                .addHeader("Accept", "application/vnd.github+json")
+                .addHeader("Authorization", "Bearer $token")
+                .post("".toRequestBody(null))
+                .build()
+            client.newCall(request).awaitParsed { response ->
+                when (response.code) {
+                    202 -> {
+                        persist(receipt, CodingRunPhase.CANCELLED)
+                        "Cancellation requested for run #${receipt.runId}. " +
+                            "Refresh to confirm GitHub's final state; no code is applied on this device."
+                    }
+                    403, 404, 409 -> throw IllegalStateException(
+                        "GitHub refused cancellation (HTTP ${response.code}). The run may have finished; refresh status."
+                    )
+                    else -> throw IllegalStateException("Cancellation outcome unknown (HTTP ${response.code}). Refresh status.")
+                }
+            }
+        }
+    }
+
+    private suspend fun snapshot(token: String, runId: Long): CodingRunSnapshot? {
+        val run = get(runUrl(runId), token)?.let(CodingDispatchPolicy::parseRun) ?: return null
+        val jobs = get("${runUrl(runId)}/jobs?per_page=50", token)
+            ?.let(CodingDispatchPolicy::parseJobs).orEmpty()
+        val artifacts = get("${runUrl(runId)}/artifacts?per_page=100", token)
+            ?.let(CodingDispatchPolicy::parseArtifacts).orEmpty()
+        return run.copy(jobs = jobs, artifacts = artifacts)
+    }
+
+    private suspend fun get(url: String, token: String): String? = try {
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("Accept", "application/vnd.github+json")
+            .addHeader("User-Agent", "JARVIS-V1000-Coding-Bridge")
+            .apply { if (token.trim().isNotEmpty()) addHeader("Authorization", "Bearer ${token.trim()}") }
+            .get()
+            .build()
+        client.newCall(request).awaitParsed { response ->
+            if (!response.isSuccessful) null else response.boundedJsonText(2L * 1024L * 1024L)
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun dispatchUrl(): String =
+        "https://api.github.com/repos/${CodingDispatchPolicy.REPO}/actions/workflows/" +
+            "${CodingDispatchPolicy.WORKFLOW}/dispatches"
+
+    private fun runUrl(runId: Long): String =
+        "https://api.github.com/repos/${CodingDispatchPolicy.REPO}/actions/runs/$runId"
+
+    private fun dispatchFailure(code: Int): String = when (code) {
+        401, 403 -> "GitHub rejected the owner token or it lacks Actions write access."
+        404 -> "Workflow or branch not available to this token."
+        422 -> "GitHub rejected the workflow inputs or branch."
+        429 -> "GitHub rate limit reached; retry later."
+        else -> "GitHub returned HTTP $code; no task submitted."
+    }
+
+    companion object {
+        private const val STORE = "coding_dispatch_v1"
+        private const val KEY_RECEIPT = "receipt"
+        private const val JSON = "application/json"
+        internal const val INVALID_TOKEN = "Add a valid owner Actions token in Settings."
+        internal const val TASK_REJECTED =
+            "Task rejected: keep it under 1200 characters, use a tracked Kotlin path only, and never include credentials."
+    }
+}

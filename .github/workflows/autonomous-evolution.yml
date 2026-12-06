@@ -6,6 +6,7 @@ on:
       - v113-autonomous-evolution
       - v113-omega-singularity
       - v115-omega-brain
+      - 'v1000-verified-*'
   schedule:
     # 03:30 UTC == 09:00 IST, the daily Telugu reporting window.
     - cron: "30 3 * * *"
@@ -59,6 +60,9 @@ jobs:
       - name: Verify OMEGA Singularity Source, Voice & Credential Gate
         run: python3 ci/check-omega-singularity.py --repo-root . --base HEAD~1
 
+      - name: Verify Zero Gemini Coding Requests On Every Route
+        run: python3 ci/check-coding-route-isolation.py
+
       - name: Run Security & Protected Voice/Mic Invariant Gate
         shell: bash
         run: |
@@ -99,7 +103,10 @@ jobs:
         run: python3 -m unittest discover -s ci -p 'test_evo_*.py' -v
 
       - name: Run Free Coding Network Tests
-        run: python3 -m unittest ci.test_coding_network -v
+        run: python3 -m unittest ci.test_coding_network ci.test_coding_ban_matrix -v
+
+      - name: Verify reviewed proposal policy
+        run: python3 -m unittest ci.test_qa_recovery_policy -v
 
       - name: Free Coding Provider Status (no live call without credentials)
         run: python3 -m tools.evo.coding_network --status
@@ -193,6 +200,18 @@ jobs:
 
       - name: Run Unit Tests
         run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Run Android Lint
+        run: gradle :app:lintDebug --no-daemon --stacktrace
+
+      - name: Upload Lint Evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-lint-${{ github.sha }}
+          path: app/build/reports/lint-results-debug.*
+          retention-days: 14
+          if-no-files-found: ignore
 
       - name: Assemble Unsigned Candidate Debug APK
         run: gradle :app:assembleDebug --no-daemon --stacktrace

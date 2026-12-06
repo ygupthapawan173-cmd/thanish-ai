@@ -1,0 +1,146 @@
+package com.example
+
+import com.example.autonomous.CodingDispatchPolicy
+import com.example.autonomous.CodingRunPhase
+import com.example.autonomous.CodingRunReceipt
+import com.example.autonomous.CodingRunSnapshot
+import org.junit.Assert.*
+import org.junit.Test
+
+class CodingDispatchPolicyTest {
+
+    private fun snapshot(
+        status: String = "completed",
+        conclusion: String = "success",
+        jobs: List<Pair<String, String>> = listOf("propose" to "success", "proposal_preflight" to "success"),
+        artifacts: List<Pair<String, Boolean>> = listOf(
+            "FRIDAY-owner-review-candidate" to false,
+            "FRIDAY-proposal-preflight-report" to false
+        ),
+        sha: String = "a".repeat(40)
+    ) = CodingRunSnapshot(
+        runId = 12345L,
+        status = status,
+        conclusion = conclusion,
+        headSha = sha,
+        branch = "v115-omega-brain",
+        event = "workflow_dispatch",
+        runAttempt = 1,
+        htmlUrl = "https://github.com/x/y/actions/runs/12345",
+        jobs = jobs.map { (name, result) ->
+            com.example.autonomous.CodingJob(name, "completed", result, if (result == "failure") "Verify" else null)
+        },
+        artifacts = artifacts.map { (name, expired) ->
+            com.example.autonomous.CodingArtifact(name, expired, 1024L, "https://example.invalid/$name")
+        }
+    )
+
+    @Test fun runningAndQueuedPhasesAreNotCancellableAfterCompletion() {
+        assertEquals(CodingRunPhase.QUEUED, CodingDispatchPolicy.phaseOf(snapshot(status = "queued", conclusion = ""), false))
+        assertEquals(CodingRunPhase.RUNNING, CodingDispatchPolicy.phaseOf(snapshot(status = "in_progress", conclusion = ""), false))
+        assertTrue(CodingDispatchPolicy.cancelAllowed(CodingRunPhase.QUEUED))
+        assertTrue(CodingDispatchPolicy.cancelAllowed(CodingRunPhase.RUNNING))
+        assertFalse(CodingDispatchPolicy.cancelAllowed(CodingRunPhase.VERIFIED))
+        assertFalse(CodingDispatchPolicy.cancelAllowed(CodingRunPhase.FAILED))
+    }
+
+    @Test fun successIsOnlyVerifiedWithJobsAndArtifacts() {
+        assertEquals(CodingRunPhase.VERIFIED, CodingDispatchPolicy.phaseOf(snapshot(), false))
+        // Missing compile/test job must not be reported as verified.
+        assertEquals(CodingRunPhase.FAILED, CodingDispatchPolicy.phaseOf(
+            snapshot(jobs = listOf("propose" to "success")), false))
+        // Expired artifact is not a verified result.
+        assertEquals(CodingRunPhase.UNKNOWN, CodingDispatchPolicy.phaseOf(
+            snapshot(artifacts = listOf("FRIDAY-owner-review-candidate" to true,
+                "FRIDAY-proposal-preflight-report" to true)), false))
+        // Failed preflight keeps the code unverified and unapplied.
+        assertEquals(CodingRunPhase.FAILED, CodingDispatchPolicy.phaseOf(
+            snapshot(jobs = listOf("propose" to "success", "proposal_preflight" to "failure")), false))
+    }
+
+    @Test fun readOnlyReviewNeedsOnlyItsOwnArtifact() {
+        val review = snapshot(
+            jobs = listOf("propose" to "success"),
+            artifacts = listOf("FRIDAY-read-only-source-review" to false)
+        )
+        assertEquals(CodingRunPhase.VERIFIED, CodingDispatchPolicy.phaseOf(review, true))
+        // The same run read as a patch proposal lacks the preflight job: never verified.
+        assertEquals(CodingRunPhase.FAILED, CodingDispatchPolicy.phaseOf(review.copy(jobs = listOf(
+            com.example.autonomous.CodingJob("propose", "completed", "success", null))), false))
+        assertTrue(CodingDispatchPolicy.summary(review, true).contains("no code changed"))
+    }
+
+    @Test fun wrongBranchOrEventIsNeverVerified() {
+        val foreign = snapshot().copy(branch = "main")
+        assertEquals(CodingRunPhase.UNKNOWN, CodingDispatchPolicy.phaseOf(foreign, false))
+        assertEquals(CodingRunPhase.UNKNOWN, CodingDispatchPolicy.phaseOf(snapshot().copy(event = "push"), false))
+        assertEquals(CodingRunPhase.UNKNOWN, CodingDispatchPolicy.phaseOf(snapshot(sha = "not-a-sha"), false))
+        assertTrue(CodingDispatchPolicy.summary(foreign, false).contains("unverified"))
+    }
+
+    @Test fun cancellationAndFailureSummariesCarryEvidence() {
+        assertEquals(CodingRunPhase.CANCELLED, CodingDispatchPolicy.phaseOf(
+            snapshot(conclusion = "cancelled"), false))
+        val failed = snapshot(conclusion = "failure",
+            jobs = listOf("propose" to "success", "proposal_preflight" to "failure"))
+        val summary = CodingDispatchPolicy.summary(failed, false)
+        assertTrue(summary.contains("proposal_preflight"))
+        assertTrue(summary.contains("nothing applied"))
+    }
+
+    @Test fun receiptRoundTripsWithoutCredential() {
+        val receipt = CodingRunReceipt(99L, "b".repeat(64), 1_700_000_000_000L,
+            "v115-omega-brain", readOnly = false, phase = CodingRunPhase.RUNNING)
+        val encoded = receipt.encode().toString()
+        assertFalse(encoded.contains("token"))
+        assertEquals(receipt, CodingRunReceipt.decode(encoded))
+        assertNull(CodingRunReceipt.decode(null))
+        assertNull(CodingRunReceipt.decode("{}"))
+        assertNull(CodingRunReceipt.decode(receipt.encode().put("branch", "main").toString()))
+        assertNull(CodingRunReceipt.decode(receipt.encode().put("task_sha256", "bad").toString()))
+    }
+
+    @Test fun taskValidationIsBounded() {
+        assertNull(CodingDispatchPolicy.validateTask("fix the wake timeout", ""))
+        assertNotNull(CodingDispatchPolicy.validateTask("   ", ""))
+        assertNotNull(CodingDispatchPolicy.validateTask("x".repeat(1201), ""))
+        assertEquals(20_000L, CodingDispatchPolicy.pollDelayMs(99))
+        assertEquals(2_000L, CodingDispatchPolicy.pollDelayMs(1))
+        assertEquals("ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+            CodingDispatchPolicy.sha256("a"))
+    }
+
+    @Test fun currentGitHubRunIdsAreAcceptedWithoutIntTruncation() {
+        val id = 47_644_999_383L
+        assertTrue(CodingDispatchPolicy.validRunId(id))
+        assertTrue(CodingDispatchPolicy.validRunId(Long.MAX_VALUE))
+        assertFalse(CodingDispatchPolicy.validRunId(0L))
+        assertFalse(CodingDispatchPolicy.validRunId(-1L))
+        val receipt = CodingRunReceipt(id, "b".repeat(64), 1_700_000_000_000L,
+            "v115-omega-brain", readOnly = false)
+        assertEquals(receipt, CodingRunReceipt.decode(receipt.encode().toString()))
+        assertEquals(id, CodingDispatchPolicy.parseRun("""{"id":$id,"status":"in_progress"}""")?.runId)
+    }
+
+    @Test fun githubPayloadsAreParsedDefensively() {
+        val run = CodingDispatchPolicy.parseRun(
+            """{"id":987,"status":"in_progress","conclusion":"","head_sha":"${"c".repeat(40)}",
+               "head_branch":"v115-omega-brain","event":"workflow_dispatch","run_attempt":1}""")
+        assertNotNull(run)
+        assertEquals(987L, run!!.runId)
+        assertEquals(CodingRunPhase.RUNNING, CodingDispatchPolicy.phaseOf(run, false))
+        assertNull(CodingDispatchPolicy.parseRun("{\"id\":0}"))
+        assertNull(CodingDispatchPolicy.parseRun("not json"))
+
+        val jobs = CodingDispatchPolicy.parseJobs(
+            """{"jobs":[{"name":"proposal_preflight","status":"completed","conclusion":"failure",
+               "steps":[{"name":"Checkout","conclusion":"success"},{"name":"Verify","conclusion":"failure"}]}]}""")
+        assertEquals(1, jobs.size)
+        assertEquals("Verify", jobs.single().failedStep)
+
+        val artifacts = CodingDispatchPolicy.parseArtifacts(
+            """{"artifacts":[{"name":"FRIDAY-proposal-preflight-report","expired":false,"size_in_bytes":42}]}""")
+        assertEquals(1, artifacts.size)
+        assertFalse(artifacts.single().expired)
+    }
+}

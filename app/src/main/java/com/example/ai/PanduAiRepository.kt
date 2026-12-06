@@ -565,6 +565,14 @@ class PanduAiRepository(
 
     suspend fun answerBackgroundQuestion(prompt: String, allowExplicitLocal: () -> Boolean = { false }, onSpeechPartial: (String) -> Unit = {}): Result<BackgroundSearchReply> = withContext(Dispatchers.IO) {
         val localSettings = settingsProvider()
+        // Background voice uses the same hard coding ban as foreground and Live routes.
+        if (CodingRequestPolicy.isCodingRequest(prompt)) {
+            return@withContext Result.success(BackgroundSearchReply(
+                text = CodingRequestPolicy.refusal(localSettings.languageTag),
+                nativeWebReply = true,
+                offlineSpeechOnly = true
+            ))
+        }
         if (SelfUpgradeManager.isSourceReviewRequest(prompt)) {
             return@withContext Result.success(BackgroundSearchReply(reviewOwnSource(prompt, localSettings).replyText))
         }
