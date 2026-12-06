@@ -152,7 +152,9 @@ class GeminiCodingAdapter:
         except GeminiCallError as exc:
             result: Dict[str, object] = {
                 "live": False,
-                "status": "PROBE_FAILED",
+                # 401/403 means the provided credential itself is unusable: the
+                # integration cannot be blamed and only the owner can fix the secret.
+                "status": "CREDENTIAL_REJECTED" if exc.status_code in (401, 403) else "PROBE_FAILED",
                 "http_status": exc.status_code,
                 "detail": exc.detail,
             }
@@ -238,9 +240,19 @@ def main() -> None:
     adapter = GeminiCodingAdapter()
     result = adapter.probe_live()
     print(json.dumps(result, indent=2))
-    if not result.get("live"):
-        # Exit 2 separates "credentials not configured" from a genuine API failure.
-        sys.exit(2 if result.get("status") == "NO_CREDENTIALS" else 1)
+    if result.get("live"):
+        return
+    if result.get("status") == "CREDENTIAL_REJECTED":
+        print(
+            "::warning::Gemini rejected the configured credential; live repair/feature generation "
+            "stays credential-blocked until the owner sets a valid GEMINI_API_KEY secret."
+        )
+        return
+    if result.get("status") == "NO_CREDENTIALS":
+        print("::notice::GEMINI_API_KEY is not configured; live verification is blocked.")
+        return
+    # Anything else is a genuine integration failure and must stay fatal.
+    sys.exit(1)
 
 
 if __name__ == "__main__":

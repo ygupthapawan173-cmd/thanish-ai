@@ -347,6 +347,23 @@ class GeminiAdapterTest(unittest.TestCase):
         self.assertEqual([], result["available_models"])
         self.assertNotIn(key, json.dumps(result))
 
+    def test_rejected_credential_is_distinguished_from_a_broken_integration(self):
+        adapter = GeminiCodingAdapter(
+            api_key="k", primary_model="only-model", fallback_model="only-model"
+        )
+
+        def fake_urlopen(request, timeout=60):
+            raise urllib.error.HTTPError(
+                request.full_url, 401, "unauthorized", None,
+                io.BytesIO(b'{"error":"API key not valid"}')
+            )
+
+        with mock.patch("tools.evo.ai_adapter.urllib.request.urlopen", fake_urlopen), \
+                mock.patch("tools.evo.ai_adapter.time.sleep", lambda _s: None):
+            result = adapter.probe_live()
+        self.assertEqual("CREDENTIAL_REJECTED", result["status"])
+        self.assertEqual(401, result["http_status"])
+
     def test_rate_limit_falls_back_to_secondary_model(self):
         adapter = GeminiCodingAdapter(
             api_key="k", primary_model="primary-model", fallback_model="fallback-model"
