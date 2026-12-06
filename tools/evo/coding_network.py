@@ -665,6 +665,9 @@ class CodingNetwork:
             errors: List[str] = []
             for provider, models in self.candidates(now):
                 for model in models:
+                    attempt_now = self.clock()
+                    if not self.health.available(provider, attempt_now) or not self.quota.can_spend(provider, attempt_now):
+                        break
                     try:
                         response = self._call(provider, model, system_instruction, user_prompt, temperature, max_output_tokens)
                     except urllib.error.HTTPError as exc:
@@ -674,16 +677,19 @@ class CodingNetwork:
                             break
                         if exc.code == 429 or exc.code >= 500:
                             self._record_http_failure(provider, exc.code, exc.headers.get("Retry-After", "") if exc.headers else "")
-                            continue
+                            # A provider-level cooldown applies to all its models, not only this one.
+                            break
                         # 400/404/422 and similar are model or request defects. Trying the
                         # next proven-free model is correct and must not black out the gateway.
                         self.health.record_model_defect(provider, f"HTTP {exc.code}")
                         continue
                     except (urllib.error.URLError, TimeoutError, OSError) as exc:
                         errors.append(f"{provider.slug}:{type(exc).__name__}")
-                        self.health.record_failure(provider, now, None, type(exc).__name__)
-                        continue
-                    except (ValueError, KeyError) as exc:
+                        self.health.record_failure(provider, self.clock(), None, type(exc).__name__)
+                        break
+                    except (ValueError, KeyError, TypeError) as exc:
+                        # A malformed successful response may still consume provider quota.
+                        self.quota.spend(provider, self.clock())
                         # Model-level defect: try the next model without tripping the provider circuit.
                         errors.append(f"{provider.slug}:malformed")
                         self.health.record_model_defect(provider, type(exc).__name__)
@@ -703,8 +709,10 @@ class CodingNetwork:
     def _record_http_failure(self, provider: FreeProvider, status: int, retry_after: str) -> None:
         now = self.clock()
         seconds = _parse_retry_after(retry_after or "")
-        if status == 429 and seconds is not None:
-            self.quota.observe_retry_after(provider, seconds, now)
+        if status == 429:
+            # Kilo documents a per-IP hourly free-model limit; a 429 without
+            # Retry-After is not permission to retry another model on that IP.
+            self.quota.observe_retry_after(provider, seconds if seconds is not None else (3600.0 if provider.slug == "kilo" else 60.0), now)
         self.health.record_failure(provider, now, status, f"HTTP {status}")
 
     def _call(
@@ -887,7 +895,8 @@ def main() -> None:
             print(f"::error::Live provider probe failed for {len(failures)} provider(s).")
             sys.exit(1)
         if not any(r.get("live") for r in results):
-            print("::notice::No free coding provider was live-verified; coding stays credential-blocked.")
+            print("::error::No free coding provider was live-verified; coding remains blocked.")
+            sys.exit(1)
         return
     slug = args.discover or args.probe
     provider = PROVIDERS_BY_SLUG.get(slug or "")

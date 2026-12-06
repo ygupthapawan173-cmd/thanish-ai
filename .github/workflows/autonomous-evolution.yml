@@ -111,8 +111,27 @@ jobs:
       - name: Free Coding Provider Status (no live call without credentials)
         run: python3 -m tools.evo.coding_network --status
 
+  # Independent required job: external provider outages must not prevent
+  # deterministic APK/unit tests from running. Failure still fails this workflow.
+  live-coding-provider-verification:
+    name: Live Free Coding Provider Verification
+    needs: [source-and-security-guard, evo-module-self-test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Candidate Commit
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
       - name: Live Free Coding Provider Probes (authorized keys only)
         env:
+          EVO_FREE_MODEL_ALLOWLIST: ${{ vars.EVO_FREE_MODEL_ALLOWLIST }}
           KILO_API_KEY: ${{ secrets.KILO_API_KEY }}
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           AIHUBMIX_API_KEY: ${{ secrets.AIHUBMIX_API_KEY }}

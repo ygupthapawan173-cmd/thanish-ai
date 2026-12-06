@@ -179,6 +179,16 @@ class NetworkRoutingTest(unittest.TestCase):
         # The rate-limited provider is cooling down and skipped afterwards.
         self.assertNotIn(KILO.slug, [p.slug for p, _ in net.candidates(self.now)])
 
+    def test_generate_respects_gateway_wide_rate_limit_without_retry_after(self):
+        transport = FakeTransport(posts=[http_error(429), chat_ok(model="llama")])
+        net = self.network(transport)
+        net.register_model(KILO, "z-ai/second:free")
+        response = net.generate("system", "repair this")
+        self.assertEqual(response.provider, NIM.slug)
+        self.assertEqual(len(transport.post_calls), 2)
+        self.assertFalse(net.quota.can_spend(KILO, self.now + 3599))
+        self.assertTrue(net.quota.can_spend(KILO, self.now + 3601))
+
     def test_malformed_model_body_does_not_open_provider_circuit(self):
         # A single catalogue entry returning 200 with no choices is a model defect,
         # not a provider outage: the next model/provider must still be tried and the
@@ -338,6 +348,13 @@ class NetworkRoutingTest(unittest.TestCase):
         self.assertEqual(result["http_status"], 429)
         self.assertEqual(len(transport.post_calls), 1)
         self.assertFalse(net.quota.can_spend(KILO, self.now))
+
+    def test_cli_probe_all_fails_if_every_provider_is_blocked(self):
+        from tools.evo import coding_network
+        with mock.patch.object(coding_network.CodingNetwork, "probe_all", return_value=[{"provider": "kilo", "status": "NO_FREE_MODEL", "live": False}]), mock.patch("sys.argv", ["coding_network", "--probe-all"]):
+            with self.assertRaises(SystemExit) as ctx:
+                coding_network.main()
+        self.assertEqual(ctx.exception.code, 1)
 
     def test_status_reports_zero_gemini_coding(self):
         status = self.network(FakeTransport()).status()
