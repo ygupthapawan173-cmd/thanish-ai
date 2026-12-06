@@ -291,7 +291,7 @@ jobs:
 
   assemble-final-candidate:
     name: Assemble Final Candidate APK (Explicit Request Only)
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.build_candidate == true && needs.source-and-security-guard.result == 'success' && needs.evo-module-self-test.result == 'success' && needs.build-and-unit-test.result == 'success' && (needs.live-coding-provider-verification.result == 'success' || (needs.live-coding-provider-verification.result == 'skipped' && inputs.verify_live_provider == false && (github.ref == 'refs/heads/v1000-verified-self-coding-completion' || github.ref == 'refs/heads/v115-omega-brain'))) }}
+    if: ${{ !cancelled() && ((github.event_name == 'push' && (github.ref == 'refs/heads/v113-autonomous-evolution' || github.ref == 'refs/heads/v113-omega-singularity')) || (github.event_name == 'workflow_dispatch' && inputs.build_candidate == true)) && needs.source-and-security-guard.result == 'success' && needs.evo-module-self-test.result == 'success' && needs.build-and-unit-test.result == 'success' && (needs.live-coding-provider-verification.result == 'success' || (needs.live-coding-provider-verification.result == 'skipped' && inputs.verify_live_provider == false && (github.ref == 'refs/heads/v1000-verified-self-coding-completion' || github.ref == 'refs/heads/v115-omega-brain'))) }}
     needs: [source-and-security-guard, evo-module-self-test, live-coding-provider-verification, build-and-unit-test]
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -322,16 +322,18 @@ jobs:
           command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y ffmpeg; }
           bash ci/provision-neural-wake.sh
 
-      - name: Assemble Unsigned Candidate Debug APK
+      - name: Assemble Non-Production Debug APK
         run: gradle :app:assembleDebug --no-daemon --stacktrace
 
-      - name: Compute Candidate Checksum
+      - name: Verify Candidate Signature, Version and Checksum
         run: |
           python3 -m tools.evo.release_manager \
             --repo-root . \
             --apk-dir app/build/outputs/apk/debug \
             --commit-sha "${{ github.sha }}" \
-            --state-file app/build/evo/v1000_candidate_manifest.json
+            --state-file app/build/evo/v1000_candidate_manifest.json \
+            --aapt "$ANDROID_HOME/build-tools/35.0.0/aapt" \
+            --apksigner "$ANDROID_HOME/build-tools/35.0.0/apksigner"
 
       - name: Upload Candidate Artifacts (Non-Production)
         uses: actions/upload-artifact@v4

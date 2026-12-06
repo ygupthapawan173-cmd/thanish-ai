@@ -358,6 +358,37 @@ class ReleaseManager:
             time.sleep(max(10, poll_sec))
         return False
 
+    def verify_candidate_artifact(self, apk_dir: Path, commit_sha: str,
+                                  aapt: str, apksigner: str,
+                                  expected_version: Optional[int] = None) -> Dict[str, object]:
+        if not re.fullmatch(r"[a-f0-9]{40}", commit_sha) or self.current_head_sha() != commit_sha:
+            raise ValueError("Candidate APK must match the exact checked-out commit")
+        apks = sorted(apk_dir.glob("*.apk"))
+        if len(apks) != 1 or apks[0].is_symlink() or not apks[0].is_file() or apks[0].stat().st_size == 0:
+            raise ValueError("Expected exactly one nonempty candidate APK")
+        apk = apks[0]
+        signature = subprocess.run([apksigner, "verify", "--verbose", "--print-certs", str(apk)],
+                                   capture_output=True, text=True, check=True, timeout=120)
+        cert = re.search(r"Signer #1 certificate SHA-256 digest: ([0-9a-fA-F]{64})", signature.stdout)
+        if not cert:
+            raise ValueError("Candidate signer fingerprint missing")
+        badging = subprocess.run([aapt, "dump", "badging", str(apk)], capture_output=True,
+                                 text=True, check=True, timeout=120).stdout
+        package = re.search(r"(?m)^package: name='([^']+)' versionCode='([0-9]+)' versionName='([^']+)'", badging)
+        if not package or package[1] != "com.aistudio.pandubabu.omega.v19ultra":
+            raise ValueError("Candidate application ID or version metadata mismatch")
+        version = int(package[2])
+        if version <= 1000 or version > 2100000000 or package[3] != f"V1000.{version - 1000}":
+            raise ValueError("Invalid candidate version")
+        if expected_version is not None and version != expected_version:
+            raise ValueError("Candidate version does not match workflow run")
+        if not re.search(r"(?m)^application-debuggable\b", badging):
+            raise ValueError("Only non-production debug APKs may enter this candidate channel")
+        return {"commit_sha": commit_sha, "version_code": version, "version_name": package[3],
+                "application_id": package[1], "apk_name": apk.name, "apk_size_bytes": apk.stat().st_size,
+                "apk_sha256": self.sha256_file(apk), "signer_sha256": cert[1].lower(),
+                "signature_verified": True, "production_release": False}
+
     def record_last_known_good(
         self,
         commit_sha: str,
@@ -388,19 +419,22 @@ def main() -> None:
     parser.add_argument("--apk-dir", required=True)
     parser.add_argument("--commit-sha", required=True)
     parser.add_argument("--state-file", required=True)
-    parser.add_argument("--version-code", type=int, default=1000)
+    parser.add_argument("--version-code", type=int, default=None)
+    parser.add_argument("--aapt", required=True)
+    parser.add_argument("--apksigner", required=True)
     args = parser.parse_args()
 
-    apk_dir = Path(args.apk_dir)
-    apks = sorted(apk_dir.glob("*.apk")) if apk_dir.exists() else []
-    apk_path = apks[0] if apks else None
     rm = ReleaseManager(repo_root=Path(args.repo_root), state_dir=Path(args.state_file).parent)
-    manifest = rm.record_last_known_good(
-        commit_sha=args.commit_sha,
-        version_code=args.version_code,
-        apk_path=apk_path,
-        output_file=Path(args.state_file),
-    )
+    expected = args.version_code
+    if expected is None and os.environ.get("GITHUB_RUN_NUMBER"):
+        expected = 1000 + int(os.environ["GITHUB_RUN_NUMBER"])
+    manifest = rm.verify_candidate_artifact(Path(args.apk_dir), args.commit_sha,
+                                            args.aapt, args.apksigner, expected)
+    target = Path(args.state_file)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, target)
     print(json.dumps(manifest, indent=2))
 
 

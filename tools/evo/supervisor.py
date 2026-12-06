@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import signal
+import sys
 import time
 from datetime import datetime, timedelta, timezone
 from dataclasses import asdict, dataclass, field
@@ -54,6 +55,29 @@ ACTIVE_STATES = {
 DEFAULT_REQUIRED_WORKFLOW = "JARVIS V1000 Autonomous Evolution Candidate Gate"
 GRADLE_BUILD_CMD = ["gradle", "assembleDebug", "--no-daemon", "--stacktrace"]
 GRADLE_TEST_CMD = ["gradle", "testDebugUnitTest", "--no-daemon", "--stacktrace"]
+
+
+EIGHT_PATCH_STAGES = (
+    ("P1", "Supervisor and durable queue", "Stage1SupervisorTest"),
+    ("P2", "Self audit and verified learning", "Stage2IntelligenceTest"),
+    ("P3", "Bounded diagnosis and repair", "Stage3RepairEngineTest"),
+    ("P4", "Measured performance optimization", "Stage4PerformanceGateTest"),
+    ("P5", "Independent security QA", "Stage5SecurityGateTest"),
+    ("P6", "Candidate artifact and recovery", "Stage6ReleaseManagerTest"),
+    ("P7", "Verified daily Telugu reporting", "Stage7TeluguReportTest"),
+    ("P8", "Prioritized feature discovery", "Stage8FeatureDiscoveryTest"),
+)
+
+
+def seed_eight_patch_queue(store: "SupervisorStore") -> List[TaskRecord]:
+    """Persist ordered readiness stages without overwriting an existing checkpoint."""
+    records = []
+    for index, (stage, title, _) in enumerate(EIGHT_PATCH_STAGES):
+        task_id = "eight-patch-" + stage
+        dependencies = ["eight-patch-" + EIGHT_PATCH_STAGES[index - 1][0]] if index else []
+        records.append(store.enqueue(task_id, title, task_type="PATCH_GATE",
+                                     priority=index, depends_on=dependencies))
+    return records
 
 
 class SupervisorLocked(RuntimeError):
@@ -375,6 +399,7 @@ REQUIRED_CANDIDATE_JOBS = (
     "Evolution Engine Module Verification",
     "Android Compilation, Unit Tests & Lint (No APK)",
     "Live Free Coding Provider Verification",
+    "Assemble Final Candidate APK (Explicit Request Only)",
 )
 
 
@@ -483,8 +508,13 @@ def run_single_cycle(repo_root: Path, state_dir: Path, lock_path: Path) -> Dict[
         repo_slug = os.environ.get("EVO_REPO_SLUG", "").strip()
         if repo_slug and os.environ.get("GITHUB_TOKEN", "").strip():
             import_owner_requests(store, future_eng, release_mgr, repo_slug)
+        if os.environ.get("EVO_EIGHT_PATCH_QUEUE", "false").lower() == "true":
+            seed_eight_patch_queue(store)
         if os.environ.get("EVO_DAILY_DISCOVERY", "true").lower() == "true":
             enqueue_daily_discovery(store)
+        stages = [t for t in store.load_tasks().values() if t.task_type == "PATCH_GATE"]
+        if any(t.state in {"QUARANTINED", "ABORTED"} for t in stages):
+            return {"status": "PATCH_QUEUE_BLOCKED", "detail": "An ordered patch gate failed; no later stage can bypass it."}
         task = store.next_runnable()
         if not task:
             scan = intel.scan_repository()
@@ -526,18 +556,22 @@ def run_single_cycle(repo_root: Path, state_dir: Path, lock_path: Path) -> Dict[
             store.complete_discovery(task.task_id)
             return {"status": "DISCOVERY_COMPLETED", "task_id": task.task_id}
 
-        # Measurement-driven optimization happens before the build so the candidate
-        # build/test stages validate the tuned configuration. No measurements, no action.
-        metrics_file = state_dir / "v1000_candidate_metrics.json"
-        if metrics_file.exists():
-            optimization = optimizer.optimize(metrics_file)
-            opt_state["applied"] = bool(optimization.get("applied"))
-            opt_state["status"] = optimization["status"]
-            if optimization.get("applied"):
-                reporter.record_event(
-                    "PERF_OPTIMIZATION",
-                    {"levers": [item["lever_id"] for item in optimization["applied"]]},
-                )
+        if task.task_type == "PATCH_GATE":
+            stage = next((s for s in EIGHT_PATCH_STAGES if task.task_id == "eight-patch-" + s[0]), None)
+            if stage is None:
+                return abandon("PATCH_GATE", "Unknown patch stage")
+            rc, _ = repair_eng.run_command([sys.executable, "-m", "unittest", "ci.test_evo_engine." + stage[2]])
+            if rc:
+                return abandon(stage[0], "Stage regression suite failed")
+        measure = task.task_id == "eight-patch-P4" or (task.task_type == "FEATURE" and
+            os.environ.get("EVO_ENABLE_BUILD_BENCHMARK", "true").lower() == "true")
+        baseline_sample = state_dir / "paired_build_baseline.json"
+        candidate_sample = state_dir / "paired_build_candidate.json"
+        baseline_metrics = None
+        if measure:
+            baseline_metrics = optimizer.measure_build(repair_eng.gradle_command(), baseline_sample)
+            if not baseline_metrics:
+                return abandon("PERFORMANCE", "Could not measure a successful baseline build")
 
         if task.task_type == "FEATURE":
             proposal = future_eng.find_proposal(task.task_id)
@@ -561,6 +595,29 @@ def run_single_cycle(repo_root: Path, state_dir: Path, lock_path: Path) -> Dict[
             return abandon("TESTING", "Tests remained red after bounded repair attempts")
 
         store.transition(task.task_id, "VALIDATING")
+        if baseline_metrics is not None:
+            candidate_metrics = optimizer.measure_build(repair_eng.gradle_command(), candidate_sample)
+            if candidate_metrics is None:
+                release_mgr.rollback_candidate_commit(base_sha)
+                return abandon("PERFORMANCE", "Candidate measurements unavailable")
+            comparison = perf_gate.compare_candidate(candidate_metrics, baseline_metrics, require_improvement=False)
+            if not comparison["accepted"]:
+                optimization = optimizer.optimize(candidate_sample, baseline_sample)
+                opt_state["applied"] = bool(optimization.get("applied"))
+                if opt_state["applied"]:
+                    tuned = optimizer.measure_build(repair_eng.gradle_command(), candidate_sample)
+                    comparison = perf_gate.compare_candidate(tuned or {}, baseline_metrics, require_improvement=False)
+                    rc, _ = repair_eng.run_command([*repair_eng.gradle_command(), "testDebugUnitTest", "--no-daemon"])
+                    if rc:
+                        comparison["accepted"] = False
+                if not comparison["accepted"]:
+                    if opt_state["applied"]:
+                        optimizer.revert_last()
+                        opt_state["applied"] = False
+                    release_mgr.rollback_candidate_commit(base_sha)
+                    return abandon("PERFORMANCE", "Measured build/APK regression remains")
+            reporter.record_event("PERF_MEASURED", {"task_id": task.task_id,
+                                  "baseline": baseline_metrics, "result": comparison})
         changed = release_mgr.changed_files_since(base_sha)
         sec_result = validate_candidate(repo_root=repo_root, changed_files=changed)
         if not sec_result["passed"]:
@@ -606,11 +663,23 @@ def main() -> None:
     parser.add_argument("--interval", type=int, default=120)
     parser.add_argument("--jitter", type=int, default=20)
     parser.add_argument("--max-cycles", type=int, default=None)
+    parser.add_argument("--seed-eight-patch-queue", action="store_true")
     args = parser.parse_args()
 
     repo_root = Path(args.repo_root).resolve()
     state_dir = Path(args.state_dir).resolve()
     lock_path = Path(args.lock_path).resolve()
+
+    if args.seed_eight_patch_queue:
+        if os.environ.get("EVO_EMERGENCY_STOP", "").lower() == "true":
+            raise SystemExit("Emergency stop is engaged")
+        store = SupervisorStore(state_dir, lock_path)
+        store.acquire_lock()
+        try:
+            print(json.dumps([asdict(record) for record in seed_eight_patch_queue(store)]))
+        finally:
+            store.release_lock()
+        return
 
     if args.daemon:
         from tools.evo.scheduler import AutonomousScheduler

@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
+import statistics
+import subprocess
 import sys
 import time
 from dataclasses import asdict, dataclass
@@ -227,7 +230,7 @@ class PerformanceOptimizer:
                 base = float(baseline[key])
             except (TypeError, ValueError):
                 continue
-            if base <= 0.0 or cand <= 0.0:
+            if not math.isfinite(base) or not math.isfinite(cand) or base <= 0.0 or cand <= 0.0:
                 continue
             delta = (cand - base) / base
             if delta > tolerance:
@@ -308,6 +311,32 @@ class PerformanceOptimizer:
             "regressed_metrics": decision["regressed_metrics"],
             "requires_remeasurement": False,
         }
+
+    def measure_build(self, gradle_command: List[str], destination: Path) -> Optional[Dict[str, float]]:
+        """Measure actual repeatable local builds; never infer device or runtime metrics."""
+        durations = []
+        sizes = []
+        for _ in range(2):
+            start = time.monotonic()
+            try:
+                result = subprocess.run([*gradle_command, ":app:assembleDebug", "--no-daemon",
+                                         "--rerun-tasks", "--no-build-cache", "--no-configuration-cache"],
+                                        cwd=self.repo_root, capture_output=True, timeout=1200)
+            except (OSError, subprocess.SubprocessError):
+                return None
+            if result.returncode:
+                return None
+            apks = list((self.repo_root / "app/build/outputs/apk/debug").glob("*.apk"))
+            if len(apks) != 1 or not apks[0].is_file() or apks[0].is_symlink() or apks[0].stat().st_size <= 0:
+                return None
+            durations.append((time.monotonic() - start) * 1000)
+            sizes.append(apks[0].stat().st_size)
+        metrics = {"build_time_ms": statistics.median(durations), "apk_size_bytes": statistics.median(sizes)}
+        tmp = destination.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps({"metrics": metrics, "samples": 2, "measured_at": time.time(),
+                                   "method": "local-gradle-rerun-no-cache"}, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, destination)
+        return metrics
 
     def _baseline_path(self) -> Path:
         return self.state_dir / "v1000_verified_baseline_metrics.json"

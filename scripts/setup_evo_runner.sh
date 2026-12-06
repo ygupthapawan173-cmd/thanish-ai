@@ -65,6 +65,7 @@ Environment=EVO_DEV_BRANCH=${EVO_DEV_BRANCH}
 Environment=EVO_EMERGENCY_STOP=false
 Environment=EVO_MAX_REPAIR_ATTEMPTS=3
 Environment=EVO_DAILY_REPORT_TZ=Asia/Kolkata
+Environment=EVO_EIGHT_PATCH_QUEUE=true
 Environment=EVO_REPO_SLUG=ygupthapawan173-cmd/thanish-ai
 EnvironmentFile=-${EVO_BASE_DIR}/evo.env
 ExecStart=/usr/bin/python3 -m tools.evo.supervisor --daemon --interval 120

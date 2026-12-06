@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +20,8 @@ class MetricRule:
 
 
 V1000_METRIC_RULES: Dict[str, MetricRule] = {
+    "build_time_ms": MetricRule("build_time_ms", True, 0.05),
+    "apk_size_bytes": MetricRule("apk_size_bytes", True, 0.03),
     "voice_response_latency_ms": MetricRule("voice_response_latency_ms", True, 0.05),
     "wake_word_reaction_ms": MetricRule("wake_word_reaction_ms", True, 0.05),
     "gemini_live_connect_ms": MetricRule("gemini_live_connect_ms", True, 0.05),
@@ -47,7 +50,7 @@ class PerformanceGate:
         clean = {
             k: float(v)
             for k, v in measured_metrics.items()
-            if k in self.rules and isinstance(v, (int, float)) and float(v) > 0.0
+            if k in self.rules and isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)) and float(v) > 0.0
         }
         if not clean:
             raise ValueError("Cannot store empty or non-positive baseline measurements.")
@@ -84,7 +87,8 @@ class PerformanceGate:
                 continue
             b_val = float(base[key])
             c_val = float(candidate_metrics[key])
-            if b_val <= 0.0 or c_val <= 0.0:
+            if not math.isfinite(b_val) or not math.isfinite(c_val) or b_val <= 0.0 or c_val <= 0.0:
+                regressions.append(f"{key}: invalid measurement")
                 continue
             compared_count += 1
 

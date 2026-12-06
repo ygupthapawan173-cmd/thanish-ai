@@ -148,6 +148,16 @@ class Stage1SupervisorTest(unittest.TestCase):
         self.store.complete_discovery(first.task_id)
         self.assertEqual("COMPLETED", enqueue_daily_discovery(self.store, now).state)
 
+    def test_eight_patch_queue_is_ordered_and_idempotent(self):
+        from tools.evo.supervisor import seed_eight_patch_queue
+        records = seed_eight_patch_queue(self.store)
+        self.assertEqual(8, len(records))
+        self.assertEqual("eight-patch-P1", self.store.next_runnable().task_id)
+        for index, record in enumerate(records):
+            self.assertEqual([] if index == 0 else [records[index - 1].task_id], record.depends_on)
+        self.assertEqual([r.task_id for r in records], [r.task_id for r in seed_eight_patch_queue(self.store)])
+        self.assertEqual(8, len(self.store.load_tasks()))
+
     def test_emergency_stop_blocks_mutation(self):
         self.store.enqueue("t1", "Blocked work")
         os.environ["EVO_EMERGENCY_STOP"] = "true"
@@ -321,6 +331,12 @@ class Stage4PerformanceGateTest(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_build_metrics_are_compared_and_nonfinite_values_rejected(self):
+        baseline = {"build_time_ms": 100.0, "apk_size_bytes": 1000.0}
+        self.assertTrue(self.gate.compare_candidate({"build_time_ms": 90.0, "apk_size_bytes": 1000.0}, baseline)["accepted"])
+        self.assertFalse(self.gate.compare_candidate({"build_time_ms": 120.0, "apk_size_bytes": 1000.0}, baseline)["accepted"])
+        self.assertFalse(self.gate.compare_candidate({"build_time_ms": float("nan"), "apk_size_bytes": 900.0}, baseline)["accepted"])
 
     def test_missing_baseline_is_never_fabricated(self):
         result = self.gate.compare_candidate({"voice_response_latency_ms": 100.0})
