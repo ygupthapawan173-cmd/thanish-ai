@@ -514,6 +514,32 @@ class Stage8FeatureDiscoveryTest(unittest.TestCase):
         self.assertEqual(proposals[0].proposal_id, proposal.proposal_id)
         self.assertTrue(proposals[0].from_owner_command)
 
+    def test_discovery_persists_before_queue_and_deduplicates(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        adapter = Mock()
+        adapter.generate.return_value = SimpleNamespace(text=json.dumps([
+            {"title": "Improve unit conversion", "rationale": "Accuracy",
+             "acceptance_criteria": ["Test conversion"], "usefulness": 0.8},
+            {"title": "Unsafe idea", "rationale": "change signing", "acceptance_criteria": []}
+        ]))
+        self.engine.adapter = adapter
+        proposals = self.engine.discover_proactive_candidates({})
+        self.assertEqual(1, len(proposals))
+        restarted = FutureIntelligenceEngine(Path(self.tmp.name), adapter=adapter)
+        self.assertEqual(proposals[0], restarted.find_proposal(proposals[0].proposal_id))
+        self.assertEqual([], restarted.discover_proactive_candidates({}))
+        self.assertEqual(1, len(restarted.load_proposals()))
+
+    def test_discovery_rejects_malformed_items(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        self.engine.adapter = Mock()
+        self.engine.adapter.generate.return_value = SimpleNamespace(text=json.dumps([
+            "not an object", {"title": "Bad score", "usefulness": "NaN"}
+        ]))
+        self.assertEqual([], self.engine.discover_proactive_candidates({}))
+
     def test_candidate_selection_filters_and_ranks(self):
         self.engine.save_proposals([
             FeatureProposal("a", "Low feasibility", "r", [], False, 1.0, 0.10, 0.1),

@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import os
+import tempfile
 import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -50,10 +53,16 @@ class FutureIntelligenceEngine:
         return [FeatureProposal(**item) for item in raw]
 
     def save_proposals(self, proposals: List[FeatureProposal]) -> None:
-        self.proposals_file.write_text(
-            json.dumps([asdict(p) for p in proposals], indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        payload = json.dumps([asdict(p) for p in proposals], indent=2, ensure_ascii=False, allow_nan=False)
+        fd, name = tempfile.mkstemp(prefix=".feature-proposals-", dir=self.state_dir)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(name, self.proposals_file)
+        finally:
+            Path(name).unlink(missing_ok=True)
 
     def register_owner_command(self, command_text: str) -> FeatureProposal:
         clean_cmd, injection_findings = sanitize_untrusted_text(command_text, max_chars=2000)
@@ -106,23 +115,45 @@ class FutureIntelligenceEngine:
             return []
 
         discovered: List[FeatureProposal] = []
+        existing = {p.proposal_id: p for p in self.load_proposals()}
         for item in parsed[:2]:
-            title = str(item.get("title", "")).strip()
-            if not title or RESTRICTED_KEYWORDS.search(title):
+            if not isinstance(item, dict):
+                continue
+            title = item.get("title")
+            rationale = item.get("rationale", "")
+            criteria = item.get("acceptance_criteria", [])
+            if not isinstance(title, str) or not isinstance(rationale, str) or not isinstance(criteria, list):
+                continue
+            title = title.strip()[:120]
+            if not title or any(not isinstance(x, str) for x in criteria):
+                continue
+            rationale = rationale[:500]
+            criteria = [x[:300] for x in criteria[:5]]
+            combined = "\n".join([title, rationale, *criteria])
+            _, findings = sanitize_untrusted_text(combined, max_chars=2000)
+            if findings or RESTRICTED_KEYWORDS.search(combined):
+                continue
+            try:
+                scores = [float(item.get(key, default)) for key, default in
+                          (("usefulness", 0.5), ("feasibility", 0.5), ("quota_cost_penalty", 0.2))]
+            except (ValueError, TypeError, OverflowError):
+                continue
+            if not all(math.isfinite(score) for score in scores):
                 continue
             pid = "auto-" + hashlib.sha256(title.lower().encode("utf-8")).hexdigest()[:12]
-            discovered.append(
-                FeatureProposal(
-                    proposal_id=pid,
-                    title=title[:120],
-                    rationale=str(item.get("rationale", ""))[:500],
-                    acceptance_criteria=[str(x) for x in item.get("acceptance_criteria", [])][:5],
-                    from_owner_command=False,
-                    usefulness=max(0.0, min(1.0, float(item.get("usefulness", 0.5)))),
-                    feasibility=max(0.0, min(1.0, float(item.get("feasibility", 0.5)))),
-                    quota_cost_penalty=max(0.0, min(1.0, float(item.get("quota_cost_penalty", 0.2)))),
-                )
+            if pid in existing:
+                continue
+            proposal = FeatureProposal(
+                proposal_id=pid, title=title, rationale=rationale,
+                acceptance_criteria=criteria, from_owner_command=False,
+                usefulness=max(0.0, min(1.0, scores[0])),
+                feasibility=max(0.0, min(1.0, scores[1])),
+                quota_cost_penalty=max(0.0, min(1.0, scores[2])),
             )
+            existing[pid] = proposal
+            discovered.append(proposal)
+        if discovered:
+            self.save_proposals(list(existing.values()))
         return discovered
 
     def find_proposal(self, proposal_id: str) -> Optional[FeatureProposal]:
