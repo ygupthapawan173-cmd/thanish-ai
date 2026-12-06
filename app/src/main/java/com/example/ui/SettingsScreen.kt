@@ -58,7 +58,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.example.ai.CodingProviderCatalog
+import com.example.ai.CodingProviderPolicy
+import com.example.data.CodingCredentialStatus
+import com.example.data.CodingKeyStore
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
@@ -216,7 +221,12 @@ fun SettingsTabScreen(
 
         // Stable page IDs preserve existing navigation deep links.
         when (page) {
-            0 -> item { ApiSlotManagerSection(uiState, viewModel) }
+            0 -> item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ApiSlotManagerSection(uiState, viewModel)
+                    CodingNetworkSection()
+                }
+            }
             1 -> item { VoicePreferencesSection(uiState, viewModel) }
             2 -> item { ModelDiscoverySection(uiState, viewModel) }
             3 -> item { BackgroundBatterySection(uiState, viewModel) }
@@ -570,6 +580,86 @@ private fun LlmGatewaySlotSection(uiState: PanduUiState, viewModel: PanduViewMod
                 .onSuccess { key = ""; status = "Removed" }.onFailure { status = "Could not remove key." }
         }) { Text("Remove LLM Gateway key") }
         if (status.isNotBlank()) Text(status, color = OmegaColors.MutedSlate, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun CodingNetworkSection() {
+    val context = LocalContext.current
+    val store = remember { CodingKeyStore(context.applicationContext) }
+    val credentials by store.credentials.collectAsState()
+    val keyedProviders = CodingProviderCatalog.keyed
+    val configured = credentials.count { it.apiKey.isNotBlank() && it.status != CodingCredentialStatus.INVALID_AUTH }
+    Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("FREE CODING NETWORK", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Text("Shared by JARVIS and FRIDAY", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
+        Text("$configured/${keyedProviders.size} coding credentials ready · Gemini stays conversation-only",
+            color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        keyedProviders.forEach { provider ->
+            androidx.compose.runtime.key(provider.slug) {
+                val saved = credentials.firstOrNull { it.provider.slug == provider.slug }
+                var draft by remember(provider.slug) { mutableStateOf("") }
+                var revealed by remember(provider.slug) { mutableStateOf(false) }
+                var message by remember(provider.slug) { mutableStateOf("") }
+                LaunchedEffect(draft, provider.slug) {
+                    if (draft.isNotBlank() && CodingProviderPolicy.validateKey(draft) == null) {
+                        delay(700)
+                        store.saveKey(provider.slug, draft)
+                            .onSuccess { draft = ""; message = "Saved securely" }
+                            .onFailure { message = it.message ?: "Could not save key" }
+                    }
+                }
+                Column(Modifier.fillMaxWidth().omegaGlassCard(14.dp).padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(provider.name, color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text(
+                            when {
+                                saved == null || saved.apiKey.isBlank() -> "Not configured"
+                                !saved.enabled -> "Disabled"
+                                else -> saved.status.label
+                            },
+                            color = if (saved?.status == CodingCredentialStatus.VERIFIED) OmegaColors.EmeraldLive else OmegaColors.MutedSlate,
+                            fontSize = 11.sp
+                        )
+                    }
+                    if (saved != null && saved.apiKey.isNotBlank()) {
+                        Text(if (revealed) saved.apiKey else saved.maskedKey(), color = OmegaColors.MutedSlate, fontSize = 12.sp)
+                    }
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it.take(512); message = "" },
+                        label = { Text(if (saved == null) "API key · auto-saves" else "New key (blank keeps current)") },
+                        singleLine = true,
+                        visualTransformation = if (revealed) VisualTransformation.None else PasswordVisualTransformation(),
+                        colors = omegaTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (CodingProviderPolicy.validateKey(draft) != null && draft.isNotBlank()) {
+                        Text(CodingProviderPolicy.validateKey(draft).orEmpty(), color = OmegaColors.CrimsonErr, fontSize = 11.sp)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(onClick = { revealed = !revealed }, modifier = Modifier.weight(1f)) {
+                            Text(if (revealed) "Hide" else "Show")
+                        }
+                        if (saved != null) {
+                            OutlinedButton(onClick = { store.removeKey(provider.slug); revealed = false; message = "Removed" }, modifier = Modifier.weight(1f)) {
+                                Text("Remove")
+                            }
+                        }
+                    }
+                    if (saved != null && saved.apiKey.isNotBlank()) {
+                        BrainToggleRow("Enabled", saved.enabled) { store.setEnabled(provider.slug, it) }
+                    }
+                    if (message.isNotBlank()) Text(message, color = OmegaColors.MutedSlate, fontSize = 11.sp)
+                }
+            }
+        }
+        Text(
+            "Manual only (no verified public API): " + CodingProviderCatalog.manualOnly.joinToString { it.name },
+            color = OmegaColors.MutedSlate, fontSize = 11.sp
+        )
+        Text("Keys are Keystore-encrypted and never logged. Only proven-free models are eligible; paid fallback is disabled.",
+            color = OmegaColors.MutedSlate, fontSize = 11.sp)
     }
 }
 

@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - v113-autonomous-evolution
+      - v113-omega-singularity
       - v115-omega-brain
   schedule:
     # 03:30 UTC == 09:00 IST, the daily Telugu reporting window.
@@ -55,6 +56,9 @@ jobs:
       - name: Verify Protected V113 Master Source Guard
         run: python3 ci/check-v113-master-source.py
 
+      - name: Verify OMEGA Singularity Source, Voice & Credential Gate
+        run: python3 ci/check-omega-singularity.py --repo-root . --base HEAD~1
+
       - name: Run Security & Protected Voice/Mic Invariant Gate
         shell: bash
         run: |
@@ -93,6 +97,12 @@ jobs:
 
       - name: Run Stage-Specific Evolution Unit Tests
         run: python3 -m unittest discover -s ci -p 'test_evo_*.py' -v
+
+      - name: Run Free Coding Network Tests
+        run: python3 -m unittest ci.test_coding_network -v
+
+      - name: Free Coding Provider Status (no live call without credentials)
+        run: python3 -m tools.evo.coding_network --status
 
       - name: Live Gemini Coding Adapter Probe (optional)
         env:

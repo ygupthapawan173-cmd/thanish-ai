@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Set
 
-from tools.evo.ai_adapter import GeminiCodingAdapter
+from tools.evo.coding_network import CodingNetwork
 from tools.evo.intelligence_engine import sanitize_untrusted_text
 
 RESTRICTED_KEYWORDS = re.compile(
@@ -36,11 +36,12 @@ class FeatureProposal:
 
 
 class FutureIntelligenceEngine:
-    def __init__(self, state_dir: Path, adapter: Optional[GeminiCodingAdapter] = None) -> None:
+    def __init__(self, state_dir: Path, adapter: Optional[object] = None) -> None:
         self.state_dir = state_dir
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.proposals_file = self.state_dir / "feature_proposals.json"
-        self.adapter = adapter or GeminiCodingAdapter()
+        # Feature implementation is coding: it must never consume Gemini quota.
+        self.adapter = adapter or CodingNetwork(state_dir=state_dir)
 
     def load_proposals(self) -> List[FeatureProposal]:
         if not self.proposals_file.exists():

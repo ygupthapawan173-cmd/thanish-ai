@@ -1,0 +1,822 @@
+"""Provider-neutral free coding network: discovery, quota, health, fallback.
+
+This module is the single authorised coding path. Gemini is deliberately absent:
+conversation/voice keeps using :mod:`tools.evo.ai_adapter`, while every coding
+request is routed here. Only providers with a documented, official automation
+interface are contacted, and only models proven to be free are selectable.
+
+Nothing in this module purchases credits, bypasses rate limits, scrapes chat
+UIs, or enables a paid model. When no free provider is available the call is
+raised as :class:`CodingBlocked`, which callers checkpoint instead of guessing.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
+
+UTC_DAY = "%Y-%m-%d"
+
+
+class CodingBlocked(RuntimeError):
+    """No eligible free provider exists; the task must checkpoint, not retry blindly."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.checkpoint_required = True
+
+
+class CodingDisabled(RuntimeError):
+    """The requested operation is not permitted by policy (e.g. Gemini coding)."""
+
+
+class AccessMode:
+    OPENAI_COMPATIBLE = "openai_compatible"
+    MANUAL_ONLY = "manual_only"
+
+
+class SupportLevel:
+    DOCUMENTED = "documented"
+    UNVERIFIED = "unverified"
+    MANUAL_ONLY = "manual_only"
+
+
+@dataclass(frozen=True)
+class FreeProvider:
+    slug: str
+    name: str
+    access: str
+    support: str
+    base_url: str = ""
+    auth_env: str = ""
+    docs_url: str = ""
+    keyless: bool = False
+    free_model_suffixes: Tuple[str, ...] = ()
+    note: str = ""
+
+    @property
+    def automated(self) -> bool:
+        return self.access == AccessMode.OPENAI_COMPATIBLE
+
+    @property
+    def requires_key(self) -> bool:
+        return self.automated and not self.keyless
+
+
+# The eleven audited candidates. "documented" means the official documentation
+# publishes an automation interface; it is not a claim that a free quota exists.
+PROVIDERS: Tuple[FreeProvider, ...] = (
+    FreeProvider(
+        slug="kilo",
+        name="Kilo Code / Kilo Gateway",
+        access=AccessMode.OPENAI_COMPATIBLE,
+        support=SupportLevel.DOCUMENTED,
+        base_url="https://ai-gateway.kilo.ai/api/v1",
+        auth_env="KILO_API_KEY",
+        docs_url="https://kilo.ai/docs/gateway/api-reference",
+        keyless=True,
+        free_model_suffixes=(":free",),
+        note="Free models are tagged ':free'; anonymous access is IP rate-limited.",
+    ),
+    FreeProvider(
+        slug="nvidia_nim",
+        name="NVIDIA NIM",
+        access=AccessMode.OPENAI_COMPATIBLE,
+        support=SupportLevel.DOCUMENTED,
+        base_url="https://integrate.api.nvidia.com/v1",
+        auth_env="NVIDIA_API_KEY",
+        docs_url="https://docs.nvidia.com/nim/large-language-models/latest/api-reference.html",
+        note="OpenAI-compatible endpoint; only explicitly allowlisted free models are used.",
+    ),
+    FreeProvider(
+        slug="aihubmix",
+        name="AIHubMix",
+        access=AccessMode.OPENAI_COMPATIBLE,
+        support=SupportLevel.DOCUMENTED,
+        base_url="https://aihubmix.com/v1",
+        auth_env="AIHUBMIX_API_KEY",
+        docs_url="https://docs.aihubmix.com/en/api/reference/openai-compatible/create-a-chat-completion",
+        note="Pay-per-use gateway: blocked unless a model is explicitly allowlisted as free.",
+    ),
+    FreeProvider(
+        slug="opencode_zen",
+        name="OpenCode Zen",
+        access=AccessMode.OPENAI_COMPATIBLE,
+        support=SupportLevel.DOCUMENTED,
+        base_url="https://opencode.ai/zen/v1",
+        auth_env="OPENCODE_ZEN_API_KEY",
+        docs_url="https://docs.opencode.ai/docs/zen",
+        free_model_suffixes=("-free",),
+        note="Billed gateway; only '-free' model ids are eligible.",
+    ),
+    FreeProvider(
+        slug="junie_lite",
+        name="Junie Lite",
+        access=AccessMode.MANUAL_ONLY,
+        support=SupportLevel.MANUAL_ONLY,
+        docs_url="https://www.jetbrains.com/junie/",
+        note="IDE agent with no documented public inference API.",
+    ),
+    FreeProvider(
+        slug="deepai_code",
+        name="DeepAI Code",
+        access=AccessMode.MANUAL_ONLY,
+        support=SupportLevel.MANUAL_ONLY,
+        docs_url="https://deepai.org/",
+        note="No documented coding-model API; manual use only.",
+    ),
+    FreeProvider(
+        slug="freebuff",
+        name="Freebuff",
+        access=AccessMode.MANUAL_ONLY,
+        support=SupportLevel.MANUAL_ONLY,
+        docs_url="https://freebuff.com",
+        note="Interactive agent product; no public inference API.",
+    ),
+    FreeProvider(
+        slug="qwen_chat",
+        name="Qwen Chat",
+        access=AccessMode.MANUAL_ONLY,
+        support=SupportLevel.MANUAL_ONLY,
+        docs_url="https://chat.qwen.ai/",
+        note="Web chat; scraping is prohibited, manual handoff only.",
+    ),
+    FreeProvider(
+        slug="deepseek_chat",
+        name="DeepSeek Chat",
+        access=AccessMode.MANUAL_ONLY,
+        support=SupportLevel.MANUAL_ONLY,
+        docs_url="https://chat.deepseek.com/",
+        note="The documented API is paid; the free chat UI is manual only.",
+    ),
+    FreeProvider(
+        slug="freecoder",
+        name="FreeCoder",
+        access=AccessMode.MANUAL_ONLY,
+        support=SupportLevel.UNVERIFIED,
+        note="No verified official automation interface; manual only.",
+    ),
+    FreeProvider(
+        slug="unchained_code",
+        name="Unchained Code",
+        access=AccessMode.MANUAL_ONLY,
+        support=SupportLevel.UNVERIFIED,
+        note="No verified official automation interface; manual only.",
+    ),
+)
+
+PROVIDERS_BY_SLUG: Dict[str, FreeProvider] = {p.slug: p for p in PROVIDERS}
+
+# Coding must never consume Gemini quota, even through a third-party gateway.
+FORBIDDEN_MODEL_MARKERS: Tuple[str, ...] = ("gemini",)
+
+CACHE_TTL_SEC = 900.0
+MAX_CACHE_ENTRIES = 32
+
+
+def _utc_day(now: float) -> str:
+    return time.strftime(UTC_DAY, time.gmtime(now))
+
+
+def _atomic_write(path: Path, payload: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(payload, encoding="utf-8")
+    tmp.replace(path)
+
+
+def _read_json(path: Path) -> dict:
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def allowlisted_free_models() -> Dict[str, List[str]]:
+    """Read ``EVO_FREE_MODEL_ALLOWLIST=provider:model,provider:model``.
+
+    An allowlist is the only way to use a gateway whose free tier is not
+    provable from the model id alone. Nothing is assumed free by default.
+    """
+    result: Dict[str, List[str]] = {}
+    raw = os.environ.get("EVO_FREE_MODEL_ALLOWLIST", "").strip()
+    for item in raw.split(","):
+        item = item.strip()
+        if not item or ":" not in item:
+            continue
+        slug, model = item.split(":", 1)
+        slug, model = slug.strip(), model.strip()
+        if slug in PROVIDERS_BY_SLUG and model and not is_forbidden_model(model):
+            result.setdefault(slug, []).append(model)
+    return result
+
+
+def is_forbidden_model(model: str) -> bool:
+    lowered = model.lower()
+    return any(marker in lowered for marker in FORBIDDEN_MODEL_MARKERS)
+
+
+def is_free_model(provider: FreeProvider, model: str, allowlist: Optional[Dict[str, List[str]]] = None) -> bool:
+    """A model is eligible only when its free status is provable, never guessed."""
+    if not provider.automated or is_forbidden_model(model):
+        return False
+    allow = (allowlist if allowlist is not None else allowlisted_free_models()).get(provider.slug, [])
+    if model in allow:
+        return True
+    return any(model.endswith(suffix) for suffix in provider.free_model_suffixes)
+
+
+@dataclass
+class CodingResponse:
+    provider: str
+    model_used: str
+    text: str
+    latency_ms: float
+    prompt_tokens: int = 0
+    candidate_tokens: int = 0
+    cached: bool = False
+
+
+@dataclass
+class QuotaState:
+    window_day: str = ""
+    used: int = 0
+    limit: int = 40
+    exhausted_until: float = 0.0
+    last_reset: float = 0.0
+
+
+class QuotaLedger:
+    """Per-provider daily request budget with reset detection."""
+
+    def __init__(self, path: Optional[Path] = None, default_limit: int = 40) -> None:
+        self.path = path
+        self.default_limit = default_limit
+        self._state: Dict[str, QuotaState] = {}
+        if path is not None:
+            for slug, raw in _read_json(path).items():
+                if isinstance(raw, dict):
+                    self._state[slug] = QuotaState(
+                        window_day=str(raw.get("window_day", "")),
+                        used=int(raw.get("used", 0)),
+                        limit=int(raw.get("limit", default_limit)),
+                        exhausted_until=float(raw.get("exhausted_until", 0.0)),
+                        last_reset=float(raw.get("last_reset", 0.0)),
+                    )
+
+    def _persist(self) -> None:
+        if self.path is None:
+            return
+        payload = {slug: asdict(state) for slug, state in self._state.items()}
+        _atomic_write(self.path, json.dumps(payload, indent=2, sort_keys=True))
+
+    def _state_for(self, provider: FreeProvider, now: float) -> QuotaState:
+        state = self._state.get(provider.slug) or QuotaState(limit=self.default_limit)
+        day = _utc_day(now)
+        if state.window_day != day:
+            # A new UTC day is a real reset, not an inference.
+            state = QuotaState(window_day=day, used=0, limit=state.limit or self.default_limit, last_reset=now)
+            self._state[provider.slug] = state
+            self._persist()
+        return state
+
+    def can_spend(self, provider: FreeProvider, now: float) -> bool:
+        state = self._state_for(provider, now)
+        return now >= state.exhausted_until and state.used < state.limit
+
+    def remaining(self, provider: FreeProvider, now: float) -> int:
+        state = self._state_for(provider, now)
+        return max(0, state.limit - state.used)
+
+    def spend(self, provider: FreeProvider, now: float) -> None:
+        state = self._state_for(provider, now)
+        state.used = min(state.limit, state.used + 1)
+        self._persist()
+
+    def observe_retry_after(self, provider: FreeProvider, seconds: float, now: float) -> None:
+        state = self._state_for(provider, now)
+        state.exhausted_until = max(state.exhausted_until, now + max(1.0, min(seconds, 86_400.0)))
+        self._persist()
+
+    def observe_headers(self, provider: FreeProvider, headers: Dict[str, str], now: float) -> None:
+        remaining = headers.get("x-ratelimit-remaining-requests") or headers.get("x-ratelimit-remaining")
+        if remaining is not None:
+            try:
+                state = self._state_for(provider, now)
+                state.used = max(state.used, state.limit - int(float(remaining)))
+                self._persist()
+            except (TypeError, ValueError):
+                pass
+        reset = headers.get("x-ratelimit-reset-requests")
+        if reset:
+            seconds = _parse_retry_after(reset)
+            if seconds is not None:
+                self.observe_retry_after(provider, seconds, now)
+
+    def snapshot(self, now: float) -> Dict[str, dict]:
+        return {
+            slug: {
+                "remaining": self.remaining(PROVIDERS_BY_SLUG[slug], now),
+                "limit": self._state_for(PROVIDERS_BY_SLUG[slug], now).limit,
+                "window_day": self._state_for(PROVIDERS_BY_SLUG[slug], now).window_day,
+            }
+            for slug in PROVIDERS_BY_SLUG
+            if PROVIDERS_BY_SLUG[slug].automated
+        }
+
+
+def _parse_retry_after(value: str) -> Optional[float]:
+    try:
+        return max(0.0, float(value.strip()))
+    except (TypeError, ValueError):
+        return None
+
+
+@dataclass
+class HealthState:
+    ema_latency_ms: float = 0.0
+    successes: int = 0
+    failures: int = 0
+    consecutive_failures: int = 0
+    open_until: float = 0.0
+    invalid_credential: bool = False
+    last_detail: str = ""
+
+
+class ProviderHealth:
+    """Circuit breakers plus a deterministic latency/reliability score."""
+
+    def __init__(self, path: Optional[Path] = None) -> None:
+        self.path = path
+        self._state: Dict[str, HealthState] = {}
+        if path is not None:
+            for slug, raw in _read_json(path).items():
+                if isinstance(raw, dict):
+                    self._state[slug] = HealthState(
+                        ema_latency_ms=float(raw.get("ema_latency_ms", 0.0)),
+                        successes=int(raw.get("successes", 0)),
+                        failures=int(raw.get("failures", 0)),
+                        consecutive_failures=int(raw.get("consecutive_failures", 0)),
+                        open_until=float(raw.get("open_until", 0.0)),
+                        invalid_credential=bool(raw.get("invalid_credential", False)),
+                        last_detail=str(raw.get("last_detail", ""))[:200],
+                    )
+
+    def _persist(self) -> None:
+        if self.path is None:
+            return
+        _atomic_write(self.path, json.dumps({k: asdict(v) for k, v in self._state.items()}, indent=2, sort_keys=True))
+
+    def get(self, provider: FreeProvider) -> HealthState:
+        return self._state.setdefault(provider.slug, HealthState())
+
+    def available(self, provider: FreeProvider, now: float) -> bool:
+        state = self.get(provider)
+        return not state.invalid_credential and now >= state.open_until
+
+    def score(self, provider: FreeProvider, now: float) -> float:
+        state = self.get(provider)
+        total = state.successes + state.failures
+        reliability = (state.successes + 1.0) / (total + 2.0)
+        latency = state.ema_latency_ms if state.ema_latency_ms > 0 else 4_000.0
+        latency_score = 1.0 / (1.0 + latency / 2_000.0)
+        penalty = 0.35 if state.open_until > now else 0.0
+        return round(reliability * 0.6 + latency_score * 0.4 - penalty, 4)
+
+    def record_success(self, provider: FreeProvider, latency_ms: float) -> None:
+        state = self.get(provider)
+        state.successes += 1
+        state.consecutive_failures = 0
+        state.open_until = 0.0
+        state.invalid_credential = False
+        state.ema_latency_ms = latency_ms if state.ema_latency_ms <= 0 else (state.ema_latency_ms * 3 + latency_ms) / 4
+        state.last_detail = "ok"
+        self._persist()
+
+    def record_failure(self, provider: FreeProvider, now: float, status: Optional[int], detail: str) -> None:
+        state = self.get(provider)
+        state.failures += 1
+        state.consecutive_failures += 1
+        state.last_detail = (detail or f"HTTP {status}")[:200]
+        if status in (401, 403):
+            state.invalid_credential = True
+        if status == 429:
+            state.open_until = now + 60.0
+        elif status is None or status >= 500:
+            state.open_until = now + 30.0 * (2 ** min(state.consecutive_failures - 1, 4))
+        self._persist()
+
+    def reset(self, provider: FreeProvider) -> None:
+        self._state[provider.slug] = HealthState()
+        self._persist()
+
+
+class ResponseCache:
+    """Session-local, prompt-free coding response cache.
+
+    Keys are hashes; prompts and credentials are never written. Requests that
+    look like they carry a secret bypass the cache entirely.
+    """
+
+    def __init__(self, capacity: int = MAX_CACHE_ENTRIES, ttl_sec: float = CACHE_TTL_SEC) -> None:
+        self.capacity = capacity
+        self.ttl_sec = ttl_sec
+        self._entries: Dict[str, Tuple[float, CodingResponse]] = {}
+
+    @staticmethod
+    def _looks_sensitive(text: str) -> bool:
+        lowered = text.lower()
+        return any(marker in lowered for marker in ("api_key", "apikey", "password", "secret", "sk-", "aiza"))
+
+    def key(self, system_instruction: str, user_prompt: str, temperature: float, max_tokens: int) -> Optional[str]:
+        if self._looks_sensitive(system_instruction) or self._looks_sensitive(user_prompt):
+            return None
+        digest = hashlib.sha256()
+        for part in (system_instruction, user_prompt, f"{temperature:.4f}", str(max_tokens)):
+            digest.update(part.encode("utf-8"))
+            digest.update(b"\x00")
+        return digest.hexdigest()
+
+    def get(self, key: Optional[str], now: float) -> Optional[CodingResponse]:
+        if not key:
+            return None
+        entry = self._entries.get(key)
+        if entry is None:
+            return None
+        stored_at, response = entry
+        if now - stored_at > self.ttl_sec:
+            self._entries.pop(key, None)
+            return None
+        return CodingResponse(**{**asdict(response), "cached": True})
+
+    def put(self, key: Optional[str], response: CodingResponse, now: float) -> None:
+        if not key:
+            return
+        self._entries[key] = (now, response)
+        while len(self._entries) > self.capacity:
+            oldest = min(self._entries, key=lambda k: self._entries[k][0])
+            self._entries.pop(oldest, None)
+
+
+class SingleFlight:
+    """Cross-process guard enforcing one active coding inference request."""
+
+    def __init__(self, path: Optional[Path], stale_after_sec: int = 1_800) -> None:
+        self.path = path
+        self.stale_after_sec = stale_after_sec
+
+    def acquire(self, now: float) -> bool:
+        if self.path is None:
+            return True
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            fd = os.open(str(self.path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            try:
+                age = now - self.path.stat().st_mtime
+            except OSError:
+                return False
+            if age < self.stale_after_sec:
+                return False
+            try:
+                self.path.unlink()
+            except OSError:
+                return False
+            return self.acquire(now)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(str(now))
+        return True
+
+    def release(self) -> None:
+        if self.path is None:
+            return
+        try:
+            self.path.unlink()
+        except OSError:
+            pass
+
+
+class UrllibTransport:
+    def post_json(self, url: str, headers: Dict[str, str], payload: dict, timeout: int) -> Tuple[int, Dict[str, str], str]:
+        request = urllib.request.Request(
+            url=url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", **headers},
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.status, dict(response.headers.items()), response.read().decode("utf-8", "ignore")
+
+    def get_json(self, url: str, headers: Dict[str, str], timeout: int) -> Tuple[int, Dict[str, str], str]:
+        request = urllib.request.Request(url=url, headers=headers, method="GET")
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.status, dict(response.headers.items()), response.read().decode("utf-8", "ignore")
+
+
+class CodingNetwork:
+    """The one coding entry point. Gemini is unreachable from this class."""
+
+    def __init__(
+        self,
+        state_dir: Optional[Path] = None,
+        transport: Optional[object] = None,
+        providers: Sequence[FreeProvider] = PROVIDERS,
+        clock: Callable[[], float] = time.time,
+        timeout_sec: int = 90,
+    ) -> None:
+        state_dir = Path(state_dir) if state_dir is not None else None
+        self.providers = tuple(providers)
+        self.transport = transport or UrllibTransport()
+        self.clock = clock
+        self.timeout_sec = timeout_sec
+        self.quota = QuotaLedger(state_dir / "coding_quota.json" if state_dir else None)
+        self.health = ProviderHealth(state_dir / "coding_health.json" if state_dir else None)
+        self.cache = ResponseCache()
+        self.flight = SingleFlight(state_dir / "coding_inference.lock" if state_dir else None)
+        self.models_file = state_dir / "coding_models.json" if state_dir else None
+        self._models: Dict[str, List[str]] = _read_json(self.models_file) if self.models_file else {}
+
+    # -- credentials -----------------------------------------------------
+    @staticmethod
+    def credential(provider: FreeProvider) -> str:
+        return os.environ.get(provider.auth_env, "").strip() if provider.auth_env else ""
+
+    # -- model catalogue -------------------------------------------------
+    def models(self, provider: FreeProvider) -> List[str]:
+        stored = self._models.get(provider.slug, [])
+        if isinstance(stored, list):
+            return [m for m in stored if isinstance(m, str) and not is_forbidden_model(m)]
+        return []
+
+    def _save_models(self) -> None:
+        if self.models_file is not None:
+            _atomic_write(self.models_file, json.dumps(self._models, indent=2, sort_keys=True))
+
+    def free_models(self, provider: FreeProvider) -> List[str]:
+        allowlist = allowlisted_free_models()
+        return [m for m in self.models(provider) if is_free_model(provider, m, allowlist)]
+
+    def discover_models(self, provider: FreeProvider) -> List[str]:
+        """Fetch /models over the provider's documented interface."""
+        if not provider.automated:
+            raise CodingDisabled(f"{provider.name} is manual-only; no API discovery is permitted.")
+        key = self.credential(provider)
+        if not key and not provider.keyless:
+            raise CodingBlocked(f"{provider.auth_env} is not configured for {provider.name}.")
+        headers = {"Authorization": f"Bearer {key}"} if key else {}
+        try:
+            status, _headers, text = self.transport.get_json(provider.base_url.rstrip("/") + "/models", headers, self.timeout_sec)
+        except urllib.error.HTTPError as exc:
+            raise CodingBlocked(f"{provider.name} model discovery failed with HTTP {exc.code}.") from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise CodingBlocked(f"{provider.name} model discovery unreachable ({type(exc).__name__}).") from exc
+        if status != 200:
+            raise CodingBlocked(f"{provider.name} model discovery failed with HTTP {status}.")
+        payload = json.loads(text)
+        data = payload.get("data", []) if isinstance(payload, dict) else []
+        discovered = [str(item.get("id", "")).strip() for item in data if isinstance(item, dict)]
+        self._models[provider.slug] = sorted({m for m in discovered if m and not is_forbidden_model(m)})
+        self._save_models()
+        return self._models[provider.slug]
+
+    def register_model(self, provider: FreeProvider, model: str) -> None:
+        if not provider.automated or not model or is_forbidden_model(model):
+            raise CodingDisabled("Only non-Gemini automated-provider models may be registered.")
+        current = set(self._models.get(provider.slug, []))
+        current.add(model)
+        self._models[provider.slug] = sorted(current)
+        self._save_models()
+
+    def remove_model(self, provider: FreeProvider, model: str) -> None:
+        current = [m for m in self._models.get(provider.slug, []) if m != model]
+        self._models[provider.slug] = current
+        self._save_models()
+
+    # -- routing ---------------------------------------------------------
+    def candidates(self, now: Optional[float] = None) -> List[Tuple[FreeProvider, List[str]]]:
+        now = self.clock() if now is None else now
+        allowlist = allowlisted_free_models()
+        ranked: List[Tuple[float, FreeProvider, List[str]]] = []
+        for provider in self.providers:
+            if not provider.automated:
+                continue
+            if provider.requires_key and not self.credential(provider):
+                continue
+            if not self.health.available(provider, now):
+                continue
+            if not self.quota.can_spend(provider, now):
+                continue
+            models = [m for m in self.models(provider) if is_free_model(provider, m, allowlist)]
+            if not models:
+                continue
+            ranked.append((self.health.score(provider, now), provider, models))
+        ranked.sort(key=lambda item: item[0], reverse=True)
+        return [(provider, models) for _score, provider, models in ranked]
+
+    def generate(
+        self,
+        system_instruction: str,
+        user_prompt: str,
+        temperature: float = 0.1,
+        max_output_tokens: int = 4096,
+    ) -> CodingResponse:
+        if not system_instruction.strip() and not user_prompt.strip():
+            raise ValueError("empty coding request")
+        now = self.clock()
+        cache_key = self.cache.key(system_instruction, user_prompt, temperature, max_output_tokens)
+        cached = self.cache.get(cache_key, now)
+        if cached is not None:
+            return cached
+
+        if not self.flight.acquire(now):
+            raise CodingBlocked("Another coding inference is already active; checkpoint and retry later.")
+        try:
+            errors: List[str] = []
+            for provider, models in self.candidates(now):
+                for model in models:
+                    try:
+                        response = self._call(provider, model, system_instruction, user_prompt, temperature, max_output_tokens)
+                    except urllib.error.HTTPError as exc:
+                        errors.append(f"{provider.slug}:{exc.code}")
+                        self._record_http_failure(provider, exc.code, exc.headers.get("Retry-After", "") if exc.headers else "")
+                        if exc.code in (401, 403):
+                            break
+                        continue
+                    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                        errors.append(f"{provider.slug}:{type(exc).__name__}")
+                        self.health.record_failure(provider, now, None, type(exc).__name__)
+                        continue
+                    except (ValueError, KeyError) as exc:
+                        errors.append(f"{provider.slug}:malformed")
+                        self.health.record_failure(provider, now, None, type(exc).__name__)
+                        continue
+                    self.quota.spend(provider, now)
+                    self.health.record_success(provider, response.latency_ms)
+                    self.cache.put(cache_key, response, now)
+                    return response
+            raise CodingBlocked(
+                "No eligible free coding provider is available"
+                + (f" ({', '.join(errors[:6])})" if errors else " (configure credentials or run model discovery)")
+                + "; task checkpointed without paid fallback."
+            )
+        finally:
+            self.flight.release()
+
+    def _record_http_failure(self, provider: FreeProvider, status: int, retry_after: str) -> None:
+        now = self.clock()
+        seconds = _parse_retry_after(retry_after or "")
+        if status == 429 and seconds is not None:
+            self.quota.observe_retry_after(provider, seconds, now)
+        self.health.record_failure(provider, now, status, f"HTTP {status}")
+
+    def _call(
+        self,
+        provider: FreeProvider,
+        model: str,
+        system_instruction: str,
+        user_prompt: str,
+        temperature: float,
+        max_output_tokens: int,
+    ) -> CodingResponse:
+        key = self.credential(provider)
+        headers = {"Authorization": f"Bearer {key}"} if key else {}
+        payload = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system_instruction},
+                {"role": "user", "content": user_prompt},
+            ],
+            "temperature": max(0.0, min(1.5, temperature)),
+            "max_tokens": max(1, min(16_384, max_output_tokens)),
+            "stream": False,
+        }
+        started = time.monotonic()
+        status, response_headers, text = self.transport.post_json(
+            provider.base_url.rstrip("/") + "/chat/completions", headers, payload, self.timeout_sec
+        )
+        latency_ms = (time.monotonic() - started) * 1000.0
+        if status >= 400:
+            raise urllib.error.HTTPError(provider.base_url, status, f"HTTP {status}", response_headers, None)  # type: ignore[arg-type]
+        self.quota.observe_headers(provider, {k.lower(): v for k, v in response_headers.items()}, self.clock())
+        parsed = json.loads(text)
+        choices = parsed.get("choices") if isinstance(parsed, dict) else None
+        if not choices:
+            raise ValueError("provider returned no choices")
+        content = choices[0].get("message", {}).get("content", "")
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("provider returned empty content")
+        usage = parsed.get("usage", {}) if isinstance(parsed, dict) else {}
+        return CodingResponse(
+            provider=provider.slug,
+            model_used=str(parsed.get("model") or model),
+            text=content.strip(),
+            latency_ms=round(latency_ms, 2),
+            prompt_tokens=int(usage.get("prompt_tokens", 0) or 0),
+            candidate_tokens=int(usage.get("completion_tokens", 0) or 0),
+        )
+
+    # -- diagnostics -----------------------------------------------------
+    def probe(self, provider: FreeProvider) -> Dict[str, object]:
+        """One minimal real request. Never reports success without a live reply."""
+        if not provider.automated:
+            return {"provider": provider.slug, "status": "MANUAL_ONLY", "live": False}
+        if provider.requires_key and not self.credential(provider):
+            return {"provider": provider.slug, "status": "NO_CREDENTIALS", "live": False}
+        models = self.free_models(provider)
+        if not models:
+            return {"provider": provider.slug, "status": "NO_FREE_MODEL", "live": False}
+        try:
+            response = self._call(provider, models[0], "Reply with the single word OK.", "ping", 0.0, 8)
+        except urllib.error.HTTPError as exc:
+            return {
+                "provider": provider.slug,
+                "status": "CREDENTIAL_REJECTED" if exc.code in (401, 403) else "PROBE_FAILED",
+                "http_status": exc.code,
+                "live": False,
+            }
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+            return {"provider": provider.slug, "status": "PROBE_FAILED", "detail": type(exc).__name__, "live": False}
+        return {
+            "provider": provider.slug,
+            "status": "LIVE_OK",
+            "live": True,
+            "model_used": response.model_used,
+            "latency_ms": response.latency_ms,
+        }
+
+    def status(self) -> Dict[str, object]:
+        now = self.clock()
+        return {
+            "providers": [
+                {
+                    "slug": p.slug,
+                    "name": p.name,
+                    "access": p.access,
+                    "support": p.support,
+                    "requires_key": p.requires_key,
+                    "credential_present": bool(self.credential(p)) if p.requires_key else p.keyless,
+                    "free_models": self.free_models(p) if p.automated else [],
+                    "quota": self.quota.snapshot(now).get(p.slug, {}),
+                    "health_score": self.health.score(p, now) if p.automated else 0.0,
+                    "circuit_open": (not self.health.available(p, now)) if p.automated else False,
+                }
+                for p in self.providers
+            ],
+            "gemini_coding_enabled": False,
+            "paid_fallback_enabled": False,
+        }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="JARVIS V1000 free coding provider network")
+    parser.add_argument("--status", action="store_true")
+    parser.add_argument("--discover", metavar="PROVIDER")
+    parser.add_argument("--probe", metavar="PROVIDER")
+    parser.add_argument("--state-dir", default=os.environ.get("EVO_STATE_DIR", ""))
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+
+    if not (args.status or args.discover or args.probe):
+        parser.error("pass --status, --discover PROVIDER or --probe PROVIDER")
+
+    network = CodingNetwork(Path(args.state_dir) if args.state_dir else None)
+    if args.status:
+        print(json.dumps(network.status(), indent=2))
+        return
+    slug = args.discover or args.probe
+    provider = PROVIDERS_BY_SLUG.get(slug or "")
+    if provider is None:
+        parser.error(f"unknown provider: {slug}")
+    if args.discover:
+        models = network.discover_models(provider)
+        print(json.dumps({"provider": provider.slug, "models": models}, indent=2))
+        return
+    result = network.probe(provider)
+    print(json.dumps(result, indent=2))
+    if result.get("status") == "MANUAL_ONLY":
+        print(f"::notice::{provider.name} has no documented automation API; manual handoff only.")
+    elif result.get("status") == "NO_CREDENTIALS":
+        print(f"::notice::{provider.auth_env} is not configured; {provider.name} stays blocked.")
+    elif result.get("status") == "NO_FREE_MODEL":
+        print(f"::warning::No proven-free model is registered for {provider.name}; discovery required.")
+    elif result.get("status") == "CREDENTIAL_REJECTED":
+        print(f"::warning::{provider.name} rejected the configured credential.")
+    elif not result.get("live"):
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

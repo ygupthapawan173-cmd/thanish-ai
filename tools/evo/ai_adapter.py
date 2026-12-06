@@ -1,4 +1,8 @@
-"""Real Gemini API adapter with primary/fallback model routing, quota backoff, and sanitization."""
+"""Gemini conversation/diagnostic probe. Never a coding path.
+
+Coding requests are routed exclusively through :mod:`tools.evo.coding_network`
+so that Gemini quota is reserved for the voice/conversation pipeline.
+"""
 
 from __future__ import annotations
 

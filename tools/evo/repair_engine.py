@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from tools.evo.ai_adapter import GeminiCodingAdapter
+from tools.evo.coding_network import CodingNetwork
 from tools.evo.intelligence_engine import RepoIntelligenceEngine, sanitize_untrusted_text
 
 ERROR_TAXONOMY: List[Tuple[str, re.Pattern[str]]] = [
@@ -51,11 +51,12 @@ class AutonomousRepairEngine:
         self,
         repo_root: Path,
         intelligence: RepoIntelligenceEngine,
-        adapter: Optional[GeminiCodingAdapter] = None,
+        adapter: Optional[object] = None,
     ) -> None:
         self.repo_root = repo_root
         self.intelligence = intelligence
-        self.adapter = adapter or GeminiCodingAdapter()
+        # Coding always routes through the free provider network; Gemini is conversation-only.
+        self.adapter = adapter or CodingNetwork()
 
     def diagnose(self, raw_log: str) -> FailureDiagnosis:
         clean_log, _ = sanitize_untrusted_text(raw_log, max_chars=20000)
