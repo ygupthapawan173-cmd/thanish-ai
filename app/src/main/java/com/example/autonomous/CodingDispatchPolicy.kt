@@ -87,6 +87,10 @@ object CodingDispatchPolicy {
     const val BRANCH = "v115-omega-brain"
     const val WORKFLOW = "autonomous-self-upgrade.yml"
     const val REPO = "ygupthapawan173-cmd/thanish-ai"
+    const val REPOSITORY_OVERVIEW = "repository-overview"
+    const val CODE_DRAFT = "code-draft"
+    const val MAX_REVIEW_ARCHIVE_BYTES = 262_144
+    const val MAX_REVIEW_JSON_BYTES = 65_536
     const val MAX_TASK_CHARS = 1200
     const val MAX_SOURCE_CHARS = 250
     const val POLL_CEILING_MS = 20_000L
@@ -215,6 +219,42 @@ object CodingDispatchPolicy {
             )
         }
     }.getOrDefault(emptyList())
+
+    /** Only the fixed repository artifact API may receive the owner token. */
+    internal fun allowedArtifactApi(url: String): Boolean = url.matches(Regex(
+        "https://api\\.github\\.com/repos/" + Regex.escape(REPO) + "/actions/artifacts/[1-9][0-9]{0,19}/zip"))
+
+    /** GitHub signed storage redirects are fetched without the API Authorization header. */
+    internal fun allowedArtifactRedirect(raw: String): Boolean = runCatching {
+        val uri = java.net.URI(raw)
+        val host = uri.host?.lowercase(java.util.Locale.ROOT).orEmpty()
+        uri.scheme == "https" && uri.userInfo == null && uri.fragment == null && uri.port in setOf(-1, 443) &&
+            (host.matches(Regex("productionresultssa[a-z0-9]*\\.blob\\.core\\.windows\\.net")) ||
+                host.endsWith(".actions.githubusercontent.com"))
+    }.getOrDefault(false)
+
+    internal fun decodeReviewArchive(bytes: ByteArray, expectedSha: String): String? = runCatching {
+        if (bytes.size !in 1..MAX_REVIEW_ARCHIVE_BYTES || !expectedSha.matches(Regex("[a-f0-9]{40}"))) return@runCatching null
+        java.util.zip.ZipInputStream(bytes.inputStream()).use { zip ->
+            val entry = zip.nextEntry ?: return@use null
+            if (entry.isDirectory || entry.name != "friday-source-review.json") return@use null
+            val output = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(4096)
+            while (true) {
+                val n = zip.read(buf)
+                if (n < 0) break
+                if (output.size() + n > MAX_REVIEW_JSON_BYTES) return@use null
+                output.write(buf, 0, n)
+            }
+            if (zip.nextEntry != null) return@use null
+            val obj = JSONObject(output.toString("UTF-8"))
+            if (obj.optString("base_sha") != expectedSha || obj.optString("mode") != "read_only") return@use null
+            val review = obj.optString("review").trim()
+            if (review.isBlank() || review.toByteArray(Charsets.UTF_8).size > 12000 ||
+                com.example.security.DiagnosticRedaction.clean(review) != review) return@use null
+            review
+        }
+    }.getOrNull()
 
     fun parseArtifacts(raw: String): List<CodingArtifact> = runCatching {
         val rows = JSONObject(raw).optJSONArray("artifacts") ?: return@runCatching emptyList()

@@ -162,7 +162,10 @@ class CodingProviderNetworkTest {
         assertNull(CodingRequestPolicy.selfCodingAction("నీ కోడ్ ని నువ్వే చూసుకో"))
         assertFalse(com.example.ai.SelfUpgradeManager.isSourceReviewRequest("నీ కోడ్ చదవద్దు"))
         assertEquals(CodingRequestPolicy.SelfCodingAction.SUBMIT, CodingRequestPolicy.selfCodingAction("AI review your code"))
-        assertEquals("app/src/main/java/com/example/ai/PanduAiRepository.kt", CodingRequestPolicy.sourceAnalysisTarget("AI review your code"))
+        assertEquals(com.example.autonomous.CodingDispatchPolicy.REPOSITORY_OVERVIEW, CodingRequestPolicy.sourceAnalysisTarget("AI review your code"))
+        assertTrue(CodingRequestPolicy.codeDraftAllowed("write a kotlin function"))
+        assertFalse(CodingRequestPolicy.codeDraftAllowed("fix your own code"))
+        assertFalse(CodingRequestPolicy.codeDraftAllowed("do not write code"))
         val path = "app/src/main/java/com/example/ai/SelfUpgradeManager.kt:70"
         assertEquals(path, CodingRequestPolicy.sourceAnalysisTarget("self code analysis: $path"))
         assertEquals(CodingRequestPolicy.SelfCodingAction.SUBMIT, CodingRequestPolicy.selfCodingAction("self code analysis: $path"))

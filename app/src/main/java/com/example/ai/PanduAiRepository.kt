@@ -572,7 +572,8 @@ class PanduAiRepository(
         val te = MasterAiBrain.detectResponseLanguage(command, settings.languageTag) == "te-IN"
         fun message(en: String, telugu: String) = if (te) telugu else en
         val action = CodingRequestPolicy.selfCodingAction(command)
-        if (hasImage || action == null) return message(
+        val draft = CodingRequestPolicy.codeDraftAllowed(command)
+        if (hasImage || (action == null && !draft)) return message(
             "Say Self coding: followed by the exact JARVIS bug. The current reviewed runner supports approved utility proposals only; general coding and images are not supported.",
             "సెల్ఫ్ కోడింగ్ అని చెప్పి జార్విస్ బగ్ వివరించండి. ప్రస్తుత రన్నర్ అనుమతించిన యుటిలిటీ ప్యాచ్లకు మాత్రమే పరిమితం.")
         if (!allowed() || !actionExecutor.foregroundActionAllowed()) return message(
@@ -591,12 +592,14 @@ class PanduAiRepository(
         val result = when (action) {
             CodingRequestPolicy.SelfCodingAction.SUBMIT -> if (reviewSource != null) {
                 codingDispatch.submit(token,
-                    "Read-only AI source analysis: identify evidenced defects, cite file and line, suggest minimal corrections and regression tests. Do not modify source.",
+                    "Read-only AI source analysis: identify evidenced defects, cite file and line, suggest minimal corrections and regression tests. Do not modify source. Answer in " + (if (te) "Telugu" else "English") + ".",
                     reviewSource)
             } else codingDispatch.submit(token,
                 "Inspect approved JARVIS utility source for a concrete bug matching this request. Propose a minimal correction only with evidence; otherwise abstain. Owner request: " + command, "")
             CodingRequestPolicy.SelfCodingAction.STATUS -> codingDispatch.refresh(token)
             CodingRequestPolicy.SelfCodingAction.CANCEL -> codingDispatch.cancel(token)
+            null -> codingDispatch.submit(token, "Provide a read-only code draft and suggested tests. Never execute or apply code. Explain in " + (if (te) "Telugu" else "English") + ". Request: " + command,
+                com.example.autonomous.CodingDispatchPolicy.CODE_DRAFT)
         }
         return result.fold(onSuccess = { it }, onFailure = { error ->
             if (error is CancellationException) throw error
@@ -778,7 +781,7 @@ class PanduAiRepository(
             val mayAuthorize = com.example.control.AgentHudBus.isAppInForeground.value &&
                 actionExecutor.foregroundActionAllowed()
             val biometricApproved = if (mayAuthorize && s.biometricSafetyLock &&
-                CodingRequestPolicy.selfCodingAction(userMessage) != null)
+                (CodingRequestPolicy.selfCodingAction(userMessage) != null || CodingRequestPolicy.codeDraftAllowed(userMessage)))
                 com.example.MainActivity.confirmDeviceActionBiometric("JARVIS coding task")
             else !s.biometricSafetyLock
             return@withContext Result.success(AgentReplyResult(

@@ -1020,7 +1020,7 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
                 modifier = Modifier.fillMaxWidth(), colors = omegaTextFieldColors())
             OutlinedTextField(value = evolutionSource,
                 onValueChange = { evolutionSource = it.take(250) },
-                label = { Text("Optional Kotlin path:line (read-only review)") }, singleLine = true,
+                label = { Text("Kotlin path:line / repository-overview / code-draft") }, singleLine = true,
                 enabled = !evolutionBusy, modifier = Modifier.fillMaxWidth(), colors = omegaTextFieldColors())
             OutlinedButton(onClick = {
                 val token = evolutionToken.trim().ifBlank { uiState.settings.evolutionActionsToken }

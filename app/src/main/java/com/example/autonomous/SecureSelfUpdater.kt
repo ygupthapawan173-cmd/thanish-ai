@@ -146,7 +146,8 @@ class SecureSelfUpdater(
             val secretLike = Regex("""AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[0-9A-Za-z]{20,}|github_pat_[0-9A-Za-z_]{20,}|-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----""")
             if (cleanTask.length !in 1..1200 || cleanTask.any { it.isISOControl() && it != '\n' && it != '\t' } ||
                 secretLike.containsMatchIn(cleanTask) ||
-                cleanSource.length > 250 || (cleanSource.isNotEmpty() && !pathPattern.matches(cleanSource))) return null
+                cleanSource.length > 250 || (cleanSource.isNotEmpty() && !pathPattern.matches(cleanSource) &&
+                    cleanSource !in setOf(CodingDispatchPolicy.REPOSITORY_OVERVIEW, CodingDispatchPolicy.CODE_DRAFT))) return null
             return JSONObject().put("proposal_task", cleanTask).put("review_source", cleanSource)
         }
 

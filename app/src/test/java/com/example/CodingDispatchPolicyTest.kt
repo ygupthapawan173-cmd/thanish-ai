@@ -130,6 +130,22 @@ class CodingDispatchPolicyTest {
         assertEquals(id, CodingDispatchPolicy.parseRun("""{"id":$id,"status":"in_progress"}""")?.runId)
     }
 
+    @Test fun verifiedReviewArtifactIsBoundedAndPinned() {
+        val sha = "a".repeat(40)
+        val buffer = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(buffer).use { zip ->
+            zip.putNextEntry(java.util.zip.ZipEntry("friday-source-review.json"))
+            zip.write(org.json.JSONObject().put("base_sha", sha).put("mode", "read_only").put("review", "Inspect null handling.").toString().toByteArray())
+            zip.closeEntry()
+        }
+        assertEquals("Inspect null handling.", CodingDispatchPolicy.decodeReviewArchive(buffer.toByteArray(), sha))
+        assertNull(CodingDispatchPolicy.decodeReviewArchive(buffer.toByteArray(), "b".repeat(40)))
+        assertFalse(CodingDispatchPolicy.allowedArtifactApi("https://example.invalid/actions/artifacts/1/zip"))
+        assertTrue(CodingDispatchPolicy.allowedArtifactApi("https://api.github.com/repos/${CodingDispatchPolicy.REPO}/actions/artifacts/1/zip"))
+        assertTrue(CodingDispatchPolicy.allowedArtifactRedirect("https://productionresultssa1.blob.core.windows.net/actions-results/report?sig=x"))
+        assertFalse(CodingDispatchPolicy.allowedArtifactRedirect("https://productionresultssa1.blob.core.windows.net.evil.invalid/report"))
+    }
+
     @Test fun githubPayloadsAreParsedDefensively() {
         val run = CodingDispatchPolicy.parseRun(
             """{"id":987,"status":"in_progress","conclusion":"","head_sha":"${"c".repeat(40)}",

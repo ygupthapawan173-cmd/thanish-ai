@@ -45,7 +45,7 @@ object CodingRequestPolicy {
         val lower = command.lowercase(java.util.Locale.ROOT)
         if (SmartActionPolicy.permits(command) && lower in setOf("ai review your code", "ai analyze your code", "ai analyse your code",
                 "నీ కోడ్ ఏఐ విశ్లేషణ చేయి", "నీ కోడ్ ai విశ్లేషణ చేయి", "సెల్ఫ్ కోడ్ విశ్లేషణ"))
-            return "app/src/main/java/com/example/ai/PanduAiRepository.kt"
+            return com.example.autonomous.CodingDispatchPolicy.REPOSITORY_OVERVIEW
         val match = Regex("(?i)^(?:self code analysis|ai source review|సెల్ఫ్ కోడ్ విశ్లేషణ)\\s*:\\s*(.+)$")
             .matchEntire(command) ?: return null
         // The exact allowlisted prefix is a command, not the path. The generic
@@ -54,6 +54,11 @@ object CodingRequestPolicy {
         val path = match.groupValues[1].trim()
         return path.takeIf { it.matches(Regex("""app/src/(?:main|test|androidTest)/(?:java|kotlin)/com/example/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.kt(?::[1-9][0-9]{0,5})?""")) }
     }
+
+    /** General coding produces inert text only; it never edits the repository. */
+    internal fun codeDraftAllowed(raw: String): Boolean = raw.length in 1..1000 &&
+        SmartActionPolicy.permits(raw) && isCodingRequest(raw) &&
+        com.example.security.DiagnosticRedaction.clean(raw) == raw && selfCodingAction(raw) == null
 
     fun selfCodingAction(raw: String): SelfCodingAction? {
         if (sourceAnalysisTarget(raw) != null) return SelfCodingAction.SUBMIT

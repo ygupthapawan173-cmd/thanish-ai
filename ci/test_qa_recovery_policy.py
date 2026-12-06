@@ -47,6 +47,17 @@ class RecoveryPolicyTest(unittest.TestCase):
         self.assertEqual(m.proposal_failure_action("Gemini", 400, False), "alternate")
         self.assertEqual(m.proposal_failure_action("Gemini", 418, True), "stop")
 
+    def test_repository_overview_is_bounded_and_read_only(self):
+        path = "app/src/main/java/com/example/ai/PanduAiRepository.kt"
+        sample = {"path": path, "source": "590: test", "first_line": 590, "last_line": 590, "total_lines": 600}
+        listing = (path + "\0../secret.kt\0.github/workflows/build-apk.yml\0").encode()
+        with patch.object(m.subprocess, "check_output", return_value=listing), patch.object(m, "review_source_excerpt", return_value=sample):
+            result = m.repository_review_context()
+        self.assertEqual(result["indexed_paths"], [path])
+        self.assertEqual(result["indexed_file_count"], 1)
+        self.assertLessEqual(len(result["excerpts"]), 5)
+        self.assertFalse(m.checked_paths([path]))
+
     def test_torch_review_related_sources_do_not_expand_patch_scope(self):
         path = "app/src/main/java/com/example/control/DeviceActionExecutor.kt:377"
         related = m.related_review_specs(path)

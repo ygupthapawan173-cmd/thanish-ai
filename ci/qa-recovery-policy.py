@@ -177,6 +177,46 @@ def review_source_excerpt(spec):
         raise ValueError("Review excerpt too large; select a narrower source location")
     return {"path": path, "first_line": first, "last_line": last, "total_lines": len(lines), "source": excerpt}
 
+def repository_review_context():
+    """Index the tracked Kotlin repository, then inspect a bounded representative sample."""
+    raw = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", "-z", "HEAD"]).decode("utf-8")
+    paths = sorted({path for path in raw.split("\0") if REVIEW_SPEC.fullmatch(path)})
+    if not paths or len(paths) > 4000:
+        raise ValueError("Repository Kotlin index unavailable or exceeds limit")
+    index = []
+    size = 0
+    for path in paths:
+        size += len(path.encode()) + 1
+        if size > 24000:
+            break
+        index.append(path)
+    targets = (
+        "app/src/main/java/com/example/ai/PanduAiRepository.kt:590",
+        "app/src/main/java/com/example/ai/SelfUpgradeManager.kt:321",
+        "app/src/main/java/com/example/autonomous/CodingDispatchBridge.kt:59",
+        "app/src/main/java/com/example/ai/MasterAiBrain.kt:200",
+        "app/src/main/java/com/example/ai/WebResearchClient.kt:314",
+    )
+    excerpts = []
+    unavailable = []
+    total = 0
+    for target in targets:
+        try:
+            item = review_source_excerpt(target)
+        except (ValueError, OSError, subprocess.SubprocessError):
+            unavailable.append(target)
+            continue
+        total += len(item["source"].encode())
+        if total > 44000:
+            unavailable.append(target)
+            break
+        excerpts.append(item)
+    if not excerpts:
+        raise ValueError("No representative source excerpts available")
+    return {"indexed_file_count": len(paths), "indexed_paths": index, "index_truncated": len(index) < len(paths),
+            "excerpts": excerpts, "unavailable": unavailable, "scope": "repository index and representative excerpts, not exhaustive audit"}
+
+
 def related_review_specs(spec):
     """Fixed, read-only torch routing context; no arbitrary filesystem traversal."""
     match = REVIEW_SPEC.fullmatch(spec) if isinstance(spec, str) else None

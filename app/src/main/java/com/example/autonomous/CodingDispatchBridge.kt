@@ -27,7 +27,7 @@ import java.util.concurrent.TimeUnit
  *
  * Cancellation, status and verification are read back from GitHub. A verified
  * run means GitHub reports successful compile/unit-test jobs and the expected
- * review artifact; nothing is downloaded, applied or installed by this bridge.
+ * review artifact. Only verified read-only report text may be retrieved; no patch is applied or installed.
  */
 class CodingDispatchBridge(
     context: Context,
@@ -130,7 +130,13 @@ class CodingDispatchBridge(
                     ?: throw IllegalStateException("GitHub did not return run #$id. Check the token and network.")
                 val phase = CodingDispatchPolicy.phaseOf(snapshot, readOnly)
                 receipt?.takeIf { it.runId == id }?.let { persist(it, phase) }
-                CodingDispatchPolicy.summary(snapshot, readOnly)
+                val summary = CodingDispatchPolicy.summary(snapshot, readOnly)
+                if (readOnly && phase == CodingRunPhase.VERIFIED) {
+                    val review = fetchVerifiedReview(actionToken, snapshot)
+                    val runLink = "https://github.com/${CodingDispatchPolicy.REPO}/actions/runs/$id"
+                    if (review != null) "$summary\nAI draft / analysis (not independently verified):\n$review\n$runLink"
+                    else "$summary\nReview content unavailable on device. Open verified artifact: $runLink"
+                } else summary + "\nhttps://github.com/${CodingDispatchPolicy.REPO}/actions/runs/$id"
             }.onFailure { if (it is CancellationException) throw it }
         }
 
@@ -179,6 +185,41 @@ class CodingDispatchBridge(
         val artifacts = get("${runUrl(runId)}/artifacts?per_page=100", token)
             ?.let(CodingDispatchPolicy::parseArtifacts).orEmpty()
         return run.copy(jobs = jobs, artifacts = artifacts)
+    }
+
+    private suspend fun fetchVerifiedReview(token: String, snapshot: CodingRunSnapshot): String? {
+        val artifact = snapshot.artifacts.singleOrNull { it.name in CodingDispatchPolicy.REVIEW_ARTIFACTS && !it.expired } ?: return null
+        if (artifact.sizeBytes !in 1L..CodingDispatchPolicy.MAX_REVIEW_ARCHIVE_BYTES.toLong() ||
+            !CodingDispatchPolicy.allowedArtifactApi(artifact.downloadUrl)) return null
+        return try {
+            val request = Request.Builder().url(artifact.downloadUrl)
+                .addHeader("Accept", "application/vnd.github+json")
+                .apply { if (token.trim().isNotEmpty()) addHeader("Authorization", "Bearer ${token.trim()}") }
+                .build()
+            val redirect = client.newCall(request).awaitParsed { response ->
+                if (response.code in setOf(301, 302, 303, 307, 308)) response.header("Location") else null
+            } ?: return null
+            if (!CodingDispatchPolicy.allowedArtifactRedirect(redirect)) return null
+            // New request, no token, no redirects; bounded in-memory archive only.
+            val bytes = client.newCall(Request.Builder().url(redirect).build()).awaitParsed { response ->
+                if (!response.isSuccessful) return@awaitParsed null
+                val body = response.body ?: return@awaitParsed null
+                val limit = CodingDispatchPolicy.MAX_REVIEW_ARCHIVE_BYTES
+                if (body.contentLength() > limit) return@awaitParsed null
+                val output = java.io.ByteArrayOutputStream()
+                val input = body.byteStream()
+                val buf = ByteArray(4096)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    if (output.size() + n > limit) return@awaitParsed null
+                    output.write(buf, 0, n)
+                }
+                output.toByteArray()
+            } ?: return null
+            CodingDispatchPolicy.decodeReviewArchive(bytes, snapshot.headSha)
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { null }
     }
 
     private suspend fun get(url: String, token: String): String? = try {
