@@ -128,7 +128,13 @@ class CodingDispatchPolicyTest {
     @Test fun taskValidationIsBounded() {
         assertNull(CodingDispatchPolicy.validateTask("fix the wake timeout", ""))
         assertNotNull(CodingDispatchPolicy.validateTask("   ", ""))
-        assertNotNull(CodingDispatchPolicy.validateTask("x".repeat(1201), ""))
+        // User requests support 15,000 characters plus dispatch instruction overhead.
+        assertNull(CodingDispatchPolicy.validateTask("x".repeat(1201), ""))
+        assertNull(CodingDispatchPolicy.validateTask("x".repeat(15_000), ""))
+        assertNull(CodingDispatchPolicy.validateTask("x".repeat(CodingDispatchPolicy.MAX_TASK_CHARS), ""))
+        assertNotNull(CodingDispatchPolicy.validateTask("x".repeat(CodingDispatchPolicy.MAX_TASK_CHARS + 1), ""))
+        assertNull(CodingDispatchPolicy.validateTask("repair", "x".repeat(CodingDispatchPolicy.MAX_SOURCE_CHARS)))
+        assertNotNull(CodingDispatchPolicy.validateTask("repair", "x".repeat(CodingDispatchPolicy.MAX_SOURCE_CHARS + 1)))
         assertEquals(20_000L, CodingDispatchPolicy.pollDelayMs(99))
         assertEquals(2_000L, CodingDispatchPolicy.pollDelayMs(1))
         assertEquals("ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
