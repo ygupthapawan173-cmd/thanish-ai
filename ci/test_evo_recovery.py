@@ -153,6 +153,16 @@ class CiVerificationTest(unittest.TestCase):
             _RunsHandler.jobs[0]["conclusion"] = "success"
             self.assertTrue(manager.wait_for_ci_green("owner/repo", self.sha, WORKFLOW, required_jobs=("required",)))
 
+    def test_only_confirmed_ci_failure_allows_recovery(self):
+        with FakeCiServer() as server, mock.patch.dict(os.environ, {"GITHUB_TOKEN": "fake-token"}):
+            manager = self._manager(server.base)
+            _RunsHandler.runs = [_run(self.sha, conclusion="cancelled")]
+            self.assertFalse(manager.confirmed_ci_failure("owner/repo", self.sha, WORKFLOW))
+            _RunsHandler.runs = [_run(self.sha, conclusion="failure")]
+            self.assertTrue(manager.confirmed_ci_failure("owner/repo", self.sha, WORKFLOW))
+            _RunsHandler.runs.append(_run(self.sha))
+            self.assertFalse(manager.confirmed_ci_failure("owner/repo", self.sha, WORKFLOW))
+
     def test_missing_token_is_refused_instead_of_guessing(self):
         with mock.patch.dict(os.environ, {"GITHUB_TOKEN": ""}):
             with self.assertRaises(RuntimeError):

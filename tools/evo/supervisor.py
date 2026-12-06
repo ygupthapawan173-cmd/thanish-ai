@@ -9,6 +9,7 @@ import json
 import os
 import signal
 import time
+from datetime import datetime, timedelta, timezone
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -19,7 +20,7 @@ from tools.evo.intelligence_engine import RepoIntelligenceEngine
 from tools.evo.perf_gate import PerformanceGate
 from tools.evo.perf_optimizer import PerformanceOptimizer
 from tools.evo.release_manager import ReleaseManager
-from tools.evo.repair_engine import AutonomousRepairEngine
+from tools.evo.repair_engine import AutonomousRepairEngine, SECRET_LIKE
 from tools.evo.security_qa_gate import validate_candidate
 
 ALLOWED_TRANSITIONS: Dict[str, set[str]] = {
@@ -29,7 +30,8 @@ ALLOWED_TRANSITIONS: Dict[str, set[str]] = {
     "BUILDING": {"TESTING", "REPAIRING", "QUARANTINED", "ABORTED"},
     "TESTING": {"VALIDATING", "REPAIRING", "QUARANTINED", "ABORTED"},
     "VALIDATING": {"AWAITING_CI", "REPAIRING", "QUARANTINED", "ABORTED"},
-    "AWAITING_CI": {"GREEN", "REPAIRING", "QUARANTINED", "ABORTED"},
+    "AWAITING_CI": {"GREEN", "RECOVERING_CI", "REPAIRING", "QUARANTINED", "ABORTED"},
+    "RECOVERING_CI": {"QUARANTINED", "ABORTED"},
     "REPAIRING": {"REPAIRING", "BUILDING", "TESTING", "VALIDATING", "QUARANTINED", "ABORTED"},
     "GREEN": {"COMPLETED", "QUARANTINED"},
     "COMPLETED": set(),
@@ -44,6 +46,7 @@ ACTIVE_STATES = {
     "TESTING",
     "VALIDATING",
     "AWAITING_CI",
+    "RECOVERING_CI",
     "REPAIRING",
     "GREEN",
 }
@@ -72,6 +75,8 @@ class TaskRecord:
     ci_run_id: Optional[str] = None
     last_error: Optional[str] = None
     fingerprint: str = ""
+    recovery_commit_sha: Optional[str] = None
+    recovery_verified: bool = False
     updated_at: float = field(default_factory=time.time)
 
 
@@ -192,6 +197,8 @@ class SupervisorStore:
         deps = depends_on or []
         fp = self.fingerprint(title, deps)
         tasks = self.load_tasks()
+        if task_id in tasks:
+            return tasks[task_id]
         for existing in tasks.values():
             if existing.fingerprint == fp and existing.state not in {"COMPLETED", "ABORTED"}:
                 return existing
@@ -214,7 +221,7 @@ class SupervisorStore:
         recovered: List[str] = []
         for tid, task in tasks.items():
             # A committed candidate must retain its exact SHA and CI state across restarts.
-            if task.state in {"AWAITING_CI", "GREEN"}:
+            if task.state in {"AWAITING_CI", "GREEN", "RECOVERING_CI"}:
                 continue
             if task.state in ACTIVE_STATES:
                 task.attempts += 1
@@ -238,6 +245,8 @@ class SupervisorStore:
         source_sha: Optional[str] = None,
         candidate_sha: Optional[str] = None,
         ci_run_id: Optional[str] = None,
+        recovery_sha: Optional[str] = None,
+        recovery_verified: bool = False,
     ) -> TaskRecord:
         if os.environ.get("EVO_EMERGENCY_STOP", "").lower() == "true":
             raise RuntimeError("EVO_EMERGENCY_STOP is true; all autonomous state transitions halted.")
@@ -257,6 +266,10 @@ class SupervisorStore:
             task.candidate_commit_sha = candidate_sha
         if ci_run_id:
             task.ci_run_id = ci_run_id
+        if recovery_sha:
+            task.recovery_commit_sha = recovery_sha
+        if recovery_verified:
+            task.recovery_verified = True
         if next_state == "REPAIRING":
             task.attempts += 1
             if task.attempts > task.max_attempts:
@@ -264,6 +277,17 @@ class SupervisorStore:
                 task.last_error = (error or "") + " | max repair attempts exhausted"
         self.save_tasks(tasks)
         return task
+
+    def complete_discovery(self, task_id: str) -> None:
+        if os.environ.get("EVO_EMERGENCY_STOP", "").lower() == "true":
+            raise RuntimeError("Emergency stop is engaged")
+        tasks = self.load_tasks()
+        task = tasks[task_id]
+        if task.task_type != "DISCOVER" or task.state != "IMPLEMENTING":
+            raise ValueError("Only metadata discovery may complete without a candidate")
+        task.state = "COMPLETED"
+        task.updated_at = time.time()
+        self.save_tasks(tasks)
 
     def next_runnable(self) -> Optional[TaskRecord]:
         tasks = self.load_tasks()
@@ -308,37 +332,90 @@ def _ensure_green(
     return True
 
 
+def enqueue_daily_discovery(store: SupervisorStore, now: Optional[datetime] = None) -> TaskRecord:
+    """At most one discovery task per IST day; existing owner work keeps priority."""
+    ist = timezone(timedelta(hours=5, minutes=30))
+    day = (now or datetime.now(ist)).astimezone(ist).date().isoformat()
+    return store.enqueue(f"discovery-{day}", f"Daily feature discovery {day}",
+                         task_type="DISCOVER", priority=90)
+
+
+def import_owner_requests(store: SupervisorStore, future: FutureIntelligenceEngine,
+                          manager: ReleaseManager, repo_slug: str) -> int:
+    """Import only authenticated queue receipts from successful owner-dispatched runs."""
+    count = 0
+    for receipt in manager.owner_queue_requests(repo_slug):
+        task = receipt.get("task")
+        if not isinstance(task, str) or not task.strip() or len(task) > 1200 or SECRET_LIKE.search(task):
+            continue
+        try:
+            proposal = future.register_owner_command(task)
+        except (PermissionError, ValueError):
+            continue
+        if proposal.proposal_id not in store.load_tasks():
+            store.enqueue(proposal.proposal_id, proposal.title, task_type="FEATURE", priority=10)
+            count += 1
+    return count
+
+
+REQUIRED_CANDIDATE_JOBS = (
+    "Independent Source & Security Gate",
+    "Evolution Engine Module Verification",
+    "Android Compilation, Unit Tests & Lint (No APK)",
+    "Live Free Coding Provider Verification",
+)
+
+
+def _resume_recovery(store: SupervisorStore, manager: ReleaseManager, task: TaskRecord,
+                     repo_slug: str, workflow_name: str) -> Dict[str, object]:
+    result = {"task_id": task.task_id, "candidate_sha": task.candidate_commit_sha}
+    if not task.source_commit_sha or not task.candidate_commit_sha:
+        return {"status": "BLOCKED", "detail": "Missing recovery source checkpoint", **result}
+    recovery_sha = manager.recover_failed_candidate(task.source_commit_sha, task.candidate_commit_sha)
+    if task.recovery_commit_sha and task.recovery_commit_sha != recovery_sha:
+        return {"status": "BLOCKED", "detail": "Recovery SHA changed", **result}
+    if not manager.wait_for_ci_green(repo_slug, recovery_sha, workflow_name,
+                                     timeout_sec=int(os.environ.get("EVO_CI_TIMEOUT_SEC", "2400")),
+                                     required_jobs=REQUIRED_CANDIDATE_JOBS):
+        return {"status": "RECOVERY_AWAITING_CI", "recovery_sha": recovery_sha, **result}
+    store.transition(task.task_id, "QUARANTINED", error="Failed candidate reverted; recovery CI verified",
+                     recovery_sha=recovery_sha, recovery_verified=True)
+    return {"status": "RECOVERED", "recovery_sha": recovery_sha, **result}
+
+
 def _resume_candidate_ci(store: SupervisorStore, reporter: EvolutionMemoryAndReporter,
                          release_mgr: ReleaseManager, task: TaskRecord) -> Dict[str, object]:
     candidate_sha = task.candidate_commit_sha
     result = {"task_id": task.task_id, "candidate_sha": candidate_sha}
+    repo_slug = os.environ.get("EVO_REPO_SLUG", "").strip()
+    token = os.environ.get("GITHUB_TOKEN", "").strip()
+    workflow_name = os.environ.get("EVO_REQUIRED_WORKFLOW", DEFAULT_REQUIRED_WORKFLOW)
+    if task.state == "RECOVERING_CI":
+        if not repo_slug or not token:
+            return {"status": "RECOVERY_AWAITING_CI", **result}
+        return _resume_recovery(store, release_mgr, task, repo_slug, workflow_name)
     if not candidate_sha or release_mgr.current_head_sha() != candidate_sha:
         store.transition(task.task_id, "QUARANTINED", error="Candidate SHA missing or worktree HEAD changed")
         return {"status": "QUARANTINED", **result}
     if not release_mgr.is_clean_worktree():
         return {"status": "BLOCKED", "detail": "Candidate worktree is not clean", **result}
     if task.state == "AWAITING_CI":
-        repo_slug = os.environ.get("EVO_REPO_SLUG", "").strip()
-        token = os.environ.get("GITHUB_TOKEN", "").strip()
         if not repo_slug or not token:
             return {"status": "AWAITING_CI", **result}
         release_mgr.push_candidate()
-        workflow_name = os.environ.get("EVO_REQUIRED_WORKFLOW", DEFAULT_REQUIRED_WORKFLOW)
-        required_jobs = (
-            "Independent Source & Security Gate",
-            "Evolution Engine Module Verification",
-            "Android Compilation, Unit Tests & Lint (No APK)",
-            "Live Free Coding Provider Verification",
-        )
+        required_jobs = REQUIRED_CANDIDATE_JOBS
         if not release_mgr.wait_for_ci_green(
             repo_slug, candidate_sha, workflow_name,
             timeout_sec=int(os.environ.get("EVO_CI_TIMEOUT_SEC", "2400")),
             required_jobs=required_jobs,
         ):
-            # A pushed commit must not be reset locally and subsequently pushed over
-            # the remote history. Freeze the queue until reviewed recovery instead.
-            store.transition(task.task_id, "QUARANTINED", error=f"Required CI not green for {candidate_sha}")
-            return {"status": "CI_FAILED", **result}
+            if not release_mgr.confirmed_ci_failure(repo_slug, candidate_sha, workflow_name):
+                return {"status": "AWAITING_CI", "detail": "CI unavailable, pending or required jobs skipped", **result}
+            if not task.source_commit_sha or candidate_sha == task.source_commit_sha:
+                store.transition(task.task_id, "QUARANTINED", error="Unchanged baseline failed CI; no revert permitted")
+                return {"status": "CI_FAILED", **result}
+            checkpoint = store.transition(task.task_id, "RECOVERING_CI", error=f"CI failed for {candidate_sha}")
+            return _resume_recovery(store, release_mgr, checkpoint, repo_slug, workflow_name)
         store.transition(task.task_id, "GREEN", candidate_sha=candidate_sha)
     store.transition(task.task_id, "COMPLETED", candidate_sha=candidate_sha)
     reporter.record_event("CANDIDATE_VERIFIED", {"task_id": task.task_id, "commit_sha": candidate_sha})
@@ -374,13 +451,18 @@ def run_single_cycle(repo_root: Path, state_dir: Path, lock_path: Path) -> Dict[
         optimizer = PerformanceOptimizer(repo_root=repo_root, state_dir=state_dir)
 
         # Resume a durable CI checkpoint before starting any later task.
-        pending_ci = [t for t in store.load_tasks().values() if t.state in {"AWAITING_CI", "GREEN"}]
+        pending_ci = [t for t in store.load_tasks().values() if t.state in {"AWAITING_CI", "GREEN", "RECOVERING_CI"}]
         if pending_ci:
             checkpoint = min(pending_ci, key=lambda t: t.updated_at)
             store.write_heartbeat(checkpoint.task_id)
             return _resume_candidate_ci(store, reporter, release_mgr, checkpoint)
-        if any(t.state == "QUARANTINED" and t.candidate_commit_sha for t in store.load_tasks().values()):
+        if any(t.state == "QUARANTINED" and t.candidate_commit_sha and not t.recovery_verified for t in store.load_tasks().values()):
             return {"status": "BLOCKED", "detail": "A committed candidate is quarantined; reviewed recovery required."}
+        repo_slug = os.environ.get("EVO_REPO_SLUG", "").strip()
+        if repo_slug and os.environ.get("GITHUB_TOKEN", "").strip():
+            import_owner_requests(store, future_eng, release_mgr, repo_slug)
+        if os.environ.get("EVO_DAILY_DISCOVERY", "true").lower() == "true":
+            enqueue_daily_discovery(store)
         task = store.next_runnable()
         if not task:
             scan = intel.scan_repository()
@@ -410,6 +492,20 @@ def run_single_cycle(repo_root: Path, state_dir: Path, lock_path: Path) -> Dict[
                 store.transition(task.task_id, "QUARANTINED", error=error)
             return {"status": "QUARANTINED", "task_id": task.task_id, "stage": stage}
 
+        if task.task_type == "DISCOVER":
+            try:
+                future_eng.discover_proactive_candidates(scan)
+                for proposal in future_eng.select_daily_candidates(
+                        {t.title for t in store.load_tasks().values()}, max_daily_candidates=2):
+                    if proposal.proposal_id not in store.load_tasks():
+                        store.enqueue(proposal.proposal_id, proposal.title, task_type="FEATURE", priority=40)
+                        reporter.record_event("FEATURE_DISCOVERED", {"title": proposal.title})
+            except Exception as exc:
+                return abandon("DISCOVER", f"Feature discovery failed: {type(exc).__name__}")
+            # Discovery produces metadata only; it does not fabricate a source commit.
+            store.complete_discovery(task.task_id)
+            return {"status": "DISCOVERY_COMPLETED", "task_id": task.task_id}
+
         # Measurement-driven optimization happens before the build so the candidate
         # build/test stages validate the tuned configuration. No measurements, no action.
         metrics_file = state_dir / "v1000_candidate_metrics.json"
@@ -423,15 +519,7 @@ def run_single_cycle(repo_root: Path, state_dir: Path, lock_path: Path) -> Dict[
                     {"levers": [item["lever_id"] for item in optimization["applied"]]},
                 )
 
-        if task.task_type == "DISCOVER":
-            try:
-                proposals = future_eng.discover_proactive_candidates(scan)
-            except Exception as exc:  # noqa: BLE001 - any failure must quarantine, not crash the daemon
-                return abandon("DISCOVER", f"Feature discovery failed: {exc}")
-            for proposal in proposals:
-                reporter.record_event("FEATURE_DISCOVERED", {"title": proposal.title})
-                store.enqueue(proposal.proposal_id, proposal.title, task_type="FEATURE", priority=40)
-        elif task.task_type == "FEATURE":
+        if task.task_type == "FEATURE":
             proposal = future_eng.find_proposal(task.task_id)
             if proposal is None:
                 return abandon("FEATURE", "Feature proposal record is missing")
@@ -445,11 +533,11 @@ def run_single_cycle(repo_root: Path, state_dir: Path, lock_path: Path) -> Dict[
             reporter.record_event("FEATURE_TESTING", {"title": proposal.title})
 
         store.transition(task.task_id, "BUILDING")
-        if not _ensure_green(store, reporter, repair_eng, task, base_sha, GRADLE_BUILD_CMD, "BUILDING"):
+        if not _ensure_green(store, reporter, repair_eng, task, base_sha, [*repair_eng.gradle_command(), *GRADLE_BUILD_CMD[1:]], "BUILDING"):
             return abandon("BUILDING", "Build remained red after bounded repair attempts")
 
         store.transition(task.task_id, "TESTING")
-        if not _ensure_green(store, reporter, repair_eng, task, base_sha, GRADLE_TEST_CMD, "TESTING"):
+        if not _ensure_green(store, reporter, repair_eng, task, base_sha, [*repair_eng.gradle_command(), *GRADLE_TEST_CMD[1:]], "TESTING"):
             return abandon("TESTING", "Tests remained red after bounded repair attempts")
 
         store.transition(task.task_id, "VALIDATING")

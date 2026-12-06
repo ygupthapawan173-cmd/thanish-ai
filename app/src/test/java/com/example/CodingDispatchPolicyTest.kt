@@ -12,7 +12,7 @@ class CodingDispatchPolicyTest {
     private fun snapshot(
         status: String = "completed",
         conclusion: String = "success",
-        jobs: List<Pair<String, String>> = listOf("propose" to "success", "proposal_preflight" to "success"),
+        jobs: List<Pair<String, String>> = listOf("propose" to "success", "proposal_preflight" to "success", "owner_queue_intake" to "success"),
         artifacts: List<Pair<String, Boolean>> = listOf(
             "FRIDAY-owner-review-candidate" to false,
             "FRIDAY-proposal-preflight-report" to false
@@ -23,7 +23,7 @@ class CodingDispatchPolicyTest {
         status = status,
         conclusion = conclusion,
         headSha = sha,
-        branch = "v115-omega-brain",
+        branch = "main",
         event = "workflow_dispatch",
         runAttempt = 1,
         htmlUrl = "https://github.com/x/y/actions/runs/12345",
@@ -49,6 +49,8 @@ class CodingDispatchPolicyTest {
         // Missing compile/test job must not be reported as verified.
         assertEquals(CodingRunPhase.FAILED, CodingDispatchPolicy.phaseOf(
             snapshot(jobs = listOf("propose" to "success")), false))
+        assertEquals(CodingRunPhase.FAILED, CodingDispatchPolicy.phaseOf(
+            snapshot(jobs = listOf("propose" to "success", "proposal_preflight" to "success")), false))
         // Expired artifact is not a verified result.
         assertEquals(CodingRunPhase.UNKNOWN, CodingDispatchPolicy.phaseOf(
             snapshot(artifacts = listOf("FRIDAY-owner-review-candidate" to true,
@@ -75,11 +77,11 @@ class CodingDispatchPolicyTest {
         assertTrue(CodingDispatchPolicy.matchesTrackedWorkflow(good, good.runId))
         assertFalse(CodingDispatchPolicy.matchesTrackedWorkflow(good, good.runId + 1))
         assertFalse(CodingDispatchPolicy.matchesTrackedWorkflow(good.copy(workflowPath = ".github/workflows/build-apk.yml"), good.runId))
-        assertFalse(CodingDispatchPolicy.matchesTrackedWorkflow(good.copy(branch = "main"), good.runId))
+        assertFalse(CodingDispatchPolicy.matchesTrackedWorkflow(good.copy(branch = "v115-omega-brain"), good.runId))
     }
 
     @Test fun wrongBranchOrEventIsNeverVerified() {
-        val foreign = snapshot().copy(branch = "main")
+        val foreign = snapshot().copy(branch = "v115-omega-brain")
         assertEquals(CodingRunPhase.UNKNOWN, CodingDispatchPolicy.phaseOf(foreign, false))
         assertEquals(CodingRunPhase.UNKNOWN, CodingDispatchPolicy.phaseOf(snapshot().copy(event = "push"), false))
         assertEquals(CodingRunPhase.UNKNOWN, CodingDispatchPolicy.phaseOf(snapshot(sha = "not-a-sha"), false))
@@ -98,13 +100,13 @@ class CodingDispatchPolicyTest {
 
     @Test fun receiptRoundTripsWithoutCredential() {
         val receipt = CodingRunReceipt(99L, "b".repeat(64), 1_700_000_000_000L,
-            "v115-omega-brain", readOnly = false, phase = CodingRunPhase.RUNNING)
+            "main", readOnly = false, phase = CodingRunPhase.RUNNING)
         val encoded = receipt.encode().toString()
         assertFalse(encoded.contains("token"))
         assertEquals(receipt, CodingRunReceipt.decode(encoded))
         assertNull(CodingRunReceipt.decode(null))
         assertNull(CodingRunReceipt.decode("{}"))
-        assertNull(CodingRunReceipt.decode(receipt.encode().put("branch", "main").toString()))
+        assertNull(CodingRunReceipt.decode(receipt.encode().put("branch", "v115-omega-brain").toString()))
         assertNull(CodingRunReceipt.decode(receipt.encode().put("task_sha256", "bad").toString()))
     }
 
@@ -125,7 +127,7 @@ class CodingDispatchPolicyTest {
         assertFalse(CodingDispatchPolicy.validRunId(0L))
         assertFalse(CodingDispatchPolicy.validRunId(-1L))
         val receipt = CodingRunReceipt(id, "b".repeat(64), 1_700_000_000_000L,
-            "v115-omega-brain", readOnly = false)
+            "main", readOnly = false)
         assertEquals(receipt, CodingRunReceipt.decode(receipt.encode().toString()))
         assertEquals(id, CodingDispatchPolicy.parseRun("""{"id":$id,"status":"in_progress"}""")?.runId)
     }
@@ -149,7 +151,7 @@ class CodingDispatchPolicyTest {
     @Test fun githubPayloadsAreParsedDefensively() {
         val run = CodingDispatchPolicy.parseRun(
             """{"id":987,"status":"in_progress","conclusion":"","head_sha":"${"c".repeat(40)}",
-               "head_branch":"v115-omega-brain","event":"workflow_dispatch","run_attempt":1}""")
+               "head_branch":"main","event":"workflow_dispatch","run_attempt":1}""")
         assertNotNull(run)
         assertEquals(987L, run!!.runId)
         assertEquals(CodingRunPhase.RUNNING, CodingDispatchPolicy.phaseOf(run, false))

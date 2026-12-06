@@ -135,6 +135,19 @@ class Stage1SupervisorTest(unittest.TestCase):
         self.assertEqual("a" * 40, self.store.load_tasks()["t1"].candidate_commit_sha)
         self.assertIsNone(self.store.next_runnable())
 
+    def test_daily_discovery_is_idempotent(self):
+        from datetime import datetime, timezone
+        from tools.evo.supervisor import enqueue_daily_discovery
+        now = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        first = enqueue_daily_discovery(self.store, now)
+        second = enqueue_daily_discovery(self.store, now)
+        self.assertEqual(first.task_id, second.task_id)
+        self.assertEqual(1, len(self.store.load_tasks()))
+        self.store.transition(first.task_id, "ANALYZING")
+        self.store.transition(first.task_id, "IMPLEMENTING")
+        self.store.complete_discovery(first.task_id)
+        self.assertEqual("COMPLETED", enqueue_daily_discovery(self.store, now).state)
+
     def test_emergency_stop_blocks_mutation(self):
         self.store.enqueue("t1", "Blocked work")
         os.environ["EVO_EMERGENCY_STOP"] = "true"

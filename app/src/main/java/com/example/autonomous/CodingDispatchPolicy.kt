@@ -84,7 +84,7 @@ data class CodingRunSnapshot(
  * artifact exists. It never means the patch was installed on the device.
  */
 object CodingDispatchPolicy {
-    const val BRANCH = "v115-omega-brain"
+    const val BRANCH = "main"
     const val WORKFLOW = "autonomous-self-upgrade.yml"
     const val REPO = "ygupthapawan173-cmd/thanish-ai"
     const val REPOSITORY_OVERVIEW = "repository-overview"
@@ -141,7 +141,8 @@ object CodingDispatchPolicy {
         val jobs = snapshot.jobs.associateBy { it.name }
         val propose = jobs["propose"] ?: return CodingRunPhase.UNKNOWN
         if (propose.conclusion != "success") return CodingRunPhase.FAILED
-        if (!readOnly && jobs[VERIFICATION_JOB]?.conclusion != "success") return CodingRunPhase.FAILED
+        if (!readOnly && (jobs[VERIFICATION_JOB]?.conclusion != "success" ||
+                jobs["owner_queue_intake"]?.conclusion != "success")) return CodingRunPhase.FAILED
         val available = snapshot.artifacts.filterNot { it.expired }.map { it.name }.toSet()
         return if (expectedArtifacts(readOnly).all { it in available }) CodingRunPhase.VERIFIED
         else CodingRunPhase.UNKNOWN
@@ -173,7 +174,7 @@ object CodingDispatchPolicy {
                 val artifacts = expectedArtifacts(readOnly).joinToString(", ")
                 if (readOnly) "$base · review artifact verified ($artifacts) · no code changed"
                 else "$base · compile + unit tests passed on ${snapshot.headSha.take(7)} · " +
-                    "review artifact ready ($artifacts) · not installed on this device"
+                    "review artifact ready ($artifacts) · durable queue accepted · not installed on this device"
             }
             CodingRunPhase.FAILED -> "$base · " + (failedJobDetail(snapshot) ?: "see GitHub run") + " · nothing applied"
             CodingRunPhase.CANCELLED -> "$base · run cancelled; no code applied"

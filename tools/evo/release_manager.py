@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import time
 import urllib.request
@@ -131,6 +132,93 @@ class ReleaseManager:
         target = self.assert_push_target()
         self.ensure_isolated_dev_branch()
         self._git("push", "origin", f"HEAD:refs/heads/{target}")
+
+    def recover_failed_candidate(self, base_sha: str, candidate_sha: str) -> str:
+        """Revert one isolated candidate without rewriting remote history; restart-safe."""
+        self.ensure_isolated_dev_branch()
+        target = self.assert_push_target()
+        if not self.is_clean_worktree():
+            raise RuntimeError("Recovery requires a clean worktree")
+        if not all(re.fullmatch(r"[a-f0-9]{40}", sha) for sha in (base_sha, candidate_sha)):
+            raise ValueError("Invalid recovery SHA")
+        if base_sha == candidate_sha or self._git("rev-list", "--parents", "-n", "1", candidate_sha).split() != [candidate_sha, base_sha]:
+            raise RuntimeError("Recovery requires one candidate commit on its recorded base")
+        head = self.current_head_sha()
+        remote = self._git("ls-remote", "--heads", "origin", f"refs/heads/{target}").split()
+        remote_sha = remote[0] if remote else ""
+        if head == candidate_sha:
+            if remote_sha != candidate_sha:
+                raise RuntimeError("Remote candidate changed; refusing recovery")
+            try:
+                self._git("revert", "--no-edit", candidate_sha)
+            except subprocess.CalledProcessError:
+                self._git("revert", "--abort")
+                raise
+            head = self.current_head_sha()
+        if (self._git("rev-list", "--parents", "-n", "1", head).split() != [head, candidate_sha]
+                or self._git("rev-parse", f"{head}^{{tree}}") != self._git("rev-parse", f"{base_sha}^{{tree}}")
+                or remote_sha not in {candidate_sha, head}):
+            raise RuntimeError("Recovery commit or remote history does not match recorded candidate")
+        if remote_sha != head:
+            self.push_candidate()
+        return head
+
+    def _api_json(self, path: str) -> object:
+        token = os.environ.get("GITHUB_TOKEN", "").strip()
+        if not token:
+            raise RuntimeError("GITHUB_TOKEN is required")
+        request = urllib.request.Request(self.api_base + path, headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        })
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.load(response)
+
+    def owner_queue_requests(self, repo_slug: str) -> List[Dict[str, object]]:
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo_slug):
+            raise ValueError("Invalid repository slug")
+        owner = repo_slug.split("/")[0]
+        results = []
+        for page in range(1, 101):
+            rows = self._api_json(f"/repos/{repo_slug}/issues/26/comments?per_page=100&page={page}")
+            if not isinstance(rows, list):
+                raise RuntimeError("Invalid queue response")
+            for row in rows:
+                if row.get("user", {}).get("login") != "github-actions[bot]":
+                    continue
+                body = row.get("body") or ""
+                prefix = "JARVIS_OWNER_QUEUE_V1\n"
+                if not body.startswith(prefix):
+                    continue
+                try:
+                    receipt = json.loads(body[len(prefix):])
+                    run_id = receipt["run_id"]
+                    task = receipt["task"]
+                    if type(run_id) is not int or run_id <= 0 or not isinstance(task, str):
+                        continue
+                    if hashlib.sha256(task.encode()).hexdigest() != receipt.get("task_sha256"):
+                        continue
+                    run = self._api_json(f"/repos/{repo_slug}/actions/runs/{run_id}")
+                    if (run.get("event") != "workflow_dispatch" or run.get("head_branch") != "main"
+                            or run.get("path", "").split("@")[0] != ".github/workflows/autonomous-self-upgrade.yml"
+                            or run.get("actor", {}).get("login") != owner
+                            or run.get("conclusion") != "success"
+                            or not self.required_jobs_green(repo_slug, str(run_id), ("propose", "proposal_preflight", "owner_queue_intake"))):
+                        continue
+                    results.append(receipt)
+                except (ValueError, KeyError, TypeError):
+                    continue
+            if len(rows) < 100:
+                return results
+        raise RuntimeError("Queue pagination limit exceeded")
+
+    def confirmed_ci_failure(self, repo_slug: str, commit_sha: str, workflow_name: str) -> bool:
+        matching = [r for r in self.fetch_github_workflow_runs(repo_slug, commit_sha)
+                    if r.get("head_sha") == commit_sha and r.get("workflow_name") == workflow_name]
+        return (bool(matching) and not any(r.get("status") != "completed" for r in matching)
+                and not any(r.get("conclusion") == "success" for r in matching)
+                and any(r.get("conclusion") == "failure" for r in matching))
 
     def rollback_to_last_known_good(self) -> Dict[str, object]:
         """Return the worktree to the recorded last-known-good commit, if it still exists."""

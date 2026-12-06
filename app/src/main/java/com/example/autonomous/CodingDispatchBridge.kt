@@ -110,7 +110,7 @@ class CodingDispatchBridge(
                     )
                     persist(receipt, CodingRunPhase.SUBMITTED)
                     "Coding task #$runId submitted on ${CodingDispatchPolicy.BRANCH} " +
-                        "(read-only review: $readOnly). Tracking is active; no code is applied on this device."
+                        "(read-only review: $readOnly). Tracking is active; feature requests enter the durable queue only after preflight and queue receipt succeed. No code is applied on this device."
                 }
             }.onFailure { if (it is CancellationException) throw it }
           }
