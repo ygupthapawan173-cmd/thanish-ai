@@ -46,6 +46,30 @@ REPAIR_PATHS = frozenset({
     "app/src/main/java/com/example/ui/SettingsSearchPolicy.kt",
     "app/src/main/java/com/example/control/VisionEncodingPolicy.kt",
 })
+# Expanded owner-reviewed scope; autonomous repair remains limited to REPAIR_PATHS.
+REVIEWED_FEATURE_PATHS = frozenset({
+    "app/src/main/java/com/example/ai/FinancialPulseEngine.kt",
+    "app/src/main/java/com/example/ai/OfflineUnitConverter.kt",
+    "app/src/main/java/com/example/ai/MasterIntelligenceCore.kt",
+    "app/src/main/java/com/example/ai/ModelCatalogPolicy.kt",
+    "app/src/main/java/com/example/data/RenderQuality.kt",
+    "app/src/main/java/com/example/ui/SettingsSearchPolicy.kt",
+    "app/src/main/java/com/example/control/VisionEncodingPolicy.kt",
+    "app/src/main/java/com/example/ai/MasterAiBrain.kt",
+    "app/src/main/java/com/example/ai/CreatorIdentity.kt",
+    "app/src/main/java/com/example/ai/JarvisCapabilityManifest.kt",
+    "app/src/main/java/com/example/control/VisionHelper.kt",
+    "app/src/main/java/com/example/control/HapticFeedbackHelper.kt",
+    "app/src/main/java/com/example/ui/components/GyroscopeParallax.kt",
+    "app/src/main/java/com/example/ui/components/ParticleRibbonWaveform.kt",
+    "app/src/main/java/com/example/ui/components/RenderQualityProvider.kt",
+    "app/src/main/java/com/example/ui/components/SapphireMicOrb.kt",
+    "app/src/main/java/com/example/ui/theme/JarvisColors.kt",
+    "app/src/main/java/com/example/ui/theme/OmegaTheme.kt",
+    "app/src/main/java/com/example/omega/DailySchedulePolicy.kt",
+    "app/src/main/java/com/example/evo/DailyTeluguReport.kt",
+})
+
 SECRET_LIKE = re.compile(r"AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[0-9A-Za-z]{20,}|github_pat_[0-9A-Za-z_]{20,}|-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----|(?i:bearer\s+[A-Za-z0-9._~+/=-]{12,})")
 UNSAFE_ADDITION = re.compile(r"(?i)\b(?:java\.io|java\.net|java\.nio|kotlin\.io|okhttp3|android\.content|Runtime\.getRuntime|ProcessBuilder|Class\.forName|javaClass|System\.getenv|System\.getProperty|reflect|loadLibrary|exec\s*\(|File\s*\(|URL\s*\(|Socket\s*\()")
 

@@ -14,15 +14,39 @@ TECH = {"build", "build-and-verify", "code-security"}
 REPAIR_FILE = "app/src/main/java/com/example/ai/FinancialPulseEngine.kt"
 REPAIR_FILES = frozenset({REPAIR_FILE, "app/src/main/java/com/example/ai/OfflineUnitConverter.kt"})
 
-def checked_paths(paths):
-    return bool(paths) and len(paths) == len(set(paths)) and set(paths) <= REPAIR_FILES
+# Independent trusted verification of the reviewed feature scope.
+REVIEWED_FEATURE_PATHS = frozenset({
+    "app/src/main/java/com/example/ai/FinancialPulseEngine.kt",
+    "app/src/main/java/com/example/ai/OfflineUnitConverter.kt",
+    "app/src/main/java/com/example/ai/MasterIntelligenceCore.kt",
+    "app/src/main/java/com/example/ai/ModelCatalogPolicy.kt",
+    "app/src/main/java/com/example/data/RenderQuality.kt",
+    "app/src/main/java/com/example/ui/SettingsSearchPolicy.kt",
+    "app/src/main/java/com/example/control/VisionEncodingPolicy.kt",
+    "app/src/main/java/com/example/ai/MasterAiBrain.kt",
+    "app/src/main/java/com/example/ai/CreatorIdentity.kt",
+    "app/src/main/java/com/example/ai/JarvisCapabilityManifest.kt",
+    "app/src/main/java/com/example/control/VisionHelper.kt",
+    "app/src/main/java/com/example/control/HapticFeedbackHelper.kt",
+    "app/src/main/java/com/example/ui/components/GyroscopeParallax.kt",
+    "app/src/main/java/com/example/ui/components/ParticleRibbonWaveform.kt",
+    "app/src/main/java/com/example/ui/components/RenderQualityProvider.kt",
+    "app/src/main/java/com/example/ui/components/SapphireMicOrb.kt",
+    "app/src/main/java/com/example/ui/theme/JarvisColors.kt",
+    "app/src/main/java/com/example/ui/theme/OmegaTheme.kt",
+    "app/src/main/java/com/example/omega/DailySchedulePolicy.kt",
+    "app/src/main/java/com/example/evo/DailyTeluguReport.kt",
+})
 
-def validate_staged():
+def checked_paths(paths, allowed_paths=REPAIR_FILES):
+    return bool(paths) and len(paths) == len(set(paths)) and set(paths) <= set(allowed_paths)
+
+def validate_staged(allowed_paths=REPAIR_FILES):
     rows = subprocess.check_output(["git", "diff", "--cached", "--name-status", "--no-renames", "-z"]).decode("utf-8").split("\0")
     if rows[-1] != "":
         raise SystemExit("Invalid staged diff")
     rows = rows[:-1]
-    if len(rows) % 2 or any(status != "M" for status in rows[::2]) or not checked_paths(rows[1::2]):
+    if len(rows) % 2 or any(status != "M" for status in rows[::2]) or not checked_paths(rows[1::2], allowed_paths):
         raise SystemExit("Immutable Core Lock: only existing approved offline utility files may be modified.")
     if subprocess.check_output(["git", "diff", "--cached", "--summary"]).strip():
         raise SystemExit("File mode or structural change rejected.")
@@ -32,7 +56,7 @@ def validate_staged():
     sources = {path: subprocess.check_output(["git", "show", "HEAD:" + path]).decode("utf-8") for path in paths}
     staged = {path: subprocess.check_output(["git", "show", ":" + path]).decode("utf-8") for path in paths}
     try:
-        candidate_sources({"files": staged}, sources)
+        candidate_sources({"files": staged}, sources, allowed_paths=allowed_paths)
     except (ValueError, UnicodeError):
         raise SystemExit("Staged Kotlin source contract rejected.") from None
     return paths
@@ -49,6 +73,8 @@ def candidate_sources(value, sources, allowed_paths=REPAIR_FILES):
         if not isinstance(code, str) or not code.startswith(package) or len(code.encode()) > (24000 if allowed_paths == REPAIR_FILES else 30000) or "\x00" in code or chr(96)*3 in code:
             raise ValueError("Invalid Kotlin source")
         old = sources[path]
+        if SECRET_LIKE.search(code):
+            raise ValueError("Sensitive source")
         if re.findall(r"(?m)^\s*import\s+.*$", old) != re.findall(r"(?m)^\s*import\s+.*$", code):
             raise ValueError("Import changes require manual repair")
         code = code.rstrip() + "\n"
@@ -61,8 +87,8 @@ def candidate_sources(value, sources, allowed_paths=REPAIR_FILES):
 class ProposalUnavailable(Exception):
     """Provider explicitly unavailable; eligible for one bounded model fallback."""
 
-def proposal_patch(value, sources):
-    changed = candidate_sources(value, sources)
+def proposal_patch(value, sources, allowed_paths=REPAIR_FILES):
+    changed = candidate_sources(value, sources, allowed_paths=allowed_paths)
     if any(SECRET_LIKE.search(code) for code in changed.values()):
         raise ValueError("Sensitive source")
     patch = "".join("diff --git a/" + path + " b/" + path + "\n" +
@@ -114,9 +140,9 @@ def parse_proposal_response(result, gateway):
     except (KeyError, IndexError, AttributeError, ValueError, TypeError):
         return None
 
-def refine_proposal(sources, request, check_patch, models=PROPOSAL_MODELS[:2]):
+def refine_proposal(sources, request, check_patch, models=PROPOSAL_MODELS[:2], allowed_paths=REPAIR_FILES):
     """At most 3 provider calls; no source writes or candidate execution."""
-    if not sources or not checked_paths(list(sources)) or any(SECRET_LIKE.search(code) for code in sources.values()):
+    if not sources or not checked_paths(list(sources), allowed_paths) or any(SECRET_LIKE.search(code) for code in sources.values()):
         raise ValueError("Invalid or sensitive source scope")
     if models != ('free-coding-network',) and (not models or len(models) > 4 or len(set(models)) != len(models) or not set(models) <= set(PROPOSAL_MODELS)):
         raise ValueError("Invalid proposal model queue")
@@ -134,7 +160,7 @@ def refine_proposal(sources, request, check_patch, models=PROPOSAL_MODELS[:2]):
         if value == {"files": {}}:
             raise ValueError("Model abstained; no candidate")
         try:
-            patch, paths = proposal_patch(value, sources)
+            patch, paths = proposal_patch(value, sources, allowed_paths=allowed_paths)
             digest = hashlib.sha256(patch.encode()).hexdigest()
             if digest in seen:
                 raise ValueError("Repeated candidate")
@@ -388,7 +414,7 @@ def main():
     with open(os.environ["GITHUB_OUTPUT"],"a") as f: f.write("action="+action+"\n")
 if __name__=="__main__":
     if os.environ.get("JARVIS_VALIDATE_STAGED") == "1":
-        validate_staged()
+        validate_staged(REVIEWED_FEATURE_PATHS if os.environ.get("JARVIS_REVIEWED_SCOPE") == "1" else REPAIR_FILES)
     elif os.environ.get("JARVIS_DIAGNOSE_RUN_ID"):
         diagnose_run()
     else:

@@ -13,13 +13,43 @@ from typing import Dict, List, Optional, Set
 
 from tools.evo.coding_network import CodingNetwork
 from tools.evo.intelligence_engine import sanitize_untrusted_text
-from tools.evo.repair_engine import REPAIR_PATHS, SECRET_LIKE
+from tools.evo.repair_engine import REPAIR_PATHS, REVIEWED_FEATURE_PATHS, SECRET_LIKE
 
 RESTRICTED_KEYWORDS = re.compile(
     r"\b(keystore|signing|AndroidManifest|RECORD_AUDIO|SYSTEM_ALERT_WINDOW|"
     r"v1000-final-master|security_qa_gate|bypass|disable\s+guard)\b",
     re.IGNORECASE,
 )
+
+
+def reviewed_feature_sources(task: str, repo_root: Path) -> Dict[str, str]:
+    """Select named existing non-privileged sources for the owner-reviewed pipeline only."""
+    root = repo_root.resolve()
+    names = re.findall(r"(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*\.kt)\b", task)
+    allowed = {Path(rel).name: rel for rel in REVIEWED_FEATURE_PATHS}
+    if any(name not in allowed for name in names):
+        raise ValueError("Requested source requires separate manual review")
+    selected = {allowed[name] for name in names}
+    # Class names are also accepted; never infer authorization from model output.
+    selected.update(rel for rel in REVIEWED_FEATURE_PATHS
+                    if re.search(r"(?<![A-Za-z0-9_])" + re.escape(Path(rel).stem) + r"(?![A-Za-z0-9_])", task))
+    if not selected:
+        selected = {rel for rel in REPAIR_PATHS if Path(rel).name in
+                    {"FinancialPulseEngine.kt", "OfflineUnitConverter.kt"}}
+    if len(selected) > 3:
+        raise ValueError("Request at most three named source files per reviewed proposal")
+    sources = {}
+    for rel in sorted(selected):
+        target = root / rel
+        if not target.is_file() or target.is_symlink() or target.resolve() != target or target.stat().st_size > 30000:
+            raise ValueError("Eligible reviewed source unavailable or too large")
+        raw = target.read_text(encoding="utf-8")
+        if SECRET_LIKE.search(raw):
+            raise PermissionError("Sensitive source requires local review")
+        sources[rel] = raw
+    if sum(len(raw.encode()) for raw in sources.values()) > 30000:
+        raise ValueError("Reviewed source scope exceeds 30 KB; split the request")
+    return sources
 
 
 @dataclass

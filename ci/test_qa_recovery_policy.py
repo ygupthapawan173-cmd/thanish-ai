@@ -8,6 +8,32 @@ spec=importlib.util.spec_from_file_location("qa_recovery",pathlib.Path(__file__)
 m=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 class RecoveryPolicyTest(unittest.TestCase):
+    def test_expanded_reviewed_scope_preserves_automatic_and_protected_paths(self):
+        from tools.evo.repair_engine import REPAIR_PATHS, REVIEWED_FEATURE_PATHS
+        from tools.evo.future_intelligence import reviewed_feature_sources
+        self.assertEqual(m.REVIEWED_FEATURE_PATHS, REVIEWED_FEATURE_PATHS)
+        self.assertTrue(REPAIR_PATHS < REVIEWED_FEATURE_PATHS)
+        rel = 'app/src/main/java/com/example/ui/theme/JarvisColors.kt'
+        self.assertFalse(m.checked_paths([rel]))
+        self.assertTrue(m.checked_paths([rel], m.REVIEWED_FEATURE_PATHS))
+        for protected in ('voice/MicLease.kt', 'security/VerifiedApkUpdater.kt', 'ai/GeminiLiveDuplexEngine.kt', 'control/DeviceActionExecutor.kt'):
+            self.assertFalse(m.checked_paths(['app/src/main/java/com/example/' + protected], m.REVIEWED_FEATURE_PATHS))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            path = root / rel
+            path.parent.mkdir(parents=True)
+            old = 'package com.example.ui.theme\nval x = 1\n'
+            path.write_text(old, encoding='utf-8')
+            sources = reviewed_feature_sources('Improve JarvisColors.kt', root)
+            self.assertEqual(sources, {rel: old})
+            new = old.replace('= 1', '= 2')
+            result = m.refine_proposal(sources, lambda *args: {'files': {rel: new}}, lambda diff: True, models=('free-coding-network',), allowed_paths=m.REVIEWED_FEATURE_PATHS)
+            self.assertEqual(result['paths'], [rel])
+            with self.assertRaises(ValueError):
+                reviewed_feature_sources('Modify MicLease.kt', root)
+            with self.assertRaises(ValueError):
+                m.candidate_sources({'files': {rel: new}}, sources)
+
     def test_discovery_restricts_models_and_generation_methods(self):
         catalog = {"models": [
             {"name": "models/gemini-2.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
