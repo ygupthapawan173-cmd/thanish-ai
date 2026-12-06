@@ -102,6 +102,15 @@ for sample in ("write a kotlin function", "నాకు ఒక కోడ్ ర�
     if sample not in tests:
         fail(f"coding ban test sample missing: {sample}")
 
+# The Android bridge delegates to a workflow, not only the Kotlin router.
+dispatch_policy = read(MAIN / "autonomous/CodingDispatchPolicy.kt")
+workflow = read(ROOT / ".github/workflows/autonomous-self-upgrade.yml")
+if 'WORKFLOW = "autonomous-self-upgrade.yml"' not in dispatch_policy:
+    fail("coding dispatch target changed; audit the new workflow")
+if "generativelanguage.googleapis.com" in workflow or "GEMINI_FREE_API_KEY" in workflow:
+    fail("legacy Gemini coding route remains in the dispatched workflow")
+if "network.generate(" not in workflow or "CodingNetwork(" not in workflow:
+    fail("dispatched workflow does not use the free coding network")
 if failures:
     print("CODING_ROUTE_ISOLATION_FAILED")
     for item in failures:

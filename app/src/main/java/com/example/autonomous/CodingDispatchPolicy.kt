@@ -99,7 +99,7 @@ object CodingDispatchPolicy {
         MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
 
-    fun validRunId(id: Long): Boolean = id in 1L..9_999_999_999L
+    fun validRunId(id: Long): Boolean = id > 0L
 
     fun expectedArtifacts(readOnly: Boolean): Set<String> =
         if (readOnly) REVIEW_ARTIFACTS else PATCH_ARTIFACTS

@@ -6,6 +6,7 @@ on:
       - v113-autonomous-evolution
       - v113-omega-singularity
       - v115-omega-brain
+      - 'v1000-verified-*'
   schedule:
     # 03:30 UTC == 09:00 IST, the daily Telugu reporting window.
     - cron: "30 3 * * *"
@@ -103,6 +104,9 @@ jobs:
 
       - name: Run Free Coding Network Tests
         run: python3 -m unittest ci.test_coding_network ci.test_coding_ban_matrix -v
+
+      - name: Verify reviewed proposal policy
+        run: python3 -m unittest ci.test_qa_recovery_policy -v
 
       - name: Free Coding Provider Status (no live call without credentials)
         run: python3 -m tools.evo.coding_network --status

@@ -117,7 +117,7 @@ def refine_proposal(sources, request, check_patch, models=PROPOSAL_MODELS[:2]):
     """At most 3 provider calls; no source writes or candidate execution."""
     if not sources or not checked_paths(list(sources)) or any(SECRET_LIKE.search(code) for code in sources.values()):
         raise ValueError("Invalid or sensitive source scope")
-    if not models or len(models) > 4 or len(set(models)) != len(models) or not set(models) <= set(PROPOSAL_MODELS):
+    if models != ('free-coding-network',) and (not models or len(models) > 4 or len(set(models)) != len(models) or not set(models) <= set(PROPOSAL_MODELS)):
         raise ValueError("Invalid proposal model queue")
     model_index = 0
     feedback = ""

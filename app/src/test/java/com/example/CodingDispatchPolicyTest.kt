@@ -110,6 +110,18 @@ class CodingDispatchPolicyTest {
             CodingDispatchPolicy.sha256("a"))
     }
 
+    @Test fun currentGitHubRunIdsAreAcceptedWithoutIntTruncation() {
+        val id = 47_644_999_383L
+        assertTrue(CodingDispatchPolicy.validRunId(id))
+        assertTrue(CodingDispatchPolicy.validRunId(Long.MAX_VALUE))
+        assertFalse(CodingDispatchPolicy.validRunId(0L))
+        assertFalse(CodingDispatchPolicy.validRunId(-1L))
+        val receipt = CodingRunReceipt(id, "b".repeat(64), 1_700_000_000_000L,
+            "v115-omega-brain", readOnly = false)
+        assertEquals(receipt, CodingRunReceipt.decode(receipt.encode().toString()))
+        assertEquals(id, CodingDispatchPolicy.parseRun("""{"id":$id,"status":"in_progress"}""")?.runId)
+    }
+
     @Test fun githubPayloadsAreParsedDefensively() {
         val run = CodingDispatchPolicy.parseRun(
             """{"id":987,"status":"in_progress","conclusion":"","head_sha":"${"c".repeat(40)}",
