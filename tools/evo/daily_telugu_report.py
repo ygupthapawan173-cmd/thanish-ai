@@ -19,8 +19,9 @@ class EvolutionMemoryAndReporter:
         self.state_dir = state_dir
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.memory_file = self.state_dir / "evolution_memory.json"
-        self.outbox_file = self.state_dir / "reports" / "latest_telugu_report.json"
-        self.outbox_file.parent.mkdir(parents=True, exist_ok=True)
+        self.reports_dir = self.state_dir / "reports"
+        self.outbox_file = self.reports_dir / "latest_telugu_report.json"
+        self.reports_dir.mkdir(parents=True, exist_ok=True)
 
     def load_memory(self) -> Dict[str, object]:
         if not self.memory_file.exists():
@@ -141,9 +142,63 @@ class EvolutionMemoryAndReporter:
             "voice_route": "JARVIS_V1000_VERIFIED_TTS_PIPELINE",
             "verified_metrics": day_metrics,
         }
-        self.outbox_file.write_text(
-            json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8"
-        )
+        serialized = json.dumps(payload, indent=2, ensure_ascii=False)
+        self.outbox_file.write_text(serialized, encoding="utf-8")
+        # Dated copy: the Android delivery path rejects a report whose date is not today,
+        # so yesterday's text can never be spoken again after a missed schedule.
+        (self.reports_dir / f"telugu_report_{today_str}.json").write_text(serialized, encoding="utf-8")
         mem["last_reported_date_ist"] = today_str
         self.save_memory(mem)
         return payload
+
+    def load_latest_payload(self) -> Optional[Dict[str, object]]:
+        if not self.outbox_file.exists():
+            return None
+        try:
+            payload = json.loads(self.outbox_file.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            return None
+        return payload if isinstance(payload, dict) else None
+
+    def report_is_fresh(self, now_utc: Optional[datetime] = None) -> bool:
+        payload = self.load_latest_payload()
+        if not payload:
+            return False
+        today = (now_utc or datetime.now(IST)).astimezone(IST).strftime("%Y-%m-%d")
+        return str(payload.get("date_ist", "")) == today and bool(str(payload.get("spoken_telugu_text", "")).strip())
+
+
+def main() -> None:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="JARVIS V1000 Daily Telugu Report Emitter")
+    parser.add_argument("--state-dir", required=True)
+    parser.add_argument("--emit", action="store_true", help="Emit today's report payload if not already emitted")
+    parser.add_argument("--force", action="store_true", help="Emit even if today was already reported")
+    parser.add_argument("--print", dest="print_payload", action="store_true")
+    parser.add_argument("--json-out", default=None, help="Also write the payload here")
+    args = parser.parse_args()
+
+    reporter = EvolutionMemoryAndReporter(state_dir=Path(args.state_dir))
+    payload = None
+    if args.emit:
+        if args.force or reporter.is_daily_report_due():
+            payload = reporter.emit_daily_report_payload()
+        else:
+            payload = reporter.load_latest_payload()
+    elif args.print_payload:
+        payload = reporter.load_latest_payload()
+
+    if payload is None:
+        print(json.dumps({"status": "NO_REPORT", "fresh": reporter.report_is_fresh()}, indent=2))
+        raise SystemExit(2)
+
+    if args.json_out:
+        target = Path(args.json_out)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(json.dumps(payload, indent=2, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

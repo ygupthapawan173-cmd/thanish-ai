@@ -33,6 +33,7 @@ class ReleaseManager:
         state_dir: Path,
         stable_branch: str = "v113-final-master-single-phase",
         dev_branch: str = "v113-autonomous-evolution",
+        api_base: Optional[str] = None,
     ) -> None:
         self.repo_root = repo_root
         self.state_dir = state_dir
@@ -40,6 +41,17 @@ class ReleaseManager:
         self.stable_branch = stable_branch
         self.dev_branch = dev_branch
         self.lkg_file = self.state_dir / "v1000_last_known_good.json"
+        # Overridable only for isolated tests; production always talks to the real API.
+        self.api_base = (api_base or os.environ.get("EVO_GITHUB_API_BASE", "https://api.github.com")).rstrip("/")
+
+    def assert_push_target(self) -> str:
+        """Refuse to ever push a candidate onto the protected stable history."""
+        target = self.dev_branch.strip()
+        if not target:
+            raise RuntimeError("Refusing to push: dev branch is empty.")
+        if target == self.stable_branch or target.startswith("v113-final-master") or target.startswith("v1000-final-master"):
+            raise RuntimeError(f"Refusing to push: '{target}' is a protected stable branch.")
+        return target
 
     def _git(self, *args: str) -> str:
         res = subprocess.run(
@@ -112,8 +124,30 @@ class ReleaseManager:
         return self.current_head_sha()
 
     def push_candidate(self) -> None:
+        target = self.assert_push_target()
         self.ensure_isolated_dev_branch()
-        self._git("push", "origin", f"HEAD:refs/heads/{self.dev_branch}")
+        self._git("push", "origin", f"HEAD:refs/heads/{target}")
+
+    def rollback_to_last_known_good(self) -> Dict[str, object]:
+        """Return the worktree to the recorded last-known-good commit, if it still exists."""
+        self.ensure_isolated_dev_branch()
+        if not self.lkg_file.exists():
+            return {"rolled_back": False, "reason": "no last-known-good manifest recorded"}
+        manifest = json.loads(self.lkg_file.read_text(encoding="utf-8"))
+        sha = str(manifest.get("last_known_good_commit_sha") or "").strip()
+        if not sha:
+            return {"rolled_back": False, "reason": "last-known-good manifest has no commit SHA"}
+        exists = subprocess.run(
+            ["git", "cat-file", "-e", f"{sha}^{{commit}}"],
+            cwd=self.repo_root,
+            capture_output=True,
+            text=True,
+        )
+        if exists.returncode != 0:
+            return {"rolled_back": False, "reason": f"last-known-good commit {sha} is not present locally"}
+        self._git("reset", "--hard", sha)
+        self._git("clean", "-fd", "app/src/main/java", "app/src/test")
+        return {"rolled_back": True, "commit_sha": sha, "restored_head": self.current_head_sha()}
 
     @staticmethod
     def sha256_file(path: Path) -> str:
@@ -160,7 +194,7 @@ class ReleaseManager:
         token = os.environ.get("GITHUB_TOKEN", "").strip()
         if not token:
             raise RuntimeError("GITHUB_TOKEN is required to query exact commit CI run status.")
-        url = f"https://api.github.com/repos/{repo_slug}/actions/runs?head_sha={commit_sha}&per_page=50"
+        url = f"{self.api_base}/repos/{repo_slug}/actions/runs?head_sha={commit_sha}&per_page=50"
         req = urllib.request.Request(
             url=url,
             headers={

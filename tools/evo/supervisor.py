@@ -7,9 +7,7 @@ import fcntl
 import hashlib
 import json
 import os
-import sys
 import time
-import traceback
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -18,6 +16,7 @@ from tools.evo.daily_telugu_report import EvolutionMemoryAndReporter
 from tools.evo.future_intelligence import FutureIntelligenceEngine
 from tools.evo.intelligence_engine import RepoIntelligenceEngine
 from tools.evo.perf_gate import PerformanceGate
+from tools.evo.perf_optimizer import PerformanceOptimizer
 from tools.evo.release_manager import ReleaseManager
 from tools.evo.repair_engine import AutonomousRepairEngine
 from tools.evo.security_qa_gate import validate_candidate
@@ -80,6 +79,7 @@ class SupervisorStore:
         self.state_dir = state_dir
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.queue_file = self.state_dir / "v1000_task_queue.json"
+        self.queue_backup = self.state_dir / "v1000_task_queue.json.bak"
         self.heartbeat_file = self.state_dir / "supervisor_heartbeat.json"
         self.lock_path = lock_path
         self.lock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -117,13 +117,15 @@ class SupervisorStore:
             return {}
 
     def load_tasks(self) -> Dict[str, TaskRecord]:
-        if not self.queue_file.exists():
-            return {}
-        try:
-            raw = json.loads(self.queue_file.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
-            # Corrupt queue must never crash the daemon; the previous good copy is gone,
-            # so start from an empty queue and report the loss on the next heartbeat.
+        raw = self._read_queue_payload(self.queue_file)
+        if raw is None and self.queue_file.exists():
+            # Corrupt queue must never crash the daemon: restore the last durable copy.
+            raw = self._read_queue_payload(self.queue_backup)
+            if raw is not None:
+                self.queue_file.write_text(json.dumps(raw, indent=2, sort_keys=True), encoding="utf-8")
+            else:
+                self._quarantine_corrupt_queue()
+        if raw is None:
             return {}
         tasks: Dict[str, TaskRecord] = {}
         known = set(TaskRecord.__dataclass_fields__)
@@ -136,6 +138,22 @@ class SupervisorStore:
             tasks[key] = TaskRecord(**payload)
         return tasks
 
+    def _read_queue_payload(self, path: Path) -> Optional[Dict[str, object]]:
+        if not path.exists():
+            return None
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError, UnicodeDecodeError):
+            return None
+        return raw if isinstance(raw, dict) else None
+
+    def _quarantine_corrupt_queue(self) -> None:
+        try:
+            target = self.state_dir / f"v1000_task_queue.corrupt-{int(time.time())}.json"
+            os.replace(self.queue_file, target)
+        except OSError:
+            pass
+
     def save_tasks(self, tasks: Dict[str, TaskRecord]) -> None:
         tmp = self.queue_file.with_suffix(".json.tmp")
         serialized = json.dumps({k: asdict(v) for k, v in tasks.items()}, indent=2, sort_keys=True)
@@ -144,6 +162,17 @@ class SupervisorStore:
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, self.queue_file)
+        # Mirror the durable queue into a backup so external corruption of the
+        # primary file never loses the most recent committed state.
+        try:
+            backup_tmp = self.queue_backup.with_suffix(".bak.tmp")
+            with open(self.queue_file, "rb") as src, open(backup_tmp, "wb") as dst:
+                dst.write(src.read())
+                dst.flush()
+                os.fsync(dst.fileno())
+            os.replace(backup_tmp, self.queue_backup)
+        except OSError:
+            pass
 
     @staticmethod
     def fingerprint(title: str, depends_on: List[str]) -> str:
@@ -293,6 +322,7 @@ def run_single_cycle(repo_root: Path, state_dir: Path, lock_path: Path) -> Dict[
         repair_eng = AutonomousRepairEngine(repo_root=repo_root, intelligence=intel)
         future_eng = FutureIntelligenceEngine(state_dir=state_dir)
         perf_gate = PerformanceGate(state_dir=state_dir)
+        optimizer = PerformanceOptimizer(repo_root=repo_root, state_dir=state_dir)
 
         task = store.next_runnable()
         if not task:
@@ -309,38 +339,57 @@ def run_single_cycle(repo_root: Path, state_dir: Path, lock_path: Path) -> Dict[
         reporter.record_event("INSPECTED", {"count": scan["kotlin_file_count"], "commit_sha": base_sha})
 
         store.transition(task.task_id, "IMPLEMENTING")
+        opt_state: Dict[str, object] = {"applied": False}
+
+        def abandon(stage: str, error: str) -> Dict[str, object]:
+            """Quarantine a task and roll back any unverified performance lever."""
+            if opt_state.get("applied"):
+                optimizer.revert_last()
+                opt_state["applied"] = False
+            store.transition(task.task_id, "QUARANTINED", error=error)
+            return {"status": "QUARANTINED", "task_id": task.task_id, "stage": stage}
+
+        # Measurement-driven optimization happens before the build so the candidate
+        # build/test stages validate the tuned configuration. No measurements, no action.
+        metrics_file = state_dir / "v1000_candidate_metrics.json"
+        if metrics_file.exists():
+            optimization = optimizer.optimize(metrics_file)
+            opt_state["applied"] = bool(optimization.get("applied"))
+            opt_state["status"] = optimization["status"]
+            if optimization.get("applied"):
+                reporter.record_event(
+                    "PERF_OPTIMIZATION",
+                    {"levers": [item["lever_id"] for item in optimization["applied"]]},
+                )
+
         if task.task_type == "DISCOVER":
             try:
                 proposals = future_eng.discover_proactive_candidates(scan)
             except Exception as exc:  # noqa: BLE001 - any failure must quarantine, not crash the daemon
-                store.transition(task.task_id, "QUARANTINED", error=f"Feature discovery failed: {exc}")
-                return {"status": "QUARANTINED", "task_id": task.task_id}
+                return abandon("DISCOVER", f"Feature discovery failed: {exc}")
             for proposal in proposals:
                 reporter.record_event("FEATURE_DISCOVERED", {"title": proposal.title})
                 store.enqueue(proposal.proposal_id, proposal.title, task_type="FEATURE", priority=40)
         elif task.task_type == "FEATURE":
             proposal = future_eng.find_proposal(task.task_id)
             if proposal is None:
-                store.transition(task.task_id, "QUARANTINED", error="Feature proposal record is missing")
-                return {"status": "QUARANTINED", "task_id": task.task_id}
+                return abandon("FEATURE", "Feature proposal record is missing")
             try:
                 diff_text = future_eng.implement_feature(proposal, scan)
             except Exception as exc:  # noqa: BLE001
-                store.transition(task.task_id, "QUARANTINED", error=f"Feature implementation failed: {exc}")
-                return {"status": "QUARANTINED", "task_id": task.task_id}
+                return abandon("FEATURE", f"Feature implementation failed: {exc}")
             applied, reason = repair_eng.apply_unified_diff(diff_text)
             if not applied:
-                store.transition(task.task_id, "QUARANTINED", error=f"Feature diff rejected: {reason}")
-                return {"status": "QUARANTINED", "task_id": task.task_id}
+                return abandon("FEATURE", f"Feature diff rejected: {reason}")
             reporter.record_event("FEATURE_TESTING", {"title": proposal.title})
 
         store.transition(task.task_id, "BUILDING")
         if not _ensure_green(store, reporter, repair_eng, task, base_sha, GRADLE_BUILD_CMD, "BUILDING"):
-            return {"status": "QUARANTINED", "task_id": task.task_id, "stage": "BUILDING"}
+            return abandon("BUILDING", "Build remained red after bounded repair attempts")
 
         store.transition(task.task_id, "TESTING")
         if not _ensure_green(store, reporter, repair_eng, task, base_sha, GRADLE_TEST_CMD, "TESTING"):
-            return {"status": "QUARANTINED", "task_id": task.task_id, "stage": "TESTING"}
+            return abandon("TESTING", "Tests remained red after bounded repair attempts")
 
         store.transition(task.task_id, "VALIDATING")
         changed = release_mgr.changed_files_since(base_sha)
@@ -348,20 +397,17 @@ def run_single_cycle(repo_root: Path, state_dir: Path, lock_path: Path) -> Dict[
         if not sec_result["passed"]:
             reporter.record_event("SECURITY_FINDING", {"violations": sec_result["violations"]})
             release_mgr.rollback_candidate_commit(base_sha)
-            store.transition(task.task_id, "QUARANTINED", error=str(sec_result["violations"]))
-            return {"status": "QUARANTINED", "task_id": task.task_id, "stage": "SECURITY"}
+            return abandon("SECURITY", str(sec_result["violations"]))
 
         candidate_metrics = state_dir / "v1000_candidate_metrics.json"
         if candidate_metrics.exists():
             perf = perf_gate.evaluate_measurement_files(candidate_metrics)
             if not perf["accepted"]:
                 release_mgr.rollback_candidate_commit(base_sha)
-                store.transition(
-                    task.task_id,
-                    "QUARANTINED",
-                    error=f"Performance gate {perf['status']}: {perf['regressions']}",
+                return abandon(
+                    "PERFORMANCE",
+                    f"Performance gate {perf['status']}: {perf['regressions']}",
                 )
-                return {"status": "QUARANTINED", "task_id": task.task_id, "stage": "PERFORMANCE"}
 
         candidate_sha = release_mgr.commit_candidate_atomically(task.task_id, task.title)
         reporter.record_event("CANDIDATE_COMMITTED", {"task_id": task.task_id, "commit_sha": candidate_sha})
@@ -408,6 +454,8 @@ def main() -> None:
     parser.add_argument("--lock-path", default=os.environ.get("EVO_LOCK_PATH", "/tmp/jarvis-evo.lock"))
     parser.add_argument("--daemon", action="store_true")
     parser.add_argument("--interval", type=int, default=120)
+    parser.add_argument("--jitter", type=int, default=20)
+    parser.add_argument("--max-cycles", type=int, default=None)
     args = parser.parse_args()
 
     repo_root = Path(args.repo_root).resolve()
@@ -415,14 +463,18 @@ def main() -> None:
     lock_path = Path(args.lock_path).resolve()
 
     if args.daemon:
-        while True:
-            try:
-                result = run_single_cycle(repo_root=repo_root, state_dir=state_dir, lock_path=lock_path)
-                print(json.dumps(result), flush=True)
-            except Exception:  # noqa: BLE001 - the daemon must survive a failing cycle
-                traceback.print_exc()
-                print("supervisor cycle failed; retrying after interval", file=sys.stderr, flush=True)
-            time.sleep(max(15, args.interval))
+        from tools.evo.scheduler import AutonomousScheduler
+
+        scheduler = AutonomousScheduler(
+            repo_root=repo_root,
+            state_dir=state_dir,
+            lock_path=lock_path,
+            interval_sec=args.interval,
+            jitter_sec=args.jitter,
+            max_cycles=args.max_cycles,
+        )
+        for cycle_result in scheduler.run():
+            print(json.dumps(cycle_result), flush=True)
     else:
         print(json.dumps(run_single_cycle(repo_root=repo_root, state_dir=state_dir, lock_path=lock_path)))
 

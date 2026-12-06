@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -83,6 +85,30 @@ class GeminiCodingAdapter:
 
         raise RuntimeError(f"All configured Gemini coding models failed: {last_err}")
 
+    def probe_live(self) -> Dict[str, object]:
+        """Perform one real, minimal API call to prove credentials and routing work.
+
+        Returns structured status; never includes the key or raw error bodies.
+        """
+        if not self.api_key:
+            return {"live": False, "status": "NO_CREDENTIALS", "detail": "GEMINI_API_KEY is not set."}
+        try:
+            response = self.generate(
+                system_instruction="Reply with the single word OK.",
+                user_prompt="ping",
+                temperature=0.0,
+                max_output_tokens=8,
+            )
+        except (RuntimeError, urllib.error.URLError, urllib.error.HTTPError) as exc:
+            return {"live": False, "status": "PROBE_FAILED", "detail": type(exc).__name__}
+        return {
+            "live": True,
+            "status": "LIVE_OK",
+            "model_used": response.model_used,
+            "latency_ms": response.latency_ms,
+            "prompt_tokens": response.prompt_tokens,
+        }
+
     def _call_model(
         self,
         model_name: str,
@@ -137,3 +163,24 @@ class GeminiCodingAdapter:
             candidate_tokens=int(usage.get("candidatesTokenCount", 0)),
             latency_ms=round(latency_ms, 2),
         )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="JARVIS V1000 Live Gemini Coding Adapter Probe")
+    parser.add_argument("--probe", action="store_true", help="Perform one real minimal generation call")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+
+    if not args.probe:
+        parser.error("nothing to do; pass --probe")
+
+    adapter = GeminiCodingAdapter()
+    result = adapter.probe_live()
+    print(json.dumps(result, indent=2))
+    if not result.get("live"):
+        # Exit 2 separates "credentials not configured" from a genuine API failure.
+        sys.exit(2 if result.get("status") == "NO_CREDENTIALS" else 1)
+
+
+if __name__ == "__main__":
+    main()

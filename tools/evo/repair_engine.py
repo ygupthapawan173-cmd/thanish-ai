@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -73,10 +75,11 @@ class AutonomousRepairEngine:
             target_file = fm.group(1)
             target_line = int(fm.group(2))
 
+        gradle = self.gradle_command()
         repro_cmd = (
-            "./gradlew testDebugUnitTest --stacktrace"
+            f"{' '.join(gradle)} testDebugUnitTest --stacktrace"
             if category.startswith("KOTLIN_") or category in {"COROUTINE_LIFECYCLE", "CONCURRENCY_LEAK"}
-            else "./gradlew assembleDebug testDebugUnitTest --stacktrace"
+            else f"{' '.join(gradle)} assembleDebug testDebugUnitTest --stacktrace"
         )
         excerpt = "\n".join(clean_log.splitlines()[-80:])
         return FailureDiagnosis(
@@ -87,6 +90,14 @@ class AutonomousRepairEngine:
             reproduction_cmd=repro_cmd,
             sanitized_excerpt=excerpt,
         )
+
+    def gradle_command(self) -> List[str]:
+        """Use the repository wrapper when present, otherwise the installed Gradle."""
+        wrapper = self.repo_root / "gradlew"
+        if wrapper.is_file() and os.access(wrapper, os.X_OK):
+            return ["./gradlew"]
+        on_path = shutil.which("gradle")
+        return [on_path] if on_path else ["gradle"]
 
     @staticmethod
     def validate_unified_diff(diff_text: str) -> Optional[str]:
@@ -166,7 +177,9 @@ class AutonomousRepairEngine:
             self.intelligence.record_outcome(signature, reason, verified_green=False, commit_sha=commit_sha)
             return {"repaired": False, "stage": stage, "reason": reason, "diagnosis": diag.category}
 
-        rc, build_out = self.run_command(["./gradlew", "assembleDebug", "testDebugUnitTest", "--stacktrace"])
+        rc, build_out = self.run_command(
+            [*self.gradle_command(), "assembleDebug", "testDebugUnitTest", "--no-daemon", "--stacktrace"]
+        )
         if rc != 0:
             subprocess.run(["git", "checkout", "--", "."], cwd=self.repo_root, check=False)
             subprocess.run(["git", "clean", "-fd", "app/src"], cwd=self.repo_root, check=False)

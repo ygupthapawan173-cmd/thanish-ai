@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - v113-autonomous-evolution
+  schedule:
+    # 03:30 UTC == 09:00 IST, the daily Telugu reporting window.
+    - cron: "30 3 * * *"
   workflow_dispatch:
     inputs:
       task_id:
@@ -89,6 +92,64 @@ jobs:
 
       - name: Run Stage-Specific Evolution Unit Tests
         run: python3 -m unittest discover -s ci -p 'test_evo_*.py' -v
+
+      - name: Live Gemini Coding Adapter Probe (optional)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GEMINI_API_KEY}" ]; then
+            echo "::notice::GEMINI_API_KEY is not configured; live repair/feature generation remains credential-blocked."
+            exit 0
+          fi
+          python3 -m tools.evo.ai_adapter --probe
+
+  daily-telugu-report:
+    name: Daily Telugu Report (09:00 IST)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Candidate Commit
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Restore Evolution Memory
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/evo-state
+          key: evo-report-state-${{ github.run_id }}
+          restore-keys: |
+            evo-report-state-
+
+      - name: Emit Telugu Report Payload
+        run: |
+          set -euo pipefail
+          python3 -m tools.evo.daily_telugu_report \
+            --state-dir "$RUNNER_TEMP/evo-state" \
+            --emit --force \
+            --json-out "$RUNNER_TEMP/telugu_report.json"
+          python3 - <<'PY'
+          import json, os
+          payload = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "telugu_report.json"), encoding="utf-8"))
+          assert payload["spoken_telugu_text"].strip(), "empty Telugu text"
+          assert payload["voice_route"] == "JARVIS_V1000_VERIFIED_TTS_PIPELINE"
+          print("report_date_ist=", payload["date_ist"], "chars=", len(payload["spoken_telugu_text"]))
+          PY
+
+      - name: Upload Daily Report Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-daily-telugu-report-${{ github.run_id }}
+          path: ${{ runner.temp }}/telugu_report.json
+          retention-days: 14
+          if-no-files-found: error
 
   build-and-unit-test:
     name: Build Candidate APK & Run Unit Tests
