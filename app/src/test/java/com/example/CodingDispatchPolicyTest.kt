@@ -70,6 +70,14 @@ class CodingDispatchPolicyTest {
         assertTrue(CodingDispatchPolicy.summary(review, true).contains("no code changed"))
     }
 
+    @Test fun trackedRunMustMatchWorkflowBranchAndId() {
+        val good = snapshot().copy(workflowPath = ".github/workflows/autonomous-self-upgrade.yml")
+        assertTrue(CodingDispatchPolicy.matchesTrackedWorkflow(good, good.runId))
+        assertFalse(CodingDispatchPolicy.matchesTrackedWorkflow(good, good.runId + 1))
+        assertFalse(CodingDispatchPolicy.matchesTrackedWorkflow(good.copy(workflowPath = ".github/workflows/build-apk.yml"), good.runId))
+        assertFalse(CodingDispatchPolicy.matchesTrackedWorkflow(good.copy(branch = "main"), good.runId))
+    }
+
     @Test fun wrongBranchOrEventIsNeverVerified() {
         val foreign = snapshot().copy(branch = "main")
         assertEquals(CodingRunPhase.UNKNOWN, CodingDispatchPolicy.phaseOf(foreign, false))

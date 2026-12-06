@@ -34,6 +34,38 @@ object CodingRequestPolicy {
     private val teluguGeneration = Regex("(రాయి|రాయండి|రాయాలి|రాసి|సృష్టించు|సృష్టించండి|మార్చు|మార్చండి|ఫిక్స్|బాగుచేయి|ఇంప్లిమెంట్|జనరేట్)")
     private val teluguSubject = Regex("(కోడ్|కోడింగ్|ఫంక్షన్|ప్రోగ్రామ్|బగ్|టెస్ట్|క్లాస్|మాడ్యూల్|స్క్రిప్ట్)")
 
+    enum class SelfCodingAction { SUBMIT, STATUS, CANCEL }
+
+    /** Only an explicit current user command may authorize a repository proposal. */
+    fun selfCodingAction(raw: String): SelfCodingAction? {
+        if (!SmartActionPolicy.permits(raw)) return null
+        val q = com.example.voice.HandsFreeWakePolicy.commandAfterWake(raw)
+            .lowercase(java.util.Locale.ROOT)
+            .replace(Regex("^(?:jarvis|friday|జార్విస్|ఫ్రైడే)[,:\\s]+"), "")
+            .trim().trimEnd('.', '!', '?').trim()
+            .removePrefix("please ").removeSuffix(" please")
+            .replace(Regex("\\s+"), " ")
+        if (q in setOf("self coding status", "coding task status", "self repair status",
+                "సెల్ఫ్ కోడింగ్ స్టేటస్", "కోడింగ్ టాస్క్ స్టేటస్")) return SelfCodingAction.STATUS
+        if (q in setOf("cancel self coding", "cancel coding task", "stop self coding",
+                "సెల్ఫ్ కోడింగ్ ఆపు", "కోడింగ్ టాస్క్ ఆపు", "సెల్ఫ్ కోడింగ్ క్యాన్సిల్ చేయి")) return SelfCodingAction.CANCEL
+        if (q in setOf("self coding", "self-coding", "start self coding", "self coding చేయి", "self coding చెయ్", "self repair",
+                "repair yourself", "repair your code", "fix your own code", "fix your code",
+                "self upgrade code", "automatic bug repair", "auto repair your code",
+                "సెల్ఫ్ కోడింగ్", "సెల్ఫ్ కోడింగ్ చేయి", "సెల్ఫ్ రిపేర్", "సెల్ఫ్ రిపేర్ చేయి",
+                "కోడ్ ఫిక్స్ చేయి", "నీ కోడ్ ఫిక్స్ చేసుకో", "నిన్ను నువ్వు ఫిక్స్ చేసుకో"))
+            return SelfCodingAction.SUBMIT
+        if (q.startsWith("self coding:") || q.startsWith("self repair:") ||
+            q.startsWith("సెల్ఫ్ కోడింగ్:") || q.startsWith("సెల్ఫ్ రిపేర్:"))
+            return SelfCodingAction.SUBMIT
+        if (q.startsWith("what ") || q.startsWith("can you ") || q.startsWith("do you ") ||
+            q.startsWith("explain ") || q.startsWith("how ") || q.endsWith("?")) return null
+        val own = listOf("your code", "your own code", "your source", "your own source",
+            "your repository", "your codebase", "నీ కోడ్", "నీ సొంత కోడ్", "నీ సోర్స్",
+            "నీ రిపోజిటరీ", "నీ బగ్", "నీ code", "నీ app", "your app").any { q.contains(it) }
+        return if (own && isCodingRequest(q)) SelfCodingAction.SUBMIT else null
+    }
+
     fun isCodingRequest(raw: String): Boolean {
         val text = raw.trim()
         if (text.isEmpty()) return false
@@ -42,12 +74,13 @@ object CodingRequestPolicy {
         val scanned = if (text.length <= 100_000) text
             else text.take(50_000) + " " + text.takeLast(50_000)
         val lower = scanned.lowercase(java.util.Locale.ROOT).replace(Regex("\\s+"), " ")
-        // Release/update and read-only source review have their own verified routes.
-        if (releaseOrReview.containsMatchIn(lower)) return false
+        // A mixed review-and-repair request must not bypass the engineering route.
         if (explicitCoding.containsMatchIn(lower)) return true
-        if (teluguGeneration.containsMatchIn(lower) && teluguSubject.containsMatchIn(lower)) return true
-        if (codeFence.containsMatchIn(lower) && generationVerb.containsMatchIn(lower)) return true
-        return generationVerb.containsMatchIn(lower) && codeSubject.containsMatchIn(lower)
+        val generates = generationVerb.containsMatchIn(lower) || teluguGeneration.containsMatchIn(lower)
+        val subject = codeSubject.containsMatchIn(lower) || teluguSubject.containsMatchIn(lower)
+        if (generates && (subject || codeFence.containsMatchIn(lower))) return true
+        if (releaseOrReview.containsMatchIn(lower)) return false
+        return false
     }
 
     fun refusal(languageTag: String): String =

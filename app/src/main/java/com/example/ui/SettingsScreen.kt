@@ -955,6 +955,17 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
     var evolutionSource by remember { mutableStateOf("") }
     var failedRunId by remember { mutableStateOf("") }
     var evolutionBusy by remember { mutableStateOf(false) }
+    // Persist only after an explicit opt-in. A paste does not require a manual coding task first.
+    LaunchedEffect(evolutionToken, rememberEvolutionToken, evolutionBusy) {
+        val token = evolutionToken.trim()
+        if (rememberEvolutionToken && !evolutionBusy &&
+            com.example.data.OmegaSettings.validEvolutionToken(token) &&
+            token != uiState.settings.evolutionActionsToken) {
+            delay(600L)
+            runCatching { viewModel.updateSettings { it.copy(evolutionActionsToken = token) } }
+                .onFailure { workflowNotice = "Could not store Actions token securely." }
+        }
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.fillMaxWidth().omegaGlassCard(22.dp).padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Installed version", color = OmegaColors.MutedSlate, fontSize = 12.sp)
@@ -985,10 +996,10 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
                 color = OmegaColors.MutedSlate, fontSize = 11.sp)
             Text("Owner-reviewed Evolution CI: baseline QA or approved candidate patches. Core voice, signing and build files stay locked.",
                 color = OmegaColors.MutedSlate, fontSize = 12.sp)
-            Text("AI repair: configure a dedicated free GitHub Gemini or LLM Gateway secret. Select the correct branch in Evolution CI; enter failed_run_id to diagnose or proposal_task for an approved offline utility correction. Eligible transient failures can retry once. Utility proposals and read-only reviews use up to three bounded model requests. Torch reviews include related tracked source excerpts when available. Provider readiness and HTTP status appear in the Evolution CI job summary. Review the patch receipt before separate compilation, verification and publishing. FRIDAY branch builds are isolated QA APKs; signed releases remain separate.",
+            Text("AI repair uses the free coding network on V1000. Configure authorized free providers in GitHub Actions. The current runner supports approved offline utility repairs and bounded read-only source reviews. Review and verification are required before publishing.",
                 color = OmegaColors.MutedSlate, fontSize = 11.sp)
             Text("DIRECT EVOLUTION REQUEST • owner-reviewed proposal", color = OmegaColors.NeonCyan, fontSize = 12.sp)
-            Text("Use a repository-scoped owner GitHub token with Actions write access. Optional encrypted storage is separate from release credentials. GitHub uses repository secrets GEMINI_FREE_API_KEY or LLM_GATEWAY_API_KEY. Proposals do not apply or publish code. Do not enter private logs or secrets.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+            Text("Use a repository-scoped owner GitHub token with Actions write access. Optional encrypted storage is separate from release credentials. GitHub uses the authorized free coding provider credentials configured on the runner. Enable encrypted Remember Actions token to authorize explicit voice coding requests. Proposals do not apply or publish code. Do not enter private logs or secrets.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
             OutlinedTextField(value = evolutionToken,
                 onValueChange = { evolutionToken = it.take(512) },
                 label = { Text(if (uiState.settings.evolutionActionsToken.isBlank()) "GitHub Actions token" else "New token (blank uses saved)") }, singleLine = true,
@@ -1022,8 +1033,9 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
                 workflowNotice = "Submitting owner request…"
                 evolutionScope.launch {
                     try {
-                        workflowNotice = viewModel.requestEvolutionProposal(token, task, source)
-                        if (persistToken && workflowNotice.startsWith("Evolution request accepted") && rememberEvolutionToken) {
+                        val outcome = viewModel.requestEvolutionProposalResult(token, task, source)
+                        workflowNotice = outcome.getOrElse { it.message ?: "Coding task was not submitted." }
+                        if (persistToken && outcome.isSuccess && rememberEvolutionToken) {
                             runCatching { viewModel.updateSettings { it.copy(evolutionActionsToken = token) } }
                                 .onFailure { workflowNotice += " Secure token storage failed." }
                         }
@@ -1036,6 +1048,7 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
                 Text(if (evolutionBusy) "SUBMITTING…" else if (evolutionSource.isBlank()) "REQUEST UTILITY PATCH PROPOSAL" else "REQUEST READ-ONLY SOURCE REVIEW")
             }
             Text("TRACKED CLOUD CODING TASK", color = OmegaColors.NeonCyan, fontSize = 12.sp)
+            Text("Voice: Self coding: [bug], coding task status, cancel coding task. Unlock your device before issuing these commands.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
             Text(viewModel.trackedCodingTaskSummary(), color = OmegaColors.IceWhite, fontSize = 12.sp)
             Text("Status is read back from GitHub. A verified run means compile and unit tests passed and the review artifact exists; nothing is applied or installed on this device.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
             androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
