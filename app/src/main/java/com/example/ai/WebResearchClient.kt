@@ -337,10 +337,10 @@ internal class WebResearchClient(private val context: Context? = null) {
     }
 
     suspend fun searchKeyless(query: String, allowUnlinkedSnippets: Boolean = false, originalQuery: String = query, multiSource: Boolean = false): Result<WebResearchResult> = withContext(Dispatchers.IO) {
-        val cleanQuery = com.example.security.DiagnosticRedaction.clean(query.trim().take(400))
-        if (cleanQuery.isBlank() || cleanQuery.contains("[REDACTED]")) return@withContext Result.failure(IOException("Empty or private search query"))
-        val original = com.example.security.DiagnosticRedaction.clean(originalQuery.trim().take(400))
-            .takeUnless { it.contains("[REDACTED]") }.orEmpty()
+        if (!safeSearchPair(query, originalQuery))
+            return@withContext Result.failure(IOException("Private, oversized or opted-out search query"))
+        val cleanQuery = query.trim()
+        val original = originalQuery.trim()
         val key = java.security.MessageDigest.getInstance("SHA-256")
             .digest((cleanQuery + "|" + original + "|" + allowUnlinkedSnippets + "|" + multiSource).toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
         val now = android.os.SystemClock.elapsedRealtime()
@@ -499,6 +499,14 @@ internal class WebResearchClient(private val context: Context? = null) {
                 url.username.isEmpty() && url.password.isEmpty() && url.encodedPath == "/search"
         }
 
+        // Validate both the original voice/text input and its normalized rewrite.
+        // Never truncate private or oversized input into an apparently public query.
+        internal fun safeSearchPair(query: String, original: String): Boolean =
+            listOf(query.trim(), original.trim()).all {
+                SmartAiTaskRouter.safeAutomaticVoiceSearch(it) &&
+                    com.example.security.DiagnosticRedaction.clean(it) == it
+            }
+
         /** Bounded RSS parser. No DTD/entity declarations or external entity fetches. */
         internal fun parseNewsRss(xml: String): List<WebSourceReference> {
             require(xml.length <= 512 * 1024)
@@ -507,16 +515,28 @@ internal class WebResearchClient(private val context: Context? = null) {
             factory.isExpandEntityReferences = false
             val builder = factory.newDocumentBuilder()
             builder.setEntityResolver { _, _ -> org.xml.sax.InputSource(java.io.StringReader("")) }
-            val root = builder.parse(org.xml.sax.InputSource(java.io.StringReader(xml)))
-            val items = root.getElementsByTagName("item")
+            val root = builder.parse(org.xml.sax.InputSource(java.io.StringReader(xml))).documentElement
+            require(root.tagName == "rss") { "Invalid Google News RSS response" }
+            fun children(parent: org.w3c.dom.Element, tag: String): List<org.w3c.dom.Element> {
+                val result = mutableListOf<org.w3c.dom.Element>()
+                val nodes = parent.childNodes
+                for (i in 0 until nodes.length) {
+                    val child = nodes.item(i) as? org.w3c.dom.Element ?: continue
+                    if (child.tagName == tag) result.add(child)
+                }
+                return result
+            }
+            val channel = children(root, "channel").singleOrNull()
+                ?: throw IOException("Invalid Google News RSS channel")
+            val items = children(channel, "item").take(12)
             val out = mutableListOf<WebSourceReference>()
-            for (index in 0 until minOf(items.length, 6)) {
-                val item = items.item(index) as? org.w3c.dom.Element ?: continue
-                fun field(tag: String): String = item.getElementsByTagName(tag).item(0)?.textContent.orEmpty()
+            for (item in items) {
+                fun field(tag: String): String = children(item, tag).singleOrNull()?.textContent.orEmpty()
                 val title = searchPlain(field("title")).take(180)
                 val link = field("link").trim().toHttpUrlOrNull() ?: continue
                 if (!link.isHttps || link.username.isNotEmpty() || link.password.isNotEmpty() ||
-                    link.host != "news.google.com" || !link.encodedPath.startsWith("/rss/articles/")) continue
+                    link.host != "news.google.com" || link.port != 443 || link.fragment != null ||
+                    !Regex("""/rss/articles/[A-Za-z0-9_-]{1,2048}""").matches(link.encodedPath)) continue
                 if (title.isBlank()) continue
                 val publisher = searchPlain(field("source")).take(100)
                 val date = searchPlain(field("pubDate")).take(80)
@@ -946,6 +966,10 @@ internal class WebResearchClient(private val context: Context? = null) {
                 message.contains("token limit", true) -> "Search output token limit reached"
                 message.contains("No eligible", true) -> "No eligible search model or authorized provider"
                 message.contains("cooldown", true) || message.contains("cooling down", true) -> "Search models cooling down"
+                message.contains("Invalid Google News RSS", true) || error is org.xml.sax.SAXException ->
+                    "Google News RSS returned an invalid or non-feed response"
+                message.contains("Private, oversized or opted-out search query", true) ->
+                    "Public search blocked by query privacy policy"
                 message.contains("empty", true) -> "Provider returned empty search response"
                 error is java.net.SocketTimeoutException || error is java.io.InterruptedIOException -> "Search connection timed out"
                 else -> "Search request failed; check connection and provider permissions"

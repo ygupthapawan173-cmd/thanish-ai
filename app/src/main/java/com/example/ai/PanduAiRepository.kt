@@ -1309,7 +1309,12 @@ class PanduAiRepository(
         val evidence = builtIn.getOrNull()
         if (evidence != null && evidence.sources.isNotEmpty() &&
             (s.zeroQuotaWebSearch || evidence.evidenceSufficient)) {
-            MasterIntelligenceCore.recordSuccess(EngineId.INTERNET_SEARCH, searchElapsed, "Keyless excerpts retrieved; factual agreement unverified")
+            if (evidence.evidenceSufficient) {
+                MasterIntelligenceCore.recordSuccess(EngineId.INTERNET_SEARCH, searchElapsed, "Keyless excerpts retrieved; factual agreement unverified")
+            } else {
+                MasterIntelligenceCore.recordFailure(EngineId.INTERNET_SEARCH,
+                    "Indexed excerpts retrieved; sufficient live evidence unavailable", searchElapsed)
+            }
             if (cacheKey != null && evidence.evidenceSufficient && evidence.sources.isNotEmpty() &&
                 evidence.answerText.isNotBlank() && evidence.answerText.length <= 8000 &&
                 com.example.security.DiagnosticRedaction.clean(evidence.answerText) == evidence.answerText &&

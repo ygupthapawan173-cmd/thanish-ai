@@ -577,6 +577,35 @@ class V110MasterIntelligenceTest {
         assertTrue(runCatching { WebResearchClient.parseNewsRss("<!DOCTYPE rss><rss/>") }.isFailure)
     }
 
+    @Test fun rssRejectsNonFeedNestedItemsAndUnsafeCitationUrls() {
+        val link = "https://news.google.com/rss/articles/test"
+        val item = "<item><title>Headline</title><link>$link</link></item>"
+        assertTrue(runCatching { WebResearchClient.parseNewsRss("<html>$item</html>") }.isFailure)
+        assertTrue(runCatching { WebResearchClient.parseNewsRss("<rss/>") }.isFailure)
+        assertTrue(WebResearchClient.parseNewsRss("<rss><channel><wrapper>$item</wrapper></channel></rss>").isEmpty())
+        for (unsafe in listOf(
+            "https://news.google.com:444/rss/articles/test",
+            "https://news.google.com/rss/articles/test#fragment",
+            "https://news.google.com/rss/articles/",
+            "https://news.google.com/rss/articles/test/extra",
+            "https://other.example/rss/articles/test"
+        )) {
+            val xml = "<rss><channel>" + item.replace(link, unsafe) + "</channel></rss>"
+            assertTrue(unsafe, WebResearchClient.parseNewsRss(xml).isEmpty())
+        }
+        assertEquals(1, WebResearchClient.parseNewsRss("<rss><channel>$item$item</channel></rss>").size)
+        assertEquals("Google News RSS returned an invalid or non-feed response",
+            WebResearchClient.searchFailureDetail(java.io.IOException("Invalid Google News RSS channel")))
+    }
+
+    @Test fun normalizedSearchCannotHideOriginalPrivateOrOversizedRequest() {
+        assertTrue(WebResearchClient.safeSearchPair("gold price today", "gold price today"))
+        assertFalse(WebResearchClient.safeSearchPair("gold price today", "my bank account"))
+        assertFalse(WebResearchClient.safeSearchPair("weather today", "do not search weather today"))
+        assertFalse(WebResearchClient.safeSearchPair("weather today", "weather ".repeat(100)))
+        assertFalse(WebResearchClient.safeSearchPair("my contacts", "weather today"))
+    }
+
     @Test fun independentReviewIsBoundedAndRejectsUncertainOrMalformedOutput() {
         val p = com.example.ai.GeminiModelSelectionPolicy
         assertEquals("original", p.parseDeepReview("""{"verdict":"agree"}""", "original"))
