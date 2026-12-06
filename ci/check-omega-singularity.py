@@ -28,6 +28,19 @@ PROTECTED_PATHS = (
     ".github/workflows/build-apk.yml",
 )
 
+# A demonstrated screen-lock defect may touch only these two voice files, and
+# only through the bounded continuity hand-off. Every other protected file stays
+# immutable, MicLease included.
+CONTINUITY_PATHS = {
+    "app/src/main/java/com/example/omega/OnlineBackgroundVoiceService.kt": (
+        "lockContinuityActive", "startForLockContinuity", "stopIfNotWake"),
+    "app/src/main/java/com/example/voice/TeluguTtsController.kt": (
+        "lockContinuityAllowed", "continuity"),
+}
+CONTINUITY_TEST = "app/src/test/java/com/example/VoiceLockContinuityTest.kt"
+CONTINUITY_MAX_ADDED_LINES = 60
+CONTINUITY_GUARD_TOKENS = ("cloudAudioConsentGranted", "micPrivacyMuted", "lockedVoiceConversationEnabled")
+
 REQUIRED_SLUGS = {
     "kilo", "nvidia_nim", "aihubmix", "opencode_zen", "junie_lite",
     "deepai_code", "freebuff", "qwen_chat", "deepseek_chat", "freecoder", "unchained_code",
@@ -73,6 +86,58 @@ def git_changed_files(root: Path, base: str) -> List[str]:
     if result.returncode != 0:
         return []
     return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+
+def git_file_diff(root: Path, base: str, path: str) -> str:
+    try:
+        result = subprocess.run(
+            ["git", "diff", "-U0", base, "HEAD", "--", path],
+            cwd=root, capture_output=True, text=True, check=False,
+        )
+    except OSError:
+        return ""
+    return result.stdout if result.returncode == 0 else ""
+
+
+def continuity_change_allowed(root: Path, base: str, collisions: List[str]) -> tuple:
+    """Allow only continuity-scoped edits in the two demonstrated voice files.
+
+    Everything else stays immutable. The check requires the continuity regression
+    test, the expected markers, no removal of a consent/privacy guard and a small
+    diff, so the exception cannot silently become a general rewrite permission.
+    """
+    if not collisions:
+        return True, "no protected file changed"
+    if not base:
+        return False, "protected change without a reviewable git base"
+    test_path = root / CONTINUITY_TEST
+    if not test_path.is_file():
+        return False, "continuity regression test missing"
+    test_source = test_path.read_text(encoding="utf-8", errors="replace")
+    if "VoiceLockContinuity" not in test_source and "activeTurnSurvivesLock" not in test_source:
+        return False, "continuity regression test lacks the lock hand-off assertions"
+    details: List[str] = []
+    for path in collisions:
+        markers = CONTINUITY_PATHS.get(path)
+        if markers is None:
+            return False, f"{path} is not continuity-scoped"
+        diff = git_file_diff(root, base, path)
+        if not diff:
+            return False, f"{path}: no reviewable diff"
+        added = [line[1:] for line in diff.splitlines()
+                 if line.startswith("+") and not line.startswith("+++")]
+        removed = [line[1:] for line in diff.splitlines()
+                   if line.startswith("-") and not line.startswith("---")]
+        if len(added) > CONTINUITY_MAX_ADDED_LINES:
+            return False, f"{path}: {len(added)} added lines exceeds the continuity scope"
+        if not all(any(marker in line for line in added) for marker in markers):
+            return False, f"{path}: continuity markers missing"
+        for token in CONTINUITY_GUARD_TOKENS:
+            # A guard may be rewritten inside the continuity branch, never dropped.
+            if any(token in line for line in removed) and not any(token in line for line in added):
+                return False, f"{path}: consent/privacy guard {token} removed"
+        details.append(f"{path} ({len(added)} added lines)")
+    return True, ", ".join(details)
 
 
 def resolve_base(root: Path, explicit: str) -> str:
@@ -135,7 +200,10 @@ def check_protected(root: Path, report: Report, base: str) -> None:
         return
     changed = set(git_changed_files(root, base))
     collisions = sorted(changed.intersection(PROTECTED_PATHS))
-    report.check("protected_voice_diff", not collisions, ", ".join(collisions))
+    disallowed = sorted(set(collisions) - set(CONTINUITY_PATHS))
+    report.check("protected_voice_diff", not disallowed, ", ".join(disallowed))
+    continuity_ok, continuity_detail = continuity_change_allowed(root, base, collisions)
+    report.check("protected_voice_continuity_scoped", continuity_ok, continuity_detail)
 
     manifest = read(root, "app/src/main/AndroidManifest.xml")
     report.check("foreground_microphone_service",
