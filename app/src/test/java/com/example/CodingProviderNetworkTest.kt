@@ -155,6 +155,21 @@ class CodingProviderNetworkTest {
     }
 
     @Test
+    fun `natural own source commands stay read only and explicit AI reviews dispatch`() {
+        assertTrue(com.example.ai.SelfUpgradeManager.isSourceReviewRequest("నీ కోడ్ ని నువ్వే చూసుకో"))
+        assertTrue(com.example.ai.SelfUpgradeManager.isSourceReviewRequest("nee code chusuko"))
+        assertTrue(com.example.ai.SelfUpgradeManager.isSourceReviewRequest("read your own source code"))
+        assertNull(CodingRequestPolicy.selfCodingAction("నీ కోడ్ ని నువ్వే చూసుకో"))
+        assertFalse(com.example.ai.SelfUpgradeManager.isSourceReviewRequest("నీ కోడ్ చదవద్దు"))
+        assertEquals(CodingRequestPolicy.SelfCodingAction.SUBMIT, CodingRequestPolicy.selfCodingAction("AI review your code"))
+        assertEquals("app/src/main/java/com/example/ai/PanduAiRepository.kt", CodingRequestPolicy.sourceAnalysisTarget("AI review your code"))
+        val path = "app/src/main/java/com/example/ai/SelfUpgradeManager.kt:70"
+        assertEquals(path, CodingRequestPolicy.sourceAnalysisTarget("self code analysis: $path"))
+        assertNull(CodingRequestPolicy.sourceAnalysisTarget("self code analysis: ../../secrets"))
+        assertNull(CodingRequestPolicy.sourceAnalysisTarget("do not AI review your code"))
+    }
+
+    @Test
     fun `coding refusal is localized and never claims Gemini work`() {
         assertTrue(CodingRequestPolicy.refusal("te-IN").contains("Gemini"))
         assertTrue(CodingRequestPolicy.refusal("en-IN").contains("not sent to Gemini"))

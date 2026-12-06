@@ -593,7 +593,7 @@ private fun CodingNetworkSection() {
     Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("FREE CODING NETWORK", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         Text("Shared by JARVIS and FRIDAY", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
-        Text("$configured/${keyedProviders.size} coding credentials ready · Gemini stays conversation-only",
+        Text("$configured/${keyedProviders.size} local coding credentials stored · GitHub runner credentials are separate",
             color = OmegaColors.MutedSlate, fontSize = 12.sp)
         keyedProviders.forEach { provider ->
             androidx.compose.runtime.key(provider.slug) {
@@ -658,7 +658,7 @@ private fun CodingNetworkSection() {
             "Manual only (no verified public API): " + CodingProviderCatalog.manualOnly.joinToString { it.name },
             color = OmegaColors.MutedSlate, fontSize = 11.sp
         )
-        Text("Keys are Keystore-encrypted and never logged. Only proven-free models are eligible; paid fallback is disabled.",
+        Text("Local keys are Keystore-encrypted and never logged. Cloud coding uses repository Actions secrets; local keys are not uploaded. Only proven-free models are eligible; paid fallback is disabled.",
             color = OmegaColors.MutedSlate, fontSize = 11.sp)
     }
 }
@@ -1047,7 +1047,7 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
                 Text(if (evolutionBusy) "SUBMITTING…" else if (evolutionSource.isBlank()) "REQUEST UTILITY PATCH PROPOSAL" else "REQUEST READ-ONLY SOURCE REVIEW")
             }
             Text("TRACKED CLOUD CODING TASK", color = OmegaColors.NeonCyan, fontSize = 12.sp)
-            Text("Voice: Self coding: [bug], coding task status, cancel coding task. Unlock before issuing these commands.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+            Text("Voice: AI review your code (read-only), Self coding: [bug], coding task status, cancel coding task. Unlock before issuing these commands.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
             Text(viewModel.trackedCodingTaskSummary(), color = OmegaColors.IceWhite, fontSize = 12.sp)
             Text("Status is read back from GitHub. A verified run means compile and unit tests passed and the review artifact exists; nothing is applied or installed on this device.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
             androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

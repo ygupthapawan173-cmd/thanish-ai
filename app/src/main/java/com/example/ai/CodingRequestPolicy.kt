@@ -36,8 +36,25 @@ object CodingRequestPolicy {
 
     enum class SelfCodingAction { SUBMIT, STATUS, CANCEL }
 
+    /** Explicit read-only AI analysis uses the existing reviewed workflow, never a write proposal. */
+    internal fun sourceAnalysisTarget(raw: String): String? {
+        if (!SmartActionPolicy.permits(raw)) return null
+        val command = com.example.voice.HandsFreeWakePolicy.commandAfterWake(raw)
+            .replace(Regex("(?i)^(?:jarvis|friday|జార్విస్|ఫ్రైడే)[,:\\s]+"), "")
+            .trim().trimEnd('.', '!', '?').trim()
+        val lower = command.lowercase(java.util.Locale.ROOT)
+        if (lower in setOf("ai review your code", "ai analyze your code", "ai analyse your code",
+                "నీ కోడ్ ఏఐ విశ్లేషణ చేయి", "నీ కోడ్ ai విశ్లేషణ చేయి", "సెల్ఫ్ కోడ్ విశ్లేషణ"))
+            return "app/src/main/java/com/example/ai/PanduAiRepository.kt"
+        val match = Regex("(?i)^(?:self code analysis|ai source review|సెల్ఫ్ కోడ్ విశ్లేషణ)\\s*:\\s*(.+)$")
+            .matchEntire(command) ?: return null
+        val path = match.groupValues[1].trim()
+        return path.takeIf { it.matches(Regex("""app/src/(?:main|test|androidTest)/(?:java|kotlin)/com/example/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.kt(?::[1-9][0-9]{0,5})?""")) }
+    }
+
     fun selfCodingAction(raw: String): SelfCodingAction? {
         if (!SmartActionPolicy.permits(raw)) return null
+        if (sourceAnalysisTarget(raw) != null) return SelfCodingAction.SUBMIT
         val q = com.example.voice.HandsFreeWakePolicy.commandAfterWake(raw)
             .lowercase(java.util.Locale.ROOT)
             .replace(Regex("^(?:jarvis|friday|జార్విస్|ఫ్రైడే)[,:\\s]+"), "")
@@ -52,7 +69,8 @@ object CodingRequestPolicy {
                 "repair yourself", "repair your code", "fix your own code", "fix your code",
                 "self upgrade code", "automatic bug repair", "auto repair your code",
                 "సెల్ఫ్ కోడింగ్", "సెల్ఫ్ కోడింగ్ చేయి", "సెల్ఫ్ రిపేర్", "సెల్ఫ్ రిపేర్ చేయి",
-                "కోడ్ ఫిక్స్ చేయి", "నీ కోడ్ ఫిక్స్ చేసుకో", "నిన్ను నువ్వు ఫిక్స్ చేసుకో"))
+                "కోడ్ ఫిక్స్ చేయి", "నీ కోడ్ ఫిక్స్ చేసుకో", "నీ కోడ్ ని ఫిక్స్ చేసుకో",
+                "నీ కోడింగ్ నువ్వే చేసుకో", "నిన్ను నువ్వు ఫిక్స్ చేసుకో"))
             return SelfCodingAction.SUBMIT
         if (q.startsWith("self coding:") || q.startsWith("self repair:") ||
             q.startsWith("సెల్ఫ్ కోడింగ్:") || q.startsWith("సెల్ఫ్ రిపేర్:"))

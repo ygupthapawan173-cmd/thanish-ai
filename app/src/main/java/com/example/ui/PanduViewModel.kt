@@ -1541,7 +1541,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                 val evolution = async { updater.latestWorkflowStatus(repo, "autonomous-self-upgrade.yml", token) }
                 val qaApk = async { updater.latestWorkflowStatus(repo, "build-apk.yml", token, isolatedQa = true) }
                 val qaEvolution = async { updater.latestWorkflowStatus(repo, "autonomous-self-upgrade.yml", token, isolatedQa = true) }
-                val summary = "V115 APK CI: " + (v115.await() ?: "unavailable") +
+                val summary = "JARVIS V1000 APK CI: " + (v115.await() ?: "unavailable") +
                     " • Evolution CI: " + (evolution.await() ?: "no accessible run") +
                     "\nFRIDAY QA APK (not a signed release): " + (qaApk.await() ?: "unavailable") +
                     "\nFRIDAY Evolution QA (newest first, up to 5 runs): " + (qaEvolution.await() ?: "no accessible run")

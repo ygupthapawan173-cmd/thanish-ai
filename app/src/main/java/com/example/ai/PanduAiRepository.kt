@@ -588,8 +588,13 @@ class PanduAiRepository(
         if (!allowed() || !actionExecutor.foregroundActionAllowed() ||
             settingsProvider().evolutionActionsToken != token) return message(
             "Coding authorization changed; no task dispatched.", "కోడింగ్ అనుమతి మారింది; పని పంపలేదు.")
+        val reviewSource = CodingRequestPolicy.sourceAnalysisTarget(command)
         val result = when (action) {
-            CodingRequestPolicy.SelfCodingAction.SUBMIT -> codingDispatch.submit(token,
+            CodingRequestPolicy.SelfCodingAction.SUBMIT -> if (reviewSource != null) {
+                codingDispatch.submit(token,
+                    "Read-only AI source analysis: identify evidenced defects, cite file and line, suggest minimal corrections and regression tests. Do not modify source.",
+                    reviewSource)
+            } else codingDispatch.submit(token,
                 "Inspect approved JARVIS utility source for a concrete bug matching this request. Propose a minimal correction only with evidence; otherwise abstain. Owner request: " + command, "")
             CodingRequestPolicy.SelfCodingAction.STATUS -> codingDispatch.refresh(token)
             CodingRequestPolicy.SelfCodingAction.CANCEL -> codingDispatch.cancel(token)
@@ -1766,13 +1771,25 @@ class PanduAiRepository(
                 providerUsed = "GitHub read-only source", intelligenceMode = IntelligenceMode.DEEP)
         val diagnostic = SelfUpgradeManager.isDiagnosticReview(command)
         val historicalIssue = if (diagnostic) com.example.security.CrashRecoveryHandler.lastException.value else null
+        var failure = "review deadline exceeded"
         val report = try {
             kotlinx.coroutines.withTimeoutOrNull(30_000L) { SelfUpgradeManager.readOwnSource(command, historicalIssue) }
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { null }
+        catch (e: Exception) {
+            failure = Regex("""^GitHub source HTTP ([1-5][0-9]{2})$""").matchEntire(e.message.orEmpty())
+                ?.let { "GitHub HTTP " + it.groupValues[1] }
+                ?: when (e) {
+                    is java.net.SocketTimeoutException -> "network timeout"
+                    is java.net.UnknownHostException -> "DNS lookup failed"
+                    is java.io.IOException -> "source network or response error"
+                    is IllegalArgumentException -> "source identity or scope validation failed"
+                    else -> "source review failed"
+                }
+            null
+        }
         if (report == null) return reply(if (te)
-            "GitHub సోర్స్ ప్రస్తుతం చదవలేకపోయాను. ఇంటర్నెట్ లేదా GitHub పరిమితి చెక్ చేయండి. కోడ్ చదివానని చెప్పను."
-            else "I could not read the public GitHub source. Check connectivity or GitHub rate limits. No source audit was completed.")
+            "GitHub సోర్స్ చదవడం విఫలమైంది ($failure). సోర్స్ రీడర్ ఉంది; ఈసారి రివ్యూ పూర్తి కాలేదు."
+            else "GitHub source reading failed ($failure). The source reader is available; no source audit was completed this time.")
         val revision = if (report.installed) (if (te) "ఇన్‌స్టాల్ అయిన build సోర్స్" else "Installed build source")
             else if (te) "GitHub branch సోర్స్; ఇన్‌స్టాల్ అయిన APKతో సమానం అని నిర్ధారణ లేదు"
             else "GitHub branch source; not verified as the installed APK revision"
@@ -1807,7 +1824,9 @@ class PanduAiRepository(
         val local = summary + scope + diagnosticSummary + packageSummary + factSummary + "\n" + report.excerpts.joinToString("\n") {
             it.path.substringAfterLast('/') + " — " + it.symbols.take(6).joinToString(", ")
         } + "\n" + (if (te) "ఇది పరిమిత సోర్స్ రీడింగ్ మాత్రమే. AI విశ్లేషణ పూర్తికాలేదు; లోపాలు లేవని నిర్ధారణ కాదు."
-            else "This is bounded source reading only; AI analysis was not completed and no bug-free claim is made.")
+            else "This is bounded source reading only; AI analysis was not completed and no bug-free claim is made.") +
+            "\n" + (if (te) "AI విశ్లేషణ కోసం అన్‌లాక్ చేసి AI review your code అని చెప్పండి; Actions token అవసరం."
+            else "For an authorized read-only AI review, unlock and say AI review your code; an Actions token is required.")
         return reply(local, refs)
     }
 

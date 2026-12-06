@@ -75,12 +75,16 @@ object SelfUpgradeManager {
             "your repository", "your architecture", "your voice", "your latest code", "your installed code",
             "your engines", "your dependencies", "నీ కోడ్", "నీ సొంత కోడ్", "నీ సోర్స్", "నీ లేటెస్ట్ కోడ్", "నీ వాయిస్",
             "నీ ఆర్కిటెక్చర్", "నీ ఇంజిన్లు", "నీ ఇంజిన్స్", "నీ డిపెండెన్సీలు", "నీలో ఎన్ని ఇంజిన్లు",
-            "నీ కోడ్‌బేస్", "నీ కోడ్బేస్", "నీ రిపోజిటరీ", "నీ సోర్స్ కోడ్").any { q.contains(it) }
+            "నీ కోడ్‌బేస్", "నీ కోడ్బేస్", "నీ రిపోజిటరీ", "నీ సోర్స్ కోడ్", "nee code", "nee source",
+            "ni code", "nee kod", "your own app code").any { q.contains(it) }
         val read = listOf("read", "review", "audit", "inspect", "check", "explain", "analyze", "analyse",
             "list", "how", "చదువు", "చదివి", "రీడ్", "చెక్", "పరిశీలించు", "పరిశీలించి", "చెప్పు",
-            "చూడండి", "చూడు", "ఎలా", "సమస్య", "ప్రాబ్లమ్", "ఎన్ని", "వివరించు").any { q.contains(it) }
+            "చూడండి", "చూడు", "చూసుకో", "చూసుకోవాలి", "చూడగలవా", "చదవగలవా",
+            "చదువుకో", "చెక్ చేసుకో", "chusuko", "chusko", "chaduvu", "check chesuko",
+            "ఎలా", "సమస్య", "ప్రాబ్లమ్", "ఎన్ని", "వివరించు").any { q.contains(it) }
         return (own && read) || q in setOf("self code review", "self code audit", "self code reading",
-            "సెల్ఫ్ కోడ్ రివ్యూ", "సెల్ఫ్ కోడ్ ఆడిట్", "detect your bugs", "detect issues in jarvis",
+            "సెల్ఫ్ కోడ్ రివ్యూ", "సెల్ఫ్ కోడ్ ఆడిట్", "నీ సోర్స్ చదువు", "read your own source code",
+            "detect your bugs", "detect issues in jarvis",
             "diagnose your bugs", "diagnose your runtime errors", "నీ సమస్యలు గుర్తించు", "నీ బగ్స్ గుర్తించు",
             "నీ ఎర్రర్స్ చెక్ చేసుకో", "నీ ప్రాబ్లమ్స్ చెక్ చేసుకో")
     }
