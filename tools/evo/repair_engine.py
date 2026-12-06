@@ -6,11 +6,12 @@ import os
 import re
 import shutil
 import subprocess
+import runpy
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from tools.evo.coding_network import CodingNetwork
+from tools.evo.coding_network import CodingNetwork, CodingBlocked, CodingDisabled
 from tools.evo.intelligence_engine import RepoIntelligenceEngine, sanitize_untrusted_text
 
 ERROR_TAXONOMY: List[Tuple[str, re.Pattern[str]]] = [
@@ -34,6 +35,13 @@ FORBIDDEN_DIFF_PATTERNS = [
 ]
 
 FILE_LINE_REGEX = re.compile(r"(app/src/[^\s:]+\.kt):(\d+)")
+# Keep automatic mutation within the same reviewed utility scope as Evolution CI.
+REPAIR_PATHS = frozenset({
+    "app/src/main/java/com/example/ai/FinancialPulseEngine.kt",
+    "app/src/main/java/com/example/ai/OfflineUnitConverter.kt",
+})
+SECRET_LIKE = re.compile(r"AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[0-9A-Za-z]{20,}|github_pat_[0-9A-Za-z_]{20,}|-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----|(?i:bearer\s+[A-Za-z0-9._~+/=-]{12,})")
+UNSAFE_ADDITION = re.compile(r"(?i)\b(?:java\.io|java\.net|java\.nio|kotlin\.io|okhttp3|android\.content|Runtime\.getRuntime|ProcessBuilder|Class\.forName|javaClass|System\.getenv|System\.getProperty|reflect|loadLibrary|exec\s*\(|File\s*\(|URL\s*\(|Socket\s*\()")
 
 
 @dataclass
@@ -59,7 +67,7 @@ class AutonomousRepairEngine:
         self.adapter = adapter or CodingNetwork()
 
     def diagnose(self, raw_log: str) -> FailureDiagnosis:
-        clean_log, _ = sanitize_untrusted_text(raw_log, max_chars=20000)
+        clean_log, _ = sanitize_untrusted_text(SECRET_LIKE.sub("[REDACTED]", raw_log[-20000:]), max_chars=20000)
         category = "UNKNOWN_BUILD_OR_RUNTIME_FAILURE"
         token = "unclassified"
         for cat, pat in ERROR_TAXONOMY:
@@ -102,7 +110,7 @@ class AutonomousRepairEngine:
 
     @staticmethod
     def validate_unified_diff(diff_text: str) -> Optional[str]:
-        if not diff_text.strip() or "--- " not in diff_text or "+++ " not in diff_text:
+        if len(diff_text.encode()) > 30000 or not diff_text.strip() or "--- " not in diff_text or "+++ " not in diff_text:
             return "Model output did not contain a valid unified diff."
         for pat in FORBIDDEN_DIFF_PATTERNS:
             if pat.search(diff_text):
@@ -129,28 +137,66 @@ class AutonomousRepairEngine:
         policy_err = self.validate_unified_diff(diff_text)
         if policy_err:
             return False, policy_err
-        apply_proc = subprocess.run(
-            ["git", "apply", "--whitespace=nowarn", "-"],
-            input=diff_text,
-            cwd=self.repo_root,
-            capture_output=True,
-            text=True,
-        )
-        if apply_proc.returncode != 0:
-            return False, f"git apply failed: {apply_proc.stderr.strip()}"
-        return True, "applied"
+        # Reject additions, deletions, moves, mode changes, binary patches and
+        # arbitrary file paths BEFORE touching the working tree.
+        if re.search(r"(?m)^(?:new file mode|deleted file mode|old mode|new mode|rename |copy |GIT binary patch|Binary files)", diff_text):
+            return False, "Diff rejected: structural modification"
+        if SECRET_LIKE.search(diff_text) or any(UNSAFE_ADDITION.search(line[1:]) for line in diff_text.splitlines() if line.startswith("+") and not line.startswith("+++")):
+            return False, "Diff rejected: sensitive or unsafe addition"
+        try:
+            args = dict(input=diff_text, cwd=self.repo_root, capture_output=True, text=True, timeout=15)
+            stat = subprocess.run(["git", "apply", "--numstat", "-z", "-"], **args)
+            if stat.returncode != 0:
+                return False, "Diff rejected: invalid patch metadata"
+            rows = [row.split("\t", 2) for row in stat.stdout.split("\0") if row]
+            if not rows or any(len(row) != 3 or not row[0].isdigit() or not row[1].isdigit() or row[2] not in REPAIR_PATHS for row in rows):
+                return False, "Diff rejected: outside approved existing utilities"
+            paths = [row[2] for row in rows]
+            if len(paths) != len(set(paths)):
+                return False, "Diff rejected: repeated target"
+            snapshots = {}
+            for rel in paths:
+                target = self.repo_root / rel
+                tracked = subprocess.run(["git", "ls-files", "--stage", "--", rel], cwd=self.repo_root,
+                                         capture_output=True, text=True, timeout=15)
+                if (tracked.returncode != 0 or not tracked.stdout.startswith("100644 ") or
+                        not target.is_file() or target.is_symlink() or target.resolve() != self.repo_root.resolve() / rel):
+                    return False, "Diff rejected: target is not a tracked regular file"
+                snapshots[rel] = target.read_bytes()
+            if subprocess.run(["git", "apply", "--check", "--whitespace=error", "-"], **args).returncode:
+                return False, "Diff rejected: patch check failed"
+            apply_proc = subprocess.run(["git", "apply", "--whitespace=error", "-"], **args)
+            if apply_proc.returncode:
+                return False, "git apply failed"
+            try:
+                policy = runpy.run_path(str(self.repo_root / "ci/qa-recovery-policy.py"))
+                old = {rel: data.decode("utf-8") for rel, data in snapshots.items()}
+                new = {rel: (self.repo_root / rel).read_text(encoding="utf-8") for rel in paths}
+                policy["candidate_sources"]({"files": new}, old)
+            except (OSError, ValueError, UnicodeError, KeyError):
+                for rel, data in snapshots.items():
+                    (self.repo_root / rel).write_bytes(data)
+                return False, "Diff rejected: utility source contract"
+            return True, "applied"
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return False, "Diff rejected: validation unavailable"
 
     def attempt_repair_cycle(self, failure_log: str, commit_sha: Optional[str] = None) -> Dict[str, object]:
         # DETECT -> REPRODUCE -> RCA -> GENERATE FIX -> REVIEW DIFF -> BUILD -> TEST -> VALIDATE
         diag = self.diagnose(failure_log)
+        if diag.target_file not in REPAIR_PATHS or diag.category not in {"KOTLIN_UNRESOLVED_REF", "KOTLIN_TYPE_MISMATCH", "KOTLIN_NULL_SAFETY"}:
+            return {"repaired": False, "stage": "BLOCKED", "reason": "Requires read-only diagnosis or owner review; not an eligible utility compiler repair", "diagnosis": diag.category}
         signature = f"{diag.category}:{diag.matched_token}"
         prior_fixes = self.intelligence.lookup_verified_fixes(signature)
 
         target_context = ""
         if diag.target_file:
             target_path = self.repo_root / diag.target_file
-            if target_path.exists():
-                lines = target_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+            if target_path.is_file() and not target_path.is_symlink() and target_path.resolve() == self.repo_root.resolve() / diag.target_file:
+                source = target_path.read_text(encoding="utf-8", errors="ignore")
+                if SECRET_LIKE.search(source):
+                    return {"repaired": False, "stage": "BLOCKED", "reason": "Sensitive source requires local review", "diagnosis": diag.category}
+                lines = source.splitlines()
                 start = max(0, (diag.target_line or 1) - 45)
                 end = min(len(lines), (diag.target_line or 1) + 45)
                 numbered = [f"{idx + 1}: {lines[idx]}" for idx in range(start, end)]
@@ -170,7 +216,24 @@ class AutonomousRepairEngine:
             f"Sanitized Build/Test Failure Log:\n{diag.sanitized_excerpt}"
         )
 
-        response = self.adapter.generate(system_instruction=sys_prompt, user_prompt=user_prompt)
+        if not target_context:
+            return {"repaired": False, "stage": "BLOCKED", "reason": "Target source unavailable", "diagnosis": diag.category}
+        try:
+            if isinstance(self.adapter, CodingNetwork):
+                for provider in self.adapter.providers:
+                    if not provider.automated or (provider.requires_key and not self.adapter.credential(provider)) or not self.adapter.health.available(provider, self.adapter.clock()) or not self.adapter.quota.can_spend(provider, self.adapter.clock()):
+                        continue
+                    if not self.adapter.free_models(provider):
+                        try:
+                            self.adapter.discover_models(provider)
+                        except (CodingBlocked, CodingDisabled, OSError, ValueError):
+                            continue
+            response = self.adapter.generate(system_instruction=sys_prompt, user_prompt=user_prompt)
+        except (CodingBlocked, CodingDisabled):
+            return {"repaired": False, "stage": "BLOCKED", "reason": "No eligible free coding provider", "diagnosis": diag.category}
+        # Save only the two permitted files; preserve all unrelated worktree changes.
+        originals = {rel: (self.repo_root / rel).read_bytes() for rel in REPAIR_PATHS
+                     if (self.repo_root / rel).is_file() and not (self.repo_root / rel).is_symlink()}
         diff_text = self._extract_diff(response.text)
         applied, reason = self.apply_unified_diff(diff_text)
         if not applied:
@@ -182,18 +245,21 @@ class AutonomousRepairEngine:
             [*self.gradle_command(), "assembleDebug", "testDebugUnitTest", "--no-daemon", "--stacktrace"]
         )
         if rc != 0:
-            subprocess.run(["git", "checkout", "--", "."], cwd=self.repo_root, check=False)
-            subprocess.run(["git", "clean", "-fd", "app/src"], cwd=self.repo_root, check=False)
+            for rel, data in originals.items():
+                target = self.repo_root / rel
+                if target.is_file() and not target.is_symlink() and target.read_bytes() != data:
+                    target.write_bytes(data)
             self.intelligence.record_outcome(signature, "Candidate build/test still red", verified_green=False, commit_sha=commit_sha)
             return {
                 "repaired": False,
                 "stage": "BUILD_AND_TEST",
-                "reason": build_out[-2000:],
+                "reason": "Candidate build/test failed; approved source files restored",
                 "diagnosis": diag.category,
             }
 
         summary = f"Repaired {signature} via {response.model_used}"
-        self.intelligence.record_outcome(signature, summary, verified_green=True, commit_sha=commit_sha)
+        # Local verification is not proof of exact-SHA CI acceptance.
+        self.intelligence.record_outcome(signature, summary, verified_green=False, commit_sha=commit_sha)
         return {
             "repaired": True,
             "stage": "VALIDATED",

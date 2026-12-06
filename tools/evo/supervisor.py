@@ -297,6 +297,8 @@ def _ensure_green(
             reporter.record_event("BUG_FIXED", {"task_id": task.task_id})
         else:
             reporter.record_event("REPAIR_FAILED", {"task_id": task.task_id, "stage": outcome.get("stage")})
+            if outcome.get("stage") == "BLOCKED":
+                return False
         store.transition(task.task_id, resume_state)
         rc, log = repair_eng.run_command(stage_cmd)
     return True

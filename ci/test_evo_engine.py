@@ -262,6 +262,30 @@ class Stage3RepairEngineTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("rejected", reason)
 
+    def test_protected_failure_is_blocked_without_provider_call(self):
+        result = self.repair.attempt_repair_cycle("e: app/src/main/java/com/example/VoiceCore.kt:12:9 Unresolved reference: foo")
+        self.assertFalse(result["repaired"])
+        self.assertEqual("BLOCKED", result["stage"])
+
+    def test_diff_rejects_existing_protected_file_before_apply(self):
+        git(self.root, "init")
+        rel = "app/src/main/java/com/example/VoiceCore.kt"
+        target = self.root / rel
+        original = target.read_bytes()
+        git(self.root, "add", rel)
+        diff = f"diff --git a/{rel} b/{rel}\n--- a/{rel}\n+++ b/{rel}\n@@ -1 +1 @@\n-class OnlineBackgroundVoiceService\n+class Other\n"
+        ok, reason = self.repair.apply_unified_diff(diff)
+        self.assertFalse(ok)
+        self.assertIn("approved existing utilities", reason)
+        self.assertEqual(original, target.read_bytes())
+
+    def test_structural_change_is_rejected_before_git(self):
+        rel = "app/src/main/java/com/example/ai/OfflineUnitConverter.kt"
+        diff = f"diff --git a/{rel} b/{rel}\nnew file mode 100644\n--- /dev/null\n+++ b/{rel}\n@@ -0,0 +1 @@\n+package com.example.ai\n"
+        ok, reason = self.repair.apply_unified_diff(diff)
+        self.assertFalse(ok)
+        self.assertIn("structural", reason)
+
     def test_missing_toolchain_is_reported_not_raised(self):
         rc, out = self.repair.run_command(["definitely-not-a-real-build-tool"])
         self.assertEqual(rc, 127)
