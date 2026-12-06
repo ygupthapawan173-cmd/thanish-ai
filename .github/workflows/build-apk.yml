@@ -180,4 +180,4 @@ jobs:
               files+=("out/$patch" "out/$patch.sha256")
             fi
           done
-          gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" --title "JARVIS V1000 Build #$JARVIS_FINAL_RUN_NUMBER" --notes "Vosk offline grammar wake and Gemini Live native audio. Owner-signed APK, checksum included. Android installer approval required. Real-device acoustic performance not verified." --latest=false
+          gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" --title "JARVIS V1000 Build #$JARVIS_FINAL_RUN_NUMBER" --notes "Vosk offline grammar wake and Gemini Live native audio. Owner-signed APK, checksum included. Android installer approval required. Real-device acoustic performance not verified." --latest=true

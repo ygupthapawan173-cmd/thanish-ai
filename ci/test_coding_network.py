@@ -20,6 +20,7 @@ from tools.evo.coding_network import (
     PROVIDERS,
     PROVIDERS_BY_SLUG,
     QuotaLedger,
+    ProviderHealth,
     SingleFlight,
     SupportLevel,
     allowlisted_free_models,
@@ -90,6 +91,17 @@ class RegistryTest(unittest.TestCase):
     def test_undocumented_interfaces_are_manual_only(self):
         for slug in ("junie_lite", "deepai_code", "freebuff", "qwen_chat", "deepseek_chat", "freecoder", "unchained_code"):
             self.assertFalse(PROVIDERS_BY_SLUG[slug].automated)
+
+
+class LiveRankingTest(unittest.TestCase):
+    def test_success_rate_outweighs_latency_and_model_defects_reduce_rank(self):
+        health = ProviderHealth()
+        for _ in range(10):
+            health.record_success(KILO, 4000.0)
+            health.record_success(NIM, 100.0)
+            health.record_model_defect(NIM, "malformed response")
+        self.assertGreater(health.score(KILO, 0.0), health.score(NIM, 0.0))
+        self.assertTrue(health.available(NIM, 0.0))
 
 
 class FreeModelPolicyTest(unittest.TestCase):

@@ -395,12 +395,12 @@ class ProviderHealth:
 
     def score(self, provider: FreeProvider, now: float) -> float:
         state = self.get(provider)
-        total = state.successes + state.failures
+        total = state.successes + state.failures + state.model_defects
         reliability = (state.successes + 1.0) / (total + 2.0)
         latency = state.ema_latency_ms if state.ema_latency_ms > 0 else 4_000.0
         latency_score = 1.0 / (1.0 + latency / 2_000.0)
         penalty = 0.35 if state.open_until > now else 0.0
-        return round(reliability * 0.6 + latency_score * 0.4 - penalty, 4)
+        return round(reliability * 0.8 + latency_score * 0.2 - penalty, 4)
 
     def record_success(self, provider: FreeProvider, latency_ms: float) -> None:
         state = self.get(provider)

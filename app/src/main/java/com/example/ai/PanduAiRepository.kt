@@ -794,7 +794,7 @@ class PanduAiRepository(
         if (CodingRequestPolicy.isCodingRequest(userMessage) || CodingRequestPolicy.selfCodingAction(userMessage) != null) {
             lastBrainPlan = null
             lastRouteResult = null
-            onActivityChange(AiActivityState.THINKING, "Routing coding to the free network")
+            onActivityChange(AiActivityState.THINKING, "FRIDAY: routing engineering to the free network")
             val mayAuthorize = com.example.control.AgentHudBus.isAppInForeground.value &&
                 actionExecutor.foregroundActionAllowed()
             val biometricApproved = if (mayAuthorize && s.biometricSafetyLock &&
@@ -807,7 +807,7 @@ class PanduAiRepository(
                         (!settingsProvider().biometricSafetyLock || biometricApproved)
                 }, hasImage = !attachedImageBase64.isNullOrBlank()),
                 usedModel = "coding-dispatch",
-                providerUsed = "Free coding network (authorized runner)",
+                providerUsed = "FRIDAY · Free coding network (authorized runner)",
                 intelligenceMode = IntelligenceMode.SMART,
                 latencyMs = (System.currentTimeMillis() - started).coerceAtLeast(0L),
                 nativeWebReply = true,
@@ -1943,7 +1943,9 @@ class PanduAiRepository(
     }
 
     private fun effectivePersona(s: OmegaSettings, prompt: String): com.example.cognitive.AssistantPersonaMode =
-        if (s.assistantSelection == com.example.cognitive.AssistantSelection.AUTO)
+        if (CodingRequestPolicy.isCodingRequest(prompt) || CodingRequestPolicy.selfCodingAction(prompt) != null)
+            com.example.cognitive.AssistantPersonaMode.FRIDAY
+        else if (s.assistantSelection == com.example.cognitive.AssistantSelection.AUTO)
             com.example.cognitive.FridayInteractionPolicy.personaForTask(prompt) else s.activePersona
 
     private fun personaInstruction(s: OmegaSettings, prompt: String): String {

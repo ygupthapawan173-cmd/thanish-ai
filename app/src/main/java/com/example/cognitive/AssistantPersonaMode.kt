@@ -88,7 +88,9 @@ internal object FridayInteractionPolicy {
         return has(q, "compare", "analyze", "analyse", "research", "architecture", "strategy", "root cause", "step by step", "verify", "విశ్లేషించు", "పరిశోధన", "తేడా", "ప్లాన్")
     }
     fun personaForTask(text: String): AssistantPersonaMode =
-        if ((needsDeepReasoning(text) || FridayTaskEngines.panelQuestion(text) != null) && com.example.ai.DirectDeviceCommand.parsePlan(text) == null &&
+        if (com.example.ai.CodingRequestPolicy.isCodingRequest(text) ||
+            com.example.ai.CodingRequestPolicy.selfCodingAction(text) != null) AssistantPersonaMode.FRIDAY
+        else if ((needsDeepReasoning(text) || FridayTaskEngines.panelQuestion(text) != null) && com.example.ai.DirectDeviceCommand.parsePlan(text) == null &&
             !com.example.ai.SmartAiTaskRouter.isCasualConversation(text)) AssistantPersonaMode.FRIDAY
         else AssistantPersonaMode.JARVIS
 
