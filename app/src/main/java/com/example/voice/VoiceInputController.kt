@@ -42,6 +42,8 @@ class VoiceInputController(
     private val geminiKeyProvider: () -> String = { "" },
     private val cloudConsentProvider: () -> Boolean = { false },
     private val lockedSessionAllowed: () -> Boolean = { false },
+    // True only while an already-authorized foreground turn is finishing after a lock.
+    private val lockContinuityAllowed: () -> Boolean = { false },
     private val onFinalTranscript: (String) -> Unit
 ) {
     private val appContext = context.applicationContext
@@ -75,7 +77,7 @@ class VoiceInputController(
 
     fun startListening(languageTag: String = "auto", preferOffline: Boolean = false, timeoutMs: Long = 45_000L) {
         main.post {
-            if (released || (owner == "foreground-main" && !AgentHudBus.isAppInForeground.value)) return@post
+            if (released || (owner == "foreground-main" && !AgentHudBus.isAppInForeground.value && !continuityActive())) return@post
             stopInternal()
             _state.value = VoiceInputState()
             diagnosticChain = java.util.UUID.randomUUID().toString()
@@ -111,7 +113,7 @@ class VoiceInputController(
 
     private fun cloudBlockReason(): String? = when {
         released -> "Cloud audio stopped — session released"
-        owner == "foreground-main" && !AgentHudBus.isAppInForeground.value ->
+        owner == "foreground-main" && !AgentHudBus.isAppInForeground.value && !continuityActive() ->
             "Cloud audio stopped — foreground capture no longer active"
         !cloudConsentProvider() -> "Cloud audio stopped — microphone privacy or cloud consent disabled"
         privacyRestricted() -> "Cloud audio stopped — screen off or device locked"
@@ -239,8 +241,12 @@ class VoiceInputController(
     private fun privacyRestricted(): Boolean {
         val km = runCatching { appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked }.getOrDefault(true)
         val pm = runCatching { !appContext.getSystemService(PowerManager::class.java).isInteractive }.getOrDefault(true)
-        return (km || pm) && !(owner == "background-capture" && runCatching { lockedSessionAllowed() }.getOrDefault(false))
+        return (km || pm) && !continuityActive() &&
+            !(owner == "background-capture" && runCatching { lockedSessionAllowed() }.getOrDefault(false))
     }
+
+    private fun continuityActive(): Boolean =
+        runCatching { lockContinuityAllowed() }.getOrDefault(false)
 
     private fun finishError(code: Int, message: String) {
         CrashRecoveryHandler.recordProviderFailure(diagnosticChain, "Online STT", "$message (recognizer code $code)")

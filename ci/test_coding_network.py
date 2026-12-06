@@ -179,6 +179,29 @@ class NetworkRoutingTest(unittest.TestCase):
         # The rate-limited provider is cooling down and skipped afterwards.
         self.assertNotIn(KILO.slug, [p.slug for p, _ in net.candidates(self.now)])
 
+    def test_malformed_model_body_does_not_open_provider_circuit(self):
+        # A single catalogue entry returning 200 with no choices is a model defect,
+        # not a provider outage: the next model/provider must still be tried and the
+        # provider must stay selectable afterwards.
+        transport = FakeTransport(posts=[(200, {}, '{"choices": []}'), chat_ok(model="llama")])
+        net = self.network(transport)
+        response = net.generate("system", "repair this")
+        self.assertEqual(response.provider, NIM.slug)
+        self.assertIn(KILO.slug, [p.slug for p, _ in net.candidates(self.now)])
+        self.assertEqual(net.health.get(KILO).model_defects, 1)
+        self.assertEqual(net.health.get(KILO).consecutive_failures, 0)
+
+    def test_model_http_400_does_not_open_provider_circuit(self):
+        # Kilo returns 400 for retiree/unsupported model ids. That is a model defect,
+        # so the next model/provider is tried and the gateway stays selectable.
+        transport = FakeTransport(posts=[http_error(400), chat_ok(model="llama")])
+        net = self.network(transport)
+        response = net.generate("system", "repair this")
+        self.assertEqual(response.provider, NIM.slug)
+        self.assertIn(KILO.slug, [p.slug for p, _ in net.candidates(self.now)])
+        self.assertEqual(net.health.get(KILO).model_defects, 1)
+        self.assertEqual(net.health.get(KILO).consecutive_failures, 0)
+
     def test_gemini_credential_is_not_a_coding_provider(self):
         with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "google-key"}):
             net = self.network(FakeTransport())

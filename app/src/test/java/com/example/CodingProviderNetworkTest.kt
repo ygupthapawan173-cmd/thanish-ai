@@ -119,6 +119,17 @@ class CodingProviderNetworkTest {
     }
 
     @Test
+    fun `background and Live voice phrasing is blocked identically`() {
+        // The background service feeds raw STT text into answerBackgroundQuestion.
+        assertTrue(CodingRequestPolicy.isCodingRequest("hey jarvis write a python script to scrape this page"))
+        assertTrue(CodingRequestPolicy.isCodingRequest("generate unit tests for the login module"))
+        assertTrue(CodingRequestPolicy.isCodingRequest("JARVIS, debug this stack trace NullPointerException"))
+        // Live routed input keeps ordinary spoken questions conversational.
+        assertFalse(CodingRequestPolicy.isCodingRequest("what time is it in Hyderabad?"))
+        assertFalse(CodingRequestPolicy.isCodingRequest("explain what a stack trace is"))
+    }
+
+    @Test
     fun `conversation review and release intents are not coding`() {
         assertFalse(CodingRequestPolicy.isCodingRequest("what is kotlin?"))
         assertFalse(CodingRequestPolicy.isCodingRequest("read your code and explain the wake pipeline"))

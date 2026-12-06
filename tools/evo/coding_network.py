@@ -354,6 +354,8 @@ class HealthState:
     open_until: float = 0.0
     invalid_credential: bool = False
     last_detail: str = ""
+    # Per-model malformed bodies are tracked separately from provider failures.
+    model_defects: int = 0
 
 
 class ProviderHealth:
@@ -373,6 +375,7 @@ class ProviderHealth:
                         open_until=float(raw.get("open_until", 0.0)),
                         invalid_credential=bool(raw.get("invalid_credential", False)),
                         last_detail=str(raw.get("last_detail", ""))[:200],
+                        model_defects=int(raw.get("model_defects", 0)),
                     )
 
     def _persist(self) -> None:
@@ -417,6 +420,18 @@ class ProviderHealth:
             state.open_until = now + 60.0
         elif status is None or status >= 500:
             state.open_until = now + 30.0 * (2 ** min(state.consecutive_failures - 1, 4))
+        self._persist()
+
+    def record_model_defect(self, provider: FreeProvider, detail: str) -> None:
+        """A malformed body from one model must not open the provider circuit.
+
+        The gateway itself may still be healthy: retrying the next proven-free
+        model is correct, and the whole provider must not be blacked out for
+        minutes because a single catalogue entry returns bad JSON.
+        """
+        state = self.get(provider)
+        state.model_defects += 1
+        state.last_detail = ("model defect: " + (detail or "malformed"))[:200]
         self._persist()
 
     def reset(self, provider: FreeProvider) -> None:
@@ -651,17 +666,24 @@ class CodingNetwork:
                         response = self._call(provider, model, system_instruction, user_prompt, temperature, max_output_tokens)
                     except urllib.error.HTTPError as exc:
                         errors.append(f"{provider.slug}:{exc.code}")
-                        self._record_http_failure(provider, exc.code, exc.headers.get("Retry-After", "") if exc.headers else "")
                         if exc.code in (401, 403):
+                            self._record_http_failure(provider, exc.code, exc.headers.get("Retry-After", "") if exc.headers else "")
                             break
+                        if exc.code == 429 or exc.code >= 500:
+                            self._record_http_failure(provider, exc.code, exc.headers.get("Retry-After", "") if exc.headers else "")
+                            continue
+                        # 400/404/422 and similar are model or request defects. Trying the
+                        # next proven-free model is correct and must not black out the gateway.
+                        self.health.record_model_defect(provider, f"HTTP {exc.code}")
                         continue
                     except (urllib.error.URLError, TimeoutError, OSError) as exc:
                         errors.append(f"{provider.slug}:{type(exc).__name__}")
                         self.health.record_failure(provider, now, None, type(exc).__name__)
                         continue
                     except (ValueError, KeyError) as exc:
+                        # Model-level defect: try the next model without tripping the provider circuit.
                         errors.append(f"{provider.slug}:malformed")
-                        self.health.record_failure(provider, now, None, type(exc).__name__)
+                        self.health.record_model_defect(provider, type(exc).__name__)
                         continue
                     self.quota.spend(provider, now)
                     self.health.record_success(provider, response.latency_ms)

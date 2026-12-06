@@ -32,6 +32,7 @@ class MainActivity : ComponentActivity() {
     private var runtimePermissionPending: String? = null
     private var runtimePermissionResult: kotlinx.coroutines.CompletableDeferred<Boolean>? = null
     private var voiceContinuesOnLock = false
+    private var continuityStartedVoiceService = false
     private val runtimePermissionLauncher = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
     ) { approved: Boolean ->
@@ -125,6 +126,11 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         voiceContinuesOnLock = false
+        com.example.voice.VoiceLockContinuity.end()
+        if (continuityStartedVoiceService) {
+            continuityStartedVoiceService = false
+            com.example.omega.OnlineBackgroundVoiceService.stopIfNotWake(applicationContext)
+        }
         activeHost = WeakReference(this)
         AgentHudBus.setAppInForeground(true)
         viewModel.restoreWakeIfEnabled()
@@ -144,8 +150,12 @@ class MainActivity : ComponentActivity() {
             !getSystemService(android.os.PowerManager::class.java).isInteractive
         voiceContinuesOnLock = locked && viewModel.shouldPreserveVoiceAcrossLock()
         if (voiceContinuesOnLock) {
+            com.example.voice.VoiceLockContinuity.begin(android.os.SystemClock.elapsedRealtime())
+            continuityStartedVoiceService = com.example.omega.OnlineBackgroundVoiceService
+                .startForLockContinuity(applicationContext)
             com.example.omega.OnlineBackgroundVoiceService.foregroundVoiceContinues()
         } else {
+            com.example.voice.VoiceLockContinuity.end()
             viewModel.releaseForegroundVoice()
             com.example.omega.OnlineBackgroundVoiceService.foregroundReleased()
         }

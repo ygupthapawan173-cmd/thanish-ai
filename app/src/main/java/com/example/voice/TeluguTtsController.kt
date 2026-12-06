@@ -38,7 +38,9 @@ class TeluguTtsController(
     private val backgroundOwned: Boolean = false,
     private val cloudSettings: (() -> OmegaSettings)? = null,
     private val slotManager: ApiSlotManager? = null,
-    private val backgroundCloudAllowed: () -> Boolean = { false }
+    private val backgroundCloudAllowed: () -> Boolean = { false },
+    // True only while an already-authorized foreground reply is finishing after a lock.
+    private val lockContinuityAllowed: () -> Boolean = { false }
 ) {
     private val appContext = context.applicationContext
     private val audio = appContext.getSystemService(AudioManager::class.java)
@@ -204,9 +206,11 @@ class TeluguTtsController(
             appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked
         }.getOrDefault(true)
         if ((cloud && (localOnly || !s.cloudAudioConsentGranted)) || s.micPrivacyMuted) return true
-        // Only the already running service may authorize a fresh lock-screen wake session.
-        if (locked && !(backgroundOwned && s.lockedVoiceConversationEnabled && runCatching { backgroundCloudAllowed() }.getOrDefault(false))) return true
-        val ownerAllowed = (!backgroundOwned && AgentHudBus.isAppInForeground.value) ||
+        val continuity = !backgroundOwned && runCatching { lockContinuityAllowed() }.getOrDefault(false)
+        // Only the already running service may authorize a fresh lock-screen wake session;
+        // an authorized in-flight foreground reply may finish instead of being cut off.
+        if (locked && !continuity && !(backgroundOwned && s.lockedVoiceConversationEnabled && runCatching { backgroundCloudAllowed() }.getOrDefault(false))) return true
+        val ownerAllowed = (!backgroundOwned && (AgentHudBus.isAppInForeground.value || continuity)) ||
             (backgroundOwned && backgroundCloudAllowed())
         return !ownerAllowed || AgentHudBus.isMainMicBusy.value
     }

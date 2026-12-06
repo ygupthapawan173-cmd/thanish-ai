@@ -59,6 +59,9 @@ jobs:
       - name: Verify OMEGA Singularity Source, Voice & Credential Gate
         run: python3 ci/check-omega-singularity.py --repo-root . --base HEAD~1
 
+      - name: Verify Zero Gemini Coding Requests On Every Route
+        run: python3 ci/check-coding-route-isolation.py
+
       - name: Run Security & Protected Voice/Mic Invariant Gate
         shell: bash
         run: |
@@ -193,6 +196,18 @@ jobs:
 
       - name: Run Unit Tests
         run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Run Android Lint
+        run: gradle :app:lintDebug --no-daemon --stacktrace
+
+      - name: Upload Lint Evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-lint-${{ github.sha }}
+          path: app/build/reports/lint-results-debug.*
+          retention-days: 14
+          if-no-files-found: ignore
 
       - name: Assemble Unsigned Candidate Debug APK
         run: gradle :app:assembleDebug --no-daemon --stacktrace
