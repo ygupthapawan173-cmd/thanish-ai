@@ -99,7 +99,7 @@ jobs:
         run: python3 -m unittest discover -s ci -p 'test_evo_*.py' -v
 
       - name: Run Free Coding Network Tests
-        run: python3 -m unittest ci.test_coding_network -v
+        run: python3 -m unittest ci.test_coding_network ci.test_coding_ban_matrix -v
 
       - name: Free Coding Provider Status (no live call without credentials)
         run: python3 -m tools.evo.coding_network --status
