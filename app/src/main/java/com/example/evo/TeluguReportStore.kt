@@ -26,9 +26,19 @@ class TeluguReportStore(
         get() = File(File(appContext.filesDir, "evo"), FILE_NAME)
 
     fun readLocal(): String? {
-        val file = reportFile
-        if (!file.isFile || file.length() > MAX_REPORT_BYTES) return null
-        return runCatching { file.readText() }.getOrNull()
+        return runCatching {
+            AtomicFile(reportFile).openRead().use { stream ->
+                val buffer = java.io.ByteArrayOutputStream()
+                val chunk = ByteArray(4096)
+                while (true) {
+                    val count = stream.read(chunk)
+                    if (count < 0) break
+                    if (buffer.size().toLong() + count > MAX_REPORT_BYTES) return@use null
+                    buffer.write(chunk, 0, count)
+                }
+                buffer.toString(Charsets.UTF_8.name()).takeIf { DailyTeluguReport.parse(it) != null }
+            }
+        }.getOrNull()
     }
 
     fun writeLocal(raw: String): Boolean {

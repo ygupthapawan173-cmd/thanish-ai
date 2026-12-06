@@ -125,6 +125,15 @@ class CiVerificationTest(unittest.TestCase):
             self.assertTrue(manager.wait_for_ci_green("owner/repo", self.sha, WORKFLOW, timeout_sec=5))
             self.assertTrue(any("head_sha=" + self.sha in r for r in _RunsHandler.requests))
 
+    def test_task_ci_cannot_reuse_another_stage(self):
+        manager = self._manager("http://127.0.0.1")
+        row = dict(_run(self.sha), id="20", head_sha=self.sha, workflow_name=WORKFLOW,
+                   event="workflow_dispatch", head_branch=DEV_BRANCH, display_title="EVO task P1")
+        with mock.patch.object(manager, "fetch_github_workflow_runs", return_value=[row]):
+            self.assertIsNone(manager.find_task_ci_run("owner/repo", self.sha, WORKFLOW, "P2"))
+            self.assertEqual("20", manager.find_task_ci_run("owner/repo", self.sha, WORKFLOW, "P1")["id"])
+            self.assertIsNone(manager.find_task_ci_run("owner/repo", self.sha, WORKFLOW, "P1", "21"))
+
     def test_success_for_a_different_sha_is_not_green(self):
         _RunsHandler.runs = [_run("0" * 40)]
         with FakeCiServer() as server, mock.patch.dict(os.environ, {"GITHUB_TOKEN": "fake-token"}):

@@ -97,6 +97,7 @@ class TaskRecord:
     source_commit_sha: Optional[str] = None
     candidate_commit_sha: Optional[str] = None
     ci_run_id: Optional[str] = None
+    ci_requested_at: float = 0.0
     last_error: Optional[str] = None
     fingerprint: str = ""
     recovery_commit_sha: Optional[str] = None
@@ -304,6 +305,17 @@ class SupervisorStore:
         self.save_tasks(tasks)
         return task
 
+    def remember_ci_request(self, task_id: str, run_id: Optional[str] = None) -> None:
+        tasks = self.load_tasks()
+        task = tasks[task_id]
+        if task.state != "AWAITING_CI":
+            raise ValueError("CI request requires AWAITING_CI")
+        if run_id:
+            task.ci_run_id = run_id
+        else:
+            task.ci_requested_at = time.time()
+        self.save_tasks(tasks)
+
     def remember_local_repair(self, task_id: str, evidence: Dict[str, str]) -> None:
         tasks = self.load_tasks()
         task = tasks[task_id]
@@ -441,12 +453,31 @@ def _resume_candidate_ci(store: SupervisorStore, reporter: EvolutionMemoryAndRep
             return {"status": "AWAITING_CI", **result}
         release_mgr.push_candidate()
         required_jobs = REQUIRED_CANDIDATE_JOBS
-        if not release_mgr.wait_for_ci_green(
-            repo_slug, candidate_sha, workflow_name,
-            timeout_sec=int(os.environ.get("EVO_CI_TIMEOUT_SEC", "2400")),
-            required_jobs=required_jobs,
-        ):
-            if not release_mgr.confirmed_ci_failure(repo_slug, candidate_sha, workflow_name):
+        if task.task_type == "PATCH_GATE" or candidate_sha == task.source_commit_sha:
+            label = f"{task.task_id}-{candidate_sha}"
+            run = release_mgr.find_task_ci_run(repo_slug, candidate_sha, workflow_name, label,
+                                               expected_run_id=task.ci_run_id)
+            if run is None:
+                if not task.ci_run_id and time.time() - task.ci_requested_at > 180:
+                    store.remember_ci_request(task.task_id)
+                    release_mgr.dispatch_task_ci(repo_slug, label)
+                return {"status": "AWAITING_STAGE_CI", **result}
+            if not task.ci_run_id:
+                store.remember_ci_request(task.task_id, run["id"])
+            if run["status"] != "completed":
+                return {"status": "AWAITING_STAGE_CI", **result}
+            ci_green = run["conclusion"] == "success" and release_mgr.required_jobs_green(
+                repo_slug, run["id"], required_jobs)
+            ci_failed = not ci_green
+        else:
+            ci_green = release_mgr.wait_for_ci_green(
+                repo_slug, candidate_sha, workflow_name,
+                timeout_sec=int(os.environ.get("EVO_CI_TIMEOUT_SEC", "2400")),
+                required_jobs=required_jobs,
+            )
+            ci_failed = not ci_green and release_mgr.confirmed_ci_failure(repo_slug, candidate_sha, workflow_name)
+        if not ci_green:
+            if not ci_failed:
                 return {"status": "AWAITING_CI", "detail": "CI unavailable, pending or required jobs skipped", **result}
             if not task.source_commit_sha or candidate_sha == task.source_commit_sha:
                 store.transition(task.task_id, "QUARANTINED", error="Unchanged baseline failed CI; no revert permitted")
@@ -533,10 +564,12 @@ def run_single_cycle(repo_root: Path, state_dir: Path, lock_path: Path) -> Dict[
         opt_state: Dict[str, object] = {"applied": False}
 
         def abandon(stage: str, error: str) -> Dict[str, object]:
-            """Quarantine a task and roll back any unverified performance lever."""
+            """Discard only the current cycle's uncommitted changes before quarantining."""
             if opt_state.get("applied"):
                 optimizer.revert_last()
                 opt_state["applied"] = False
+            if release_mgr.current_head_sha() == base_sha and not release_mgr.is_clean_worktree():
+                release_mgr.rollback_candidate_commit(base_sha)
             current = store.load_tasks()[task.task_id]
             if current.state != "QUARANTINED":
                 store.transition(task.task_id, "QUARANTINED", error=error)
@@ -578,7 +611,7 @@ def run_single_cycle(repo_root: Path, state_dir: Path, lock_path: Path) -> Dict[
             if proposal is None:
                 return abandon("FEATURE", "Feature proposal record is missing")
             try:
-                diff_text = future_eng.implement_feature(proposal, scan)
+                diff_text = future_eng.implement_feature(proposal, scan, repo_root=repo_root)
             except Exception as exc:  # noqa: BLE001
                 return abandon("FEATURE", f"Feature implementation failed: {exc}")
             applied, reason = repair_eng.apply_unified_diff(diff_text)
@@ -635,6 +668,8 @@ def run_single_cycle(repo_root: Path, state_dir: Path, lock_path: Path) -> Dict[
                     f"Performance gate {perf['status']}: {perf['regressions']}",
                 )
 
+        if task.task_type == "FEATURE" and not release_mgr.changed_files_since(base_sha):
+            return abandon("FEATURE", "Feature produced no source changes")
         candidate_sha = release_mgr.commit_candidate_atomically(task.task_id, task.title)
         reporter.record_event("CANDIDATE_COMMITTED", {"task_id": task.task_id, "commit_sha": candidate_sha})
 

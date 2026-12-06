@@ -555,6 +555,12 @@ class Stage8FeatureDiscoveryTest(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 self.engine.register_owner_command(command)
 
+    def test_owner_directive_preserves_complete_requirements(self):
+        task = "Improve offline unit conversion. " + "Preserve existing formatting. " * 10
+        proposal = self.engine.register_owner_command(task)
+        self.assertEqual(task.strip(), proposal.rationale.strip())
+        self.assertLessEqual(len(proposal.title), 120)
+
     def test_owner_proposal_is_persisted_once(self):
         proposal = self.engine.register_owner_command("Add a unit converter to the orb")
         self.engine.register_owner_command("add a unit converter to the orb")

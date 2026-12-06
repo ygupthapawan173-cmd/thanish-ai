@@ -91,7 +91,7 @@ EVO_FREE_MODEL_ALLOWLIST=
 # Configure the matching public read URL as repository variable EVO_REPORT_URL.
 EVO_REPORT_PUBLISH_URL=
 EVO_REPORT_PUBLISH_TOKEN=
-# A fine-grained token scoped to this repository with actions:read and contents:write.
+# A fine-grained token scoped to this repository with actions:write, issues:read and contents:write.
 GITHUB_TOKEN=
 EOF
   chmod 600 "${EVO_BASE_DIR}/evo.env"

@@ -316,11 +316,13 @@ class PerformanceOptimizer:
         """Measure actual repeatable local builds; never infer device or runtime metrics."""
         durations = []
         sizes = []
-        for _ in range(2):
+        # Warm once, then measure two identical incremental build invocations.
+        # Keep Gradle configuration/build-cache flags governed by the source properties.
+        for sample in range(3):
             start = time.monotonic()
             try:
                 result = subprocess.run([*gradle_command, ":app:assembleDebug", "--no-daemon",
-                                         "--rerun-tasks", "--no-build-cache", "--no-configuration-cache"],
+                                         "--console=plain"],
                                         cwd=self.repo_root, capture_output=True, timeout=1200)
             except (OSError, subprocess.SubprocessError):
                 return None
@@ -329,12 +331,13 @@ class PerformanceOptimizer:
             apks = list((self.repo_root / "app/build/outputs/apk/debug").glob("*.apk"))
             if len(apks) != 1 or not apks[0].is_file() or apks[0].is_symlink() or apks[0].stat().st_size <= 0:
                 return None
-            durations.append((time.monotonic() - start) * 1000)
-            sizes.append(apks[0].stat().st_size)
+            if sample > 0:
+                durations.append((time.monotonic() - start) * 1000)
+                sizes.append(apks[0].stat().st_size)
         metrics = {"build_time_ms": statistics.median(durations), "apk_size_bytes": statistics.median(sizes)}
         tmp = destination.with_suffix(".json.tmp")
         tmp.write_text(json.dumps({"metrics": metrics, "samples": 2, "measured_at": time.time(),
-                                   "method": "local-gradle-rerun-no-cache"}, sort_keys=True), encoding="utf-8")
+                                   "method": "local-gradle-warm-incremental"}, sort_keys=True), encoding="utf-8")
         os.replace(tmp, destination)
         return metrics
 

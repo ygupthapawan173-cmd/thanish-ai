@@ -305,9 +305,38 @@ class ReleaseManager:
                 "status": str(r.get("status", "")),
                 "conclusion": str(r.get("conclusion") or ""),
                 "event": str(r.get("event", "")),
+                "display_title": str(r.get("display_title", "")),
+                "head_branch": str(r.get("head_branch", "")),
             }
             for r in payload.get("workflow_runs", [])
         ]
+
+    def find_task_ci_run(self, repo_slug: str, sha: str, workflow_name: str, label: str,
+                         expected_run_id: Optional[str] = None) -> Optional[Dict[str, str]]:
+        runs = [r for r in self.fetch_github_workflow_runs(repo_slug, sha)
+                if r["head_sha"] == sha and r["workflow_name"] == workflow_name
+                and r["event"] == "workflow_dispatch" and r["head_branch"] == self.dev_branch
+                and r["display_title"] == "EVO task " + label
+                and r["id"].isdigit() and (expected_run_id is None or r["id"] == expected_run_id)]
+        return max(runs, key=lambda r: int(r["id"])) if runs else None
+
+    def dispatch_task_ci(self, repo_slug: str, label: str) -> None:
+        target = self.assert_push_target()
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo_slug) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,180}", label):
+            raise ValueError("Invalid CI dispatch identity")
+        token = os.environ.get("GITHUB_TOKEN", "").strip()
+        if not token:
+            raise RuntimeError("GITHUB_TOKEN is required")
+        req = urllib.request.Request(
+            f"{self.api_base}/repos/{repo_slug}/actions/workflows/autonomous-evolution.yml/dispatches",
+            data=json.dumps({"ref": target, "inputs": {"task_id": label,
+                             "verify_live_provider": "true", "build_candidate": "true"}}).encode(),
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+                     "Content-Type": "application/json", "X-GitHub-Api-Version": "2022-11-28"},
+            method="POST")
+        with urllib.request.urlopen(req, timeout=30) as response:
+            if response.status not in {200, 201, 202, 204}:
+                raise RuntimeError("CI dispatch not acknowledged")
 
     def required_jobs_green(self, repo_slug: str, run_id: str, required_jobs: tuple[str, ...]) -> bool:
         if not run_id.isdigit():
@@ -346,15 +375,14 @@ class ReleaseManager:
                 for r in runs
                 if r.get("head_sha") == commit_sha and r.get("workflow_name") == workflow_name
             ]
-            if any(
-                r.get("status") == "completed" and r.get("conclusion") in FAILED_CI_CONCLUSIONS
-                for r in matching
-            ):
-                return False
-            if self.is_exact_commit_ci_green(runs, commit_sha, workflow_name):
-                if not required_jobs:
-                    return True
-                return all(self.required_jobs_green(repo_slug, r["id"], required_jobs) for r in matching)
+            if matching and not any(r.get("status") in PENDING_CI_STATUSES for r in matching):
+                latest = max(matching, key=lambda r: int(r["id"]) if r["id"].isdigit() else 0)
+                if latest.get("status") == "completed":
+                    if latest.get("conclusion") != "success":
+                        return False
+                    if not required_jobs:
+                        return True
+                    return self.required_jobs_green(repo_slug, latest["id"], required_jobs)
             time.sleep(max(10, poll_sec))
         return False
 
