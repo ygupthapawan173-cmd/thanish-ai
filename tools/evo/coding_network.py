@@ -772,7 +772,7 @@ class CodingNetwork:
         )
 
     # -- diagnostics -----------------------------------------------------
-    def probe(self, provider: FreeProvider) -> Dict[str, object]:
+    def probe(self, provider: FreeProvider, coding_check=None) -> Dict[str, object]:
         """Bounded real requests; require a final acknowledgement, not reasoning alone."""
         if not provider.automated:
             return {"provider": provider.slug, "status": "MANUAL_ONLY", "live": False}
@@ -797,8 +797,8 @@ class CodingNetwork:
             try:
                 # Reasoning models may consume completion tokens before emitting content.
                 # Never count reasoning alone as a successful response.
-                response = self._call(provider, model, "Return only the word OK as your final answer.",
-                                      "Reply OK.", 0.0, PROBE_OUTPUT_TOKENS)
+                system, task = coding_check[:2] if coding_check else ("Return only the word OK as your final answer.", "Reply OK.")
+                response = self._call(provider, model, system, task, 0.0, PROBE_OUTPUT_TOKENS)
             except urllib.error.HTTPError as exc:
                 if exc.code in (401, 403):
                     return {"provider": provider.slug, "status": "CREDENTIAL_REJECTED", "http_status": exc.code, "live": False}
@@ -818,9 +818,11 @@ class CodingNetwork:
                 last = {"provider": provider.slug, "status": "PROBE_FAILED", "detail": detail[:120], "live": False}
                 continue
             self.quota.spend(provider, self.clock())
-            if response.text.strip().rstrip(".!").upper() != "OK":
-                self.health.record_model_defect(provider, "probe acknowledgement mismatch")
-                last = {"provider": provider.slug, "status": "PROBE_FAILED", "detail": "final acknowledgement mismatch", "live": False}
+            valid = coding_check[2](response.text) if coding_check else response.text.strip().rstrip(".!").upper() == "OK"
+            if not valid:
+                detail = "independent coding cases failed" if coding_check else "final acknowledgement mismatch"
+                self.health.record_model_defect(provider, detail)
+                last = {"provider": provider.slug, "status": "PROBE_FAILED", "detail": detail, "live": False}
                 continue
             self.health.record_success(provider, response.latency_ms)
             return {
@@ -829,12 +831,13 @@ class CodingNetwork:
                 "live": True,
                 "model_used": response.model_used,
                 "latency_ms": response.latency_ms,
+                "coding_cases_verified": bool(coding_check),
             }
         return last
 
-    def probe_all(self) -> List[Dict[str, object]]:
+    def probe_all(self, coding_check=None) -> List[Dict[str, object]]:
         """Probe every automated provider that has credentials; never invent a result."""
-        return [self.probe(provider) for provider in self.providers if provider.automated]
+        return [self.probe(provider, coding_check) for provider in self.providers if provider.automated]
 
     def status(self) -> Dict[str, object]:
         now = self.clock()
@@ -865,6 +868,7 @@ def main() -> None:
     parser.add_argument("--discover", metavar="PROVIDER")
     parser.add_argument("--probe", metavar="PROVIDER")
     parser.add_argument("--probe-all", action="store_true", help="Probe each automated provider with a configured key")
+    parser.add_argument("--coding-e2e", action="store_true", help="Verify generated code against independent bounded arithmetic cases")
     parser.add_argument("--state-dir", default=os.environ.get("EVO_STATE_DIR", ""))
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
@@ -877,8 +881,15 @@ def main() -> None:
     if args.status:
         print(json.dumps(network.status(), indent=2))
         return
+    if args.coding_e2e and not args.probe_all:
+        parser.error("--coding-e2e requires --probe-all")
     if args.probe_all:
-        results = network.probe_all()
+        if args.coding_e2e:
+            import runpy
+            check = runpy.run_path(str(Path(__file__).resolve().parents[2] / "ci/live-coding-e2e.py"))
+            results = network.probe_all((check["SYSTEM"], check["TASK"], check["verify_generated_code"]))
+        else:
+            results = network.probe_all()
         print(json.dumps({"probes": results}, indent=2))
         failures = [r for r in results if r.get("status") == "PROBE_FAILED"]
         for result in results:
@@ -894,7 +905,7 @@ def main() -> None:
         if failures:
             print(f"::error::Live provider probe failed for {len(failures)} provider(s).")
             sys.exit(1)
-        if not any(r.get("live") for r in results):
+        if not any(r.get("live") and (not args.coding_e2e or r.get("coding_cases_verified")) for r in results):
             print("::error::No free coding provider was live-verified; coding remains blocked.")
             sys.exit(1)
         return

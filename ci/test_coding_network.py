@@ -356,6 +356,30 @@ class NetworkRoutingTest(unittest.TestCase):
                 coding_network.main()
         self.assertEqual(ctx.exception.code, 1)
 
+    def test_live_coding_probe_requires_independent_results(self):
+        import runpy
+        check = runpy.run_path(str(Path(__file__).resolve().with_name("live-coding-e2e.py")))
+        verifier = check["verify_generated_code"]
+        correct = json.dumps({"code": "def safe_div(a, b):\n    return None if b == 0 else a / b"})
+        other = json.dumps({"code": "def safe_div(a, b):\n    if not b:\n        return None\n    return a / b"})
+        self.assertTrue(verifier(correct))
+        self.assertTrue(verifier(other))
+        for code in ("def safe_div(a, b):\n    return None",
+                     "def safe_div(a, b):\n    return b / a",
+                     "def safe_div(a, b):\n    return open(a)",
+                     "import os\ndef safe_div(a, b):\n    return None",
+                     "def safe_div(a, b=0):\n    return None",
+                     "def safe_div(a, b):\n    if b == 0:\n        return None\n    return a / b\n    print(a)"):
+            self.assertFalse(verifier(json.dumps({"code": code})))
+        transport = FakeTransport(posts=[chat_ok(correct, model="z-ai/glm-5:free")])
+        net = self.network(transport)
+        result = net.probe(KILO, (check["SYSTEM"], check["TASK"], verifier))
+        self.assertTrue(result["live"])
+        self.assertTrue(result["coding_cases_verified"])
+        self.assertEqual(len(transport.post_calls), 1)
+        bad = self.network(FakeTransport(posts=[chat_ok("OK")]))
+        self.assertFalse(bad.probe(KILO, (check["SYSTEM"], check["TASK"], verifier))["live"])
+
     def test_status_reports_zero_gemini_coding(self):
         status = self.network(FakeTransport()).status()
         self.assertFalse(status["gemini_coding_enabled"])

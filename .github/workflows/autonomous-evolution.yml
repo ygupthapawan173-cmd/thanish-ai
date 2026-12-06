@@ -131,14 +131,14 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Live Free Coding Provider Probes (authorized keys only)
+      - name: Live Free Coding Generation & Independent Cases (authorized keys only)
         env:
           EVO_FREE_MODEL_ALLOWLIST: ${{ vars.EVO_FREE_MODEL_ALLOWLIST }}
           KILO_API_KEY: ${{ secrets.KILO_API_KEY }}
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           AIHUBMIX_API_KEY: ${{ secrets.AIHUBMIX_API_KEY }}
           OPENCODE_ZEN_API_KEY: ${{ secrets.OPENCODE_ZEN_API_KEY }}
-        run: python3 -m tools.evo.coding_network --probe-all
+        run: python3 -m tools.evo.coding_network --probe-all --coding-e2e
 
   daily-telugu-report:
     name: Daily Telugu Report (09:00 IST)

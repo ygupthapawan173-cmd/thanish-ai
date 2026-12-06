@@ -1,137 +1,112 @@
 #!/usr/bin/env python3
-"""End-to-end proof for an authorized free-provider coding task.
+"""Live free-provider code-generation proof using an independent bounded interpreter.
 
-Discovery -> generation -> real execution -> one bounded repair -> re-execution.
-Only free models on the single authorised coding path are used; a blocked
-provider is reported as a blocker, never as success. Evidence is JSON on stdout
-and the exit code is non-zero unless the generated tests actually pass.
+Never import, compile, exec or launch provider-generated Python. Only the
+arithmetic function grammar below is interpreted; trusted tests are fixed here.
 """
 from __future__ import annotations
 
-import hashlib
+import ast
 import json
-import os
-import re
-import subprocess
 import sys
-import tempfile
-import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
-
-from tools.evo import coding_network  # noqa: E402
-
 SYSTEM = (
-    "You are an offline coding unit. Reply with one JSON object only, no Markdown. "
-    'Shape: {"code": "<python source>", "test": "<python unittest source>"}. '
-    "code must define safe_div(a, b) returning None when b == 0 and a / b otherwise. "
-    "test must contain `import unittest` and `from solution import safe_div` and assert "
-    "normal division, zero divisor returning None, and negative input."
+    "Return exactly one JSON object with a single code string containing Python source. "
+    "Define only safe_div(a, b), no annotations, imports, calls or assignments. "
+    "Return None when b is zero, otherwise a / b. Use if/return or a conditional expression."
 )
+TASK = "Implement safe_div(a, b) according to the specification. Return JSON with the code key."
+
+# Exact permitted node types: no attributes, calls, indexing, loops, imports,
+# comprehensions, decorators, default values or arbitrary statement execution.
+NODES = {
+    ast.Module, ast.FunctionDef, ast.arguments, ast.arg, ast.Return, ast.If,
+    ast.IfExp, ast.Compare, ast.Eq, ast.NotEq, ast.Name, ast.Load, ast.Constant,
+    ast.BinOp, ast.Div, ast.UnaryOp, ast.Not,
+}
 
 
-def extract_json(text: str) -> dict:
-    cleaned = re.sub(r"```(?:json)?", "", text).strip()
-    start, end = cleaned.find("{"), cleaned.rfind("}")
-    if start < 0 or end <= start:
-        raise ValueError("no JSON object in model reply")
-    payload = json.loads(cleaned[start:end + 1])
-    if not isinstance(payload, dict):
-        raise ValueError("reply is not an object")
-    code, test = payload.get("code"), payload.get("test")
-    if not isinstance(code, str) or not isinstance(test, str) or not code.strip() or not test.strip():
-        raise ValueError("reply is missing code/test strings")
-    return {"code": code, "test": test}
+def expression(node, a, b):
+    if type(node) is ast.Name and node.id in {"a", "b"}:
+        return a if node.id == "a" else b
+    if type(node) is ast.Constant and (node.value is None or
+            type(node.value) is int and node.value == 0):
+        return node.value
+    if type(node) is ast.UnaryOp and type(node.op) is ast.Not:
+        return not expression(node.operand, a, b)
+    if type(node) is ast.Compare and len(node.ops) == len(node.comparators) == 1:
+        left, right = expression(node.left, a, b), expression(node.comparators[0], a, b)
+        if type(node.ops[0]) is ast.Eq:
+            return left == right
+        if type(node.ops[0]) is ast.NotEq:
+            return left != right
+    if type(node) is ast.IfExp:
+        return expression(node.body if expression(node.test, a, b) else node.orelse, a, b)
+    if type(node) is ast.BinOp and type(node.op) is ast.Div:
+        return expression(node.left, a, b) / expression(node.right, a, b)
+    raise ValueError("Unsupported expression")
 
 
-NETWORK = None
+def statements(nodes, a, b):
+    for node in nodes:
+        if type(node) is ast.Return and node.value is not None:
+            return True, expression(node.value, a, b)
+        if type(node) is ast.If:
+            found, value = statements(node.body if expression(node.test, a, b) else node.orelse, a, b)
+            if found:
+                return found, value
+        else:
+            raise ValueError("Unsupported statement")
+    return False, None
 
 
-def network():
-    global NETWORK
-    if NETWORK is None:
-        NETWORK = coding_network.CodingNetwork(state_dir=ROOT / ".soak-state")
-        provider = coding_network.PROVIDERS_BY_SLUG["kilo"]
-        if not NETWORK.free_models(provider):
-            NETWORK.discover_models(provider)
-    return NETWORK
-
-
-def run(task_prompt: str):
-    started = time.time()
-    response = network().generate(SYSTEM, task_prompt, temperature=0.1, max_output_tokens=1200)
-    return response, round(time.time() - started, 2)
-
-
-def execute(workdir: Path, payload: dict) -> tuple[bool, str]:
-    (workdir / "solution.py").write_text(payload["code"], encoding="utf-8")
-    (workdir / "test_solution.py").write_text(payload["test"], encoding="utf-8")
-    result = subprocess.run(
-        [sys.executable, "-m", "unittest", "test_solution", "-v"],
-        cwd=workdir, capture_output=True, text=True, timeout=90,
-    )
-    return result.returncode == 0, (result.stdout + result.stderr)[-3000:]
-
-
-def main() -> None:
-    workdir = Path(tempfile.mkdtemp(prefix="jarvis-live-coding-", dir=ROOT))
-    evidence: dict = {"workdir": str(workdir)}
+def verify_generated_code(raw: str) -> bool:
+    """Validate the entire AST, then check unseen fixed cases; no model-authored tests."""
     try:
-        prompt = (
-            "Write safe_div for the attached requirement and a unittest file. "
-            f"nonce={int(time.time() * 1000)}"
-        )
-        response, elapsed = run(prompt)
-        evidence.update({
-            "provider": response.provider,
-            "model": response.model_used,
-            "cached": response.cached,
-            "generation_latency_s": elapsed,
-            "reply_sha256": hashlib.sha256(response.text.encode()).hexdigest(),
-        })
-        payload = extract_json(response.text)
-        passed, output = execute(workdir, payload)
-        evidence.update({"initial_tests_passed": passed, "initial_output_tail": output[-1500:]})
-        if not passed:
-            feedback = (
-                "The previous files failed. Fix only what the failure shows and reply with the same "
-                "JSON shape.\nPrevious code:\n" + payload["code"][:2500] +
-                "\nPrevious test:\n" + payload["test"][:2500] +
-                "\nFailure output:\n" + output[-2500:]
-            )
-            repair, repair_elapsed = run(feedback)
-            evidence.update({
-                "repair_provider": repair.provider,
-                "repair_model": repair.model_used,
-                "repair_latency_s": repair_elapsed,
-            })
-            payload = extract_json(repair.text)
-            passed, output = execute(workdir, payload)
-            evidence["repaired_tests_passed"] = passed
-            evidence["repaired_output_tail"] = output[-1500:]
-        print(json.dumps(evidence, indent=2))
-        if not passed:
-            print("LIVE_CODING_E2E_FAILED: generated tests did not pass")
-            sys.exit(1)
-        print("LIVE_CODING_E2E_OK: generated, executed and verified on a free provider")
-    except (coding_network.CodingBlocked, coding_network.CodingDisabled) as exc:
-        evidence["blocked"] = str(exc)
-        print(json.dumps(evidence, indent=2))
-        print("LIVE_CODING_E2E_BLOCKED: " + str(exc))
-        sys.exit(2)
-    finally:
-        for name in ("solution.py", "test_solution.py"):
-            try:
-                (workdir / name).unlink()
-            except OSError:
-                pass
-        try:
-            workdir.rmdir()
-        except OSError:
-            pass
+        if not isinstance(raw, str) or len(raw.encode()) > 8000:
+            return False
+        text = raw.strip()
+        if text.startswith("```json") and text.endswith("```"):
+            text = text[7:-3].strip()
+        payload = json.loads(text)
+        if not isinstance(payload, dict) or set(payload) != {"code"}:
+            return False
+        code = payload["code"]
+        if not isinstance(code, str) or len(code.encode()) > 2000:
+            return False
+        tree = ast.parse(code)
+        nodes = list(ast.walk(tree))
+        if len(nodes) > 80 or any(type(n) not in NODES for n in nodes):
+            return False
+        if len(tree.body) != 1 or type(tree.body[0]) is not ast.FunctionDef:
+            return False
+        fn = tree.body[0]
+        args = fn.args
+        if (fn.name != "safe_div" or fn.decorator_list or fn.returns or fn.type_comment or
+                getattr(fn, "type_params", []) or args.posonlyargs or args.kwonlyargs or
+                args.vararg or args.kwarg or args.defaults or args.kw_defaults or
+                [arg.arg for arg in args.args] != ["a", "b"] or
+                any(arg.annotation for arg in args.args)):
+            return False
+        if any(type(n) is ast.Name and n.id not in {"a", "b"} for n in nodes):
+            return False
+        if any(type(n) is ast.Constant and not (n.value is None or type(n.value) is int and n.value == 0) for n in nodes):
+            return False
+        for a, b in ((8, 2), (7, 2), (3, 0), (0, 0), (-9, 3), (9, -3),
+                     (-9, -3), (0, 7), (1.25, 0.5), (123456, 17)):
+            found, actual = statements(fn.body, a, b)
+            expected = None if b == 0 else a / b
+            if not found or type(actual) is not type(expected) or actual != expected:
+                return False
+        return True
+    except (ValueError, TypeError, SyntaxError, ArithmeticError, RecursionError, OverflowError):
+        return False
 
 
 if __name__ == "__main__":
+    # Retain the standalone entry point, using the same single-request live probe.
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from tools.evo.coding_network import main
+    sys.argv = [sys.argv[0], "--probe-all", "--coding-e2e"]
     main()
