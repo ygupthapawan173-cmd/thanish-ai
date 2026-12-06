@@ -25,6 +25,9 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 UTC_DAY = "%Y-%m-%d"
+# Bound live diagnostics even when a gateway advertises a large catalogue.
+PROBE_MAX_MODELS = 6
+PROBE_OUTPUT_TOKENS = 1024
 
 
 class CodingBlocked(RuntimeError):
@@ -737,8 +740,18 @@ class CodingNetwork:
         choices = parsed.get("choices") if isinstance(parsed, dict) else None
         if not choices:
             raise ValueError("provider returned no choices")
-        content = choices[0].get("message", {}).get("content", "")
+        choice = choices[0] if isinstance(choices, list) else None
+        if not isinstance(choice, dict):
+            raise ValueError("provider returned malformed choice")
+        message = choice.get("message")
+        if not isinstance(message, dict):
+            raise ValueError("provider returned malformed message")
+        content = message.get("content")
         if not isinstance(content, str) or not content.strip():
+            if choice.get("finish_reason") == "length":
+                raise ValueError("provider exhausted output token budget before final answer")
+            if message.get("reasoning_content") or message.get("reasoning"):
+                raise ValueError("provider returned reasoning without final answer")
             raise ValueError("provider returned empty content")
         usage = parsed.get("usage", {}) if isinstance(parsed, dict) else {}
         return CodingResponse(
@@ -752,7 +765,7 @@ class CodingNetwork:
 
     # -- diagnostics -----------------------------------------------------
     def probe(self, provider: FreeProvider) -> Dict[str, object]:
-        """One minimal real request. Never reports success without a live reply."""
+        """Bounded real requests; require a final acknowledgement, not reasoning alone."""
         if not provider.automated:
             return {"provider": provider.slug, "status": "MANUAL_ONLY", "live": False}
         if provider.requires_key and not self.credential(provider):
@@ -770,20 +783,38 @@ class CodingNetwork:
         if not models:
             return {"provider": provider.slug, "status": "NO_FREE_MODEL", "live": False}
         last: Dict[str, object] = {"provider": provider.slug, "status": "PROBE_FAILED", "detail": "no free model answered", "live": False}
-        for model in models[:3]:
+        for model in models[:PROBE_MAX_MODELS]:
+            if not self.quota.can_spend(provider, self.clock()):
+                return {"provider": provider.slug, "status": "PROBE_FAILED", "detail": "local request budget exhausted", "live": False}
             try:
-                response = self._call(provider, model, "Reply with the single word OK.", "ping", 0.0, 64)
+                # Reasoning models may consume completion tokens before emitting content.
+                # Never count reasoning alone as a successful response.
+                response = self._call(provider, model, "Return only the word OK as your final answer.",
+                                      "Reply OK.", 0.0, PROBE_OUTPUT_TOKENS)
             except urllib.error.HTTPError as exc:
                 if exc.code in (401, 403):
                     return {"provider": provider.slug, "status": "CREDENTIAL_REJECTED", "http_status": exc.code, "live": False}
                 # A stale/removed model id must not fail the whole provider probe.
                 last = {"provider": provider.slug, "status": "PROBE_FAILED", "http_status": exc.code, "live": False}
+                if exc.code == 429:
+                    self._record_http_failure(provider, exc.code, exc.headers.get("Retry-After", "") if exc.headers else "")
+                    return last
                 continue
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
                 return {"provider": provider.slug, "status": "PROBE_FAILED", "detail": type(exc).__name__, "live": False}
-            except ValueError as exc:
-                last = {"provider": provider.slug, "status": "PROBE_FAILED", "detail": str(exc)[:120], "live": False}
+            except (ValueError, KeyError, TypeError) as exc:
+                self.quota.spend(provider, self.clock())
+                self.health.record_model_defect(provider, type(exc).__name__)
+                # Do not print arbitrary provider response bodies or exception payloads.
+                detail = str(exc) if isinstance(exc, ValueError) and str(exc).startswith("provider ") else type(exc).__name__
+                last = {"provider": provider.slug, "status": "PROBE_FAILED", "detail": detail[:120], "live": False}
                 continue
+            self.quota.spend(provider, self.clock())
+            if response.text.strip().rstrip(".!").upper() != "OK":
+                self.health.record_model_defect(provider, "probe acknowledgement mismatch")
+                last = {"provider": provider.slug, "status": "PROBE_FAILED", "detail": "final acknowledgement mismatch", "live": False}
+                continue
+            self.health.record_success(provider, response.latency_ms)
             return {
                 "provider": provider.slug,
                 "status": "LIVE_OK",
@@ -833,7 +864,8 @@ def main() -> None:
     if not (args.status or args.discover or args.probe or args.probe_all):
         parser.error("pass --status, --discover PROVIDER, --probe PROVIDER or --probe-all")
 
-    network = CodingNetwork(Path(args.state_dir) if args.state_dir else None)
+    network = CodingNetwork(Path(args.state_dir) if args.state_dir else None,
+                            timeout_sec=20 if args.probe or args.probe_all else 90)
     if args.status:
         print(json.dumps(network.status(), indent=2))
         return

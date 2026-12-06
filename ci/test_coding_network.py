@@ -309,6 +309,36 @@ class NetworkRoutingTest(unittest.TestCase):
             self.assertIn("/models", transport.get_calls[0][0])
             self.assertNotIn("authorization", {k.lower() for k in transport.get_calls[0][1]})
 
+    def test_probe_recovers_after_reasoning_only_and_empty_models(self):
+        models = [f"test/model-{i}:free" for i in range(5)]
+        empty = (200, {}, json.dumps({"choices": [{"message": {"content": None, "reasoning_content": "thinking"}, "finish_reason": "length"}]}))
+        transport = FakeTransport(posts=[empty, empty, empty, chat_ok("OK", model=models[3])])
+        net = CodingNetwork(state_dir=Path(self.dir.name), transport=transport, clock=lambda: self.now)
+        for model in models:
+            net.register_model(KILO, model)
+        result = net.probe(KILO)
+        self.assertEqual(result["status"], "LIVE_OK")
+        self.assertEqual(result["model_used"], models[3])
+        self.assertEqual(len(transport.post_calls), 4)
+        self.assertTrue(all(call[2]["max_tokens"] == 1024 for call in transport.post_calls))
+
+    def test_probe_does_not_accept_reasoning_or_wrong_acknowledgement(self):
+        transport = FakeTransport(posts=[chat_ok("not the expected answer")])
+        net = self.network(transport)
+        result = net.probe(KILO)
+        self.assertEqual(result["status"], "PROBE_FAILED")
+        self.assertFalse(result["live"])
+
+    def test_probe_stops_on_provider_rate_limit(self):
+        transport = FakeTransport(posts=[http_error(429, retry_after=30)])
+        net = self.network(transport)
+        net.register_model(KILO, "z-ai/second:free")
+        result = net.probe(KILO)
+        self.assertFalse(result["live"])
+        self.assertEqual(result["http_status"], 429)
+        self.assertEqual(len(transport.post_calls), 1)
+        self.assertFalse(net.quota.can_spend(KILO, self.now))
+
     def test_status_reports_zero_gemini_coding(self):
         status = self.network(FakeTransport()).status()
         self.assertFalse(status["gemini_coding_enabled"])
