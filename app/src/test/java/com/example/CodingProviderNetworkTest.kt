@@ -213,6 +213,25 @@ class CodingProviderNetworkTest {
     }
 
     @Test
+    fun `evolution commands route locally without treating questions as tasks`() {
+        val submit = CodingRequestPolicy.SelfCodingAction.SUBMIT
+        for (q in listOf("self upgrade", "self-upgrade", "Self-upgrade: fix utility conversion",
+            "self-repair: fix utility conversion", "Add-feature: offline calculator", "సెల్ఫ్ అప్‌గ్రేడ్ కోడ్")) {
+            assertEquals(q, submit, CodingRequestPolicy.selfCodingAction(q))
+            assertTrue(com.example.ai.SmartAiTaskRouter.isEngineeringCommand(q))
+            assertFalse(CodingRequestPolicy.codeDraftAllowed(q))
+        }
+        assertEquals("offline calculator", CodingRequestPolicy.featureProposalRequest("Add-feature: offline calculator"))
+        assertEquals(CodingRequestPolicy.SelfCodingAction.STATUS, CodingRequestPolicy.selfCodingAction("self-upgrade status"))
+        assertNull(CodingRequestPolicy.selfCodingAction("self upgrade?"))
+        assertNull(CodingRequestPolicy.selfCodingAction("do not self upgrade"))
+        assertNull(CodingRequestPolicy.selfCodingAction("upgrade yourself"))
+        assertNotNull(com.example.ai.JarvisCapabilityManifest.engineeringAnswer("Do you have self-upgrade?", "en-IN"))
+        assertNotNull(com.example.ai.JarvisCapabilityManifest.engineeringAnswer("Add feature", "en-IN"))
+        assertTrue(CodingRequestPolicy.GEMINI_CODING_PROHIBITED)
+    }
+
+    @Test
     fun `long explicit feature requirements preserve content and do not authorize phone actions`() {
         val body = "Build a local report.\n" + "x".repeat(14_978)
         assertEquals(body, CodingRequestPolicy.featureProposalRequest("Add feature: " + body))

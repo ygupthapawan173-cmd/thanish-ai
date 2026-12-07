@@ -95,7 +95,7 @@ private val SETTINGS_SECTIONS = listOf(
     SettingsSectionMeta(3, "Background Service", "Foreground microphone service & battery optimization", "battery background service ram"),
     SettingsSectionMeta(4, "System Permissions", "Microphone, Notifications, Camera, Contacts, Accessibility", "permissions mic notification camera accessibility"),
     SettingsSectionMeta(5, "Privacy & Data Shield", "Privacy, optional biometric lock & secure storage", "privacy security biometric keystore"),
-    SettingsSectionMeta(6, "App Update", "Self-Upgrade · Self-Repair · Add Feature", "update release sha256 apk evolution self coding repair feature adding upgrade"),
+    SettingsSectionMeta(6, "Autonomous Evolution Hub", "Signed updates · GitHub token · Self-Repair · Add Feature · Task status", "app update release sha256 apk evolution self coding repair feature adding upgrade github token task status"),
     SettingsSectionMeta(7, "About", "Version · Developer · Licenses", "about guptha version developer license"),
     SettingsSectionMeta(8, "JARVIS / FRIDAY & Background", "Offline dual wake · Gemini Live Telugu · screen lock", "wake friday jarvis yes boss listening online background telugu model"),
     SettingsSectionMeta(9, "Voice & Language", "Same voice settings · compatibility navigation", "offline english telugu voice preview"),
@@ -113,8 +113,13 @@ fun SettingsTabScreen(
     val page = uiState.settingsCategoryPage
     if (page == SettingsSearchPolicy.UPDATE_PAGE) {
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-            Text("Autonomous Evolution Hub", color = OmegaColors.IceWhite, fontSize = 22.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { viewModel.navigateBack() }) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to Settings", tint = OmegaColors.NeonCyan)
+                }
+                Text("Autonomous Evolution Hub", color = OmegaColors.IceWhite, fontSize = 19.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f))
+            }
             Box(Modifier.weight(1f).fillMaxWidth()) { VerifiedReleaseSection(uiState, viewModel) }
         }
         return
@@ -213,7 +218,7 @@ fun SettingsTabScreen(
             item { CompactSettingsRow("Device Control", Icons.Rounded.Tune) { viewModel.navigateTo(JarvisTab.CONTROL) } }
             item { CompactSettingsRow("Accessibility & Permissions", Icons.Rounded.Notifications) { viewModel.openSettingsPage(4) } }
             item { CompactSettingsRow("Voice & Language", Icons.Rounded.GraphicEq) { viewModel.openSettingsPage(1) } }
-            item { CompactSettingsRow("App Update", Icons.Rounded.Settings) { viewModel.openSettingsPage(SettingsSearchPolicy.UPDATE_PAGE) } }
+            item { CompactSettingsRow("Autonomous Evolution Hub", Icons.Rounded.Settings) { viewModel.openSettingsPage(SettingsSearchPolicy.UPDATE_PAGE) } }
             item { CompactSettingsRow("Privacy & Security", Icons.Rounded.Tune) { viewModel.openSettingsPage(5) } }
             item { CompactSettingsRow("Market Headlines", Icons.Rounded.Notifications) { viewModel.openSettingsPage(13) } }
             item { CompactSettingsRow("About", Icons.Rounded.Home) { viewModel.openSettingsPage(7) } }
@@ -995,6 +1000,7 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
                     }) { Icon(Icons.Rounded.Delete, contentDescription = "Remove token") }
                 } })
             Text("Repository-scoped Actions access · encrypted", color = OmegaColors.MutedSlate, fontSize = 10.sp)
+            Text("Voice or chat: Self-Upgrade · Self-Repair · Add feature: followed by the requirement.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
         }
         Column(Modifier.fillMaxWidth().omegaGlassCard(12.dp).padding(10.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

@@ -582,8 +582,8 @@ class PanduAiRepository(
             "Unlock JARVIS to authorize this coding task.", "కోడింగ్ పని కోసం ఫోన్ అన్‌లాక్ చేయండి.")
         val token = settingsProvider().evolutionActionsToken
         if (!OmegaSettings.validEvolutionToken(token)) return message(
-            "Self coding is available. Enable Remember Actions token in Settings > App Update and enter your repository-scoped GitHub Actions token once. Then repeat the command.",
-            "సెల్ఫ్ కోడింగ్ అందుబాటులో ఉంది. Settings > App Updateలో Remember Actions token ఆన్ చేసి మీ GitHub Actions టోకెన్ ఇవ్వండి. తర్వాత కమాండ్ చెప్పండి.")
+            "Self-Upgrade, Self-Repair and Add Feature are available. Open Settings > Autonomous Evolution Hub and enter your repository-scoped GitHub Actions token. Then repeat the command.",
+            "Self-Upgrade, Self-Repair, Add Feature అందుబాటులో ఉన్నాయి. Settings > Autonomous Evolution Hubలో మీ GitHub Actions టోకెన్ ఇవ్వండి. తర్వాత కమాండ్ చెప్పండి.")
         if (com.example.security.DiagnosticRedaction.clean(command) != command) return message(
             "Coding task rejected because it may contain private data or credentials.", "ప్రైవేట్ సమాచారం లేదా టోకెన్ ఉండవచ్చు; పని పంపలేదు.")
         coroutineContext.ensureActive()
@@ -1947,7 +1947,7 @@ class PanduAiRepository(
     }
 
     private fun effectivePersona(s: OmegaSettings, prompt: String): com.example.cognitive.AssistantPersonaMode =
-        if (CodingRequestPolicy.isCodingRequest(prompt) || CodingRequestPolicy.selfCodingAction(prompt) != null)
+        if (SmartAiTaskRouter.isEngineeringCommand(prompt))
             com.example.cognitive.AssistantPersonaMode.FRIDAY
         else if (s.assistantSelection == com.example.cognitive.AssistantSelection.AUTO)
             com.example.cognitive.FridayInteractionPolicy.personaForTask(prompt) else s.activePersona

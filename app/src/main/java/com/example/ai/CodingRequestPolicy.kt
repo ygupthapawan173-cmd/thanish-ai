@@ -68,7 +68,7 @@ object CodingRequestPolicy {
         if (q.endsWith('?') || q.lowercase(java.util.Locale.ROOT) in setOf(
                 "self feature status", "self-feature status", "self feature adding", "self-feature-adding",
                 "self feature", "self-feature", "add feature", "feature task status")) return null
-        val match = Regex("""(?is)^(?:please\s+)?(?:add (?:a )?(?:new )?feature|implement (?:a )?(?:new )?feature|self[- ]feature(?:[- ]adding)?|self development|సెల్ఫ్ డెవలప్మెంట్|కొత్త ఫీచర్ యాడ్ చేయి|కొత్త ఫీచర్ జోడించు)(?:\s*:\s*|\s+)(.+)$""").matchEntire(q)
+        val match = Regex("""(?is)^(?:please\s+)?(?:add[- ](?:a )?(?:new )?feature|implement (?:a )?(?:new )?feature|self[- ]feature(?:[- ]adding)?|self development|సెల్ఫ్ డెవలప్మెంట్|కొత్త ఫీచర్ యాడ్ చేయి|కొత్త ఫీచర్ జోడించు)(?:\s*:\s*|\s+)(.+)$""").matchEntire(q)
         // An anchored explicit owner instruction carries requirements as data, not phone commands.
         if (match != null) return match.groupValues[1].trim().takeIf { it.length in 3..MAX_REQUEST_CHARS && !it.startsWith(":") }
         if (!SmartActionPolicy.permitsEngineering(raw)) return null
@@ -85,26 +85,28 @@ object CodingRequestPolicy {
 
     fun selfCodingAction(raw: String): SelfCodingAction? {
         if (sourceAnalysisTarget(raw) != null || featureProposalRequest(raw) != null) return SelfCodingAction.SUBMIT
-        if (!SmartActionPolicy.permitsEngineering(raw) || raw.length > MAX_REQUEST_CHARS) return null
+        if (!SmartActionPolicy.permitsEngineering(raw) || raw.length > MAX_REQUEST_CHARS || raw.trimEnd().endsWith('?')) return null
         val q = com.example.voice.HandsFreeWakePolicy.commandAfterWake(raw)
             .lowercase(java.util.Locale.ROOT)
             .replace(Regex("^(?:jarvis|friday|జార్విస్|ఫ్రైడే)[,:\\s]+"), "")
             .trim().trimEnd('.', '!', '?').trim()
             .removePrefix("please ").removeSuffix(" please")
             .replace(Regex("\\s+"), " ")
-        if (q in setOf("self coding status", "coding task status", "self repair status", "self feature status", "self-feature status", "feature task status",
+        if (q in setOf("self coding status", "coding task status", "self repair status", "self-repair status", "self upgrade status", "self-upgrade status", "evolution task status", "self feature status", "self-feature status", "feature task status",
                 "సెల్ఫ్ కోడింగ్ స్టేటస్", "కోడింగ్ టాస్క్ స్టేటస్")) return SelfCodingAction.STATUS
         if (q in setOf("cancel self coding", "cancel coding task", "stop self coding",
                 "సెల్ఫ్ కోడింగ్ ఆపు", "కోడింగ్ టాస్క్ ఆపు", "సెల్ఫ్ కోడింగ్ క్యాన్సిల్ చేయి")) return SelfCodingAction.CANCEL
         if (q in setOf("self coding", "self-coding", "start self coding", "self repair", "self-repair", "start self repair",
                 "repair yourself", "repair your code", "fix your own code", "fix your code",
-                "self upgrade code", "automatic bug repair", "auto repair your code",
+                "self upgrade", "self-upgrade", "self upgrade code", "self-upgrade code", "start self upgrade", "start self-upgrade", "automatic bug repair", "auto repair your code",
+                "సెల్ఫ్ అప్‌గ్రేడ్ కోడ్", "సెల్ఫ్ అప్ గ్రేడ్ కోడ్", "సెల్ఫ్ అప్గ్రేడ్ కోడ్", "self upgrade cheyi",
                 "సెల్ఫ్ కోడింగ్", "సెల్ఫ్ కోడింగ్ చేయి", "సెల్ఫ్ రిపేర్", "సెల్ఫ్ రిపేర్ చేయి",
                 "కోడ్ ఫిక్స్ చేయి", "నీ కోడ్ ఫిక్స్ చేసుకో", "నీ కోడ్ ని ఫిక్స్ చేసుకో",
                 "నీ కోడింగ్ నువ్వే చేసుకో", "నిన్ను నువ్వు ఫిక్స్ చేసుకో"))
             return SelfCodingAction.SUBMIT
-        if (q.startsWith("self coding:") || q.startsWith("self repair:") ||
-            q.startsWith("సెల్ఫ్ కోడింగ్:") || q.startsWith("సెల్ఫ్ రిపేర్:"))
+        if (q.startsWith("self coding:") || q.startsWith("self repair:") || q.startsWith("self-repair:") ||
+            q.startsWith("self upgrade:") || q.startsWith("self-upgrade:") ||
+            q.startsWith("సెల్ఫ్ కోడింగ్:") || q.startsWith("సెల్ఫ్ రిపేర్:") || q.startsWith("సెల్ఫ్ అప్‌గ్రేడ్:"))
             return SelfCodingAction.SUBMIT
         val own = listOf("your code", "your own code", "your source", "your own source",
             "your repository", "your codebase", "నీ కోడ్", "నీ సొంత కోడ్", "నీ సోర్స్",

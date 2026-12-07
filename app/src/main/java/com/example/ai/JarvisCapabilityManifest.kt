@@ -36,7 +36,9 @@ internal object JarvisCapabilityManifest {
             "do you have self coding", "do you have self development", "can you improve yourself",
             "do you have self repair", "do you have self upgrade", "do you have self feature adding",
             "can you repair yourself", "can you upgrade yourself", "can you add a feature",
-            "self feature adding", "self-feature-adding", "add feature", "self feature",
+            "self feature adding", "self-feature-adding", "add feature", "add-feature", "self feature",
+            "do you have self-upgrade", "do you have self-repair", "do you have add feature", "do you have autonomous evolution",
+            "can you self upgrade", "can you self repair", "can you self-upgrade", "can you self-repair",
             "నీకు సెల్ఫ్ రిపేర్ ఉందా", "నీకు సెల్ఫ్ అప్‌గ్రేడ్ ఉందా", "నీలో కొత్త ఫీచర్లు యాడ్ చేసుకోగలవా",
             "నీ కోడ్ నువ్వు రీడ్ చేసుకోగలవా", "నీ కోడ్ నువ్వు చదవగలవా",
             "నీ కోడ్ నువ్వు చదువుకోగలవా", "నీ కోడ్ నువ్వు రీడ్ చేసుకోగలవు",
@@ -49,8 +51,8 @@ internal object JarvisCapabilityManifest {
     internal fun engineeringAnswer(raw: String, locale: String): String? {
         if (!engineeringQuestion(raw)) return null
         return if (locale.startsWith("te"))
-            "అవును. Self Upgrade కోసం upgrade yourself అని చెప్పండి; సంతకం ధృవీకరించిన APK కోసం తనిఖీ చేస్తాను. Self Repair కోసం self repair లేదా self repair: అని సమస్య చెప్పండి; పరిమిత మరమ్మతు అభ్యర్థనను పంపుతాను. నా GitHub సోర్స్ ఇండెక్స్ చదవగలను; ఒక్క రివ్యూలో గరిష్ఠంగా మూడు ఫైళ్లు పరిశీలిస్తాను. AI review your code అని అడిగితే అధీకృత free coding runner ద్వారా పరిమిత AI విశ్లేషణ చేయగలను. కొత్త ఫీచర్ కోసం Add feature: అని చెప్పి వివరించండి; అధీకృత candidate runner అమలు క్యూలో పనిని నమోదు చేస్తాను. పని విజయవంతమైతేనే verified candidate సిద్ధమవుతుంది. GitHub Actions token మరియు runner provider సెట్ చేసి ఫీచర్ లేదా సమస్య వివరించండి. క్యూ, వెరిఫికేషన్, రిలీజ్ ఫలితాలను విడిగా చెబుతాను."
-        else "Yes. Self-Upgrade checks verified signed releases (say upgrade yourself). Self-Repair submits a bounded repair request (say self repair or self repair: followed by the bug). I can index my GitHub source and inspect up to three files per local review. Say AI review your code for bounded AI analysis through an authorized free coding runner. Say Add feature: followed by your requirement to queue source-backed feature implementation on the isolated candidate runner. Completion requires the candidate gates. To get started, configure the Actions token and an authorized free coding provider, then describe the feature or repair. I report queue, verification and release outcomes separately."
+            "అవును. Self Upgrade కోసం self upgrade అని చెప్పండి; అధీకృత పరిమిత కోడ్ అభ్యర్థన పంపుతాను. సంతకం ధృవీకరించిన APK కోసం upgrade yourself అని చెప్పండి. Self Repair కోసం self repair లేదా self repair: అని సమస్య చెప్పండి; పరిమిత మరమ్మతు అభ్యర్థనను పంపుతాను. నా GitHub సోర్స్ ఇండెక్స్ చదవగలను; ఒక్క రివ్యూలో గరిష్ఠంగా మూడు ఫైళ్లు పరిశీలిస్తాను. AI review your code అని అడిగితే అధీకృత free coding runner ద్వారా పరిమిత AI విశ్లేషణ చేయగలను. కొత్త ఫీచర్ కోసం Add feature: అని చెప్పి వివరించండి; అధీకృత candidate runner అమలు క్యూలో పనిని నమోదు చేస్తాను. పని విజయవంతమైతేనే verified candidate సిద్ధమవుతుంది. Settings > Autonomous Evolution Hubలో GitHub Actions token మరియు coding provider సెట్ చేసి ఫీచర్ లేదా సమస్య వివరించండి. క్యూ, వెరిఫికేషన్, రిలీజ్ ఫలితాలను విడిగా చెబుతాను."
+        else "Yes. Self-Upgrade submits a bounded source improvement request (say self upgrade). To check verified signed APK releases, say upgrade yourself. Self-Repair submits a bounded repair request (say self repair or self repair: followed by the bug). I can index my GitHub source and inspect up to three files per local review. Say AI review your code for bounded AI analysis through an authorized free coding runner. Say Add feature: followed by your requirement to queue source-backed feature implementation on the isolated candidate runner. Completion requires the candidate gates. To get started, open Settings > Autonomous Evolution Hub, configure the Actions token and an authorized free coding provider, then describe the feature or repair. I report queue, verification and release outcomes separately."
     }
 
     internal fun isRequest(raw: String): Boolean {

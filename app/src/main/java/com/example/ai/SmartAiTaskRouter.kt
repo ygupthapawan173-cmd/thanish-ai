@@ -193,8 +193,13 @@ object SmartAiTaskRouter {
         }
     }
 
+    /** Engineering commands must enter the owner-authorized bridge, never speculative model routing. */
+    internal fun isEngineeringCommand(raw: String): Boolean =
+        CodingRequestPolicy.selfCodingAction(raw) != null || CodingRequestPolicy.isCodingRequest(raw)
+
     /** Restrict speculative/streamed voice requests to ordinary questions, not phone actions. */
     internal fun isFastVoiceQuestion(question: String, plan: BrainTaskPlan): Boolean {
+        if (isEngineeringCommand(question) || JarvisCapabilityManifest.engineeringAnswer(question, "en-IN") != null) return false
         if (plan.requiresWebSearch || plan.extractedUrl != null || plan.releaseAction != null ||
             plan.intelligenceMode == IntelligenceMode.DEEP) return false
         val q = question.trim().replace(Regex("""\s+"""), " ")
