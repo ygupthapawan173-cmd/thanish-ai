@@ -43,7 +43,7 @@ object CodingProviderCatalog {
             access = CodingAccess.OPENAI_COMPATIBLE, support = CodingSupport.DOCUMENTED,
             baseUrl = "https://integrate.api.nvidia.com/v1", authEnv = "NVIDIA_API_KEY",
             docsUrl = "https://docs.nvidia.com/nim/large-language-models/latest/api-reference.html",
-            note = "OpenAI-compatible; only explicitly allowlisted free models are used."
+            note = "GLM 5.3 Flash verified on the free developer endpoint; runner allowlist and quota still apply."
         ),
         CodingProvider(
             slug = "aihubmix", name = "AIHubMix",

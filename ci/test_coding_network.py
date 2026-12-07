@@ -38,10 +38,12 @@ class FakeTransport:
         self.posts = list(posts or [])
         self.gets = list(gets or [])
         self.post_calls = []
+        self.post_timeouts = []
         self.get_calls = []
 
     def post_json(self, url, headers, payload, timeout):
         self.post_calls.append((url, headers, payload))
+        self.post_timeouts.append(timeout)
         item = self.posts.pop(0)
         if isinstance(item, BaseException):
             raise item
@@ -103,10 +105,23 @@ class FreeModelPolicyTest(unittest.TestCase):
         self.assertFalse(is_free_model(NIM, model, {}))
         self.assertTrue(is_free_model(NIM, model, {"nvidia_nim": [model]}))
 
+    def test_verified_nvidia_default_deduplicated_and_opt_out(self):
+        model = "z-ai/glm-5.3-flash"
+        with mock.patch.dict(os.environ, {
+            "EVO_NVIDIA_PROTOTYPE_ENABLED": "true",
+            "EVO_FREE_MODEL_ALLOWLIST": "nvidia_nim:" + model,
+        }):
+            self.assertEqual(allowlisted_free_models()["nvidia_nim"], [model])
+            self.assertFalse(is_free_model(NIM, "unknown-paid-model"))
+        with mock.patch.dict(os.environ, {
+            "EVO_NVIDIA_PROTOTYPE_ENABLED": "false", "EVO_FREE_MODEL_ALLOWLIST": ""
+        }):
+            self.assertFalse(is_free_model(NIM, model))
+
     def test_allowlist_parsing_skips_unknown_and_gemini(self):
-        with mock.patch.dict(os.environ, {"EVO_FREE_MODEL_ALLOWLIST": "kilo:model-a,nvidia_nim:gemini-pro,bogus:x,kilo:model-b"}):
+        with mock.patch.dict(os.environ, {"EVO_NVIDIA_PROTOTYPE_ENABLED": "true", "EVO_FREE_MODEL_ALLOWLIST": "kilo:model-a,nvidia_nim:gemini-pro,bogus:x,kilo:model-b"}):
             result = allowlisted_free_models()
-        self.assertEqual(result, {"kilo": ["model-a", "model-b"]})
+        self.assertEqual(result, {"nvidia_nim": ["z-ai/glm-5.3-flash"], "kilo": ["model-a", "model-b"]})
 
 
 class QuotaTest(unittest.TestCase):
@@ -167,6 +182,38 @@ class NetworkRoutingTest(unittest.TestCase):
         transport = FakeTransport(posts=[chat_ok()])
         net = self.network(transport)
         self.assertNotIn(AIHUBMIX.slug, [p.slug for p, _ in net.candidates(self.now)])
+
+    def test_three_engine_production_fallback_and_nvidia_timeout(self):
+        model = "z-ai/glm-5.3-flash"
+        with mock.patch.dict(os.environ, {
+            "AIHUBMIX_API_KEY": "test-aihubmix",
+            "EVO_NVIDIA_PROTOTYPE_ENABLED": "true",
+            "EVO_FREE_MODEL_ALLOWLIST": "aihubmix:coding-glm-5.3-free",
+        }):
+            transport = FakeTransport(posts=[
+                http_error(429, retry_after=60), http_error(503),
+                chat_ok("verified patch", model=model),
+            ])
+            net = CodingNetwork(transport=transport, clock=lambda: self.now, timeout_sec=12)
+            net.register_model(KILO, "test:free")
+            net.register_model(AIHUBMIX, "coding-glm-5.3-free")
+            net.register_model(NIM, model)
+            net.register_model(NIM, "unknown-paid")
+            response = net.generate("system", "repair this")
+            self.assertEqual(response.provider, NIM.slug)
+            self.assertEqual(response.model_used, model)
+            self.assertEqual([c[2]["model"] for c in transport.post_calls],
+                             ["test:free", "coding-glm-5.3-free", model])
+            self.assertEqual(transport.post_timeouts, [12, 12, 120])
+
+    def test_insufficient_credits_stops_gateway_without_paid_fallback(self):
+        transport = FakeTransport(posts=[http_error(402), chat_ok(model="llama")])
+        net = self.network(transport)
+        net.register_model(KILO, "z-ai/second:free")
+        response = net.generate("system", "repair this")
+        self.assertEqual(response.provider, NIM.slug)
+        self.assertEqual(len(transport.post_calls), 2)
+        self.assertFalse(net.quota.can_spend(KILO, self.now + 60))
 
     def test_fallback_to_next_provider_on_rate_limit(self):
         transport = FakeTransport(posts=[http_error(429, retry_after=30), chat_ok(model="llama")])

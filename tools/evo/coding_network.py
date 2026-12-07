@@ -126,6 +126,12 @@ PROVIDERS: Tuple[FreeProvider, ...] = (
 
 PROVIDERS_BY_SLUG: Dict[str, FreeProvider] = {p.slug: p for p in PROVIDERS}
 
+# Official developer/prototype endpoint, live verified with independent coding
+# cases (workflow 47791990885). Not an unlimited or commercial production tier.
+# The owner can opt out with EVO_NVIDIA_PROTOTYPE_ENABLED=false.
+VERIFIED_NVIDIA_PROTOTYPE_MODEL = "z-ai/glm-5.3-flash"
+NVIDIA_INFERENCE_TIMEOUT_SEC = 120
+
 # Coding must never consume Gemini quota, even through a third-party gateway.
 FORBIDDEN_MODEL_MARKERS: Tuple[str, ...] = ("gemini",)
 
@@ -157,10 +163,13 @@ def _read_json(path: Path) -> dict:
 def allowlisted_free_models() -> Dict[str, List[str]]:
     """Read ``EVO_FREE_MODEL_ALLOWLIST=provider:model,provider:model``.
 
-    An allowlist is the only way to use a gateway whose free tier is not
-    provable from the model id alone. Nothing is assumed free by default.
+    The exact developer endpoint approved by the owner and live verified is
+    included by default. Other gateway models still require explicit approval.
+    This does not authorize paid endpoints or commercial NIM deployment.
     """
     result: Dict[str, List[str]] = {}
+    if os.environ.get("EVO_NVIDIA_PROTOTYPE_ENABLED", "true").strip().lower() == "true":
+        result["nvidia_nim"] = [VERIFIED_NVIDIA_PROTOTYPE_MODEL]
     raw = os.environ.get("EVO_FREE_MODEL_ALLOWLIST", "").strip()
     for item in raw.split(","):
         item = item.strip()
@@ -169,7 +178,9 @@ def allowlisted_free_models() -> Dict[str, List[str]]:
         slug, model = item.split(":", 1)
         slug, model = slug.strip(), model.strip()
         if slug in PROVIDERS_BY_SLUG and model and not is_forbidden_model(model):
-            result.setdefault(slug, []).append(model)
+            entries = result.setdefault(slug, [])
+            if model not in entries:
+                entries.append(model)
     return result
 
 
@@ -617,7 +628,9 @@ class CodingNetwork:
             if not models:
                 continue
             ranked.append((self.health.score(provider, now), provider, models))
-        ranked.sort(key=lambda item: item[0], reverse=True)
+        # Preserve measured-health ranking; use Kilo, AIHubMix, NVIDIA on ties.
+        priority = {"kilo": 2, "aihubmix": 1, "nvidia_nim": 0}
+        ranked.sort(key=lambda item: (item[0], priority.get(item[1].slug, -1)), reverse=True)
         return [(provider, models) for _score, provider, models in ranked]
 
     def discover_missing_models(self) -> None:
@@ -668,6 +681,11 @@ class CodingNetwork:
                         if exc.code in (401, 403):
                             self._record_http_failure(provider, exc.code, exc.headers.get("Retry-After", "") if exc.headers else "")
                             break
+                        if exc.code == 402:
+                            # Insufficient credits: stop this gateway, never buy credits.
+                            self.quota.observe_retry_after(provider, 86_400, self.clock())
+                            self.health.record_failure(provider, self.clock(), exc.code, "Insufficient credits")
+                            break
                         if exc.code == 429 or exc.code >= 500:
                             self._record_http_failure(provider, exc.code, exc.headers.get("Retry-After", "") if exc.headers else "")
                             # A provider-level cooldown applies to all its models, not only this one.
@@ -678,6 +696,8 @@ class CodingNetwork:
                         continue
                     except (urllib.error.URLError, TimeoutError, OSError) as exc:
                         errors.append(f"{provider.slug}:{type(exc).__name__}")
+                        # A timed-out request may still consume server-side quota.
+                        self.quota.spend(provider, self.clock())
                         self.health.record_failure(provider, self.clock(), None, type(exc).__name__)
                         break
                     except (ValueError, KeyError, TypeError) as exc:
@@ -730,7 +750,8 @@ class CodingNetwork:
         }
         started = time.monotonic()
         status, response_headers, text = self.transport.post_json(
-            provider.base_url.rstrip("/") + "/chat/completions", headers, payload, self.timeout_sec
+            provider.base_url.rstrip("/") + "/chat/completions", headers, payload,
+            max(self.timeout_sec, NVIDIA_INFERENCE_TIMEOUT_SEC) if provider.slug == "nvidia_nim" else self.timeout_sec
         )
         latency_ms = (time.monotonic() - started) * 1000.0
         if status >= 400:
@@ -815,6 +836,9 @@ class CodingNetwork:
                     return {"provider": provider.slug, "status": "CREDENTIAL_REJECTED", "http_status": exc.code, "live": False}
                 # A stale/removed model id must not fail the whole provider probe.
                 last = {"provider": provider.slug, "status": "PROBE_FAILED", "http_status": exc.code, "live": False}
+                if exc.code == 402:
+                    self.quota.observe_retry_after(provider, 86_400, self.clock())
+                    return last
                 if exc.code == 429:
                     self._record_http_failure(provider, exc.code, exc.headers.get("Retry-After", "") if exc.headers else "")
                     return last
