@@ -138,6 +138,10 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Install official OpenCode CLI
+        continue-on-error: true
+        run: npm install --global @opencode/cli
+
       - name: Live Free Coding Generation & Independent Cases (authorized keys only)
         env:
           EVO_FREE_MODEL_ALLOWLIST: ${{ vars.EVO_FREE_MODEL_ALLOWLIST }}

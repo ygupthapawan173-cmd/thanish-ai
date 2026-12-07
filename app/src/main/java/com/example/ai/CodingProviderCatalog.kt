@@ -7,7 +7,7 @@ package com.example.ai
  * key-free status without embedding credentials or provider secrets. Gemini is
  * absent by design: it stays reserved for the conversation/voice pipeline.
  */
-enum class CodingAccess { OPENAI_COMPATIBLE, MANUAL_ONLY }
+enum class CodingAccess { OPENAI_COMPATIBLE, CLI, MANUAL_ONLY }
 
 enum class CodingSupport { DOCUMENTED, UNVERIFIED, MANUAL_ONLY }
 
@@ -23,7 +23,7 @@ data class CodingProvider(
     val freeModelSuffixes: List<String> = emptyList(),
     val note: String = ""
 ) {
-    val automated: Boolean get() = access == CodingAccess.OPENAI_COMPATIBLE
+    val automated: Boolean get() = access == CodingAccess.OPENAI_COMPATIBLE || access == CodingAccess.CLI
     val requiresKey: Boolean get() = automated && !keyless
     val supportsKeySlot: Boolean get() = automated && authEnv.isNotBlank()
 }
@@ -53,45 +53,10 @@ object CodingProviderCatalog {
             note = "Pay-per-use gateway: blocked unless a model is explicitly allowlisted as free."
         ),
         CodingProvider(
-            slug = "opencode_zen", name = "OpenCode Zen",
-            access = CodingAccess.MANUAL_ONLY, support = CodingSupport.MANUAL_ONLY,
-            docsUrl = "https://opencode.ai/docs/console/api/inference",
-            note = "Free chat models are restricted to OpenCode clients; external automation disabled."
-        ),
-        CodingProvider(
-            slug = "junie_lite", name = "Junie Lite",
-            access = CodingAccess.MANUAL_ONLY, support = CodingSupport.MANUAL_ONLY,
-            docsUrl = "https://www.jetbrains.com/junie/", note = "IDE agent; no public inference API."
-        ),
-        CodingProvider(
-            slug = "deepai_code", name = "DeepAI Code",
-            access = CodingAccess.MANUAL_ONLY, support = CodingSupport.MANUAL_ONLY,
-            docsUrl = "https://deepai.org/", note = "No documented coding-model API; manual use only."
-        ),
-        CodingProvider(
-            slug = "freebuff", name = "Freebuff",
-            access = CodingAccess.MANUAL_ONLY, support = CodingSupport.MANUAL_ONLY,
-            docsUrl = "https://freebuff.com", note = "Interactive agent; no public inference API."
-        ),
-        CodingProvider(
-            slug = "qwen_chat", name = "Qwen Chat",
-            access = CodingAccess.MANUAL_ONLY, support = CodingSupport.MANUAL_ONLY,
-            docsUrl = "https://chat.qwen.ai/", note = "Web chat; scraping is prohibited, manual only."
-        ),
-        CodingProvider(
-            slug = "deepseek_chat", name = "DeepSeek Chat",
-            access = CodingAccess.MANUAL_ONLY, support = CodingSupport.MANUAL_ONLY,
-            docsUrl = "https://chat.deepseek.com/", note = "Documented API is paid; chat UI is manual only."
-        ),
-        CodingProvider(
-            slug = "freecoder", name = "FreeCoder",
-            access = CodingAccess.MANUAL_ONLY, support = CodingSupport.UNVERIFIED,
-            note = "No verified official automation interface; manual only."
-        ),
-        CodingProvider(
-            slug = "unchained_code", name = "Unchained Code",
-            access = CodingAccess.MANUAL_ONLY, support = CodingSupport.UNVERIFIED,
-            note = "No verified official automation interface; manual only."
+            slug = "opencode_zen", name = "OpenCode CLI",
+            access = CodingAccess.CLI, support = CodingSupport.DOCUMENTED,
+            docsUrl = "https://opencode.ai/docs/cli/commands", keyless = true,
+            note = "Keyless cloud CLI; only explicit free models; verified by GitHub runner."
         )
     )
 
@@ -120,6 +85,11 @@ object CodingProviderPolicy {
         allowlist: Map<String, Set<String>> = emptyMap()
     ): Boolean {
         if (!provider.automated || model.isBlank() || isForbiddenModel(model)) return false
+        if (provider.access == CodingAccess.CLI) return model in setOf(
+            "opencode/deepseek-v4.1-flash-free",
+            "opencode/mimo-v2.6-flash-free",
+            "opencode/nemotron-3.5-lightning-free"
+        )
         if (allowlist[provider.slug]?.contains(model) == true) return true
         return provider.freeModelSuffixes.any { model.endsWith(it) }
     }

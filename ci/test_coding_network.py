@@ -31,7 +31,7 @@ from tools.evo.coding_network import (
 KILO = PROVIDERS_BY_SLUG["kilo"]
 NIM = PROVIDERS_BY_SLUG["nvidia_nim"]
 AIHUBMIX = PROVIDERS_BY_SLUG["aihubmix"]
-JUNIE = PROVIDERS_BY_SLUG["junie_lite"]
+OPENCODE = PROVIDERS_BY_SLUG["opencode_zen"]
 
 
 class FakeTransport:
@@ -71,26 +71,12 @@ def http_error(code, retry_after=None):
 
 
 class RegistryTest(unittest.TestCase):
-    def test_all_eleven_candidates_registered_once(self):
-        self.assertEqual(len(PROVIDERS), 11)
-        slugs = [p.slug for p in PROVIDERS]
-        self.assertEqual(len(slugs), len(set(slugs)))
-        self.assertEqual({p.slug for p in PROVIDERS}, {
-            "kilo", "nvidia_nim", "aihubmix", "opencode_zen", "junie_lite",
-            "deepai_code", "freebuff", "qwen_chat", "deepseek_chat", "freecoder", "unchained_code",
-        })
-
-    def test_only_documented_openai_compatible_providers_are_automated(self):
-        automated = {p.slug for p in PROVIDERS if p.access == AccessMode.OPENAI_COMPATIBLE}
-        self.assertEqual(automated, {"kilo", "nvidia_nim", "aihubmix"})
-        for provider in PROVIDERS:
-            if provider.access == AccessMode.MANUAL_ONLY:
-                self.assertIn(provider.support, (SupportLevel.MANUAL_ONLY, SupportLevel.UNVERIFIED))
-                self.assertFalse(provider.automated)
-
-    def test_undocumented_interfaces_are_manual_only(self):
-        for slug in ("junie_lite", "deepai_code", "freebuff", "qwen_chat", "deepseek_chat", "freecoder", "unchained_code"):
-            self.assertFalse(PROVIDERS_BY_SLUG[slug].automated)
+    def test_four_automated_engines_registered_once(self):
+        self.assertEqual(len(PROVIDERS), 4)
+        self.assertEqual({p.slug for p in PROVIDERS}, {"opencode_zen", "nvidia_nim", "aihubmix", "kilo"})
+        self.assertTrue(all(p.automated and p.support == SupportLevel.DOCUMENTED for p in PROVIDERS))
+        self.assertEqual(OPENCODE.access, AccessMode.CLI)
+        self.assertFalse(OPENCODE.requires_key)
 
 
 class LiveRankingTest(unittest.TestCase):
@@ -115,8 +101,10 @@ class FreeModelPolicyTest(unittest.TestCase):
         self.assertTrue(is_free_model(AIHUBMIX, "deepseek-v3", {"aihubmix": ["deepseek-v3"]}))
         self.assertFalse(is_free_model(AIHUBMIX, "gpt-5", {}))
 
-    def test_manual_provider_has_no_free_models(self):
-        self.assertFalse(is_free_model(JUNIE, "anything", {"junie_lite": ["anything"]}))
+    def test_cli_free_model_policy_cannot_be_widened_by_allowlist(self):
+        self.assertTrue(is_free_model(OPENCODE, "opencode/deepseek-v4.1-flash-free"))
+        self.assertFalse(is_free_model(OPENCODE, "opencode/paid", {"opencode_zen": ["opencode/paid"]}))
+        self.assertFalse(is_free_model(OPENCODE, "other/unknown-free"))
 
     def test_allowlist_parsing_skips_unknown_and_gemini(self):
         with mock.patch.dict(os.environ, {"EVO_FREE_MODEL_ALLOWLIST": "kilo:model-a,nvidia_nim:gemini-pro,bogus:x,kilo:model-b"}):
@@ -170,6 +158,9 @@ class NetworkRoutingTest(unittest.TestCase):
         self.env.start()
         self.addCleanup(self.env.stop)
         self.now = 1_800_000_000.0
+        cli = mock.patch("tools.evo.coding_network.shutil.which", return_value=None)
+        cli.start()
+        self.addCleanup(cli.stop)
 
     def network(self, transport):
         net = CodingNetwork(state_dir=Path(self.dir.name), transport=transport, clock=lambda: self.now)
@@ -301,21 +292,18 @@ class NetworkRoutingTest(unittest.TestCase):
         reloaded = CodingNetwork(state_dir=Path(self.dir.name), transport=FakeTransport(), clock=lambda: self.now)
         self.assertEqual(reloaded.models(KILO), models)
 
-    def test_register_rejects_gemini_and_manual_providers(self):
+    def test_register_rejects_gemini(self):
         net = self.network(FakeTransport())
         with self.assertRaises(CodingDisabled):
             net.register_model(KILO, "google/gemini-3-pro")
-        with self.assertRaises(CodingDisabled):
-            net.register_model(JUNIE, "anything")
 
     def test_retired_model_can_be_removed(self):
         net = self.network(FakeTransport())
         net.remove_model(KILO, "z-ai/glm-5:free")
         self.assertEqual(net.free_models(KILO), [])
 
-    def test_probe_manual_only_and_missing_credentials(self):
+    def test_probe_missing_credentials(self):
         net = self.network(FakeTransport())
-        self.assertEqual(net.probe(JUNIE)["status"], "MANUAL_ONLY")
         self.assertEqual(net.probe(AIHUBMIX)["status"], "NO_CREDENTIALS")
 
     def test_probe_rejects_invalid_credential_before_network(self):
@@ -354,17 +342,26 @@ class NetworkRoutingTest(unittest.TestCase):
             self.assertEqual(result["detail"], "provider returned invalid model catalogue JSON")
             self.assertFalse(result["live"])
 
-    def test_opencode_is_never_contacted_even_with_key_and_allowlist(self):
-        provider = PROVIDERS_BY_SLUG["opencode_zen"]
-        with mock.patch.dict(os.environ, {"OPENCODE_ZEN_API_KEY": "test-opencode", "EVO_FREE_MODEL_ALLOWLIST": "opencode_zen:test-free"}):
+    def test_opencode_cli_uses_isolated_keyless_free_model_and_real_text(self):
+        from tools.evo import coding_network
+        model = coding_network.OPENCODE_FREE_MODELS[0]
+        with mock.patch.object(coding_network.shutil, "which", return_value="/usr/bin/opencode"), \
+             mock.patch.object(coding_network.subprocess, "run", return_value=mock.Mock(
+                 returncode=0, stdout=json.dumps({"type": "text", "part": {"text": "OK"}}))) as cli:
             transport = FakeTransport()
-            net = CodingNetwork(transport=transport, providers=[provider])
-            self.assertEqual(net.probe(provider)["status"], "MANUAL_ONLY")
-            self.assertEqual(net.probe_all(), [])
-            self.assertFalse(is_free_model(provider, "test-free"))
-            self.assertEqual(net.candidates(), [])
+            net = CodingNetwork(transport=transport, providers=[OPENCODE])
+            self.assertTrue(net.probe(OPENCODE)["live"])
+            args, kwargs = cli.call_args
+            self.assertEqual(args[0][:8], ["/usr/bin/opencode", "run", "--standalone", "--auto", "--format", "json", "--model", model])
+            self.assertNotIn("NVIDIA_API_KEY", kwargs["env"])
+            self.assertNotIn("GITHUB_TOKEN", kwargs["env"])
             self.assertEqual(transport.get_calls, [])
             self.assertEqual(transport.post_calls, [])
+            self.assertFalse(is_free_model(OPENCODE, "opencode/paid", {"opencode_zen": ["opencode/paid"]}))
+
+    def test_opencode_cli_missing_binary_never_claims_success(self):
+        net = CodingNetwork(transport=FakeTransport(), providers=[OPENCODE])
+        self.assertEqual(net.probe(OPENCODE)["status"], "NO_FREE_MODEL")
 
     def test_nvidia_catalogue_reports_ids_without_unapproved_inference(self):
         with mock.patch.dict(os.environ, {"NVIDIA_API_KEY": "test-nim", "EVO_FREE_MODEL_ALLOWLIST": ""}):
@@ -471,7 +468,7 @@ class NetworkRoutingTest(unittest.TestCase):
         status = self.network(FakeTransport()).status()
         self.assertFalse(status["gemini_coding_enabled"])
         self.assertFalse(status["paid_fallback_enabled"])
-        self.assertEqual(len(status["providers"]), 11)
+        self.assertEqual(len(status["providers"]), 4)
 
 
 class FeatureFlowTest(unittest.TestCase):
@@ -499,7 +496,7 @@ class FeatureFlowTest(unittest.TestCase):
                 "+val compactStatus = true\n"
             )
             transport = FakeTransport(posts=[chat_ok(expected_diff)])
-            net = CodingNetwork(state_dir=Path(tmp), transport=transport, clock=lambda: 1_800_000_000.0)
+            net = CodingNetwork(state_dir=Path(tmp), transport=transport, providers=[KILO, NIM, AIHUBMIX], clock=lambda: 1_800_000_000.0)
             net.register_model(KILO, "z-ai/glm-5:free")
             engine = FutureIntelligenceEngine(Path(tmp), adapter=net)
             proposal = FeatureProposal(
@@ -521,7 +518,7 @@ class FeatureFlowTest(unittest.TestCase):
     def test_feature_implementation_rejects_missing_source_before_provider_call(self):
         with tempfile.TemporaryDirectory() as tmp:
             transport = FakeTransport()
-            net = CodingNetwork(state_dir=Path(tmp), transport=transport)
+            net = CodingNetwork(state_dir=Path(tmp), transport=transport, providers=[KILO, NIM, AIHUBMIX])
             engine = FutureIntelligenceEngine(Path(tmp), adapter=net)
             proposal = FeatureProposal("p2", "Improve utility formatting", "owner request",
                                        ["compiles"], True, 1.0, 0.9, 0.1)

@@ -15,27 +15,12 @@ import org.junit.Test
 class CodingProviderNetworkTest {
 
     @Test
-    fun `all eleven audited candidates are registered once`() {
-        assertEquals(11, CodingProviderCatalog.all.size)
-        assertEquals(11, CodingProviderCatalog.all.map { it.slug }.distinct().size)
-        assertEquals(
-            setOf("kilo", "nvidia_nim", "aihubmix", "opencode_zen", "junie_lite",
-                "deepai_code", "freebuff", "qwen_chat", "deepseek_chat", "freecoder", "unchained_code"),
-            CodingProviderCatalog.all.map { it.slug }.toSet()
-        )
-    }
-
-    @Test
-    fun `only documented openai compatible providers are automated`() {
-        assertEquals(
-            setOf("kilo", "nvidia_nim", "aihubmix"),
-            CodingProviderCatalog.automated.map { it.slug }.toSet()
-        )
-        CodingProviderCatalog.manualOnly.forEach {
-            assertEquals(CodingAccess.MANUAL_ONLY, it.access)
-            assertTrue(it.support == CodingSupport.MANUAL_ONLY || it.support == CodingSupport.UNVERIFIED)
-            assertFalse(it.automated)
-        }
+    fun `four cloud engines are registered once`() {
+        assertEquals(4, CodingProviderCatalog.all.size)
+        assertEquals(setOf("kilo", "nvidia_nim", "aihubmix", "opencode_zen"), CodingProviderCatalog.all.map { it.slug }.toSet())
+        assertEquals(CodingProviderCatalog.all, CodingProviderCatalog.automated)
+        assertTrue(CodingProviderCatalog.all.all { it.support == CodingSupport.DOCUMENTED })
+        assertTrue(CodingProviderCatalog.manualOnly.isEmpty())
     }
 
     @Test
@@ -73,10 +58,13 @@ class CodingProviderNetworkTest {
     }
 
     @Test
-    fun `manual providers are never eligible even with a key`() {
-        val junie = CodingProviderCatalog.bySlug("junie_lite")!!
-        assertEquals("Manual only", CodingProviderPolicy.blockedReason(junie, true, listOf("x")))
-        assertFalse(junie.requiresKey)
+    fun `opencode uses keyless CLI and only pinned free models`() {
+        val cli = CodingProviderCatalog.bySlug("opencode_zen")!!
+        assertEquals(CodingAccess.CLI, cli.access)
+        assertFalse(cli.requiresKey)
+        assertFalse(cli.supportsKeySlot)
+        assertTrue(CodingProviderPolicy.isFreeModel(cli, "opencode/deepseek-v4.1-flash-free"))
+        assertFalse(CodingProviderPolicy.isFreeModel(cli, "opencode/paid", mapOf(cli.slug to setOf("opencode/paid"))))
     }
 
     @Test

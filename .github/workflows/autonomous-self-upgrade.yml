@@ -2,11 +2,13 @@ name: Autonomous Evolution (verified, core locked)
 
 on:
   push:
-    branches: [friday-ultimate-integration-398]
+    branches: [friday-ultimate-integration-398, main]
     paths:
       - '.github/workflows/autonomous-self-upgrade.yml'
       - 'ci/qa-recovery-policy.py'
       - 'ci/test_qa_recovery_policy.py'
+      - 'tools/evo/coding_network.py'
+      - 'ci/test_coding_network.py'
   repository_dispatch:
     types: [jarvis-self-upgrade]
   workflow_dispatch:
@@ -54,6 +56,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  opencode_live_smoke:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Offline coding network regression
+        run: python3 -m unittest discover -s ci -p 'test_coding_network.py'
+      - name: Install official OpenCode CLI
+        run: npm install --global @opencode/cli
+      - name: Verify keyless free coding with independent cases
+        run: python3 -m tools.evo.coding_network --probe opencode_zen --coding-e2e
+
   repair_contract_test:
     if: github.event_name == 'push' && github.ref == 'refs/heads/friday-ultimate-integration-398'
     runs-on: ubuntu-latest
@@ -153,6 +175,9 @@ jobs:
         with:
           ref: ${{ needs.diagnose.outputs.base_sha || github.sha }}
           persist-credentials: false
+      - name: Install official OpenCode CLI
+        continue-on-error: true
+        run: npm install --global @opencode/cli
       - name: FRIDAY reviewed proposal or read-only source analysis (no execution or push)
         id: proposal
         env:

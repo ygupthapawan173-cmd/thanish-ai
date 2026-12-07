@@ -678,7 +678,7 @@ private fun CodingNetworkSection() {
             }
         }
         Text(
-            "Manual only (no verified public API): " + CodingProviderCatalog.manualOnly.joinToString { it.name },
+            "OpenCode CLI: keyless cloud engine; live availability is verified by the GitHub runner.",
             color = OmegaColors.MutedSlate, fontSize = 11.sp
         )
         Text("Local keys are Keystore-encrypted and never logged. Cloud coding uses repository Actions secrets; local keys are not uploaded. Only proven-free models are eligible; paid fallback is disabled.",
