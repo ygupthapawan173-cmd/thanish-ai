@@ -144,7 +144,6 @@ jobs:
           KILO_API_KEY: ${{ secrets.KILO_API_KEY }}
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           AIHUBMIX_API_KEY: ${{ secrets.AIHUBMIX_API_KEY }}
-          OPENCODE_ZEN_API_KEY: ${{ secrets.OPENCODE_ZEN_API_KEY }}
         run: python3 -m tools.evo.coding_network --probe-all --coding-e2e
 
   daily-telugu-report:

@@ -165,7 +165,7 @@ def check_providers(root: Path, report: Report) -> None:
                  f"{len(slugs)} providers")
     automated = {p.slug for p in coding_network.PROVIDERS if p.automated}
     report.check("automated_provider_set",
-                 automated == {"kilo", "nvidia_nim", "aihubmix", "opencode_zen"},
+                 automated == {"kilo", "nvidia_nim", "aihubmix"},
                  ", ".join(sorted(automated)))
     report.check("manual_only_providers", len(coding_network.PROVIDERS) == 11,
                  "11 audited candidates")

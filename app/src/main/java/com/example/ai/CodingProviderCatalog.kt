@@ -54,11 +54,9 @@ object CodingProviderCatalog {
         ),
         CodingProvider(
             slug = "opencode_zen", name = "OpenCode Zen",
-            access = CodingAccess.OPENAI_COMPATIBLE, support = CodingSupport.DOCUMENTED,
-            baseUrl = "https://opencode.ai/zen/v1", authEnv = "OPENCODE_ZEN_API_KEY",
-            docsUrl = "https://docs.opencode.ai/docs/zen",
-            freeModelSuffixes = listOf("-free"),
-            note = "Billed gateway; only '-free' model ids are eligible."
+            access = CodingAccess.MANUAL_ONLY, support = CodingSupport.MANUAL_ONLY,
+            docsUrl = "https://opencode.ai/docs/console/api/inference",
+            note = "Free chat models are restricted to OpenCode clients; external automation disabled."
         ),
         CodingProvider(
             slug = "junie_lite", name = "Junie Lite",

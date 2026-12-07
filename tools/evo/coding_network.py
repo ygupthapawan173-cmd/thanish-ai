@@ -124,14 +124,10 @@ PROVIDERS: Tuple[FreeProvider, ...] = (
     FreeProvider(
         slug="opencode_zen",
         name="OpenCode Zen",
-        access=AccessMode.OPENAI_COMPATIBLE,
-        support=SupportLevel.DOCUMENTED,
-        base_url="https://opencode.ai/inference/openai/v1",
-        auth_env="OPENCODE_ZEN_API_KEY",
-        docs_url="https://opencode.ai/docs/console/models/",
-        models_url="https://opencode.ai/inference/v1/models",
-        free_model_suffixes=("-free",),
-        note="Billed gateway; only '-free' model ids are eligible.",
+        access=AccessMode.MANUAL_ONLY,
+        support=SupportLevel.MANUAL_ONLY,
+        docs_url="https://opencode.ai/docs/console/api/inference",
+        note="Free chat models are restricted to OpenCode clients; external automation disabled.",
     ),
     FreeProvider(
         slug="junie_lite",
@@ -919,7 +915,21 @@ class CodingNetwork:
 
     def probe_all(self, coding_check=None) -> List[Dict[str, object]]:
         """Probe every automated provider that has credentials; never invent a result."""
-        return [self.probe(provider, coding_check) for provider in self.providers if provider.automated]
+        results = []
+        for provider in self.providers:
+            if not provider.automated:
+                continue
+            result = self.probe(provider, coding_check)
+            if provider.slug == "nvidia_nim":
+                # Catalogue discovery alone never authorizes inference or spending.
+                # Emit only bounded, conventional public model identifiers.
+                ids = [m for m in self.models(provider)
+                       if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}", m)
+                       and m != self.credential(provider)]
+                result["catalog_model_ids"] = ids[:128]
+                result["eligible_free_model_ids"] = [m for m in ids if is_free_model(provider, m)][:128]
+            results.append(result)
+        return results
 
     def status(self) -> Dict[str, object]:
         now = self.clock()

@@ -84,7 +84,6 @@ if [ ! -f "${EVO_BASE_DIR}/evo.env" ]; then
 KILO_API_KEY=
 NVIDIA_API_KEY=
 AIHUBMIX_API_KEY=
-OPENCODE_ZEN_API_KEY=
 # Optional explicitly authorized free-model allowlist (provider:model,provider:model).
 EVO_FREE_MODEL_ALLOWLIST=
 # Owner-controlled HTTPS report PUT endpoint and its server-only bearer credential.

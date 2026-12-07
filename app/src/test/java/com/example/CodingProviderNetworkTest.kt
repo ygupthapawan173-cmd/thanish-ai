@@ -28,7 +28,7 @@ class CodingProviderNetworkTest {
     @Test
     fun `only documented openai compatible providers are automated`() {
         assertEquals(
-            setOf("kilo", "nvidia_nim", "aihubmix", "opencode_zen"),
+            setOf("kilo", "nvidia_nim", "aihubmix"),
             CodingProviderCatalog.automated.map { it.slug }.toSet()
         )
         CodingProviderCatalog.manualOnly.forEach {
@@ -269,11 +269,11 @@ class CodingProviderNetworkTest {
     fun `required credentials and optional Kilo key slot are distinct`() {
         // Kilo permits anonymous access but also accepts an optional stored key.
         assertTrue(CodingProviderCatalog.keyed.all { it.requiresKey })
-        assertEquals(setOf("nvidia_nim", "aihubmix", "opencode_zen"), CodingProviderCatalog.keyed.map { it.slug }.toSet())
+        assertEquals(setOf("nvidia_nim", "aihubmix"), CodingProviderCatalog.keyed.map { it.slug }.toSet())
         val kilo = CodingProviderCatalog.bySlug("kilo")!!
         assertFalse(kilo.requiresKey)
         assertTrue(kilo.supportsKeySlot)
-        assertEquals(setOf("kilo", "nvidia_nim", "aihubmix", "opencode_zen"), CodingProviderCatalog.keySlots.map { it.slug }.toSet())
+        assertEquals(setOf("kilo", "nvidia_nim", "aihubmix"), CodingProviderCatalog.keySlots.map { it.slug }.toSet())
         assertTrue(CodingProviderCatalog.manualOnly.none { it.supportsKeySlot })
         assertTrue(CodingProviderPolicy.eligible(kilo, false, listOf("test:free")))
         assertTrue(CodingProviderCatalog.all.none { it.slug == "gemini" })
