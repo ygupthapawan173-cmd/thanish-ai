@@ -599,13 +599,18 @@ class PanduAiRepository(
             "Self-Upgrade, Self-Repair, Add Feature అందుబాటులో ఉన్నాయి. Settings > Autonomous Evolution Hubలో మీ GitHub Actions టోకెన్ ఇవ్వండి. తర్వాత కమాండ్ చెప్పండి.")
         if (com.example.security.DiagnosticRedaction.clean(command) != command) return message(
             "Coding task rejected because it may contain private data or credentials.", "ప్రైవేట్ సమాచారం లేదా టోకెన్ ఉండవచ్చు; పని పంపలేదు.")
+        // The explicit request has already passed the owner/session gate above.
+        // Engineering dispatch is not a phone action: losing foreground or locking
+        // the screen after acceptance must not revoke an accepted coding task.
+        // Cancellation and owner credential revocation still stop pending dispatch.
         coroutineContext.ensureActive()
-        if (!allowed() || !actionExecutor.foregroundActionAllowed() ||
-            settingsProvider().evolutionActionsToken != token) return message(
+        val engineeringJob = coroutineContext[kotlinx.coroutines.Job]
+        val stillAuthorized = {
+            engineeringJob?.isActive != false && settingsProvider().evolutionActionsToken == token
+        }
+        if (!stillAuthorized()) return message(
             "Coding authorization changed; no task dispatched.", "కోడింగ్ అనుమతి మారింది; పని పంపలేదు.")
         val reviewSource = CodingRequestPolicy.sourceAnalysisTarget(command)
-        val stillAuthorized = { allowed() && actionExecutor.foregroundActionAllowed() &&
-            settingsProvider().evolutionActionsToken == token }
         val result = when (action) {
             CodingRequestPolicy.SelfCodingAction.SUBMIT -> if (feature != null) {
                 evolutionEngine.executeFeatureUpgrade(token, feature, authorized = stillAuthorized)
