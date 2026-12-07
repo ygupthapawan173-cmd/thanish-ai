@@ -80,8 +80,11 @@ jobs:
           AIHUBMIX_API_KEY: ${{ secrets.AIHUBMIX_API_KEY }}
           EVO_FREE_MODEL_ALLOWLIST: ${{ vars.EVO_FREE_MODEL_ALLOWLIST }}
           FAILOVER_SMOKE: ${{ startsWith(github.event.head_commit.message, 'Verify bounded live failover') }}
+          NVIDIA_FAILOVER_SMOKE: ${{ startsWith(github.event.head_commit.message, 'Verify final NVIDIA live failover') }}
         run: |
-          if [[ "$FAILOVER_SMOKE" == "true" ]]; then
+          if [[ "$NVIDIA_FAILOVER_SMOKE" == "true" ]]; then
+            python3 ci/live-coding-e2e.py --failover-nvidia-once
+          elif [[ "$FAILOVER_SMOKE" == "true" ]]; then
             python3 ci/live-coding-e2e.py --failover-once
           else
             python3 -m tools.evo.coding_network --verify-routing --coding-e2e

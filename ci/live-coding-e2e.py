@@ -104,7 +104,7 @@ def verify_generated_code(raw: str) -> bool:
         return False
 
 
-def run_failover_once(transport=None):
+def run_failover_once(transport=None, *, force_nvidia=False):
     """Test-only fault injection; at most one real inference per backup gateway.
 
     Use the actual router and catalogue discovery. Never send an inference to
@@ -125,6 +125,7 @@ def run_failover_once(transport=None):
     class LimitedFailoverTransport:
         def __init__(self):
             self.simulated = 0
+            self.simulated_kilo = 0
             self.forwarded = {"kilo": 0, "nvidia_nim": 0}
 
         def get_json(self, url, headers, timeout):
@@ -135,6 +136,10 @@ def run_failover_once(transport=None):
             if slug == "aihubmix":
                 self.simulated += 1
                 raise urllib.error.HTTPError(url, 429, "Simulated rate limit",
+                                             {"Retry-After": "60"}, None)
+            if force_nvidia and slug == "kilo":
+                self.simulated_kilo += 1
+                raise urllib.error.HTTPError(url, 429, "Simulated backup rate limit",
                                              {"Retry-After": "60"}, None)
             if slug not in self.forwarded or self.forwarded[slug] >= 1:
                 raise OSError("Test inference budget exhausted")
@@ -162,8 +167,19 @@ def run_failover_once(transport=None):
                     and response.provider in limited.forwarded
                     and limited.forwarded[response.provider] == 1
                     and verify_generated_code(response.text))
+    kilo_cooldown = not network.quota.can_spend(PROVIDERS_BY_SLUG["kilo"], network.clock())
+    if force_nvidia:
+        verified = bool(verified and response.provider == "nvidia_nim"
+                        and limited.simulated_kilo == 1 and kilo_cooldown
+                        and limited.forwarded["kilo"] == 0
+                        and len(attempts) == 3
+                        and attempts[1].get("provider") == "kilo"
+                        and attempts[1].get("http_status") == 429)
     report = {
-        "test": "simulated_aihubmix_429_live_failover",
+        "test": ("simulated_aihubmix_kilo_429_live_nvidia_failover" if force_nvidia
+                 else "simulated_aihubmix_429_live_failover"),
+        "simulated_kilo_429": limited.simulated_kilo,
+        "kilo_cooldown_active": kilo_cooldown,
         "status": "LIVE_FAILOVER_OK" if verified else "FAILOVER_NOT_VERIFIED",
         "simulated_primary_429": limited.simulated,
         "primary_cooldown_active": cooldown,
@@ -181,8 +197,8 @@ def run_failover_once(transport=None):
 if __name__ == "__main__":
     # Retain the standalone entry point, using the same single-request live probe.
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    if sys.argv[1:] == ["--failover-once"]:
-        report = run_failover_once()
+    if sys.argv[1:] in (["--failover-once"], ["--failover-nvidia-once"]):
+        report = run_failover_once(force_nvidia=sys.argv[1] == "--failover-nvidia-once")
         print(json.dumps(report, indent=2))
         sys.exit(0 if report["coding_cases_verified"] else 1)
     from tools.evo.coding_network import main
