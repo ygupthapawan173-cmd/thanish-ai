@@ -345,6 +345,51 @@ class NetworkRoutingTest(unittest.TestCase):
             self.assertEqual(result["eligible_free_model_ids"], [])
             self.assertEqual(transport.post_calls, [])
 
+    def test_nvidia_timeout_falls_back_to_second_free_model(self):
+        first = "nvidia/nemotron-3.5-lightning-30b-a3b"
+        second = "z-ai/glm-5.3-flash"
+        with mock.patch.dict(os.environ, {
+            "EVO_FREE_MODEL_ALLOWLIST": f"nvidia_nim:{first},nvidia_nim:{second}"
+        }):
+            for failure in (TimeoutError("read timed out"), urllib.error.URLError(TimeoutError())):
+                with self.subTest(failure=type(failure).__name__):
+                    transport = FakeTransport(
+                        gets=[(200, {}, json.dumps({"data": [{"id": first}, {"id": second},
+                                                              {"id": "unknown-paid"}]}))],
+                        posts=[failure, chat_ok("OK", model=second)],
+                    )
+                    net = CodingNetwork(transport=transport, providers=[NIM], timeout_sec=120)
+                    result = net.probe(NIM)
+                    self.assertEqual(result["status"], "LIVE_OK")
+                    self.assertEqual(result["model_used"], second)
+                    self.assertEqual(result["timed_out_models"], 1)
+                    self.assertEqual([c[2]["model"] for c in transport.post_calls], [first, second])
+
+    def test_nvidia_timeout_then_rate_limit_stops_all_further_attempts(self):
+        models = ["nvidia/first", "nvidia/second", "nvidia/third"]
+        with mock.patch.dict(os.environ, {
+            "EVO_FREE_MODEL_ALLOWLIST": ",".join("nvidia_nim:" + m for m in models)
+        }):
+            transport = FakeTransport(
+                gets=[(200, {}, json.dumps({"data": [{"id": m} for m in models]}))],
+                posts=[TimeoutError(), http_error(429, retry_after=60)],
+            )
+            net = CodingNetwork(transport=transport, providers=[NIM])
+            result = net.probe(NIM)
+            self.assertFalse(result["live"])
+            self.assertEqual(result["http_status"], 429)
+            self.assertEqual(len(transport.post_calls), 2)
+            self.assertFalse(net.quota.can_spend(NIM, net.clock()))
+
+    def test_nvidia_coding_probe_uses_120_second_timeout(self):
+        from tools.evo import coding_network
+        with mock.patch.object(coding_network, "CodingNetwork") as cls, mock.patch(
+            "sys.argv", ["coding_network", "--probe", "nvidia_nim", "--coding-e2e"]
+        ):
+            cls.return_value.probe.return_value = {"live": True, "coding_cases_verified": True}
+            coding_network.main()
+            self.assertEqual(cls.call_args.kwargs["timeout_sec"], 120)
+
     def test_probe_never_claims_success_without_live_reply(self):
         transport = FakeTransport(posts=[http_error(401)])
         net = self.network(transport)

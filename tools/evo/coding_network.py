@@ -801,6 +801,7 @@ class CodingNetwork:
                     "catalog_model_count": len(self.models(provider)),
                     "allowlist_configured": bool(allowlisted_free_models().get(provider.slug))}
         last: Dict[str, object] = {"provider": provider.slug, "status": "PROBE_FAILED", "detail": "no free model answered", "live": False}
+        timed_out_models = 0
         for model in models[:PROBE_MAX_MODELS]:
             if not self.quota.can_spend(provider, self.clock()):
                 return {"provider": provider.slug, "status": "PROBE_FAILED", "detail": "local request budget exhausted", "live": False}
@@ -819,6 +820,20 @@ class CodingNetwork:
                     return last
                 continue
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                is_timeout = isinstance(exc, TimeoutError) or (
+                    isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, TimeoutError)
+                )
+                if provider.slug == "nvidia_nim" and is_timeout:
+                    # The server may have consumed quota even if no reply arrived.
+                    # Try another explicitly free model once per distinct candidate.
+                    # Never retry an authentication or provider-wide rate-limit error.
+                    self.quota.spend(provider, self.clock())
+                    self.health.record_model_defect(provider, "TimeoutError")
+                    timed_out_models += 1
+                    last = {"provider": provider.slug, "status": "PROBE_FAILED",
+                            "detail": "TimeoutError", "live": False,
+                            "timed_out_models": timed_out_models}
+                    continue
                 return {"provider": provider.slug, "status": "PROBE_FAILED", "detail": type(exc).__name__, "live": False}
             except (ValueError, KeyError, TypeError) as exc:
                 self.quota.spend(provider, self.clock())
@@ -842,7 +857,10 @@ class CodingNetwork:
                 "model_used": response.model_used,
                 "latency_ms": response.latency_ms,
                 "coding_cases_verified": bool(coding_check),
+                "timed_out_models": timed_out_models,
             }
+        if timed_out_models:
+            last["timed_out_models"] = timed_out_models
         return last
 
     def probe_all(self, coding_check=None) -> List[Dict[str, object]]:
@@ -900,8 +918,11 @@ def main() -> None:
     if not (args.status or args.discover or args.probe or args.probe_all):
         parser.error("pass --status, --discover PROVIDER, --probe PROVIDER or --probe-all")
 
+    timeout = 120 if args.coding_e2e and args.probe == "nvidia_nim" else (
+        45 if args.coding_e2e else (20 if args.probe or args.probe_all else 90)
+    )
     network = CodingNetwork(Path(args.state_dir) if args.state_dir else None,
-                            timeout_sec=45 if args.coding_e2e else (20 if args.probe or args.probe_all else 90))
+                            timeout_sec=timeout)
     if args.status:
         print(json.dumps(network.status(), indent=2))
         return
