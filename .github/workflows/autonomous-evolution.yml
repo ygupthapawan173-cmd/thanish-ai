@@ -140,7 +140,10 @@ jobs:
 
       - name: Install official OpenCode CLI
         continue-on-error: true
-        run: npm install --global @opencode/cli
+        run: |
+          npm install --global --allow-scripts=@opencode/cli @opencode/cli@2.4.5
+          opencode --version
+          opencode run --help
 
       - name: Live Free Coding Generation & Independent Cases (authorized keys only)
         env:

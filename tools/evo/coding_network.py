@@ -817,12 +817,17 @@ class CodingNetwork:
             # Fresh project and home; never inherit runner credentials.
             config = {
                 "model": model,
-                "small_model": model,
-                "enabled_providers": ["opencode"],
-                "autoupdate": False,
+                "agents": {"title": {"model": model}},
                 "permissions": [{"action": "*", "resource": "*", "effect": "deny"}],
-                "policies": [{"permissions": [{"action": "*", "resource": "*", "effect": "deny"}]}],
+                "policies": [
+                    {"action": "provider.use", "resource": "*", "effect": "deny"},
+                    {"action": "provider.use", "resource": "opencode", "effect": "allow"},
+                    {"action": "tool.use", "resource": "*", "effect": "deny"},
+                ],
             }
+            global_config = home / "config" / "opencode"
+            global_config.mkdir(parents=True)
+            (global_config / "opencode.json").write_text(json.dumps({"update": "disable"}), encoding="utf-8")
             (project / "opencode.json").write_text(json.dumps(config), encoding="utf-8")
             env = {k: os.environ[k] for k in ("PATH", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR")
                    if k in os.environ}
@@ -833,7 +838,7 @@ class CodingNetwork:
             try:
                 result = subprocess.run(
                     [executable, "run", "--standalone", "--auto", "--format", "json",
-                     "--model", model, "--", prompt],
+                     "--model", model, "Coding request:\n" + prompt],
                     cwd=project, env=env, stdin=subprocess.DEVNULL,
                     capture_output=True, text=True, encoding="utf-8", errors="replace",
                     timeout=max(30, min(self.timeout_sec, 90)), check=False,
@@ -842,7 +847,8 @@ class CodingNetwork:
                 raise TimeoutError("OpenCode CLI timed out") from None
         # Never print raw CLI output: it may contain code or diagnostics.
         if result.returncode != 0:
-            raise ValueError("provider CLI execution failed")
+            diagnostic = (result.stderr or "") + "\n" + result.stdout
+            raise ValueError(self._opencode_failure(diagnostic, result.returncode))
         if len(result.stdout) > 2_000_000:
             raise ValueError("provider CLI response exceeded limit")
         parts = []
@@ -854,7 +860,7 @@ class CodingNetwork:
             if not isinstance(event, dict):
                 continue
             if event.get("type") == "error":
-                raise ValueError("provider CLI returned an error")
+                raise ValueError(self._opencode_failure(json.dumps(event), 0))
             if event.get("type") == "text":
                 part = event.get("part")
                 content = part.get("text") if isinstance(part, dict) else event.get("text")
@@ -865,6 +871,24 @@ class CodingNetwork:
             raise ValueError("provider CLI returned no final text")
         return CodingResponse(provider=provider.slug, model_used=model, text=content,
                               latency_ms=round((time.monotonic() - started) * 1000.0, 2))
+
+    @staticmethod
+    def _opencode_failure(diagnostic: str, exit_code: int) -> str:
+        # Report only fixed classifications, never CLI text, keys or prompts.
+        text = diagnostic.lower()
+        if re.search(r"\b429\b|rate.limit|too many requests|quota exceeded", text):
+            return "provider CLI rate limited"
+        if re.search(r"\b401\b|\b403\b|unauthorized|forbidden|authentication|sign.in|not logged in|credential", text):
+            return "provider CLI authentication or access rejected"
+        if re.search(r"model.{0,40}(unavailable|not found|unknown)|unknown model|modelnotfound", text):
+            return "provider CLI model unavailable"
+        if re.search(r"config.{0,60}(invalid|error|schema)|invalid.{0,40}config|unrecognized key", text):
+            return "provider CLI configuration rejected"
+        if re.search(r"unknown (option|argument)|unexpected argument|unrecognized (option|argument)", text):
+            return "provider CLI arguments rejected"
+        if re.search(r"postinstall|binary.{0,40}(missing|not found)|cannot find module|enoent", text):
+            return "provider CLI installation incomplete"
+        return f"provider CLI execution failed (exit {exit_code})"
 
     # -- diagnostics -----------------------------------------------------
     def probe(self, provider: FreeProvider, coding_check=None) -> Dict[str, object]:

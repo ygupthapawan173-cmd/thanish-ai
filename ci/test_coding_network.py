@@ -359,6 +359,18 @@ class NetworkRoutingTest(unittest.TestCase):
             self.assertEqual(transport.post_calls, [])
             self.assertFalse(is_free_model(OPENCODE, "opencode/paid", {"opencode_zen": ["opencode/paid"]}))
 
+    def test_cli_failure_classifications_do_not_disclose_raw_diagnostics(self):
+        for detail, expected in (
+            ("HTTP 403 secret-value", "provider CLI authentication or access rejected"),
+            ("model not found", "provider CLI model unavailable"),
+            ("invalid config", "provider CLI configuration rejected"),
+            ("unknown option", "provider CLI arguments rejected"),
+            ("postinstall failed", "provider CLI installation incomplete"),
+            ("HTTP 429", "provider CLI rate limited"),
+            ("private prompt", "provider CLI execution failed (exit 1)"),
+        ):
+            self.assertEqual(CodingNetwork._opencode_failure(detail, 1), expected)
+
     def test_opencode_cli_missing_binary_never_claims_success(self):
         net = CodingNetwork(transport=FakeTransport(), providers=[OPENCODE])
         self.assertEqual(net.probe(OPENCODE)["status"], "NO_FREE_MODEL")

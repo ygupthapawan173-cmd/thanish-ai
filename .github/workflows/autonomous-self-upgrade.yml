@@ -72,7 +72,10 @@ jobs:
       - name: Offline coding network regression
         run: python3 -m unittest discover -s ci -p 'test_coding_network.py'
       - name: Install official OpenCode CLI
-        run: npm install --global @opencode/cli
+        run: |
+          npm install --global --allow-scripts=@opencode/cli @opencode/cli@2.4.5
+          opencode --version
+          opencode run --help
       - name: Verify keyless free coding with independent cases
         run: python3 -m tools.evo.coding_network --probe opencode_zen --coding-e2e
 
@@ -177,7 +180,10 @@ jobs:
           persist-credentials: false
       - name: Install official OpenCode CLI
         continue-on-error: true
-        run: npm install --global @opencode/cli
+        run: |
+          npm install --global --allow-scripts=@opencode/cli @opencode/cli@2.4.5
+          opencode --version
+          opencode run --help
       - name: FRIDAY reviewed proposal or read-only source analysis (no execution or push)
         id: proposal
         env:
