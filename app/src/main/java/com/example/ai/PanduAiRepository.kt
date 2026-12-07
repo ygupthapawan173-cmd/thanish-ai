@@ -111,6 +111,10 @@ class PanduAiRepository(
     private val codingDispatch by lazy {
         com.example.autonomous.CodingDispatchBridge(actionExecutor.webSearchContext)
     }
+    private val evolutionEngine by lazy {
+        com.example.autonomous.AutonomousEvolutionEngine(actionExecutor.webSearchContext,
+            com.example.data.OmegaPreferences(actionExecutor.webSearchContext))
+    }
     private val localRouter = LocalCommandRouter(actionExecutor)
     private val discoveryService = ModelDiscoveryService()
     private data class StreamReply(val text: String, val model: String)
@@ -600,23 +604,27 @@ class PanduAiRepository(
             settingsProvider().evolutionActionsToken != token) return message(
             "Coding authorization changed; no task dispatched.", "కోడింగ్ అనుమతి మారింది; పని పంపలేదు.")
         val reviewSource = CodingRequestPolicy.sourceAnalysisTarget(command)
+        val stillAuthorized = { allowed() && actionExecutor.foregroundActionAllowed() &&
+            settingsProvider().evolutionActionsToken == token }
         val result = when (action) {
             CodingRequestPolicy.SelfCodingAction.SUBMIT -> if (feature != null) {
-                codingDispatch.submit(token,
-                    com.example.autonomous.CodingDispatchPolicy.FEATURE_EXECUTE_PREFIX + feature, "")
+                evolutionEngine.executeFeatureUpgrade(token, feature, authorized = stillAuthorized)
             } else if (reviewSource != null) {
                 codingDispatch.submit(token,
                     "Read-only AI source analysis: identify evidenced defects, cite file and line, suggest minimal corrections and regression tests. Do not modify source. Answer in " + (if (te) "Telugu" else "English") + ".",
                     reviewSource)
-            } else codingDispatch.submit(token,
-                com.example.autonomous.CodingDispatchPolicy.FEATURE_EXECUTE_PREFIX + command, "")
-            CodingRequestPolicy.SelfCodingAction.STATUS -> codingDispatch.refresh(token)
+            } else if (com.example.autonomous.AutonomousEvolutionEngine.isBareRepairRequest(command)) {
+                evolutionEngine.triggerSelfHealingIfNeeded(token, authorized = stillAuthorized)
+            } else evolutionEngine.executeFeatureUpgrade(token, command, authorized = stillAuthorized)
+            CodingRequestPolicy.SelfCodingAction.STATUS -> {
+                if (stillAuthorized()) evolutionEngine.reconnect(token)
+                codingDispatch.refresh(token)
+            }
             CodingRequestPolicy.SelfCodingAction.CANCEL -> codingDispatch.cancel(token)
             null -> if (command.trimEnd().endsWith('?')) codingDispatch.submit(token,
                 "Provide a code explanation and suggested tests. Request: " + command,
                 com.example.autonomous.CodingDispatchPolicy.CODE_DRAFT)
-            else codingDispatch.submit(token,
-                com.example.autonomous.CodingDispatchPolicy.FEATURE_EXECUTE_PREFIX + command, "")
+            else evolutionEngine.executeFeatureUpgrade(token, command, authorized = stillAuthorized)
         }
         return result.fold(onSuccess = { it }, onFailure = { error ->
             if (error is CancellationException) throw error

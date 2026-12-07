@@ -223,6 +223,12 @@ class MainActivity : ComponentActivity() {
     companion object {
         private var activeHost: WeakReference<MainActivity>? = null
 
+        /** Only a resumed, unlocked visible Activity can hand off the verified APK. */
+        internal fun verifiedUpdateHost(): MainActivity? {
+            if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) return null
+            return activeHost?.get()?.takeIf { it.permissionHostReady() && it.hasWindowFocus() }
+        }
+
         private val runtimePermissionAllowlist = setOf(
             android.Manifest.permission.CAMERA, android.Manifest.permission.CALL_PHONE,
             android.Manifest.permission.READ_CONTACTS, android.Manifest.permission.SEND_SMS

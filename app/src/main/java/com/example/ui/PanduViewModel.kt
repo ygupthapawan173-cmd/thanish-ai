@@ -175,6 +175,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     private val actionExecutor = DeviceActionExecutor(appContext, database, preferences)
     private val repository = PanduAiRepository({ preferences.settings.value }, slotManager, actionExecutor)
     private val updater = SecureSelfUpdater(appContext, preferences)
+    private val evolutionEngine = com.example.autonomous.AutonomousEvolutionEngine(appContext, preferences)
     private val codingBridge = com.example.autonomous.CodingDispatchBridge(appContext, preferences)
     private val haptics = runCatching { HapticFeedbackHelper(appContext) }.getOrNull()
 
@@ -286,10 +287,21 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         slotManager.syncPrimarySettingsToSlots()
         refreshLocalAck()
         viewModelScope.launch(engineHandler) {
+            val health = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { evolutionEngine.postUpdateHealth() }
+            if (health.suspectedCrashLoop) {
+                _uiState.update { it.copy(statusBanner = "Post-update crash loop suspected (" + health.fatalExitCount + " fatal exits). Review Diagnostics before installing another update.") }
+            }
+        }
+        viewModelScope.launch(engineHandler) {
             AgentHudBus.isAppInForeground.collectLatest { active ->
                 val settings = preferences.settings.value
                 if (active && settings.automaticDiagnostics && actionExecutor.foregroundActionAllowed()) {
+                    val previousRun = codingBridge.storedReceipt()?.runId
                     com.example.security.CrashSelfRepairHandler.submitPending(appContext, codingBridge, settings.evolutionActionsToken)
+                    val newRun = codingBridge.storedReceipt()?.runId
+                    if (newRun != null && newRun != previousRun && preferences.settings.value.evolutionActionsToken == settings.evolutionActionsToken) {
+                        evolutionEngine.reconnect(settings.evolutionActionsToken, autoStageRelease = false)
+                    }
                 }
             }
         }
@@ -342,6 +354,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(engineHandler) {
             preferences.settings.collect { s ->
                 val previous = _uiState.value.settings
+                if (previous.evolutionActionsToken != s.evolutionActionsToken) com.example.autonomous.EvolutionSessionVault.clear()
                 val prepared = preparedAutoVoice
                 val ownAutoChange = prepared != null && s.assistantSelection == com.example.cognitive.AssistantSelection.AUTO &&
                     prepared == (s.activePersona to s.geminiTtsVoice)
@@ -1515,7 +1528,11 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun testLlmGateway(): String = repository.testLlmGateway()
 
     suspend fun requestEvolutionProposalResult(actionToken: String, task: String, source: String): Result<String> =
-        codingBridge.submit(actionToken, task, source)
+        if (source.isBlank() && task.trim().startsWith(com.example.autonomous.CodingDispatchPolicy.FEATURE_EXECUTE_PREFIX)) {
+            evolutionEngine.executeFeatureUpgrade(actionToken, task.trim(), authorized = {
+                actionExecutor.foregroundActionAllowed() && preferences.settings.value.evolutionActionsToken == actionToken
+            })
+        } else codingBridge.submit(actionToken, task, source)
 
     suspend fun requestEvolutionProposal(actionToken: String, task: String, source: String): String =
         requestEvolutionProposalResult(actionToken, task, source).getOrElse {
@@ -1523,8 +1540,12 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         }
 
     /** Reconnects to the tracked cloud run after a restart and reports GitHub's actual state. */
-    suspend fun refreshCodingTask(actionToken: String): String =
-        codingBridge.refresh(actionToken).getOrElse { it.message ?: "Tracked coding task not readable." }
+    suspend fun refreshCodingTask(actionToken: String): String {
+        if (actionExecutor.foregroundActionAllowed() && preferences.settings.value.evolutionActionsToken == actionToken) {
+            evolutionEngine.reconnect(actionToken)
+        }
+        return codingBridge.refresh(actionToken).getOrElse { it.message ?: "Tracked coding task not readable." }
+    }
 
     suspend fun cancelCodingTask(actionToken: String): String =
         codingBridge.cancel(actionToken).getOrElse { it.message ?: "Cancellation was not confirmed." }
@@ -1590,11 +1611,16 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     fun downloadVerifyAndInstall() {
         if (updateDownloadRunning || _uiState.value.isCheckingUpdate) return
         val rel = _uiState.value.availableRelease ?: return
+        val host = com.example.MainActivity.verifiedUpdateHost()
+        if (host == null) {
+            _uiState.update { it.copy(updateStatusMessage = "Open and unlock JARVIS before installing the verified update.") }
+            return
+        }
         updateDownloadRunning = true
         _uiState.update { it.copy(isCheckingUpdate = true) }
         viewModelScope.launch(engineHandler) {
             try {
-            updater.downloadVerifyAndPromptInstall(rel) { progress ->
+            evolutionEngine.installSelectedRelease(host, rel) { progress ->
                 _uiState.update { it.copy(updateStatusMessage = progress) }
             }.onSuccess { msg ->
                 _uiState.update { it.copy(updateStatusMessage = msg) }

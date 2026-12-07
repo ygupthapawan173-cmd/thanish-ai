@@ -124,10 +124,11 @@ class CodingDispatchBridge(
     /** Refreshes the tracked run (or an explicit run ID) and persists the verified phase. */
     suspend fun refresh(actionToken: String, runId: Long? = null): Result<String> =
         withContext(Dispatchers.IO) {
+          submissionMutex.withLock {
             val receipt = storedReceipt()
             val id = runId ?: receipt?.runId
             if (id == null || !CodingDispatchPolicy.validRunId(id)) {
-                return@withContext Result.failure(IllegalStateException("No tracked coding task. Submit one first."))
+                return@withLock Result.failure(IllegalStateException("No tracked coding task. Submit one first."))
             }
             val readOnly = receipt?.takeIf { it.runId == id }?.readOnly ?: runId?.let { false } ?: false
             runCatching {
@@ -143,6 +144,7 @@ class CodingDispatchBridge(
                     else "$summary\nReview content unavailable on device. Open verified artifact: $runLink"
                 } else summary + "\nhttps://github.com/${CodingDispatchPolicy.REPO}/actions/runs/$id"
             }.onFailure { if (it is CancellationException) throw it }
+          }
         }
 
     /** Cancels the tracked run only while GitHub can still cancel it. */
