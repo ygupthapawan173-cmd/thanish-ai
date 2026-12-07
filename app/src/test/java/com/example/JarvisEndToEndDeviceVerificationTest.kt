@@ -250,6 +250,9 @@ class JarvisEndToEndDeviceVerificationTest {
         assertTrue(LiveSearchProtocol.canHandoffConfirmedInput(command, true, false, false, false, false, false))
         assertFalse(LiveSearchProtocol.canHandoffConfirmedInput(command, false, false, false, false, false, false))
         assertFalse(LiveSearchProtocol.canHandoffConfirmedInput(command, true, false, false, false, false, false, audioStarted = true))
+        assertTrue(LiveSearchProtocol.canHandoffConfirmedInput(command, true, false, false, false, false, false, audioStarted = true, allowLateDeviceRoute = true))
+        assertFalse(LiveSearchProtocol.canHandoffConfirmedInput(command, true, false, false, false, false, true, audioStarted = true, allowLateDeviceRoute = true))
+        assertFalse(LiveSearchProtocol.canHandoffConfirmedInput("send SMS to Ravi", true, false, false, false, false, false, audioStarted = true, allowLateDeviceRoute = true))
         assertFalse(LiveSearchProtocol.canHandoffConfirmedInput(command, true, false, false, false, false, true))
         assertFalse(LiveSearchProtocol.canHandoffConfirmedInput(command, true, true, false, false, false, false))
     }
@@ -271,7 +274,7 @@ class JarvisEndToEndDeviceVerificationTest {
             assertFalse(query, SelfUpgradeManager.isUpgradeTrigger(query))
         }
         assertTrue(SelfUpgradeManager.diagnosticReply(true, false).contains("previously recorded issue"))
-        assertTrue(SelfUpgradeManager.diagnosticReply(false, false).contains("No code was changed or pushed"))
+        assertTrue(SelfUpgradeManager.diagnosticReply(false, false).contains("No Evolution task has been submitted"))
         assertNull(com.example.autonomous.VoiceUpgradeIntentParser.parse("self upgrade code"))
         assertNull(com.example.autonomous.VoiceUpgradeIntentParser.parse("don't upgrade yourself"))
         assertEquals(com.example.autonomous.ReleaseVoiceAction.UPGRADE_SELF,

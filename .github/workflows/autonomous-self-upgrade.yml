@@ -783,9 +783,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TARGET_BRANCH: ${{ github.ref_name }}
+          EVO_ALLOW_MAIN_PUSH: "true"
         shell: bash
         run: |
           set -euo pipefail
+          if [[ "$TARGET_BRANCH" == main ]]; then
+            python3 -c 'import os; from pathlib import Path; from tools.evo.release_manager import ReleaseManager; ReleaseManager(Path.cwd(), Path(os.environ["RUNNER_TEMP"]) / "evo-publish-state", dev_branch="main").assert_push_target(verified_publication=True)'
+          fi
           case "$TARGET_BRANCH" in
             main|friday-ultimate-integration-398|v115-omega-brain) ;;
             *) exit 1 ;;

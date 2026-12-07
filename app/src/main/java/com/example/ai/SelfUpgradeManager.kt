@@ -397,11 +397,11 @@ object SelfUpgradeManager {
         return if (telugu) {
             val evidence = if (hasRecordedIssue) "డయాగ్నస్టిక్స్‌లో గతంలో నమోదైన సమస్య ఉంది. " else
                 "చివరి exception నమోదు కాలేదు; అన్ని సమస్యలు పరిష్కారమయ్యాయని దీని అర్థం కాదు. "
-            evidence + "ఈ voice request సోర్స్ కోడ్ మార్చదు లేదా GitHubకి పుష్ చేయదు. ఏ కోడ్ మార్పూ జరగలేదు. Settings > Updateలో owner-reviewed Evolution CI తెరవండి. అధీకృత free coding providerతో proposal తయారు చేయవచ్చు; review, compile, tests తర్వాతే publish. FRIDAY branch QA APK మాత్రమే ఇస్తుంది."
+            evidence + "ఇది స్థానిక డయాగ్నస్టిక్ ఫలితం మాత్రమే; Evolution అభ్యర్థన ఇంకా పంపలేదు. Self repair: అని సమస్య చెప్పండి లేదా Self upgrade అని చెప్పండి. అధీకృత Evolution pipeline పని స్వీకరించినప్పుడు run IDతో చెబుతుంది; review, compile, tests తర్వాతే publish."
         } else {
             val evidence = if (hasRecordedIssue) "Diagnostics contains a previously recorded issue. " else
                 "No last exception is recorded; this does not prove the app is bug-free. "
-            evidence + "No code was changed or pushed. Open the owner-reviewed Evolution CI in Settings > Update. An authorized free coding provider can propose a patch for approved offline utilities. Select the intended branch; eligible transient infrastructure failures may retry once. Review, compilation and regression checks are required before publishing. FRIDAY builds remain isolated QA APKs."
+            evidence + "No Evolution task has been submitted by this diagnostic reply. Say Self repair: followed by the issue, or Self upgrade, to submit an authorized engineering request. The Evolution pipeline reports the run ID after acceptance; review, compilation and regression checks remain required before publication."
         }
     }
 

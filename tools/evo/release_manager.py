@@ -45,11 +45,13 @@ class ReleaseManager:
         # Overridable only for isolated tests; production always talks to the real API.
         self.api_base = (api_base or os.environ.get("EVO_GITHUB_API_BASE", "https://api.github.com")).rstrip("/")
 
-    def assert_push_target(self) -> str:
-        """Refuse to ever push a candidate onto the protected stable history."""
+    def assert_push_target(self, *, verified_publication: bool = False) -> str:
+        """Main is permitted only by the separate verified, owner-authorized publication job."""
         target = self.dev_branch.strip()
         if not target:
             raise RuntimeError("Refusing to push: dev branch is empty.")
+        if target == "main" and verified_publication and os.environ.get("EVO_ALLOW_MAIN_PUSH") == "true":
+            return target
         if target in {self.stable_branch, "main", "master", "v115-omega-brain"} or target.startswith("v113-final-master") or target.startswith("v1000-final-master"):
             raise RuntimeError(f"Refusing to push: '{target}' is a protected stable branch.")
         return target

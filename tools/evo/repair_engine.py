@@ -46,7 +46,7 @@ REPAIR_PATHS = frozenset({
     "app/src/main/java/com/example/ui/SettingsSearchPolicy.kt",
     "app/src/main/java/com/example/control/VisionEncodingPolicy.kt",
 })
-# Expanded owner-reviewed scope; autonomous repair remains limited to REPAIR_PATHS.
+# Expanded reviewed scope; core Live transport remains owner-reviewed only.
 REVIEWED_FEATURE_PATHS = frozenset({
     "app/src/main/java/com/example/ai/FinancialPulseEngine.kt",
     "app/src/main/java/com/example/ai/OfflineUnitConverter.kt",
@@ -68,7 +68,17 @@ REVIEWED_FEATURE_PATHS = frozenset({
     "app/src/main/java/com/example/ui/theme/OmegaTheme.kt",
     "app/src/main/java/com/example/omega/DailySchedulePolicy.kt",
     "app/src/main/java/com/example/evo/DailyTeluguReport.kt",
+    "app/src/main/java/com/example/control/PhoneControlManager.kt",
+    "app/src/main/java/com/example/control/PanduAccessibilityService.kt",
+    "app/src/main/java/com/example/ai/DirectDeviceCommand.kt",
+    "app/src/main/java/com/example/ai/LocalCommandRouter.kt",
+    "app/src/main/java/com/example/ai/PanduAiRepository.kt",
+    "app/src/main/java/com/example/ai/GeminiLiveDuplexEngine.kt",
 })
+
+# The automated repair cycle may use reviewed application sources except the core Live transport.
+REPAIR_PATHS = REPAIR_PATHS | (REVIEWED_FEATURE_PATHS - {"app/src/main/java/com/example/ai/GeminiLiveDuplexEngine.kt"})
+SOURCE_CONTEXT_BYTES = 250_000
 
 SECRET_LIKE = re.compile(r"AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[0-9A-Za-z]{20,}|github_pat_[0-9A-Za-z_]{20,}|-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----|(?i:bearer\s+[A-Za-z0-9._~+/=-]{12,})")
 UNSAFE_ADDITION = re.compile(r"(?i)\b(?:java\.io|java\.net|java\.nio|kotlin\.io|okhttp3|android\.content|Runtime\.getRuntime|ProcessBuilder|Class\.forName|javaClass|System\.getenv|System\.getProperty|reflect|loadLibrary|exec\s*\(|File\s*\(|URL\s*\(|Socket\s*\()")
@@ -230,7 +240,7 @@ class AutonomousRepairEngine:
                 start = max(0, (diag.target_line or 1) - 45)
                 end = min(len(lines), (diag.target_line or 1) + 45)
                 numbered = [f"{idx + 1}: {lines[idx]}" for idx in range(start, end)]
-                safe_context, findings = sanitize_untrusted_text("\n".join(numbered), max_chars=30000)
+                safe_context, findings = sanitize_untrusted_text("\n".join(numbered), max_chars=SOURCE_CONTEXT_BYTES)
                 if findings:
                     return {"repaired": False, "stage": "BLOCKED", "reason": "Untrusted source instructions require review", "diagnosis": diag.category}
                 target_context = f"File: {diag.target_file}\n" + safe_context

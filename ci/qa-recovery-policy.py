@@ -36,6 +36,12 @@ REVIEWED_FEATURE_PATHS = frozenset({
     "app/src/main/java/com/example/ui/theme/OmegaTheme.kt",
     "app/src/main/java/com/example/omega/DailySchedulePolicy.kt",
     "app/src/main/java/com/example/evo/DailyTeluguReport.kt",
+    "app/src/main/java/com/example/control/PhoneControlManager.kt",
+    "app/src/main/java/com/example/control/PanduAccessibilityService.kt",
+    "app/src/main/java/com/example/ai/DirectDeviceCommand.kt",
+    "app/src/main/java/com/example/ai/LocalCommandRouter.kt",
+    "app/src/main/java/com/example/ai/PanduAiRepository.kt",
+    "app/src/main/java/com/example/ai/GeminiLiveDuplexEngine.kt",
 })
 
 def checked_paths(paths, allowed_paths=REPAIR_FILES):
@@ -70,7 +76,7 @@ def candidate_sources(value, sources, allowed_paths=REPAIR_FILES):
     result = {}
     for path, code in changed.items():
         package = "package " + path.removeprefix("app/src/main/java/").rsplit("/", 1)[0].replace("/", ".") + "\n"
-        if not isinstance(code, str) or not code.startswith(package) or len(code.encode()) > (24000 if allowed_paths == REPAIR_FILES else 30000) or "\x00" in code or chr(96)*3 in code:
+        if not isinstance(code, str) or not code.startswith(package) or len(code.encode()) > (24000 if allowed_paths == REPAIR_FILES else 250000) or "\x00" in code or chr(96)*3 in code:
             raise ValueError("Invalid Kotlin source")
         old = sources[path]
         if SECRET_LIKE.search(code):

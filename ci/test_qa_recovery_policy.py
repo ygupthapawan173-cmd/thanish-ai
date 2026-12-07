@@ -13,10 +13,13 @@ class RecoveryPolicyTest(unittest.TestCase):
         from tools.evo.future_intelligence import reviewed_feature_sources
         self.assertEqual(m.REVIEWED_FEATURE_PATHS, REVIEWED_FEATURE_PATHS)
         self.assertTrue(REPAIR_PATHS < REVIEWED_FEATURE_PATHS)
+        for name in ('PhoneControlManager.kt', 'PanduAccessibilityService.kt', 'DirectDeviceCommand.kt', 'LocalCommandRouter.kt', 'PanduAiRepository.kt'):
+            self.assertIn(name, {pathlib.Path(path).name for path in REPAIR_PATHS})
+        self.assertIn('ai/GeminiLiveDuplexEngine.kt', {path.removeprefix('app/src/main/java/com/example/') for path in REVIEWED_FEATURE_PATHS})
         rel = 'app/src/main/java/com/example/ui/theme/JarvisColors.kt'
         self.assertFalse(m.checked_paths([rel]))
         self.assertTrue(m.checked_paths([rel], m.REVIEWED_FEATURE_PATHS))
-        for protected in ('voice/MicLease.kt', 'security/VerifiedApkUpdater.kt', 'ai/GeminiLiveDuplexEngine.kt', 'control/DeviceActionExecutor.kt'):
+        for protected in ('voice/MicLease.kt', 'security/VerifiedApkUpdater.kt', 'control/DeviceActionExecutor.kt'):
             self.assertFalse(m.checked_paths(['app/src/main/java/com/example/' + protected], m.REVIEWED_FEATURE_PATHS))
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)

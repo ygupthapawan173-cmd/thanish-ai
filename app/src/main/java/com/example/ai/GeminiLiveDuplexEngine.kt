@@ -116,12 +116,16 @@ internal object LiveSearchProtocol {
     data class Call(val id: String, val name: String, val query: String, val args: JSONObject = JSONObject())
 
     // Only a confirmed, current utterance with no dispatched tool can be handed off.
-    // Once a reply starts, do not dispatch a late command from that same turn.
+    // Only exact low-risk device commands may supersede premature native speech.
     internal fun canHandoffConfirmedInput(
         command: String, confirmed: Boolean, interrupted: Boolean, greetingPending: Boolean,
-        turnComplete: Boolean, toolPending: Boolean, toolAttempted: Boolean, audioStarted: Boolean = false
+        turnComplete: Boolean, toolPending: Boolean, toolAttempted: Boolean, audioStarted: Boolean = false,
+        allowLateDeviceRoute: Boolean = false
     ): Boolean = command.isNotBlank() && confirmed && !interrupted && !greetingPending &&
-        !turnComplete && !toolPending && !toolAttempted && !audioStarted
+        !turnComplete && !toolPending && !toolAttempted && (!audioStarted || (allowLateDeviceRoute &&
+            DirectDeviceCommand.parsePlan(command)?.let { plan ->
+                plan.isNotEmpty() && plan.all { it.tool in setOf("toggle_flashlight", "open_app") }
+            } == true))
 
     /** Never replay a tool or an already started spoken reply on transport failure. */
     internal fun canRecoverUnansweredInput(command: String, greetingPending: Boolean,
@@ -1261,14 +1265,17 @@ class GeminiLiveDuplexEngine(
     // Called under the same session lock as tool dispatch. The existing repository
     // routes retain all local action, foreground, consent and biometric checks.
     private fun handoffConfirmedInput(command: String, confirmed: Boolean, interrupted: Boolean): Boolean {
-        if (deviceAllowed() && turnDeviceClaimed && searchPending &&
+        val priorityDevice = DirectDeviceCommand.parsePlan(command)?.let { plan ->
+            plan.isNotEmpty() && plan.all { it.tool in setOf("toggle_flashlight", "open_app") }
+        } == true
+        if (!priorityDevice && deviceAllowed() && turnDeviceClaimed && searchPending &&
             LiveSearchProtocol.safeDevicePlan(command, command)) return false
         if (!LiveSearchProtocol.canHandoffConfirmedInput(command, confirmed, interrupted,
                 wakeGreetingPending, singleTurnComplete,
                 LiveSearchProtocol.pendingToolBlocksLocalCommand(command, searchPending,
                     turnDeviceClaimed, turnDeviceAttempted, liveToolCallsThisTurn > 0 || turnUsedSearch),
                 turnDeviceAttempted || liveToolCallsThisTurn > 0 || turnUsedSearch,
-                audioStarted = turnHasNativeAudio) || !isAllowed()) return false
+                audioStarted = turnHasNativeAudio, allowLateDeviceRoute = priorityDevice) || !isAllowed()) return false
         val nativeSearch = searchAllowed()
         val route = if (nativeSearch) (shouldRouteWithNativeSearch ?: shouldRouteConfirmedInput)
             else shouldRouteConfirmedInput

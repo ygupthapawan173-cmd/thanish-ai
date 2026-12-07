@@ -567,12 +567,17 @@ class PanduAiRepository(
             evidenceSufficient = rows.all { it.second?.evidenceSufficient == true }))
     }
 
+    private fun explicitEvolutionTrigger(command: String): Boolean =
+        SelfUpgradeManager.isUpgradeTrigger(command) && !SelfUpgradeManager.isSourceReviewRequest(command) &&
+            !command.trimEnd().endsWith('?')
+
     /** Only the confirmed user command may dispatch a bounded owner-reviewed proposal. */
     private suspend fun engineeringReply(command: String, settings: OmegaSettings, allowed: () -> Boolean,
         hasImage: Boolean = false): String {
         val te = MasterAiBrain.detectResponseLanguage(command, settings.languageTag) == "te-IN"
         fun message(en: String, telugu: String) = if (te) telugu else en
         val action = CodingRequestPolicy.selfCodingAction(command)
+            ?: CodingRequestPolicy.SelfCodingAction.SUBMIT.takeIf { explicitEvolutionTrigger(command) }
         val feature = CodingRequestPolicy.featureProposalRequest(command)
         val draft = CodingRequestPolicy.codeDraftAllowed(command)
         if (action == CodingRequestPolicy.SelfCodingAction.SUBMIT && feature == null &&
@@ -604,11 +609,14 @@ class PanduAiRepository(
                     "Read-only AI source analysis: identify evidenced defects, cite file and line, suggest minimal corrections and regression tests. Do not modify source. Answer in " + (if (te) "Telugu" else "English") + ".",
                     reviewSource)
             } else codingDispatch.submit(token,
-                 "Inspect authorized JARVIS source for an evidenced defect or improvement matching this request. Propose a minimal correction with regression tests; otherwise abstain. Owner request: " + command, "")
+                com.example.autonomous.CodingDispatchPolicy.FEATURE_EXECUTE_PREFIX + command, "")
             CodingRequestPolicy.SelfCodingAction.STATUS -> codingDispatch.refresh(token)
             CodingRequestPolicy.SelfCodingAction.CANCEL -> codingDispatch.cancel(token)
-            null -> codingDispatch.submit(token, "Provide a read-only code draft and suggested tests. Never execute or apply code. Explain in " + (if (te) "Telugu" else "English") + ". Request: " + command,
+            null -> if (command.trimEnd().endsWith('?')) codingDispatch.submit(token,
+                "Provide a code explanation and suggested tests. Request: " + command,
                 com.example.autonomous.CodingDispatchPolicy.CODE_DRAFT)
+            else codingDispatch.submit(token,
+                com.example.autonomous.CodingDispatchPolicy.FEATURE_EXECUTE_PREFIX + command, "")
         }
         return result.fold(onSuccess = { it }, onFailure = { error ->
             if (error is CancellationException) throw error
@@ -623,7 +631,7 @@ class PanduAiRepository(
             return@withContext Result.success(BackgroundSearchReply(it, nativeWebReply = true, offlineSpeechOnly = true))
         }
         // Background voice uses the same hard coding ban as foreground and Live routes.
-        if (CodingRequestPolicy.isCodingRequest(prompt) || CodingRequestPolicy.selfCodingAction(prompt) != null) {
+        if (CodingRequestPolicy.isCodingRequest(prompt) || CodingRequestPolicy.selfCodingAction(prompt) != null || explicitEvolutionTrigger(prompt)) {
             return@withContext Result.success(BackgroundSearchReply(
                 text = engineeringReply(prompt, localSettings, allowExplicitLocal),
                 nativeWebReply = true,
@@ -795,14 +803,14 @@ class PanduAiRepository(
             }
         }
         // Coding must be routed before read-only source review, research and Gemini.
-        if (CodingRequestPolicy.isCodingRequest(userMessage) || CodingRequestPolicy.selfCodingAction(userMessage) != null) {
+        if (CodingRequestPolicy.isCodingRequest(userMessage) || CodingRequestPolicy.selfCodingAction(userMessage) != null || explicitEvolutionTrigger(userMessage)) {
             lastBrainPlan = null
             lastRouteResult = null
             onActivityChange(AiActivityState.THINKING, "FRIDAY: routing engineering to the free network")
             val mayAuthorize = com.example.control.AgentHudBus.isAppInForeground.value &&
                 actionExecutor.foregroundActionAllowed()
             val biometricApproved = if (mayAuthorize && s.biometricSafetyLock &&
-                (CodingRequestPolicy.selfCodingAction(userMessage) != null || CodingRequestPolicy.codeDraftAllowed(userMessage)))
+                (CodingRequestPolicy.selfCodingAction(userMessage) != null || CodingRequestPolicy.codeDraftAllowed(userMessage) || explicitEvolutionTrigger(userMessage)))
                 com.example.MainActivity.confirmDeviceActionBiometric("JARVIS coding task")
             else !s.biometricSafetyLock
             return@withContext Result.success(AgentReplyResult(

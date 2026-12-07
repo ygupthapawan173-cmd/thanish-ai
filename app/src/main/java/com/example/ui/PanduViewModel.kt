@@ -785,7 +785,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         val s = preferences.settings.value
-        val imgBitmap = overrideBitmap ?: _uiState.value.visionBitmap
+        val imgBitmap = if (voiceTurn && com.example.ai.DirectDeviceCommand.parsePlan(text) != null) null
+            else overrideBitmap ?: _uiState.value.visionBitmap
         val imgBase64 = imgBitmap?.let { runCatching { VisionHelper.bitmapToBase64Jpeg(it) }.getOrNull() }
 
         activeQueryJob?.cancel()

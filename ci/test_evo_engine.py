@@ -310,6 +310,7 @@ class Stage3RepairEngineTest(unittest.TestCase):
         self.assertIn("MasterIntelligenceCore.kt", names)
         self.assertIn("RenderQuality.kt", names)
         self.assertIn("VisionEncodingPolicy.kt", names)
+        self.assertTrue({"PhoneControlManager.kt", "PanduAccessibilityService.kt", "DirectDeviceCommand.kt", "LocalCommandRouter.kt", "PanduAiRepository.kt"} <= names)
         self.assertTrue(names.isdisjoint({"OnlineBackgroundVoiceService.kt", "MicLease.kt",
             "WakeOrbActivity.kt", "GeminiLiveDuplexEngine.kt", "TeluguTtsController.kt",
             "SarvamVoiceClient.kt", "SecureSelfUpdater.kt", "CodingDispatchPolicy.kt"}))

@@ -249,6 +249,16 @@ class RecoveryTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 guard.assert_push_target()
 
+    def test_main_opt_in_requires_verified_publication(self):
+        guard = ReleaseManager(self.repo.root, Path(self.state_tmp.name), dev_branch="main")
+        with mock.patch.dict(os.environ, {"EVO_ALLOW_MAIN_PUSH": "true"}):
+            with self.assertRaises(RuntimeError):
+                guard.assert_push_target()
+            self.assertEqual("main", guard.assert_push_target(verified_publication=True))
+        with mock.patch.dict(os.environ, {"EVO_ALLOW_MAIN_PUSH": "false"}):
+            with self.assertRaises(RuntimeError):
+                guard.assert_push_target(verified_publication=True)
+
     def test_candidate_commit_refuses_signing_material(self):
         (self.repo.root / "release.jks").write_bytes(b"fake-keystore")
         with self.assertRaises(RuntimeError):

@@ -13,7 +13,7 @@ from typing import Dict, List, Optional, Set
 
 from tools.evo.coding_network import CodingNetwork
 from tools.evo.intelligence_engine import sanitize_untrusted_text
-from tools.evo.repair_engine import REPAIR_PATHS, REVIEWED_FEATURE_PATHS, SECRET_LIKE
+from tools.evo.repair_engine import REPAIR_PATHS, REVIEWED_FEATURE_PATHS, SECRET_LIKE, SOURCE_CONTEXT_BYTES
 
 RESTRICTED_KEYWORDS = re.compile(
     r"\b(keystore|signing|AndroidManifest|RECORD_AUDIO|SYSTEM_ALERT_WINDOW|"
@@ -41,14 +41,14 @@ def reviewed_feature_sources(task: str, repo_root: Path) -> Dict[str, str]:
     sources = {}
     for rel in sorted(selected):
         target = root / rel
-        if not target.is_file() or target.is_symlink() or target.resolve() != target or target.stat().st_size > 30000:
+        if not target.is_file() or target.is_symlink() or target.resolve() != target or target.stat().st_size > SOURCE_CONTEXT_BYTES:
             raise ValueError("Eligible reviewed source unavailable or too large")
         raw = target.read_text(encoding="utf-8")
         if SECRET_LIKE.search(raw):
             raise PermissionError("Sensitive source requires local review")
         sources[rel] = raw
-    if sum(len(raw.encode()) for raw in sources.values()) > 30000:
-        raise ValueError("Reviewed source scope exceeds 30 KB; split the request")
+    if sum(len(raw.encode()) for raw in sources.values()) > SOURCE_CONTEXT_BYTES:
+        raise ValueError("Reviewed source scope exceeds 250 KB; split the request")
     return sources
 
 
@@ -203,15 +203,12 @@ class FutureIntelligenceEngine:
         if repo_root is None:
             raise ValueError("Feature implementation requires the checked-out source")
         root = repo_root.resolve()
+        requested = reviewed_feature_sources(" ".join([proposal.title, proposal.rationale, *proposal.acceptance_criteria]), root)
+        if not set(requested) <= REPAIR_PATHS:
+            raise PermissionError("Core Live transport requires the independent reviewed publication path")
         sources = {}
-        for rel in sorted(REPAIR_PATHS):
-            path = root / rel
-            if not path.is_file() or path.is_symlink() or path.resolve() != path or path.stat().st_size > 30000:
-                raise ValueError("Eligible feature source unavailable")
-            raw = path.read_text(encoding="utf-8")
-            if SECRET_LIKE.search(raw):
-                raise PermissionError("Sensitive source cannot be sent to coding provider")
-            safe, findings = sanitize_untrusted_text(raw, max_chars=30000)
+        for rel, raw in requested.items():
+            safe, findings = sanitize_untrusted_text(raw, max_chars=SOURCE_CONTEXT_BYTES)
             if findings:
                 raise PermissionError("Untrusted instructions found in feature source")
             sources[rel] = safe
