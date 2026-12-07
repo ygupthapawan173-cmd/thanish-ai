@@ -105,6 +105,18 @@ internal class LivePlaybackBuffer {
     }
 }
 
+/** Bounded recovery: an interrupted drain must not terminate a current playback worker. */
+internal object LiveAudioRecoveryPolicy {
+    fun keepWorkerAfterDrain(currentSession: Boolean, currentEpoch: Boolean, terminalTurn: Boolean): Boolean =
+        currentSession && (!currentEpoch || !terminalTurn)
+
+    fun stableMicCapture(sinceMs: Long, nowMs: Long): Boolean =
+        sinceMs > 0L && nowMs >= sinceMs && nowMs - sinceMs >= 5_000L
+
+    fun replyCompletionStalled(lastActivityMs: Long, nowMs: Long): Boolean =
+        lastActivityMs > 0L && nowMs >= lastActivityMs && nowMs - lastActivityMs >= 35_000L
+}
+
 private object LiveModelDiagnostics {
     @Volatile var lastSelected: String = ""
 }
@@ -155,7 +167,8 @@ internal object LiveSearchProtocol {
 
     internal fun canRecaptureAfterFailure(background: Boolean, message: String): Boolean =
         !blocksSpeechRecovery(message) && (!background || message !in setOf("Live turn completed without audio",
-            "Live first audio deadline exceeded", "Live command listening timed out"))
+            "Live first audio deadline exceeded", "Live command listening timed out",
+            "Live playback worker stopped", "Live reply completion timed out"))
 
     // A pending model device call may be abandoned before dispatch; an executed
     // action must never be replayed through the local command route.
@@ -359,6 +372,7 @@ class GeminiLiveDuplexEngine(
     @Volatile private var singleTurnComplete = false
     @Volatile private var activeSingleTurn = singleTurn
     @Volatile private var continuousReplyDraining = false
+    @Volatile private var lastNativeAudioActivityAt = 0L
     @Volatile private var wakeGreetingPending = false
     @Volatile private var wakeGreetingSent = false
     @Volatile var wakeGreetingAudioStarted = false
@@ -1418,6 +1432,7 @@ class GeminiLiveDuplexEngine(
                         check(pcm.isNotEmpty() && pcm.size % 2 == 0) { "Invalid Gemini PCM16 frame" }
                         firstAudioTimeout?.cancel(); firstAudioTimeout = null
                         turnHasNativeAudio = true
+                        lastNativeAudioActivityAt = SystemClock.elapsedRealtime()
                         nativePlaybackSeen = true
                         _state.value = _state.value.copy(isAiSpeaking = true, statusText = "Speaking...")
                         if (playbackQueue?.offer(playbackEpoch, pcm) != true) {
@@ -1577,6 +1592,8 @@ class GeminiLiveDuplexEngine(
                         }
                         head = nextHead
                     }
+                    if (!isActive || playbackSession != session) break
+                    if (epoch != playbackEpoch) continue
                     if (isActive && playbackSession == session && epoch == playbackEpoch) {
                         if (!isAllowed()) {
                             fail(playbackSession, "Live session paused by privacy policy")
@@ -1595,7 +1612,8 @@ class GeminiLiveDuplexEngine(
                             continue
                         } else if (backgroundOwned && continuousReplyDraining && !singleTurnComplete) {
                             synchronized(this@GeminiLiveDuplexEngine) {
-                                if (playbackSession == session && epoch == playbackEpoch && isAllowed()) {
+                                if (playbackSession == session && epoch == playbackEpoch && isAllowed() &&
+                                    continuousReplyDraining && !singleTurnComplete) {
                                     continuousReplyDraining = false
                                     lastVoiceAt = SystemClock.elapsedRealtime()
                                     _state.value = _state.value.copy(isAiSpeaking = false, statusText = "Listening for command")
@@ -1606,10 +1624,10 @@ class GeminiLiveDuplexEngine(
                             firstWriteAt = 0L
                             playbackProgressLogged = false
                             continue
-                        } else {
+                        } else if (singleTurnComplete) {
                             main.post {
                                 synchronized(this@GeminiLiveDuplexEngine) {
-                                    if (playbackSession == session && singleTurnComplete && isAllowed()) {
+                                    if (playbackSession == session && epoch == playbackEpoch && singleTurnComplete && isAllowed()) {
                                         CrashRecoveryHandler.recordRecoverable(appContext, "Gemini Live playback",
                                             "Native audio playback completed")
                                         if (renewAfterDrain && wanted) {
@@ -1628,6 +1646,8 @@ class GeminiLiveDuplexEngine(
                             }
                         }
                     }
+                    if (LiveAudioRecoveryPolicy.keepWorkerAfterDrain(
+                            isActive && playbackSession == session, epoch == playbackEpoch, singleTurnComplete)) continue
                     break
                 }
                 var offset = 0
@@ -1671,6 +1691,7 @@ class GeminiLiveDuplexEngine(
                     }
                     if (n == 0) delay(10) else {
                         lastWriteAt = SystemClock.elapsedRealtime()
+                        if (playbackSession == session && epoch == playbackEpoch) lastNativeAudioActivityAt = lastWriteAt
                         if (offset == 0) {
                             AudioSpectrumBus.feed(pcm, pcm.size, 24000, true)
                             if (wakeGreetingPending && !wakeGreetingAudioStarted && playbackSession == session) {
@@ -1770,6 +1791,20 @@ class GeminiLiveDuplexEngine(
                     if (done) break
                 }
                 if (!_state.value.isConnected) continue
+                if (backgroundOwned && !activeSingleTurn) {
+                    val playbackFailure = synchronized(this@GeminiLiveDuplexEngine) {
+                        if (token != session || !wanted || !isAllowed() || !_state.value.isConnected || singleTurnComplete) null
+                        else if (playbackJob?.isCompleted == true) "Live playback worker stopped"
+                        else if (!searchPending && (_state.value.isAiSpeaking || continuousReplyDraining) &&
+                            LiveAudioRecoveryPolicy.replyCompletionStalled(lastNativeAudioActivityAt, SystemClock.elapsedRealtime()))
+                            "Live reply completion timed out"
+                        else null
+                    }
+                    if (playbackFailure != null) {
+                        fail(token, playbackFailure)
+                        break
+                    }
+                }
                 if (cur - lastFrameAt > 4_000L) {
                     micRecoveryRequested = true
                 }
@@ -1795,6 +1830,7 @@ class GeminiLiveDuplexEngine(
             val buf = ByteArray(640)
             var emptyReads = 0
             var recoveryAttempts = 0
+            var healthyCaptureSince = 0L
             var lastAmplitudeAt = 0L
             var lastSilenceCheck = 0L
             var silencedSince = 0L
@@ -1839,6 +1875,17 @@ class GeminiLiveDuplexEngine(
                         if (silencedSince != 0L && sampleNow - silencedSince >= 1_500L) {
                             micRecoveryRequested = true
                             continue
+                        }
+                    }
+                    if (recoveryAttempts > 0) {
+                        if (micRecoveryRequested || _state.value.androidSilenced) {
+                            healthyCaptureSince = 0L
+                        } else {
+                            if (healthyCaptureSince == 0L) healthyCaptureSince = sampleNow
+                            if (LiveAudioRecoveryPolicy.stableMicCapture(healthyCaptureSince, sampleNow)) {
+                                recoveryAttempts = 0
+                                healthyCaptureSince = 0L
+                            }
                         }
                     }
                     if (AgentHudBus.isAppInForeground.value && sampleNow - lastAmplitudeAt >= 40L) {
@@ -1907,6 +1954,7 @@ class GeminiLiveDuplexEngine(
                         break
                     }
                     recoveryAttempts++
+                    healthyCaptureSince = 0L
                     deferredToolAudio.clear()
                     micRecoveryRequested = false
                     lastFrameAt = SystemClock.elapsedRealtime()
@@ -1978,6 +2026,7 @@ class GeminiLiveDuplexEngine(
         if (nativePlaybackSeen) AgentHudBus.notePlaybackEnded()
         nativePlaybackSeen = false
         continuousReplyDraining = false
+        lastNativeAudioActivityAt = 0L
         runCatching { webSocket?.close(1000, "Done") }; webSocket = null
         VoiceMic.lease.release(this)
         AgentHudBus.setMainMicBusy(false, this)

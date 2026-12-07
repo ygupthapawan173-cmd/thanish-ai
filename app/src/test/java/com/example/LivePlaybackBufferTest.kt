@@ -1,10 +1,35 @@
 package com.example
 
 import com.example.ai.LivePlaybackBuffer
+import com.example.ai.LiveAudioRecoveryPolicy
+import com.example.ai.LiveSearchProtocol
 import org.junit.Assert.*
 import org.junit.Test
 
 class LivePlaybackBufferTest {
+    @Test fun interruptedDrainKeepsCurrentPlaybackWorker() {
+        assertTrue(LiveAudioRecoveryPolicy.keepWorkerAfterDrain(true, false, false))
+        assertTrue(LiveAudioRecoveryPolicy.keepWorkerAfterDrain(true, false, true))
+        assertTrue(LiveAudioRecoveryPolicy.keepWorkerAfterDrain(true, true, false))
+        assertFalse(LiveAudioRecoveryPolicy.keepWorkerAfterDrain(true, true, true))
+        assertFalse(LiveAudioRecoveryPolicy.keepWorkerAfterDrain(false, false, false))
+    }
+
+    @Test fun micBudgetResetsOnlyAfterStableCapture() {
+        assertFalse(LiveAudioRecoveryPolicy.stableMicCapture(0L, 10_000L))
+        assertFalse(LiveAudioRecoveryPolicy.stableMicCapture(1_000L, 999L))
+        assertFalse(LiveAudioRecoveryPolicy.stableMicCapture(1_000L, 5_999L))
+        assertTrue(LiveAudioRecoveryPolicy.stableMicCapture(1_000L, 6_000L))
+    }
+
+    @Test fun stalledReplyReturnsToWakeWithoutAmbientRecapture() {
+        assertFalse(LiveAudioRecoveryPolicy.replyCompletionStalled(0L, 80_000L))
+        assertFalse(LiveAudioRecoveryPolicy.replyCompletionStalled(1_000L, 35_999L))
+        assertTrue(LiveAudioRecoveryPolicy.replyCompletionStalled(1_000L, 36_000L))
+        assertFalse(LiveSearchProtocol.canRecaptureAfterFailure(true, "Live playback worker stopped"))
+        assertFalse(LiveSearchProtocol.canRecaptureAfterFailure(true, "Live reply completion timed out"))
+    }
+
     @Test fun fifoAndByteBudget() {
         val queue = LivePlaybackBuffer()
         val pcm = ByteArray(LivePlaybackBuffer.MAX_BUFFER_BYTES)
