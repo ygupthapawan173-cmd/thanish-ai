@@ -199,7 +199,8 @@ object SmartAiTaskRouter {
 
     /** Confirmed local phone commands and engineering requests take precedence over Live model replies. */
     internal fun requiresPriorityLocalRoute(raw: String): Boolean =
-        isEngineeringCommand(raw) || DirectDeviceCommand.parsePlan(raw)?.let { plan ->
+        isEngineeringCommand(raw) || JarvisCapabilityManifest.isEngineeringCapabilityQuestion(raw) ||
+            SelfUpgradeManager.isSourceReviewRequest(raw) || DirectDeviceCommand.parsePlan(raw)?.let { plan ->
             plan.isNotEmpty() && plan.all { it.tool in setOf("toggle_flashlight", "open_app") }
         } == true
 

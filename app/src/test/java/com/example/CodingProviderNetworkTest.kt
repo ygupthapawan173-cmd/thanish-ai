@@ -181,6 +181,24 @@ class CodingProviderNetworkTest {
     }
 
     @Test
+    fun `natural Friday mixed language capability queries use local answers without submission`() {
+        val phrases = listOf("ఫ్రైడే నువ్వు ఏమైనా ఫ్యూచర్ యాడ్ చేసుకోగలవా",
+            "నువ్వు ఏమైనా ఫీచర్లు యాడ్ చేసుకోగలవా",
+            "Hey FRIDAY, నీ సొంత కోడ్ నువ్వు చదవగలవా",
+            "ఫ్రైడే నీ code read చేసుకోగలవా",
+            "Can you add any new features to yourself",
+            "నీకు సెల్ఫ్ రిపేర్ ఉందా")
+        for (q in phrases) {
+            assertNotNull(q, com.example.ai.JarvisCapabilityManifest.engineeringAnswer(q, "te-IN"))
+            assertNull(q, CodingRequestPolicy.selfCodingAction(q))
+            assertTrue(q, com.example.ai.SmartAiTaskRouter.requiresPriorityLocalRoute(q))
+        }
+        assertNull(com.example.ai.JarvisCapabilityManifest.engineeringAnswer("నీ కోడ్ రీడ్ చేయకు", "te-IN"))
+        assertNull(com.example.ai.JarvisCapabilityManifest.engineeringAnswer("what features does Android have", "en-IN"))
+        assertNull(com.example.ai.JarvisCapabilityManifest.engineeringAnswer("Add feature: offline calculator", "en-IN"))
+    }
+
+    @Test
     fun `feature requests are distinct from repair and general code drafts`() {
         val commands = listOf("Add feature: offline calculator", "Add an offline calculator to your app", "Add feature offline calculator", "Self-feature-adding: offline calculator",
             "నీ యాప్ లో ఆఫ్లైన్ కాలిక్యులేటర్ ఫీచర్ యాడ్ చేయి")

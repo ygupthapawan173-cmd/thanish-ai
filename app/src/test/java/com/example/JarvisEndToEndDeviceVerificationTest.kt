@@ -257,6 +257,20 @@ class JarvisEndToEndDeviceVerificationTest {
         assertFalse(LiveSearchProtocol.canHandoffConfirmedInput(command, true, true, false, false, false, false))
     }
 
+    @Test fun confirmedEngineeringCanCorrectPrematureNativeSpeechWithoutReplayingTools() {
+        val command = "ఫ్రైడే నువ్వు ఏమైనా ఫ్యూచర్ యాడ్ చేసుకోగలవా"
+        assertTrue(LiveSearchProtocol.canHandoffConfirmedInput(command, true, false, false, false, false, false,
+            audioStarted = true, allowLateEngineeringRoute = true))
+        assertFalse(LiveSearchProtocol.canHandoffConfirmedInput(command, false, false, false, false, false, false,
+            audioStarted = true, allowLateEngineeringRoute = true))
+        assertFalse(LiveSearchProtocol.canHandoffConfirmedInput(command, true, false, false, true, false, false,
+            audioStarted = true, allowLateEngineeringRoute = true))
+        assertFalse(LiveSearchProtocol.canHandoffConfirmedInput(command, true, false, false, false, false, true,
+            audioStarted = true, allowLateEngineeringRoute = true))
+        assertFalse(LiveSearchProtocol.canHandoffConfirmedInput("hello", true, false, false, false, false, false,
+            audioStarted = true, allowLateEngineeringRoute = true))
+    }
+
     @Test fun selfRepairBriefContainsOnlyBoundedEvidence() {
         val entry = com.example.security.CrashLogEntry("now", "worker",
             "IllegalStateException private-message", "at com.example.ai.OfflineUnitConverter.answer(OfflineUnitConverter.kt:12)\nprivate-message")

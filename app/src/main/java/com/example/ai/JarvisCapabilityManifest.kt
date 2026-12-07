@@ -30,7 +30,7 @@ internal object JarvisCapabilityManifest {
             .lowercase(Locale.ROOT).replace(Regex("[\\u200C\\u200D]"), "")
             .replace(Regex("^(?:jarvis|friday|జార్విస్|ఫ్రైడే)[,:\\s]+"), "")
             .trim().trimEnd('?', '.', '!').trim().replace(Regex("\\s+"), " ")
-        return q in setOf("can you read your own code", "can you read your code",
+        if (q in setOf("can you read your own code", "can you read your code",
             "can you read your own source code", "can you add new features",
             "can you add features to yourself", "can you implement new features",
             "do you have self coding", "do you have self development", "can you improve yourself",
@@ -45,15 +45,32 @@ internal object JarvisCapabilityManifest {
             "ఏదైనా ఫీచర్ యాడ్ చేసుకోగలవా", "కొత్త ఫీచర్ యాడ్ చేసుకోగలవా",
             "నీకు సెల్ఫ్ కోడింగ్ ఉందా", "నీలో సెల్ఫ్ కోడింగ్ ఉందా",
             "నీకు ఫీచర్ యాడ్ చేసుకునే సామర్థ్యం ఉందా", "nee code nuvvu read chesukogalava",
-            "new feature add chesukogalava")
+            "new feature add chesukogalava")) return true
+        // ASR commonly drops punctuation, inserts filler words, and spells
+        // English "feature" as ఫ్యూచర్. Capability queries remain read-only.
+        val feature = Regex("""(?:\bfeatures?\b|ఫీచర్|ఫీచర్లు|ఫ్యూచర్|ఫ్యూచర్స్|ఫీచర్స్)""")
+        val code = Regex("""(?:\b(?:code|source|repository|codebase)\b|కోడ్|సోర్స్|రిపోజిటరీ)""")
+        val action = Regex("""(?:\b(?:add|implement|read|review|inspect|upgrade|repair|fix)\b|యాడ్|ఆడ్|అడ్|జోడించ|చేర్చ|రీడ్|చదవ|చదువ|చూసుకో|ఫిక్స్|అప్\s*గ్రేడ్|అప్గ్రేడ్|రిపేర్)""")
+        val capability = Regex("""(?:గలవా|గలవు|గలవే|వచ్చా|ఉందా|ఉన్నాయా|చేయగలవా|చేసుకోగలవా|chesukogalava|cheyagalava|chadavagalava|unnaya|unda)$""")
+        val own = Regex("""(?:\b(?:your|yourself|you|nee|neelo|nuvvu)\b|నీ|నీలో|నీకు|నువ్వు|నిన్ను|నీవు)""")
+        val englishQuestion = Regex("""^(?:can|could|are you able to|do you have)\b""").containsMatchIn(q) &&
+            (q.startsWith("can you ") || q.startsWith("could you ") || q.startsWith("are you able to ") || q.startsWith("do you have "))
+        val selfTopic = Regex("""(?:\bself[- ]?(?:coding|repair|upgrade|development|feature)\b|సెల్ఫ్\s*(?:కోడింగ్|రిపేర్|అప్\s*గ్రేడ్|అప్గ్రేడ్|డెవలప్మెంట్))""")
+        val asksCapability = englishQuestion || capability.containsMatchIn(q)
+        return asksCapability && (selfTopic.containsMatchIn(q) ||
+            (feature.containsMatchIn(q) && action.containsMatchIn(q)) ||
+            (code.containsMatchIn(q) && own.containsMatchIn(q) && action.containsMatchIn(q)))
     }
 
+    internal fun isEngineeringCapabilityQuestion(raw: String): Boolean =
+        CodingRequestPolicy.selfCodingAction(raw) == null &&
+            !CodingRequestPolicy.isCodingRequest(raw) && engineeringQuestion(raw)
+
     internal fun engineeringAnswer(raw: String, locale: String): String? {
-        if (CodingRequestPolicy.selfCodingAction(raw) != null || CodingRequestPolicy.isCodingRequest(raw)) return null
-        if (!engineeringQuestion(raw)) return null
+        if (!isEngineeringCapabilityQuestion(raw)) return null
         return if (locale.startsWith("te"))
-            "అవును. Self Upgrade కోసం self upgrade అని చెప్పండి; అధీకృత పరిమిత కోడ్ అభ్యర్థన పంపుతాను. upgrade yourself కూడా కోడ్ మెరుగుదల క్యూకి వెళ్తుంది. సంతకం ధృవీకరించిన APK కోసం check for updates అని చెప్పండి. Self Repair కోసం self repair లేదా self repair: అని సమస్య చెప్పండి; పరిమిత మరమ్మతు అభ్యర్థనను పంపుతాను. నా GitHub సోర్స్ ఇండెక్స్ చదవగలను; ఒక్క రివ్యూలో గరిష్ఠంగా మూడు ఫైళ్లు పరిశీలిస్తాను. AI review your code అని అడిగితే అధీకృత free coding runner ద్వారా పరిమిత AI విశ్లేషణ చేయగలను. కొత్త ఫీచర్ కోసం Add feature: అని చెప్పి వివరించండి; అధీకృత candidate runner అమలు క్యూలో పనిని నమోదు చేస్తాను. పని విజయవంతమైతేనే verified candidate సిద్ధమవుతుంది. Settings > Autonomous Evolution Hubలో GitHub Actions token మరియు coding provider సెట్ చేసి ఫీచర్ లేదా సమస్య వివరించండి. క్యూ, వెరిఫికేషన్, రిలీజ్ ఫలితాలను విడిగా చెబుతాను."
-        else "Yes. Self-Upgrade submits a bounded source improvement request (say self upgrade). Upgrade yourself also submits a source improvement request. To check verified signed APK releases, say check for updates. Self-Repair submits a bounded repair request (say self repair or self repair: followed by the bug). I can index my GitHub source and inspect up to three files per local review. Say AI review your code for bounded AI analysis through an authorized free coding runner. Say Add feature: followed by your requirement to queue source-backed feature implementation on the isolated candidate runner. Completion requires the candidate gates. To get started, open Settings > Autonomous Evolution Hub, configure the Actions token and an authorized free coding provider, then describe the feature or repair. I report queue, verification and release outcomes separately."
+            "అవును. నా GitHub కోడ్ చదవగలను, అధీకృత FRIDAY free coding network ద్వారా కొత్త ఫీచర్లు, మరమ్మతులు, మెరుగుదల అభ్యర్థనలు పంపగలను. Self Upgrade కోసం self upgrade అని చెప్పండి; అధీకృత పరిమిత కోడ్ అభ్యర్థన పంపుతాను. upgrade yourself కూడా కోడ్ మెరుగుదల క్యూకి వెళ్తుంది. సంతకం ధృవీకరించిన APK కోసం check for updates అని చెప్పండి. Self Repair కోసం self repair లేదా self repair: అని సమస్య చెప్పండి; పరిమిత మరమ్మతు అభ్యర్థనను పంపుతాను. నా GitHub సోర్స్ ఇండెక్స్ చదవగలను; ఒక్క రివ్యూలో గరిష్ఠంగా మూడు ఫైళ్లు పరిశీలిస్తాను. AI review your code అని అడిగితే అధీకృత free coding runner ద్వారా పరిమిత AI విశ్లేషణ చేయగలను. కొత్త ఫీచర్ కోసం Add feature: అని చెప్పి వివరించండి; అధీకృత candidate runner అమలు క్యూలో పనిని నమోదు చేస్తాను. పని విజయవంతమైతేనే verified candidate సిద్ధమవుతుంది. Settings > Autonomous Evolution Hubలో GitHub Actions token మరియు coding provider సెట్ చేసి ఫీచర్ లేదా సమస్య వివరించండి. క్యూ, వెరిఫికేషన్, రిలీజ్ ఫలితాలను విడిగా చెబుతాను."
+        else "Yes. I can read my GitHub source and submit authorized feature, repair and upgrade requests through the FRIDAY free coding network. Self-Upgrade submits a bounded source improvement request (say self upgrade). Upgrade yourself also submits a source improvement request. To check verified signed APK releases, say check for updates. Self-Repair submits a bounded repair request (say self repair or self repair: followed by the bug). I can index my GitHub source and inspect up to three files per local review. Say AI review your code for bounded AI analysis through an authorized free coding runner. Say Add feature: followed by your requirement to queue source-backed feature implementation on the isolated candidate runner. Completion requires the candidate gates. To get started, open Settings > Autonomous Evolution Hub, configure the Actions token and an authorized free coding provider, then describe the feature or repair. I report queue, verification and release outcomes separately."
     }
 
     internal fun isRequest(raw: String): Boolean {

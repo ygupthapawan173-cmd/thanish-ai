@@ -116,16 +116,19 @@ internal object LiveSearchProtocol {
     data class Call(val id: String, val name: String, val query: String, val args: JSONObject = JSONObject())
 
     // Only a confirmed, current utterance with no dispatched tool can be handed off.
-    // Only exact low-risk device commands may supersede premature native speech.
+    // Exact low-risk device commands and confirmed engineering requests may supersede premature native speech.
     internal fun canHandoffConfirmedInput(
         command: String, confirmed: Boolean, interrupted: Boolean, greetingPending: Boolean,
         turnComplete: Boolean, toolPending: Boolean, toolAttempted: Boolean, audioStarted: Boolean = false,
-        allowLateDeviceRoute: Boolean = false
+        allowLateDeviceRoute: Boolean = false, allowLateEngineeringRoute: Boolean = false
     ): Boolean = command.isNotBlank() && confirmed && !interrupted && !greetingPending &&
         !turnComplete && !toolPending && !toolAttempted && (!audioStarted || (allowLateDeviceRoute &&
             DirectDeviceCommand.parsePlan(command)?.let { plan ->
                 plan.isNotEmpty() && plan.all { it.tool in setOf("toggle_flashlight", "open_app") }
-            } == true))
+            } == true) || (allowLateEngineeringRoute &&
+            (JarvisCapabilityManifest.isEngineeringCapabilityQuestion(command) ||
+                CodingRequestPolicy.selfCodingAction(command) != null ||
+                SelfUpgradeManager.isSourceReviewRequest(command))))
 
     /** Never replay a tool or an already started spoken reply on transport failure. */
     internal fun canRecoverUnansweredInput(command: String, greetingPending: Boolean,
@@ -1275,7 +1278,8 @@ class GeminiLiveDuplexEngine(
                 LiveSearchProtocol.pendingToolBlocksLocalCommand(command, searchPending,
                     turnDeviceClaimed, turnDeviceAttempted, liveToolCallsThisTurn > 0 || turnUsedSearch),
                 turnDeviceAttempted || liveToolCallsThisTurn > 0 || turnUsedSearch,
-                audioStarted = turnHasNativeAudio, allowLateDeviceRoute = priorityDevice) || !isAllowed()) return false
+                audioStarted = turnHasNativeAudio, allowLateDeviceRoute = priorityDevice,
+                allowLateEngineeringRoute = true) || !isAllowed()) return false
         val nativeSearch = searchAllowed()
         val route = if (nativeSearch) (shouldRouteWithNativeSearch ?: shouldRouteConfirmedInput)
             else shouldRouteConfirmedInput
