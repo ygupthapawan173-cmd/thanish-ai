@@ -570,14 +570,28 @@ class NetworkRoutingTest(unittest.TestCase):
                 (200, {}, json.dumps({"data": [{"id": nim}]})),
                 (200, {}, json.dumps({"data": [{"id": "coding-glm-5.3-free"}]})),
             ]
-            transport = FakeTransport(gets=catalogues, posts=[chat_ok(valid, model=nim)])
-            report = check["run_failover_once"](transport, force_nvidia=True)
+            now = [self.now]
+
+            class SlowNvidiaTransport(FakeTransport):
+                def post_json(self, url, headers, payload, timeout):
+                    # Regression: real NVIDIA response took 80.47 seconds,
+                    # longer than the injected 60-second Retry-After.
+                    now[0] += 81.0
+                    return super().post_json(url, headers, payload, timeout)
+
+            transport = SlowNvidiaTransport(gets=catalogues, posts=[chat_ok(valid, model=nim)])
+            report = check["run_failover_once"](
+                transport, force_nvidia=True, clock=lambda: now[0]
+            )
             self.assertEqual(report["status"], "LIVE_FAILOVER_OK")
             self.assertEqual(report["provider"], "nvidia_nim")
             self.assertEqual(report["simulated_primary_429"], 1)
             self.assertEqual(report["simulated_kilo_429"], 1)
             self.assertTrue(report["primary_cooldown_active"])
             self.assertTrue(report["kilo_cooldown_active"])
+            self.assertFalse(report["primary_cooldown_active_at_completion"])
+            self.assertFalse(report["kilo_cooldown_active_at_completion"])
+            self.assertEqual(report["cooldown_observation"], "immediately_after_http_429")
             self.assertEqual(report["backup_real_inference_requests"], {"kilo": 0, "nvidia_nim": 1})
             self.assertEqual(len(transport.post_calls), 1)
             self.assertIn("integrate.api.nvidia.com", transport.post_calls[0][0])

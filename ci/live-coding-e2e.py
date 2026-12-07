@@ -104,7 +104,7 @@ def verify_generated_code(raw: str) -> bool:
         return False
 
 
-def run_failover_once(transport=None, *, force_nvidia=False):
+def run_failover_once(transport=None, *, force_nvidia=False, clock=None):
     """Test-only fault injection; at most one real inference per backup gateway.
 
     Use the actual router and catalogue discovery. Never send an inference to
@@ -146,8 +146,22 @@ def run_failover_once(transport=None, *, force_nvidia=False):
             self.forwarded[slug] += 1
             return delegate.post_json(url, headers, payload, timeout)
 
+    # Observe the real router's cooldown immediately after the injected 429.
+    # A slow successful fallback may legitimately outlast Retry-After.
+    observed_cooldowns = {}
+
+    class ObservedCodingNetwork(CodingNetwork):
+        def _record_http_failure(self, provider, status, retry_after):
+            super()._record_http_failure(provider, status, retry_after)
+            if status == 429 and provider.slug in ("aihubmix", "kilo"):
+                observed_cooldowns[provider.slug] = (
+                    not self.quota.can_spend(provider, self.clock())
+                    and not self.health.available(provider, self.clock())
+                )
+
     limited = LimitedFailoverTransport()
-    network = CodingNetwork(transport=limited, timeout_sec=45)
+    clock_args = {"clock": clock} if clock is not None else {}
+    network = ObservedCodingNetwork(transport=limited, timeout_sec=45, **clock_args)
     attempts = []
     response = None
     try:
@@ -162,12 +176,12 @@ def run_failover_once(transport=None, *, force_nvidia=False):
     injected_first = bool(attempts and attempts[0].get("provider") == primary.slug
                           and attempts[0].get("http_status") == 429
                           and limited.simulated == 1)
-    cooldown = not network.quota.can_spend(primary, network.clock())
+    cooldown = observed_cooldowns.get(primary.slug, False)
     verified = bool(response is not None and injected_first and cooldown
                     and response.provider in limited.forwarded
                     and limited.forwarded[response.provider] == 1
                     and verify_generated_code(response.text))
-    kilo_cooldown = not network.quota.can_spend(PROVIDERS_BY_SLUG["kilo"], network.clock())
+    kilo_cooldown = observed_cooldowns.get("kilo", False)
     if force_nvidia:
         verified = bool(verified and response.provider == "nvidia_nim"
                         and limited.simulated_kilo == 1 and kilo_cooldown
@@ -183,6 +197,9 @@ def run_failover_once(transport=None, *, force_nvidia=False):
         "status": "LIVE_FAILOVER_OK" if verified else "FAILOVER_NOT_VERIFIED",
         "simulated_primary_429": limited.simulated,
         "primary_cooldown_active": cooldown,
+        "cooldown_observation": "immediately_after_http_429",
+        "primary_cooldown_active_at_completion": not network.quota.can_spend(primary, network.clock()),
+        "kilo_cooldown_active_at_completion": not network.quota.can_spend(PROVIDERS_BY_SLUG["kilo"], network.clock()),
         "primary_real_inference_requests": 0,
         "backup_real_inference_requests": limited.forwarded,
         "coding_cases_verified": verified,
