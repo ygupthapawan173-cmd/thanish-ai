@@ -197,6 +197,12 @@ object SmartAiTaskRouter {
     internal fun isEngineeringCommand(raw: String): Boolean =
         CodingRequestPolicy.selfCodingAction(raw) != null || CodingRequestPolicy.isCodingRequest(raw)
 
+    /** Confirmed local phone commands and engineering requests take precedence over Live model replies. */
+    internal fun requiresPriorityLocalRoute(raw: String): Boolean =
+        isEngineeringCommand(raw) || DirectDeviceCommand.parsePlan(raw)?.let { plan ->
+            plan.isNotEmpty() && plan.all { it.tool in setOf("toggle_flashlight", "open_app") }
+        } == true
+
     /** Restrict speculative/streamed voice requests to ordinary questions, not phone actions. */
     internal fun isFastVoiceQuestion(question: String, plan: BrainTaskPlan): Boolean {
         if (isEngineeringCommand(question) || JarvisCapabilityManifest.engineeringAnswer(question, "en-IN") != null) return false

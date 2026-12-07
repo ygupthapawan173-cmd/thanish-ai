@@ -100,8 +100,8 @@ class PhoneControlManager(private val context: Context) {
 
     /** Callback-confirmed torch operation, without blocking the main thread. */
     suspend fun setFlashlightVerified(enabled: Boolean): String = torchMutex.withLock {
-        if (!torchCameraPermissionGranted()) {
-            return@withLock withContext(Dispatchers.Main.immediate) { requestMissingTorchCameraPermission() }
+        if (!torchCameraPermissionGranted() && !ensureRuntimePermission(Manifest.permission.CAMERA)) {
+            return@withLock "Camera permission not granted. Enable Camera permission in Android app settings."
         }
         withContext(Dispatchers.IO) {
             val cm = context.getSystemService(CameraManager::class.java)
@@ -127,7 +127,7 @@ class PhoneControlManager(private val context: Context) {
                 val success = if (enabled) "Flashlight turned ON." else "Flashlight turned OFF."
                 kotlin.coroutines.coroutineContext.ensureActive()
                 // Even an already-OFF callback is not a substitute for the explicit OFF request.
-                if (enabled) cm.setTorchMode(id, true) else cm.setTorchMode(id, false)
+                cm.setTorchMode(id, enabled)
                 val confirmed = if (before == enabled) {
                     // Same-state calls need not emit another callback. Check for contradictory
                     // hardware events during a bounded settling window.
@@ -142,6 +142,9 @@ class PhoneControlManager(private val context: Context) {
                 } == true
                 if (confirmed) success else "Flashlight requested; hardware confirmation unavailable."
             } catch (e: CancellationException) { throw e }
+            catch (e: android.hardware.camera2.CameraAccessException) {
+                "Flashlight unavailable: close other apps using the camera and retry."
+            }
             catch (e: Exception) { "Flashlight error: " + e.message.orEmpty() }
             finally {
                 runCatching { cm.unregisterTorchCallback(callback) }
@@ -194,10 +197,12 @@ class PhoneControlManager(private val context: Context) {
         }
         if (pkg != null) {
             val pm = context.packageManager
-            if (pm.getLaunchIntentForPackage(pkg) == null) return emptyList()
-            val label = runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }
+            val installedPkg = if (pkg == "com.whatsapp" && pm.getLaunchIntentForPackage(pkg) == null &&
+                pm.getLaunchIntentForPackage("com.whatsapp.w4b") != null) "com.whatsapp.w4b" else pkg
+            if (pm.getLaunchIntentForPackage(installedPkg) == null) return emptyList()
+            val label = runCatching { pm.getApplicationLabel(pm.getApplicationInfo(installedPkg, 0)).toString() }
                 .getOrDefault(canonical)
-            return listOf(SmartActionPolicy.App(label, pkg))
+            return listOf(SmartActionPolicy.App(label, installedPkg))
         }
         return SmartActionPolicy.matchApp(name, getInstalledLauncherApps())
     }
@@ -225,15 +230,16 @@ class PhoneControlManager(private val context: Context) {
         val match = matches.single()
         val launch = context.packageManager.getLaunchIntentForPackage(match.packageId)
             ?: return@withContext "Unable to launch '${match.label}'."
-        try {
+        val svc = PanduAccessibilityService.instance
+        val launchedByService = svc?.launchResolvedApp(match.packageId) == true
+        if (!launchedByService) try {
             context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: SecurityException) {
             return@withContext "Unable to launch ${match.label}: Android restricted the activity start."
         } catch (e: android.content.ActivityNotFoundException) {
             return@withContext "Unable to launch ${match.label}: activity not found."
         }
-        val svc = PanduAccessibilityService.instance
-            ?: return@withContext "App launch requested: ${match.label}; foreground not verified."
+        if (svc == null) return@withContext "App launch requested: ${match.label}; foreground not verified."
         val observed = withTimeoutOrNull(1_800L) {
             while (!svc.foregroundPackageMatches(match.packageId)) kotlinx.coroutines.delay(100L)
             true

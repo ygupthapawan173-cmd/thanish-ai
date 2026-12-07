@@ -575,6 +575,10 @@ class PanduAiRepository(
         val action = CodingRequestPolicy.selfCodingAction(command)
         val feature = CodingRequestPolicy.featureProposalRequest(command)
         val draft = CodingRequestPolicy.codeDraftAllowed(command)
+        if (action == CodingRequestPolicy.SelfCodingAction.SUBMIT && feature == null &&
+            CodingRequestPolicy.isUndescribedFeatureRequest(command)) return message(
+            "Tell me which feature to add; I can queue it through the verified coding network.",
+            "ఏ ఫీచర్ యాడ్ చేయాలో చెప్పండి; ధృవీకరించిన కోడింగ్ నెట్‌వర్క్ క్యూకి పంపుతాను.")
         if (hasImage || (action == null && !draft)) return message(
             "Say Self coding: for an approved utility repair, AI review your code for analysis, or Add feature: to queue a feature implementation. Images are not supported by this coding route.",
             "యుటిలిటీ బగ్ కోసం Self coding:, విశ్లేషణ కోసం AI review your code, కొత్త ఫీచర్ కోసం Add feature: అని చెప్పండి. ఈ coding routeలో images అందుబాటులో లేవు.")
@@ -600,7 +604,7 @@ class PanduAiRepository(
                     "Read-only AI source analysis: identify evidenced defects, cite file and line, suggest minimal corrections and regression tests. Do not modify source. Answer in " + (if (te) "Telugu" else "English") + ".",
                     reviewSource)
             } else codingDispatch.submit(token,
-                "Inspect approved JARVIS utility source for a concrete bug matching this request. Propose a minimal correction only with evidence; otherwise abstain. Owner request: " + command, "")
+                 "Inspect authorized JARVIS source for an evidenced defect or improvement matching this request. Propose a minimal correction with regression tests; otherwise abstain. Owner request: " + command, "")
             CodingRequestPolicy.SelfCodingAction.STATUS -> codingDispatch.refresh(token)
             CodingRequestPolicy.SelfCodingAction.CANCEL -> codingDispatch.cancel(token)
             null -> codingDispatch.submit(token, "Provide a read-only code draft and suggested tests. Never execute or apply code. Explain in " + (if (te) "Telugu" else "English") + ". Request: " + command,

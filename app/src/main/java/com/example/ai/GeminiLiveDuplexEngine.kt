@@ -888,7 +888,7 @@ class GeminiLiveDuplexEngine(
                     wakeCommandConfirmed = true
                     transcriptSafetyNet.clear()
                     if (wakeOutputSuppressed || calls.isNotEmpty() || command.length > 400 ||
-                        shouldRouteConfirmedInput(command)) {
+                        SmartAiTaskRouter.requiresPriorityLocalRoute(command) || shouldRouteConfirmedInput(command)) {
                         dispatchConfirmedInput(command)
                         return
                     }
@@ -936,7 +936,8 @@ class GeminiLiveDuplexEngine(
                     val matchingDeviceCall = deviceAllowed() && calls.any {
                         it.name == LiveSearchProtocol.DEVICE_NAME && LiveSearchProtocol.safeDevicePlan(command, it.query)
                     }
-                    if (!matchingDeviceCall && handoffConfirmedInput(command, confirmed = true, interrupted = false)) return
+                    if ((!matchingDeviceCall || SmartAiTaskRouter.requiresPriorityLocalRoute(command)) &&
+                        handoffConfirmedInput(command, confirmed = true, interrupted = false)) return
                 }
                 if (!interrupted && calls.isNotEmpty()) startSearchCalls(token, ws, calls)
                 if (token == session && webSocket === ws) handleMessage(json)
@@ -1271,7 +1272,8 @@ class GeminiLiveDuplexEngine(
         val nativeSearch = searchAllowed()
         val route = if (nativeSearch) (shouldRouteWithNativeSearch ?: shouldRouteConfirmedInput)
             else shouldRouteConfirmedInput
-        if (!directRouteMemo.shouldRoute(command, nativeSearch, route)) return false
+        if (!SmartAiTaskRouter.requiresPriorityLocalRoute(command) &&
+            !directRouteMemo.shouldRoute(command, nativeSearch, route)) return false
         dispatchConfirmedInput(command)
         return true
     }

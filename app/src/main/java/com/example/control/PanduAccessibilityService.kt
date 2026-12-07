@@ -57,6 +57,17 @@ class PanduAccessibilityService : AccessibilityService() {
         instance === this && !(getSystemService(KeyguardManager::class.java)?.isDeviceLocked ?: true)
     }.getOrDefault(false)
 
+    /** Launch only an explicitly resolved installed app from an enabled, unlocked service. */
+    internal suspend fun launchResolvedApp(packageId: String): Boolean = withContext(Dispatchers.Main.immediate) {
+        if (!available()) return@withContext false
+        val intent = packageManager.getLaunchIntentForPackage(packageId) ?: return@withContext false
+        if (intent.component?.packageName != packageId) return@withContext false
+        runCatching {
+            startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        }.getOrDefault(false)
+    }
+
     /** Window-level observation, not proof that an individual UI task succeeded. */
     internal suspend fun foregroundPackageMatches(packageId: String): Boolean = withContext(Dispatchers.Main) {
         available() && runCatching { rootInActiveWindow?.packageName?.toString() == packageId }.getOrDefault(false)
