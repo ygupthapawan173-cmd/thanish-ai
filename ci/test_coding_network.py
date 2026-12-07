@@ -318,6 +318,57 @@ class NetworkRoutingTest(unittest.TestCase):
         self.assertEqual(net.probe(JUNIE)["status"], "MANUAL_ONLY")
         self.assertEqual(net.probe(AIHUBMIX)["status"], "NO_CREDENTIALS")
 
+    def test_probe_rejects_invalid_credential_before_network(self):
+        for slug in ("kilo", "nvidia_nim", "aihubmix", "opencode_zen"):
+            provider = PROVIDERS_BY_SLUG[slug]
+            for invalid in ("abc\u2026def", "abc\ndef", "Bearer "):
+                with self.subTest(provider=slug, invalid=invalid), mock.patch.dict(os.environ, {provider.auth_env: invalid}):
+                    transport = FakeTransport()
+                    result = CodingNetwork(transport=transport).probe(provider)
+                    self.assertFalse(result["live"])
+                    self.assertEqual(result["status"], "PROBE_FAILED")
+                    self.assertIn("invalid credential format", result["detail"])
+                    self.assertEqual(transport.get_calls, [])
+                    self.assertEqual(transport.post_calls, [])
+
+    def test_probe_normalizes_matching_quotes_and_bearer_prefix(self):
+        with mock.patch.dict(os.environ, {"KILO_API_KEY": '"Bearer test-kilo"'}):
+            transport = FakeTransport(gets=[(200, {}, '{"data":[{"id":"test:free"}]}')], posts=[chat_ok("OK", model="test:free")])
+            result = CodingNetwork(transport=transport).probe(KILO)
+            self.assertTrue(result["live"])
+            self.assertEqual(transport.get_calls[0][1]["Authorization"], "Bearer test-kilo")
+            self.assertEqual(transport.post_calls[0][1]["Authorization"], "Bearer test-kilo")
+
+    def test_discovery_reports_authentication_error_separately(self):
+        transport = FakeTransport(gets=[http_error(401)])
+        result = CodingNetwork(transport=transport).probe(NIM)
+        self.assertEqual(result["status"], "CREDENTIAL_REJECTED")
+        self.assertEqual(result["http_status"], 401)
+        self.assertFalse(result["live"])
+
+    def test_discovery_reports_invalid_catalogue_without_response_body(self):
+        with mock.patch.dict(os.environ, {"AIHUBMIX_API_KEY": "test-aihubmix"}):
+            transport = FakeTransport(gets=[(200, {}, "<html>not JSON</html>")])
+            result = CodingNetwork(transport=transport).probe(AIHUBMIX)
+            self.assertEqual(result["status"], "PROBE_FAILED")
+            self.assertEqual(result["detail"], "provider returned invalid model catalogue JSON")
+            self.assertFalse(result["live"])
+
+    def test_opencode_console_uses_documented_chat_and_catalogue_routes(self):
+        provider = PROVIDERS_BY_SLUG["opencode_zen"]
+        with mock.patch.dict(os.environ, {"OPENCODE_ZEN_API_KEY": "test-opencode", "EVO_FREE_MODEL_ALLOWLIST": ""}):
+            catalogue = {"data": [
+                {"id": "response-free", "type": "chat", "api": {"responses": {}}},
+                {"id": "chat-free", "type": "chat", "api": {"chat-completions": {}}},
+                {"id": "paid", "type": "chat"},
+            ]}
+            transport = FakeTransport(gets=[(200, {}, json.dumps(catalogue))], posts=[chat_ok("OK", model="chat-free")])
+            result = CodingNetwork(transport=transport).probe(provider)
+            self.assertTrue(result["live"])
+            self.assertEqual(transport.get_calls[0][0], "https://opencode.ai/inference/v1/models")
+            self.assertEqual(transport.post_calls[0][0], "https://opencode.ai/inference/openai/v1/chat/completions")
+            self.assertEqual(transport.post_calls[0][2]["model"], "chat-free")
+
     def test_probe_never_claims_success_without_live_reply(self):
         transport = FakeTransport(posts=[http_error(401)])
         net = self.network(transport)

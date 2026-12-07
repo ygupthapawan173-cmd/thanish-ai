@@ -16,6 +16,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -43,6 +44,14 @@ class CodingDisabled(RuntimeError):
     """The requested operation is not permitted by policy (e.g. Gemini coding)."""
 
 
+class CredentialFormatError(ValueError):
+    """A configured token is not a valid bearer header value."""
+
+
+class CatalogFormatError(ValueError):
+    """The provider did not return a documented model catalogue."""
+
+
 class AccessMode:
     OPENAI_COMPATIBLE = "openai_compatible"
     MANUAL_ONLY = "manual_only"
@@ -66,6 +75,7 @@ class FreeProvider:
     keyless: bool = False
     free_model_suffixes: Tuple[str, ...] = ()
     note: str = ""
+    models_url: str = ""
 
     @property
     def automated(self) -> bool:
@@ -116,9 +126,10 @@ PROVIDERS: Tuple[FreeProvider, ...] = (
         name="OpenCode Zen",
         access=AccessMode.OPENAI_COMPATIBLE,
         support=SupportLevel.DOCUMENTED,
-        base_url="https://opencode.ai/zen/v1",
+        base_url="https://opencode.ai/inference/openai/v1",
         auth_env="OPENCODE_ZEN_API_KEY",
-        docs_url="https://docs.opencode.ai/docs/zen",
+        docs_url="https://opencode.ai/docs/console/models/",
+        models_url="https://opencode.ai/inference/v1/models",
         free_model_suffixes=("-free",),
         note="Billed gateway; only '-free' model ids are eligible.",
     ),
@@ -571,7 +582,26 @@ class CodingNetwork:
     # -- credentials -----------------------------------------------------
     @staticmethod
     def credential(provider: FreeProvider) -> str:
-        return os.environ.get(provider.auth_env, "").strip() if provider.auth_env else ""
+        raw = os.environ.get(provider.auth_env, "").strip() if provider.auth_env else ""
+        # Accept a copied bearer prefix and matching outer quote wrappers only.
+        # Never remove interior whitespace, guess a missing token, or print it.
+        if len(raw) >= 2 and (raw[0], raw[-1]) in (('"', '"'), ("'", "'"), ("\u201c", "\u201d"), ("\u2018", "\u2019")):
+            raw = raw[1:-1].strip()
+        if raw.lower() == "bearer":
+            return ""
+        if raw[:7].lower() == "bearer ":
+            raw = raw[7:].strip()
+        return raw
+
+    def _authorization_headers(self, provider: FreeProvider) -> Dict[str, str]:
+        key = self.credential(provider)
+        if not key:
+            if provider.requires_key or (provider.auth_env and os.environ.get(provider.auth_env, "").strip()):
+                raise CredentialFormatError("missing or invalid bearer token")
+            return {}
+        if re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", key) is None:
+            raise CredentialFormatError("invalid credential format; paste the raw ASCII API key")
+        return {"Authorization": f"Bearer {key}"}
 
     # -- model catalogue -------------------------------------------------
     def models(self, provider: FreeProvider) -> List[str]:
@@ -595,18 +625,35 @@ class CodingNetwork:
         key = self.credential(provider)
         if not key and not provider.keyless:
             raise CodingBlocked(f"{provider.auth_env} is not configured for {provider.name}.")
-        headers = {"Authorization": f"Bearer {key}"} if key else {}
+        headers = self._authorization_headers(provider)
+        url = provider.models_url or provider.base_url.rstrip("/") + "/models"
         try:
-            status, _headers, text = self.transport.get_json(provider.base_url.rstrip("/") + "/models", headers, self.timeout_sec)
+            status, _headers, text = self.transport.get_json(url, headers, self.timeout_sec)
         except urllib.error.HTTPError as exc:
             raise CodingBlocked(f"{provider.name} model discovery failed with HTTP {exc.code}.") from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise CodingBlocked(f"{provider.name} model discovery unreachable ({type(exc).__name__}).") from exc
         if status != 200:
-            raise CodingBlocked(f"{provider.name} model discovery failed with HTTP {status}.")
-        payload = json.loads(text)
-        data = payload.get("data", []) if isinstance(payload, dict) else []
-        discovered = [str(item.get("id", "")).strip() for item in data if isinstance(item, dict)]
+            raise CodingBlocked(f"{provider.name} model discovery failed with HTTP {status}.") from urllib.error.HTTPError(url, status, "model discovery failed", _headers, None)
+        try:
+            payload = json.loads(text)
+        except (ValueError, TypeError):
+            raise CatalogFormatError("provider returned invalid model catalogue JSON") from None
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(data, list):
+            raise CatalogFormatError("provider returned an invalid model catalogue shape")
+        discovered = []
+        for item in data:
+            if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+                continue
+            if provider.slug == "opencode_zen":
+                # Console lists models from several incompatible protocols.
+                if item.get("type") not in (None, "chat"):
+                    continue
+                api = item.get("api")
+                if isinstance(api, dict) and api and "chat-completions" not in api:
+                    continue
+            discovered.append(item["id"].strip())
         self._models[provider.slug] = sorted({m for m in discovered if m and not is_forbidden_model(m)})
         self._save_models()
         return self._models[provider.slug]
@@ -742,8 +789,7 @@ class CodingNetwork:
         temperature: float,
         max_output_tokens: int,
     ) -> CodingResponse:
-        key = self.credential(provider)
-        headers = {"Authorization": f"Bearer {key}"} if key else {}
+        headers = self._authorization_headers(provider)
         payload = {
             "model": model,
             "messages": [
@@ -797,20 +843,35 @@ class CodingNetwork:
         """Bounded real requests; require a final acknowledgement, not reasoning alone."""
         if not provider.automated:
             return {"provider": provider.slug, "status": "MANUAL_ONLY", "live": False}
-        if provider.requires_key and not self.credential(provider):
+        if provider.requires_key and not os.environ.get(provider.auth_env, "").strip():
             return {"provider": provider.slug, "status": "NO_CREDENTIALS", "live": False}
+        try:
+            self._authorization_headers(provider)
+        except CredentialFormatError:
+            return {"provider": provider.slug, "status": "PROBE_FAILED", "detail": "invalid credential format; paste the raw ASCII API key", "live": False}
         models = self.free_models(provider)
         if not models and (not provider.requires_key or self.credential(provider)):
             # Keyless providers (Kilo) must be discovered before they can be probed.
             try:
                 self.discover_models(provider)
             except (CodingBlocked, CodingDisabled) as exc:
-                return {"provider": provider.slug, "status": "NO_FREE_MODEL", "live": False, "detail": str(exc)[:160]}
+                cause = exc.__cause__
+                if isinstance(cause, urllib.error.HTTPError):
+                    status = cause.code
+                    result = "CREDENTIAL_REJECTED" if status in (401, 403) else "PROBE_FAILED"
+                    if status == 429:
+                        self._record_http_failure(provider, status, cause.headers.get("Retry-After", "") if cause.headers else "")
+                    return {"provider": provider.slug, "status": result, "http_status": status, "detail": "model discovery failed", "live": False}
+                return {"provider": provider.slug, "status": "PROBE_FAILED", "live": False, "detail": "model discovery unavailable"}
+            except CatalogFormatError as exc:
+                return {"provider": provider.slug, "status": "PROBE_FAILED", "detail": str(exc), "live": False}
             except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
                 return {"provider": provider.slug, "status": "PROBE_FAILED", "detail": type(exc).__name__, "live": False}
             models = self.free_models(provider)
         if not models:
-            return {"provider": provider.slug, "status": "NO_FREE_MODEL", "live": False}
+            return {"provider": provider.slug, "status": "NO_FREE_MODEL", "live": False,
+                    "catalog_model_count": len(self.models(provider)),
+                    "allowlist_configured": bool(allowlisted_free_models().get(provider.slug))}
         last: Dict[str, object] = {"provider": provider.slug, "status": "PROBE_FAILED", "detail": "no free model answered", "live": False}
         for model in models[:PROBE_MAX_MODELS]:
             if not self.quota.can_spend(provider, self.clock()):
