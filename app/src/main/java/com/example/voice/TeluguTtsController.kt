@@ -343,8 +343,13 @@ class TeluguTtsController(
                         result.exceptionOrNull()?.let { CrashRecoveryHandler.recordProviderFailure(diagnosticChain, "Gemini TTS", it.message ?: "Gemini voice failed", it) }
                     }
                     val cloudError = result.exceptionOrNull()
-                    if (cloudError is GeminiVoiceRateLimitException) {
-                        cooldownUntil = SystemClock.elapsedRealtime() + cloudError.retryAfterMs
+                    val rateLimit = (cloudError as? GeminiVoiceRateLimitException)
+                        ?: (cloudError?.cause as? GeminiVoiceRateLimitException)
+                    if (rateLimit != null) {
+                        cooldownUntil = SystemClock.elapsedRealtime() + rateLimit.retryAfterMs
+                    } else if (cloudError?.message?.contains("Free Gemini speech unavailable", ignoreCase = true) == true) {
+                        // Exhausted local/provider budgets: keep ordinary speech on installed voices.
+                        cooldownUntil = maxOf(cooldownUntil, SystemClock.elapsedRealtime() + 60_000L)
                     } else if (cloudError?.message?.contains("timed out", ignoreCase = true) == true) {
                         // Do not pay repeated cloud timeouts on immediately following turns.
                         cooldownUntil = maxOf(cooldownUntil, SystemClock.elapsedRealtime() + 30_000L)

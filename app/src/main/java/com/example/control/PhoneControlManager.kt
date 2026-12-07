@@ -76,15 +76,21 @@ class PhoneControlManager(private val context: Context) {
             "Camera permission not granted. Allow Camera if prompted, then repeat the flashlight command. If no prompt appears, enable Camera in app settings."
         else "Camera permission not granted. Open unlocked JARVIS and repeat the flashlight command to request permission."
 
+    // Skip unreadable camera characteristics instead of abandoning the entire scan.
+    private fun rearTorchId(cm: CameraManager): String? =
+        cm.cameraIdList.firstOrNull { id ->
+            runCatching {
+                val c = cm.getCameraCharacteristics(id)
+                c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
+                    c.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+            }.getOrDefault(false)
+        }
+
     fun setFlashlight(enabled: Boolean): String {
         if (!torchCameraPermissionGranted()) return requestMissingTorchCameraPermission()
         return try {
             val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-            val camId = cm.cameraIdList.firstOrNull { id ->
-                val c = cm.getCameraCharacteristics(id)
-                c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
-                    c.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
-            } ?: return "No rear flashlight found."
+            val camId = rearTorchId(cm) ?: return "No rear flashlight found."
             cm.setTorchMode(camId, enabled)
             "Flashlight request submitted; state not verified."
         } catch (e: Exception) {
@@ -101,11 +107,7 @@ class PhoneControlManager(private val context: Context) {
             val cm = context.getSystemService(CameraManager::class.java)
                 ?: return@withContext "Flashlight error: camera service unavailable."
             val id = try {
-                cm.cameraIdList.firstOrNull { camera ->
-                    val c = cm.getCameraCharacteristics(camera)
-                    c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
-                        c.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
-                }
+                rearTorchId(cm)
             } catch (e: Exception) { return@withContext "Flashlight error: camera unavailable." }
                 ?: return@withContext "No rear flashlight found."
             val events = Channel<Boolean?>(Channel.CONFLATED)
@@ -169,8 +171,7 @@ class PhoneControlManager(private val context: Context) {
     }
 
     fun openAppByName(appName: String): String {
-        val apps = getInstalledLauncherApps()
-        val matches = SmartActionPolicy.matchApp(appName, apps)
+        val matches = launchMatches(appName)
         if (matches.isEmpty()) return "No installed app matched '$appName'."
         if (matches.size > 1) return "Multiple apps matched: ${matches.take(5).joinToString { it.label }}."
         val match = matches.single()
@@ -178,6 +179,27 @@ class PhoneControlManager(private val context: Context) {
             ?: return "Unable to launch '${match.label}'."
         context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         return "Opened ${match.label}."
+    }
+
+    // Resolve the common explicit app names by exact package even when OEM launcher
+    // enumeration omits them. Never redirect a missing known app to a fuzzy match.
+    private fun launchMatches(name: String): List<SmartActionPolicy.App> {
+        val canonical = SmartActionPolicy.canonicalAppLabel(name)
+        val pkg = when (canonical) {
+            "whatsapp", "whats app", "com.whatsapp" -> "com.whatsapp"
+            "youtube", "yt", "com.google.android.youtube" -> "com.google.android.youtube"
+            "chrome", "com.android.chrome" -> "com.android.chrome"
+            "instagram", "com.instagram.android" -> "com.instagram.android"
+            else -> null
+        }
+        if (pkg != null) {
+            val pm = context.packageManager
+            if (pm.getLaunchIntentForPackage(pkg) == null) return emptyList()
+            val label = runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }
+                .getOrDefault(canonical)
+            return listOf(SmartActionPolicy.App(label, pkg))
+        }
+        return SmartActionPolicy.matchApp(name, getInstalledLauncherApps())
     }
 
     /** Verify a launch against the actual active accessibility window when consented. */
@@ -193,7 +215,7 @@ class PhoneControlManager(private val context: Context) {
             }
             if (startNative(native)) return@withContext "App launch requested: $canonical; foreground not verified."
         }
-        val matches = SmartActionPolicy.matchApp(appName, getInstalledLauncherApps())
+        val matches = launchMatches(appName)
         if (matches.isEmpty()) return@withContext "No installed app matched '$appName'."
         if (matches.size != 1) return@withContext "Multiple apps matched; specify one app."
         val unlocked = runCatching {
@@ -203,7 +225,13 @@ class PhoneControlManager(private val context: Context) {
         val match = matches.single()
         val launch = context.packageManager.getLaunchIntentForPackage(match.packageId)
             ?: return@withContext "Unable to launch '${match.label}'."
-        context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        try {
+            context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: SecurityException) {
+            return@withContext "Unable to launch ${match.label}: Android restricted the activity start."
+        } catch (e: android.content.ActivityNotFoundException) {
+            return@withContext "Unable to launch ${match.label}: activity not found."
+        }
         val svc = PanduAccessibilityService.instance
             ?: return@withContext "App launch requested: ${match.label}; foreground not verified."
         val observed = withTimeoutOrNull(1_800L) {

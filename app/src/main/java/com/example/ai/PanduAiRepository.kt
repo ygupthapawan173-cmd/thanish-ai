@@ -1119,11 +1119,11 @@ class PanduAiRepository(
         val reason = WebResearchClient.searchFailureDetail(error)
         return if (plan.responseLanguage == "te-IN") {
             "తాజా సమాచారం నిర్ధారించలేకపోయాను ($reason). " +
-                if (settings.zeroQuotaWebSearch) "Zero-quota search ఆన్‌లో ఉంది. Gemini Google Search fallback కావాలంటే Settingsలో ఆ ఎంపికను ఆఫ్ చేయండి; అది API quota వాడుతుంది. లేదా Google Search browser ఉపయోగించండి."
+                if (settings.effectiveGeminiKey().isBlank()) "API key లేకపోతే పబ్లిక్ సెర్చ్ ఆధారాలు మాత్రమే లభిస్తాయి. Google Search browser ఉపయోగించండి."
                 else "API key, search quota లేదా internet చెక్ చేయండి. Google Search browser కూడా ఉపయోగించవచ్చు."
         } else {
             "Live search could not verify current information ($reason). " +
-                if (settings.zeroQuotaWebSearch) "Zero-quota search is on. Turn it off in Settings to permit Gemini Google Search fallback, which uses API quota, or use Google Search in the browser."
+                if (settings.effectiveGeminiKey().isBlank()) "Without a Gemini key, only public search excerpts are available. You can use Google Search in the browser."
                 else "Check your API key, search quota or connection, or use Google Search in the browser."
         }
     }
@@ -1295,6 +1295,49 @@ class PanduAiRepository(
         // Send only the current public query to the built-in search providers.
         if (!SmartAiTaskRouter.safeAutomaticVoiceSearch(query))
             return Result.failure(IOException("Private, oversized or opted-out search query"))
+        // A configured, enabled Gemini key selects the grounded-only route. Never
+        // substitute RSS excerpts for a failed grounded request or bypass quota gates.
+        val groundedSlot = orderedSlots.firstOrNull {
+            it.provider == SlotProvider.GEMINI && !it.isPaidTier && it.apiKey.isNotBlank()
+        }
+        if (s.geminiEnabled && (groundedSlot != null || s.effectiveGeminiKey().isNotBlank())) {
+            val slot = groundedSlot ?: return Result.failure(IOException("No eligible free Gemini search slot; check key status and quota"))
+            if (!CostProtectionPolicy.evaluateRequest(ApiQuotaTracker.requestsToday(),
+                    ApiQuotaTracker.snapshot.value.knownCostUsd, 0.0, !s.allowPaidModels || s.freeModelPriority).allowed)
+                return Result.failure(IOException("Search request quota cap reached"))
+            val started = System.nanoTime()
+            var failure: Throwable = IOException("Gemini Google Search unavailable")
+            val grounded = kotlinx.coroutines.withTimeoutOrNull(20_000L) {
+                try {
+                    val available = geminiQueue(slot, s.geminiChatModel, s.freeModelPriority)
+                    val model = GeminiModelSelectionPolicy.searchQueue(available, false)
+                        .firstOrNull { GeminiModelSelectionPolicy.runtimeEligible(it) && !cooling(slot, it) }
+                        ?: throw IOException("Gemini 2.5 Flash-Lite unavailable or cooling down")
+                    onActivityChange(AiActivityState.SEARCHING, "Google Search grounding · Gemini 2.5 Flash-Lite")
+                    val response = webResearch.searchGeminiGrounded(slot.apiKey, model, query,
+                        plan.workflowInstruction + " Use Google Search evidence only. Answer in the requested language. Cite sources, state dates and units, and never invent current facts. If evidence is incomplete, say so.",
+                        requireGrounding = true, allowPaid = false)
+                    val error = response.exceptionOrNull()
+                    if (error != null) {
+                        failure = error
+                        val message = error.message.orEmpty()
+                        if (GeminiModelSelectionPolicy.isQuota(message)) markQuota(slot, model, message)
+                        else markUnavailable(slot, model, message)
+                        val code = parseHttpCode(message)
+                        if (code == 401 || code == 403) slotManager.recordOutcome(slot.id, code, 0L)
+                    }
+                    response.getOrNull()
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { failure = e; null }
+            }
+            val elapsed = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L)
+            if (grounded != null && grounded.sources.isNotEmpty()) {
+                MasterIntelligenceCore.recordSuccess(EngineId.INTERNET_SEARCH, elapsed, "Google grounding sources retrieved; factual agreement unverified")
+                return Result.success(grounded)
+            }
+            MasterIntelligenceCore.recordFailure(EngineId.INTERNET_SEARCH, WebResearchClient.searchFailureDetail(failure), elapsed)
+            return Result.failure(failure)
+        }
         val multiSource = plan.cognitiveLevel in setOf(CognitiveLevel.RESEARCH, CognitiveLevel.OMEGA) ||
             plan.prefersDeepResearch || plan.domain in setOf(KnowledgeDomain.FACT_VERIFICATION, KnowledgeDomain.MULTI_SOURCE_ANALYSIS)
         // Cache only successful zero-quota public evidence, never model actions or contextual requests.
@@ -1389,45 +1432,6 @@ class PanduAiRepository(
         var failure = builtIn.exceptionOrNull() ?: IOException("Search returned no grounding sources")
         val detail = WebResearchClient.searchFailureDetail(failure)
         MasterIntelligenceCore.recordFailure(EngineId.INTERNET_SEARCH, detail, searchElapsed)
-        // Grounding consumes provider quota: only use when the owner explicitly disables
-        // zero-quota search and the existing cost, discovery and cooldown policies allow it.
-        if (!s.zeroQuotaWebSearch && s.geminiEnabled && SmartAiTaskRouter.safeAutomaticVoiceSearch(query) &&
-            CostProtectionPolicy.evaluateRequest(ApiQuotaTracker.requestsToday(), ApiQuotaTracker.snapshot.value.knownCostUsd,
-                0.0, !s.allowPaidModels || s.freeModelPriority).allowed) {
-            val allowPaid = false
-            val slot = orderedSlots.firstOrNull { it.provider == SlotProvider.GEMINI && !it.isPaidTier }
-            if (slot != null) {
-                val grounded = kotlinx.coroutines.withTimeoutOrNull(15_000L) {
-                    try {
-                        val available = geminiQueue(slot, s.geminiChatModel, s.freeModelPriority)
-                        val model = GeminiModelSelectionPolicy.searchQueue(available, allowPaid)
-                            .firstOrNull { GeminiModelSelectionPolicy.runtimeEligible(it) && !cooling(slot, it) }
-                            ?: return@withTimeoutOrNull null
-                        onActivityChange(AiActivityState.SEARCHING, "Trying authorized Gemini Google Search grounding...")
-                        val response = webResearch.searchGeminiGrounded(slot.apiKey, model, normalized,
-                            plan.workflowInstruction + " Use Google Search evidence only. Answer in the requested language. Cite sources, state dates and units, and never invent current facts. If evidence is incomplete, say so.",
-                            requireGrounding = true, allowPaid = allowPaid)
-                        val error = response.exceptionOrNull()
-                        if (error != null) {
-                            failure = error
-                            val message = error.message.orEmpty()
-                            if (GeminiModelSelectionPolicy.isQuota(message)) markQuota(slot, model, message)
-                            else markUnavailable(slot, model, message)
-                            val code = parseHttpCode(message)
-                            if (code == 401 || code == 403) slotManager.recordOutcome(slot.id, code, 0L)
-                            com.example.security.CrashRecoveryHandler.recordProviderFailure(
-                                "grounded-search", "Gemini Google Search", WebResearchClient.searchFailureDetail(error))
-                        }
-                        response.getOrNull()
-                    } catch (e: CancellationException) { throw e }
-                    catch (e: Exception) { null }
-                }
-                if (grounded != null && grounded.sources.isNotEmpty()) {
-                    MasterIntelligenceCore.recordSuccess(EngineId.INTERNET_SEARCH, searchElapsed, "Gemini grounding sources retrieved; factual agreement unverified")
-                    return Result.success(grounded)
-                }
-            }
-        }
         // If authorized grounding did not supply better evidence, retain honest excerpts.
         if (evidence != null && evidence.sources.isNotEmpty()) return Result.success(evidence)
         return Result.failure(failure)

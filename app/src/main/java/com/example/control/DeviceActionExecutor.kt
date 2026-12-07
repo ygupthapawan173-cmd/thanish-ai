@@ -358,7 +358,7 @@ class DeviceActionExecutor(
                     val appName = args.optString("app_name")
                     val number = args.optInt("app_number", 0)
                     if (number in 1..2) phoneControl.openAppInstance(appName, number)
-                    else phoneControl.openAppByName(appName)
+                    else phoneControl.openAppVerified(appName)
                 }
                 "open_app_instance" -> phoneControl.openAppInstance(args.optString("app_name"),args.optInt("app_number",0))
                 "youtube_subscribe" -> PanduAccessibilityService.instance?.youtubeSubscribe()

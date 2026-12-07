@@ -168,7 +168,7 @@ fun SettingsTabScreen(
                     BrainToggleRow("Premium Voice", s.autoSpeak && s.useLiveSessionAudio) { enabled ->
                         viewModel.updateSettings { it.copy(autoSpeak = enabled, useLiveSessionAudio = enabled) }
                     }
-                    BrainToggleRow("Zero-quota web search (public excerpts)", s.zeroQuotaWebSearch) { enabled ->
+                    BrainToggleRow("Keyless search: public excerpts (when no Gemini key)", s.zeroQuotaWebSearch) { enabled ->
                         viewModel.updateSettings { it.copy(zeroQuotaWebSearch = enabled) }
                     }
                     Text("ON: Google News public excerpts only. OFF: permits Google Search grounding when excerpts fail (uses API quota; free-model guards remain active). Gemini Live still needs its API.",

@@ -62,7 +62,7 @@ class SmartModelPolicyTest {
         assertFalse(tts.reserve("gemini-3.8-flash-tts", 100, now + 600_000L))
         assertTrue(tts.reserve("gemini-3.8-flash-tts", 100, now + 86_400_000L))
         val searchCatalog = listOf("gemini-3.5-flash-lite", "gemma-4-31b-it", "gemini-2.5-flash-lite", "gemini-2.5-flash")
-        assertEquals(listOf("gemini-2.5-flash", "gemini-2.5-flash-lite"), policy.searchQueue(searchCatalog, false))
+        assertEquals(listOf("gemini-2.5-flash-lite"), policy.searchQueue(searchCatalog, false))
         assertEquals(listOf("gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-flash-lite"), policy.searchQueue(searchCatalog, true))
         assertTrue(policy.searchQueue(listOf("gemini-3.5-flash-lite", "gemma-4-31b-it"), false).isEmpty())
         assertEquals(listOf("gemini-3.8-live", "gemini-3.8-live-extended-thinking"), policy.liveQueue(listOf("gemini-3.5-transcribe-live", "gemini-3.8-live-extended-thinking", "gemini-3.8-live")))
@@ -96,7 +96,7 @@ class SmartModelPolicyTest {
         assertFalse(restored.reserve("gemini-3.8-flash-tts", 100, now + 600_000L))
         assertTrue(restored.reserve("gemini-3.8-flash-tts", 100, now + 86_400_000L))
         assertEquals(8, policy.requestedSearchOrder.size)
-        assertEquals(2, policy.freeSearchOrder.size)
+        assertEquals(1, policy.freeSearchOrder.size)
         assertEquals(500, policy.SEARCH_DAILY_LIMIT)
         assertEquals(10, policy.requestedFreeOrder.size)
     }

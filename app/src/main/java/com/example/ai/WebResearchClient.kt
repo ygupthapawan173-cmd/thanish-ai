@@ -178,7 +178,7 @@ internal class WebResearchClient(private val context: Context? = null) {
             require(cleanModel.isNotBlank() && GeminiModelSelectionPolicy.runtimeEligible(cleanModel)) { "No eligible grounding model" }
             require(GeminiModelSelectionPolicy.isSearchModel(cleanModel, allowPaid)) { "Model excluded from Gemini Search policy" }
             val payload = JSONObject().apply {
-                put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction))))
+                put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction + "\nCurrent device date/time: " + java.time.ZonedDateTime.now().toString()))))
                 put(
                     "contents",
                     JSONArray().put(

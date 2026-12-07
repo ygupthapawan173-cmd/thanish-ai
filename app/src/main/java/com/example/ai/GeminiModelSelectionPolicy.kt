@@ -20,7 +20,7 @@ internal object GeminiModelSelectionPolicy {
     fun transcriptionQueue(discovered: List<String>) = queue(requestedTranscriptionOrder, discovered)
     val requestedTtsOrder = listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts",
         "gemini-3.1-flash-tts", "gemini-2.5-flash-tts")
-    val freeSearchOrder = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite")
+    val freeSearchOrder = listOf("gemini-2.5-flash-lite")
     val requestedSearchOrder = requestedFreeOrder.filter { it.startsWith("gemini-") }
     // Conservative shared local ceiling, not a promise of account entitlement.
     const val SEARCH_DAILY_LIMIT = 500
