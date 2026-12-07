@@ -530,7 +530,7 @@ class NetworkRoutingTest(unittest.TestCase):
     def test_failover_smoke_never_spends_primary_quota_and_bounds_backups(self):
         import runpy
         check = runpy.run_path(str(Path(__file__).resolve().with_name("live-coding-e2e.py")))
-        valid = json.dumps({"code": "def safe_div(a, b):\\n    return None if b == 0 else a / b"})
+        valid = json.dumps({"code": "def safe_div(a, b):\n    return None if b == 0 else a / b"})
         nim = "z-ai/glm-5.3-flash"
         with mock.patch.dict(os.environ, {
             "AIHUBMIX_API_KEY": "test-aihubmix",
