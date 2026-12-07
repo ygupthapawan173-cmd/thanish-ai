@@ -1831,7 +1831,7 @@ class PanduAiRepository(
         val historicalIssue = if (diagnostic) com.example.security.CrashRecoveryHandler.lastException.value else null
         var failure = "review deadline exceeded"
         val report = try {
-            kotlinx.coroutines.withTimeoutOrNull(30_000L) { SelfUpgradeManager.readOwnSource(command, historicalIssue) }
+            kotlinx.coroutines.withTimeoutOrNull(30_000L) { SelfUpgradeManager.readOwnSource(command, historicalIssue, settings.evolutionActionsToken) }
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
             failure = Regex("""^GitHub source HTTP ([1-5][0-9]{2})$""").matchEntire(e.message.orEmpty())

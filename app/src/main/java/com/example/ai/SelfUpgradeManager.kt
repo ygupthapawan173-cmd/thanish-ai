@@ -24,7 +24,19 @@ object SelfUpgradeManager {
     private const val BRANCH = "main"
     private const val ROOT = "app/src/main/java/com/example/"
     private val shaPattern = Regex("[a-f0-9]{40}")
-    private val sourcePath = Regex("app/src/main/(?:java|kotlin)/com/example/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\\.kt")
+    private val sourcePath = Regex("app/src/(?:main|test|androidTest)/(?:java|kotlin)/com/example/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\\.kt")
+    private val engineeringSourcePath = Regex("""(?:ci|tools/evo|scripts)/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.(?:py|sh|kt|kts)|\.github/workflows/[A-Za-z0-9_-]+\.ya?ml|app/src/main/res/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.xml""")
+    private val configPaths = setOf("app/build.gradle.kts", "build.gradle.kts", "settings.gradle.kts",
+        "gradle/libs.versions.toml", "gradle/wrapper/gradle-wrapper.properties", "app/src/main/AndroidManifest.xml")
+
+    private fun explicitSourcePaths(raw: String): List<String> =
+        raw.split(Regex("\\s+")).map { it.trim('`', '"', '\'', ',', ';', '(', ')', '[', ']')
+            .trimEnd('.', '!', '?').replace(Regex(":[1-9][0-9]{0,5}$"), "") }
+            .filter(::allowedSourcePath).distinct()
+
+    /** Only exact repository source paths are data, not instructions to the phone-action guard. */
+    internal fun sourcePathGuardText(raw: String): String =
+        explicitSourcePaths(raw).fold(raw) { text, path -> text.replace(path, "source-file") }
     private val http by lazy {
         OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS)
             .callTimeout(10, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false)
@@ -68,7 +80,7 @@ object SelfUpgradeManager {
         .replace(Regex("\\s+"), " ").trimEnd('.', '!', '?').trim()
 
     internal fun isSourceReviewRequest(raw: String): Boolean {
-        if (!SmartActionPolicy.permits(raw) || raw.length > 400 ||
+        if (!SmartActionPolicy.permits(sourcePathGuardText(raw)) || raw.length > 400 ||
             com.example.security.DiagnosticRedaction.clean(raw) != raw) return false
         val q = normalizedReview(raw)
         val own = listOf("your code", "your own code", "your source", "your own source", "your codebase",
@@ -82,7 +94,9 @@ object SelfUpgradeManager {
             "చూడండి", "చూడు", "చూసుకో", "చూసుకోవాలి", "చూడగలవా", "చదవగలవా",
             "చదువుకో", "చదువుకోగలవా", "రీడ్ చేసుకో", "రీడ్ చేసుకోగలవా", "చెక్ చేసుకో", "chusuko", "chusko", "chaduvu", "read chesuko", "check chesuko",
             "ఎలా", "సమస్య", "ప్రాబ్లమ్", "ఎన్ని", "వివరించు").any { q.contains(it) }
-        return (own && read) || q in setOf("self code review", "self code audit", "self code reading",
+        return ((own || explicitSourcePaths(raw).isNotEmpty()) && read) || q in setOf("self code review", "self code audit", "self code reading",
+            "read source code", "read own code", "self code read", "source code audit", "source code read chey",
+            "సోర్స్ కోడ్ రీడ్ చేయి", "సోర్స్ కోడ్ చదువు", "నీ సోర్స్ కోడ్ చదువు",
             "సెల్ఫ్ కోడ్ రివ్యూ", "సెల్ఫ్ కోడ్ ఆడిట్", "నీ సోర్స్ చదువు", "read your own source code",
             "detect your bugs", "detect bugs in your code", "detect issues in jarvis",
             "diagnose your bugs", "diagnose your runtime errors", "నీ సమస్యలు గుర్తించు", "నీ బగ్స్ గుర్తించు",
@@ -90,7 +104,7 @@ object SelfUpgradeManager {
     }
 
     internal fun allowedSourcePath(path: String): Boolean = path.length <= 240 &&
-        (sourcePath.matches(path) || path in setOf("app/build.gradle.kts", "gradle/libs.versions.toml", "app/src/main/AndroidManifest.xml"))
+        (sourcePath.matches(path) || engineeringSourcePath.matches(path) || path in configPaths)
 
     internal fun isDiagnosticReview(command: String): Boolean = isSourceReviewRequest(command) &&
         listOf("bug", "problem", "issue", "error", "diagnos", "crash", "audit", "సమస్య", "ప్రాబ్లమ్",
@@ -123,7 +137,9 @@ object SelfUpgradeManager {
             }
             exact + evidence.candidates.mapNotNull { path -> available.firstOrNull { it.path == path } }
         }.orEmpty()
-        val preferred = named + observed + focus.mapNotNull { path -> available.firstOrNull { it.path == path } }
+        val exactPaths = explicitSourcePaths(command)
+        val explicit = exactPaths.mapNotNull { path -> available.firstOrNull { it.path == path } }
+        val preferred = explicit + named + observed + focus.mapNotNull { path -> available.firstOrNull { it.path == path } }
         return preferred.distinctBy { it.path }.take(3)
     }
 
@@ -174,14 +190,29 @@ object SelfUpgradeManager {
         return result
     }
 
-    private suspend fun readPublic(url: String, limit: Long): String =
-        http.newCall(Request.Builder().url(url).header("User-Agent", "JARVIS-ReadOnly-Source")
-            .header("Accept", "*/*").get().build()).awaitParsed { response ->
-            if (!response.isSuccessful) throw IOException("GitHub source HTTP " + response.code)
-            response.boundedJsonText(limit)
-        }
+    private class SourceHttpException(val status: Int) : IOException("GitHub source HTTP " + status)
 
-    private suspend fun snapshot(latest: Boolean): Snapshot {
+    private suspend fun readPublic(url: String, limit: Long, actionToken: String = ""): String {
+        suspend fun fetch(token: String?): String =
+            http.newCall(Request.Builder().url(url).header("User-Agent", "JARVIS-ReadOnly-Source")
+                .header("Accept", "*/*").apply {
+                    if (token != null) header("Authorization", "Bearer " + token)
+                }.get().build()).awaitParsed { response ->
+                    if (!response.isSuccessful) throw SourceHttpException(response.code)
+                    response.boundedJsonText(limit)
+                }
+        return try {
+            fetch(null)
+        } catch (e: SourceHttpException) {
+            val token = actionToken.trim()
+            // The existing repository-scoped credential is never sent to raw or third-party URLs.
+            if (e.status !in setOf(403, 429) || !url.startsWith("https://api.github.com/repos/" + REPO + "/") ||
+                !com.example.data.OmegaSettings.validEvolutionToken(token)) throw e
+            fetch(token)
+        }
+    }
+
+    private suspend fun snapshot(latest: Boolean, actionToken: String): Snapshot {
         val pinned = BuildConfig.SOURCE_COMMIT.takeIf { shaPattern.matches(it) }
         val useLatest = latest || pinned == null
         val cached = if (useLatest) latestSnapshot else installedSnapshot
@@ -189,11 +220,11 @@ object SelfUpgradeManager {
         if (cached != null && (!useLatest || now - cached.checkedAt in 0L..300_000L)) return cached
         val api = "https://api.github.com/repos/" + REPO
         val revision = if (useLatest) BRANCH else requireNotNull(pinned)
-        val commit = JSONObject(readPublic(api + "/commits/" + revision, 1_048_576L))
+        val commit = JSONObject(readPublic(api + "/commits/" + revision, 1_048_576L, actionToken))
         val id = commit.optString("sha")
         val tree = commit.optJSONObject("commit")?.optJSONObject("tree")?.optString("sha").orEmpty()
         require(shaPattern.matches(id) && shaPattern.matches(tree) && (useLatest || id == pinned))
-        val body = JSONObject(readPublic(api + "/git/trees/" + tree + "?recursive=1", 1_048_576L))
+        val body = JSONObject(readPublic(api + "/git/trees/" + tree + "?recursive=1", 1_048_576L, actionToken))
         require(!body.optBoolean("truncated", true))
         val rows = body.getJSONArray("tree")
         require(rows.length() <= 4000)
@@ -318,11 +349,12 @@ object SelfUpgradeManager {
         return hints
     }
 
-    internal suspend fun readOwnSource(command: String, entry: CrashLogEntry? = null): SourceReview = sourceMutex.withLock {
+    internal suspend fun readOwnSource(command: String, entry: CrashLogEntry? = null,
+        actionToken: String = ""): SourceReview = sourceMutex.withLock {
         require(isSourceReviewRequest(command))
         val q = normalizedReview(command)
         val latest = listOf("latest", "current branch", "లేటెస్ట్", "తాజా").any { q.contains(it) }
-        val state = snapshot(latest)
+        val state = snapshot(latest, actionToken)
         val runtime = if (isDiagnosticReview(command)) runtimeSignal(entry) else null
         val selected = chooseSourceFiles(command, state.files, runtime)
         val risks = mutableListOf<RiskHint>()

@@ -47,13 +47,17 @@ class AutonomousEvolutionEngine(
             mutationMutex.withLock {
                 if (!authorized()) return@withLock failure("Coding authorization changed; no task dispatched.")
                 val crash = CrashRecoveryHandler.lastException.value
-                    ?: return@withLock failure("No recorded runtime issue to investigate.")
+                    ?: return@withLock submitDiagnosticReview(actionToken,
+                        "No recorded runtime exception. Inspect the repository for evidenced defects and recommend tests.",
+                        CodingDispatchPolicy.REPOSITORY_OVERVIEW, authorized)
                 val signal = SelfUpgradeManager.runtimeSignal(crash)
                 val brief = SelfUpgradeManager.diagnosticBrief(crash)
                 val category = signal?.category ?: "REVIEW_REQUIRED"
                 // Provider/network/security errors are not evidence of a Kotlin defect.
                 if (category != "RUNTIME_STATE" || signal == null || signal.frames.isEmpty()) {
-                    return@withLock failure("Runtime issue requires diagnosis; no automatic source mutation submitted.")
+                    val source = signal?.candidates?.firstOrNull { TARGET_PATH.matches(it) }
+                        ?: CodingDispatchPolicy.REPOSITORY_OVERVIEW
+                    return@withLock submitDiagnosticReview(actionToken, brief, source, authorized)
                 }
                 val evidence = DiagnosticRedaction.clean(buildString {
                     append("Investigate recorded runtime issue ").append(category).append(". ")
@@ -74,6 +78,43 @@ class AutonomousEvolutionEngine(
                 result
             }
         }
+
+    /** Weak or missing runtime evidence must trigger diagnosis, not an invented repair or a dead end. */
+    private suspend fun submitDiagnosticReview(token: String, evidence: String, source: String,
+        authorized: () -> Boolean): Result<String> {
+        val cleanToken = token.trim()
+        if (!OmegaSettings.validEvolutionToken(cleanToken)) return failure("Add a valid owner Actions token for cloud diagnosis.")
+        if (!authorized()) return failure("Coding authorization changed; no task dispatched.")
+        val task = DiagnosticRedaction.clean("Read-only self-healing diagnosis. " + evidence +
+            " Inspect source evidence, cite locations and recommend regression tests. Do not modify source.")
+        if (SecureSelfUpdater.evolutionProposalInputs(task, source) == null) return failure("Diagnostic request rejected by source policy.")
+        _liveState.value = "Submitting read-only diagnosis..."
+        val result = try {
+            bridge.submit(cleanToken, task, source)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return failure("Diagnosis dispatch outcome uncertain. Inspect Evolution CI before retrying.")
+        }
+        if (result.isFailure) {
+            _liveState.value = "Diagnosis not confirmed. Check Evolution CI."
+            return result
+        }
+        val receipt = bridge.storedReceipt()
+        val reportedRun = RUN_ID.find(result.getOrThrow())?.groupValues?.get(1)?.toLongOrNull()
+        if (receipt != null && receipt.readOnly && receipt.runId == reportedRun &&
+            receipt.taskSha256 == CodingDispatchPolicy.sha256(task.trim() + "\n" + source.trim())) {
+            EvolutionSessionVault.set(cleanToken)
+            try {
+                enqueueTracking(receipt.runId, false)
+            } catch (_: Exception) {
+                _liveState.value = "Diagnosis accepted; reconnect in Evolution Hub to track the result."
+            }
+        }
+        val message = result.getOrThrow() + " Diagnostic review only; no source changes or APK installation authorized."
+        _liveState.value = message
+        return Result.success(message)
+    }
 
     suspend fun executeFeatureUpgrade(
         actionToken: String,

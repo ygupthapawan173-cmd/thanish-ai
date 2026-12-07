@@ -9,6 +9,23 @@ import org.junit.Test
 
 class CodingDispatchPolicyTest {
 
+    @Test fun engineeringSourcePathsDoNotTriggerPhoneExampleGuard() {
+        val path = "app/src/main/java/com/example/ai/OfflineUnitConverter.kt"
+        val reader = com.example.ai.SelfUpgradeManager
+        assertTrue(reader.isSourceReviewRequest("Read " + path + ":12"))
+        assertTrue(reader.isSourceReviewRequest("సోర్స్ కోడ్ రీడ్ చేయి"))
+        assertFalse(reader.isSourceReviewRequest("Do not read " + path))
+        assertFalse(reader.allowedSourcePath("app/src/main/java/com/example/../secret.kt"))
+        assertFalse(reader.allowedSourcePath(".env"))
+        assertTrue(reader.allowedSourcePath("ci/qa-recovery-policy.py"))
+        assertTrue(reader.allowedSourcePath(".github/workflows/build-apk.yml"))
+        assertTrue(reader.allowedSourcePath("app/src/test/java/com/example/CodingDispatchPolicyTest.kt"))
+        assertEquals(com.example.ai.CodingRequestPolicy.SelfCodingAction.SUBMIT,
+            com.example.ai.CodingRequestPolicy.selfCodingAction("self repair: " + path))
+        assertNull(com.example.ai.CodingRequestPolicy.selfCodingAction("do not fix " + path))
+    }
+
+
     private fun snapshot(
         status: String = "completed",
         conclusion: String = "success",
