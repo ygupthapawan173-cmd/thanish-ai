@@ -78,7 +78,8 @@ class SmartModelPolicyTest {
         assertFalse(budget.reserveSearch("gemma-4-31b-it", 100, now, allowPaid = true))
         repeat(10) { assertTrue(budget.reserveSearch("gemini-2.5-flash-lite", 100, now)) }
         assertFalse(budget.reserveSearch("gemini-2.5-flash-lite", 100, now))
-        assertTrue(budget.reserveSearch("gemini-2.5-flash", 100, now))
+        assertFalse(budget.reserveSearch("gemini-2.5-flash", 100, now))
+        assertTrue(budget.reserveSearch("gemini-2.5-flash-lite", 100, now + 60_000L))
         assertTrue(policy.isZeroQuota("deep-research-any-preview"))
         assertTrue(policy.isZeroQuota("computer-use-any-preview"))
         assertTrue(policy.isZeroQuota("lyria-3-any-preview"))

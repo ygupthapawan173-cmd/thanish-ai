@@ -126,6 +126,11 @@ fun HomeTabScreen(
     ) {
         val orbSize = minOf(maxWidth * 0.94f, maxHeight * (if (replyVisible) 0.48f else 0.62f), 360.dp)
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        OutlinedButton(onClick = { viewModel.captureScreenVisionAndAsk() }) {
+            Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Analyze Screen", fontSize = 12.sp)
+        }
         SapphireMicOrb(
             rawAmplitude = uiState.audioAmplitude,
             listeningState = uiState.aiActivityState,
@@ -324,13 +329,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.conversationItems(
 // 2. DASHBOARD SCREEN (20 Real Measured Indicators -> Interactive Routing)
 // ---------------------------------------------------------------------------
 @Composable
-fun DashboardTabScreen(uiState: PanduUiState, viewModel: PanduViewModel) {
+fun DashboardTabScreen(uiState: PanduUiState, viewModel: PanduViewModel, onOpenCamera: () -> Unit) {
     val core by MasterIntelligenceCore.snapshot.collectAsState()
-    val decision by com.example.ai.OmegaSupremeOrchestrator.lastDecision.collectAsState()
     val scores = com.example.ai.OmegaSupremeOrchestrator.scoreboard(core)
-    var filter by rememberSaveable { mutableStateOf("") }
-    var calibration by rememberSaveable { mutableStateOf("") }
-    val registry = com.example.ai.JarvisCapabilityManifest
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
@@ -342,59 +343,17 @@ fun DashboardTabScreen(uiState: PanduUiState, viewModel: PanduViewModel) {
                 scores.chunked(2).forEach { group ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         group.forEach { score ->
-                            val selected = decision?.pillar == score.pillar
-                            Column(Modifier.weight(1f).omegaGlassCard(12.dp, highlighted = selected).padding(8.dp)) {
-                                Text(score.pillar.label, color = if (selected) OmegaColors.AmberWarn else OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                Text("${score.healthy}/${score.total} healthy · ${score.observed} observed", color = OmegaColors.IceWhite, fontSize = 10.sp)
-                                androidx.compose.material3.LinearProgressIndicator(
-                                    progress = { score.healthy.toFloat() / score.total.coerceAtLeast(1) },
-                                    modifier = Modifier.fillMaxWidth(), color = OmegaColors.NeonCyan, trackColor = OmegaColors.SurfaceNavy)
-                            }
+                            Text("${score.pillar.label} · ${score.healthy}/${score.total}",
+                                modifier = Modifier.weight(1f), color = OmegaColors.IceWhite, fontSize = 11.sp)
                         }
+                        if (group.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
             }
         }
-        item {
-            Button(onClick = { calibration = viewModel.calibrateOmega() },
-                modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = OmegaColors.NeonBlue)) {
-                Text("SELF-HEAL & CALIBRATE")
-            }
-            if (calibration.isNotBlank()) Text(calibration, color = OmegaColors.MutedSlate, fontSize = 12.sp)
-        }
-        item { CoreDirectoryRow("Autonomous Evolution Hub", "Signed updates • Owner-reviewed CI") { viewModel.openSettingsPage(SettingsSearchPolicy.UPDATE_PAGE) } }
-        item { CoreDirectoryRow("Engine diagnostics", "Measured health and redacted logs") { viewModel.openSettingsPage(11) } }
-        item { CoreDirectoryRow("Model status", "Free-only discovery and quota usage") { viewModel.openSettingsPage(2) } }
-        item {
-            Text("CAPABILITY POWER MATRIX", color = OmegaColors.AmberWarn, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            val all = registry.modules.flatMap { it.capabilities }
-            Text("${all.size} tracked • ${all.count { it.status == com.example.ai.JarvisCapabilityManifest.Status.IMPLEMENTED }} implemented • ${all.count { it.status == com.example.ai.JarvisCapabilityManifest.Status.CONDITIONAL }} conditional",
-                color = OmegaColors.MutedSlate, fontSize = 12.sp)
-            OutlinedTextField(value = filter, onValueChange = { filter = it.take(100) }, singleLine = true,
-                label = { Text("Search capabilities") }, colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
-        }
-        val visibleModules = registry.modules.filter { module ->
-            filter.isBlank() || module.english.contains(filter, true) || module.telugu.contains(filter, true) ||
-                module.capabilities.any { it.name.contains(filter, true) }
-        }
-        items(visibleModules.chunked(2)) { group ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                group.forEach { module ->
-                    var expanded by rememberSaveable(module.english) { mutableStateOf(false) }
-                    Column(Modifier.weight(1f).omegaGlassCard(12.dp).clickable { expanded = !expanded }.padding(8.dp)) {
-                        Text(module.english, color = OmegaColors.NeonCyan, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                        Text("${module.capabilities.size} capabilities • ${if (expanded) "−" else "+"}", color = OmegaColors.MutedSlate, fontSize = 10.sp)
-                        if (expanded || filter.isNotBlank()) {
-                            module.capabilities.filter { filter.isBlank() || module.english.contains(filter, true) ||
-                                module.telugu.contains(filter, true) || it.name.contains(filter, true) }.forEach { capability ->
-                                Text("${capability.name} · ${capability.status.name.lowercase()}", color = OmegaColors.IceWhite, fontSize = 10.sp)
-                            }
-                        }
-                    }
-                }
-                if (group.size == 1) Spacer(Modifier.weight(1f))
-            }
-        }
+        item { DeviceQuickControls(uiState, viewModel, onOpenCamera) }
+        item { CoreDirectoryRow("Engine diagnostics", "Measured health & logs") { viewModel.openSettingsPage(11) } }
+        item { CoreDirectoryRow("Model status", "Free models & quota") { viewModel.openSettingsPage(2) } }
         item { Spacer(Modifier.height(12.dp)) }
     }
 }
@@ -437,7 +396,12 @@ fun AiBrainTabScreen(
                     color = if (uiState.internetValidated) OmegaColors.NeonCyan else OmegaColors.AmberWarn,
                     fontSize = 12.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.omegaGlassCard(18.dp, highlighted = true).padding(horizontal = 12.dp, vertical = 8.dp))
-                OutlinedButton(onClick = { viewModel.stopAllActivity(); viewModel.clearSessionContext(); promptDraft = "" }) { Text("New Chat") }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { viewModel.captureScreenVisionAndAsk() }) {
+                        Icon(Icons.Rounded.Visibility, contentDescription = "Analyze Screen", tint = OmegaColors.NeonCyan)
+                    }
+                    OutlinedButton(onClick = { viewModel.stopAllActivity(); viewModel.clearSessionContext(); promptDraft = "" }) { Text("New Chat") }
+                }
             }
         }
         if (uiState.isSpeaking && (uiState.streamingReply.isNotBlank() || uiState.lastAiReply.isNotBlank())) {
@@ -470,248 +434,44 @@ fun VoiceTabScreen(uiState: PanduUiState, viewModel: PanduViewModel) {
 // 5. CONTROL SCREEN (Apps, Hardware, Calls/SMS, Accessibility, Notifications, Schedule, Vision)
 // ---------------------------------------------------------------------------
 @Composable
-fun ControlTabScreen(
-    uiState: PanduUiState,
-    viewModel: PanduViewModel,
-    onOpenCamera: () -> Unit
-) {
-    val context = LocalContext.current
-    var appFilter by remember { mutableStateOf("") }
-    var callTarget by remember { mutableStateOf("") }
-    var smsBody by remember { mutableStateOf("") }
+fun ControlTabScreen(uiState: PanduUiState, viewModel: PanduViewModel, onOpenCamera: () -> Unit) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { DeviceQuickControls(uiState, viewModel, onOpenCamera) }
+    }
+}
+
+@Composable
+private fun DeviceQuickControls(uiState: PanduUiState, viewModel: PanduViewModel, onOpenCamera: () -> Unit) {
     var volSlider by remember(uiState.mediaVolumePercent) { mutableFloatStateOf(uiState.mediaVolumePercent.toFloat()) }
-    var schedName by remember { mutableStateOf("Night Torch Off") }
-    var schedHour by remember { mutableStateOf("22") }
-    var schedMinute by remember { mutableStateOf("30") }
-    var macroName by remember { mutableStateOf("") }
-    var macroCommands by remember { mutableStateOf("") }
-
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // Flashlight & Volume Control
-        item {
-            Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp)) {
-                Text("DEVICE CONTROL", color = OmegaColors.IceWhite, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    Button(
-                        onClick = { viewModel.toggleFlashlight(!uiState.flashlightOn) },
-                        colors = ButtonDefaults.buttonColors(containerColor = if (uiState.flashlightOn) OmegaColors.NeonCyan else OmegaColors.NeonBlue),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Rounded.FlashlightOn, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (uiState.flashlightOn) "Flashlight ON" else "Flashlight OFF")
-                    }
-                    OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = onOpenCamera, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.CameraAlt, contentDescription = null, tint = OmegaColors.NeonCyan, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Camera", color = OmegaColors.NeonCyan)
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Text("Media Volume: ${volSlider.toInt()}%", color = OmegaColors.IceWhite, fontSize = 12.sp)
-                Slider(
-                    value = volSlider,
-                    onValueChange = { volSlider = it },
-                    onValueChangeFinished = { viewModel.setMediaVolume(volSlider.toInt()) },
-                    valueRange = 0f..100f,
-                    colors = SliderDefaults.colors(thumbColor = OmegaColors.NeonCyan, activeTrackColor = OmegaColors.NeonBlue)
-                )
+    Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp)) {
+        Text("DEVICE QUICK CONTROLS", color = OmegaColors.IceWhite, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Button(
+                onClick = { viewModel.toggleFlashlight(!uiState.flashlightOn) },
+                colors = ButtonDefaults.buttonColors(containerColor = if (uiState.flashlightOn) OmegaColors.NeonCyan else OmegaColors.NeonBlue),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(Icons.Rounded.FlashlightOn, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (uiState.flashlightOn) "Flashlight ON" else "Flashlight OFF")
+            }
+            OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = onOpenCamera, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Rounded.CameraAlt, contentDescription = null, tint = OmegaColors.NeonCyan, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Camera", color = OmegaColors.NeonCyan)
             }
         }
-
-        // Open Applications
-        item {
-            Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp)) {
-                Text("Open Applications (${uiState.installedApps.size})", color = OmegaColors.IceWhite, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(6.dp))
-                OutlinedTextField(
-                    value = appFilter,
-                    onValueChange = { appFilter = it },
-                    placeholder = { Text("Search installed app...", color = OmegaColors.MutedSlate) },
-                    colors = omegaTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
-                )
-                Spacer(Modifier.height(8.dp))
-                val matching = uiState.installedApps.filter {
-                    appFilter.isBlank() || it.label.contains(appFilter, ignoreCase = true)
-                }.take(6)
-                matching.forEach { app ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(OmegaColors.ElevatedNavy)
-                            .clickable { viewModel.launchAppByName(app.label) }
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(app.label, color = OmegaColors.IceWhite, fontSize = 13.sp)
-                        Text("OPEN", color = OmegaColors.NeonCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    }
-                    Spacer(Modifier.height(6.dp))
-                }
-            }
-        }
-
-        // Calls & Messages (with confirmation)
-        item {
-            Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp)) {
-                Text("Confirmed Calls & SMS", color = OmegaColors.IceWhite, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = callTarget,
-                    onValueChange = { callTarget = it },
-                    label = { Text("Contact Name or Number") },
-                    colors = omegaTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
-                )
-                Spacer(Modifier.height(6.dp))
-                OutlinedTextField(
-                    value = smsBody,
-                    onValueChange = { smsBody = it },
-                    label = { Text("SMS Draft Message (Optional)") },
-                    colors = omegaTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    Button(
-                        onClick = { if (callTarget.isNotBlank()) viewModel.dialContact(callTarget) },
-                        colors = ButtonDefaults.buttonColors(containerColor = OmegaColors.NeonBlue),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Rounded.Phone, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Open Dialer")
-                    }
-                    OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), 
-                        onClick = { if (callTarget.isNotBlank()) viewModel.openSmsDraft(callTarget, smsBody) },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("SMS Draft", color = OmegaColors.NeonCyan)
-                    }
-                }
-            }
-        }
-
-        // Accessibility Automation & Vision
-        item {
-            Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(18.dp, highlighted = uiState.accessibilityConnected).padding(14.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("VISION & AUTOMATION", color = OmegaColors.IceWhite, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        if (uiState.accessibilityConnected) "ACTIVE" else "OFF",
-                        color = if (uiState.accessibilityConnected) OmegaColors.EmeraldLive else OmegaColors.AmberWarn,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.openAccessibilitySettings() }, modifier = Modifier.weight(1f)) {
-                        Text("Accessibility Settings", color = OmegaColors.NeonCyan, fontSize = 12.sp)
-                    }
-                    Button(
-                        onClick = { viewModel.captureScreenVisionAndAsk() },
-                        colors = ButtonDefaults.buttonColors(containerColor = OmegaColors.NeonBlue),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Analyze Screen", fontSize = 12.sp)
-                    }
-                }
-            }
-        }
-
-        // Smart Notifications
-        item {
-            Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Smart Notifications (${uiState.unreadNotifCount})", color = OmegaColors.IceWhite, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        if (uiState.notificationAccessGranted) "Connected" else "Grant Access",
-                        color = OmegaColors.NeonCyan,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable { viewModel.openNotificationListenerSettings() }
-                    )
-                }
-                Spacer(Modifier.height(6.dp))
-                Text(NotificationInbox.formatForAgent(4), color = OmegaColors.MutedSlate, fontSize = 12.sp)
-                if (android.os.Build.VERSION.SDK_INT >= 29) {
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(onClick = { viewModel.openCallScreeningRole(context) }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Enable caller verification alerts")
-                    }
-                    Text("Optional Android role. JARVIS does not block or answer calls.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-                }
-            }
-        }
-
-        // Scheduled Automations
-        item {
-            Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp)) {
-                Text("Scheduled Automation", color = OmegaColors.IceWhite, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(value = schedName, onValueChange = { schedName = it }, label = { Text("Name") }, colors = omegaTextFieldColors(), modifier = Modifier.weight(2f), singleLine = true)
-                    OutlinedTextField(value = schedHour, onValueChange = { schedHour = it.filter(Char::isDigit).take(2) }, label = { Text("HH") }, colors = omegaTextFieldColors(), modifier = Modifier.weight(1f), singleLine = true)
-                    OutlinedTextField(value = schedMinute, onValueChange = { schedMinute = it.filter(Char::isDigit).take(2) }, label = { Text("MM") }, colors = omegaTextFieldColors(), modifier = Modifier.weight(1f), singleLine = true)
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    Button(
-                        onClick = { viewModel.saveFlashlightSchedule(schedName, schedHour.toIntOrNull() ?: 22, schedMinute.toIntOrNull() ?: 30, turnOn = false) },
-                        colors = ButtonDefaults.buttonColors(containerColor = OmegaColors.NeonBlue),
-                        modifier = Modifier.weight(1f)
-                    ) { Text("Schedule Torch OFF") }
-                    OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), 
-                        onClick = { viewModel.saveFlashlightSchedule(schedName, schedHour.toIntOrNull() ?: 6, schedMinute.toIntOrNull() ?: 0, turnOn = true) },
-                        modifier = Modifier.weight(1f)
-                    ) { Text("Torch ON", color = OmegaColors.NeonCyan) }
-                }
-                Spacer(Modifier.height(12.dp))
-                Text("Manual voice macros", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
-                Text("Save a unique name and up to three distinct torch, volume or brightness commands separated by semicolons. No automatic scheduling or private actions.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-                OutlinedTextField(value = macroName, onValueChange = { macroName = it.take(60) },
-                    label = { Text("Macro name") }, singleLine = true, colors = omegaTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = macroCommands, onValueChange = { macroCommands = it.take(400) },
-                    label = { Text("Torch off; volume 30; brightness 40") }, singleLine = true,
-                    colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
-                OutlinedButton(onClick = { viewModel.saveLocalMacro(macroName, macroCommands) },
-                    enabled = com.example.ai.DirectDeviceCommand.validMacroName(macroName) &&
-                        com.example.ai.DirectDeviceCommand.macroSteps(macroCommands) != null,
-                    modifier = Modifier.fillMaxWidth()) { Text("Save manual macro") }
-                Text("Say: Run macro [name]. Existing routine security and Android permissions apply.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-                uiState.routines.forEach { r ->
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(OmegaColors.ElevatedNavy).padding(10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(r.name, color = OmegaColors.IceWhite, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            Text(r.actionsSummary, color = OmegaColors.MutedSlate, fontSize = 11.sp)
-                        }
-                        Text("Run", color = OmegaColors.NeonCyan, fontSize = 12.sp, modifier = Modifier.clickable { viewModel.runRoutineByName(r.name, context) }.padding(end = 10.dp))
-                        Text("Del", color = OmegaColors.CrimsonErr, fontSize = 12.sp, modifier = Modifier.clickable { viewModel.deleteRoutine(r.id, r.name) })
-                    }
-                }
-            }
-        }
-        item { Spacer(Modifier.height(10.dp)) }
+        Spacer(Modifier.height(10.dp))
+        Text("Media Volume: ${volSlider.toInt()}%", color = OmegaColors.IceWhite, fontSize = 12.sp)
+        Slider(
+            value = volSlider,
+            onValueChange = { volSlider = it },
+            onValueChangeFinished = { viewModel.setMediaVolume(volSlider.toInt()) },
+            valueRange = 0f..100f,
+            colors = SliderDefaults.colors(thumbColor = OmegaColors.NeonCyan, activeTrackColor = OmegaColors.NeonBlue)
+        )
     }
 }
 

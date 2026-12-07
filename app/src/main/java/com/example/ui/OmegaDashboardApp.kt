@@ -262,7 +262,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                     if (tab == JarvisTab.HOME) HomeTabScreen(uiState = uiState, viewModel = viewModel, onOpenCamera = openCameraSafely)
                     else CosmicSecondaryStyle {
                         when (tab) {
-                            JarvisTab.DASHBOARD -> DashboardTabScreen(uiState = uiState, viewModel = viewModel)
+                            JarvisTab.DASHBOARD -> DashboardTabScreen(uiState = uiState, viewModel = viewModel, onOpenCamera = openCameraSafely)
                             JarvisTab.AI_BRAIN -> AiBrainTabScreen(uiState = uiState, viewModel = viewModel, onOpenCamera = openCameraSafely)
                             JarvisTab.VOICE -> VoiceTabScreen(uiState = uiState, viewModel = viewModel)
                             JarvisTab.CONTROL -> ControlTabScreen(uiState = uiState, viewModel = viewModel, onOpenCamera = openCameraSafely)

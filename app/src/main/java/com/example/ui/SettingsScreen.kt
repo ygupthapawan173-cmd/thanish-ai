@@ -171,12 +171,9 @@ fun SettingsTabScreen(
                     BrainToggleRow("Keyless search: public excerpts (when no Gemini key)", s.zeroQuotaWebSearch) { enabled ->
                         viewModel.updateSettings { it.copy(zeroQuotaWebSearch = enabled) }
                     }
-                    Text("ON: Google News public excerpts only. OFF: permits Google Search grounding when excerpts fail (uses API quota; free-model guards remain active). Gemini Live still needs its API.",
-                        color = OmegaColors.MutedSlate, fontSize = 12.sp)
                     BrainToggleRow("Native Live Device Control", s.nativeLiveDeviceControl) { enabled ->
                         viewModel.updateSettings { it.copy(nativeLiveDeviceControl = enabled) }
                     }
-                    Text("Live: flashlight, volume, battery; app launch and timer require foreground. Sensitive actions use Command Voice.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
                     var wakeConsent by rememberSaveable { mutableStateOf(false) }
                     BrainToggleRow("Hey JARVIS", s.wakeWordEnabled) { enabled ->
                         if (enabled && !s.onlineWakePriority) wakeConsent = true
@@ -254,7 +251,6 @@ fun SettingsTabScreen(
                     com.example.data.RenderQuality.entries.forEach { quality ->
                         FilterChip(selected = uiState.settings.renderQuality == quality, onClick = { viewModel.updateSettings { it.copy(renderQuality = quality) } }, label = { Text(quality.label) })
                     }
-                    Text("Thermal and battery safety limits remain active.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
                 }
             }
         }
@@ -360,6 +356,7 @@ private fun LiveDiagnosticXRay(uiState: PanduUiState, viewModel: PanduViewModel)
     val ttsBusy by com.example.control.AgentHudBus.isTtsBusy.collectAsState()
     val s = uiState.settings
     var micLeaseBusy by remember { mutableStateOf(false) }
+    var showRawLogs by rememberSaveable { mutableStateOf(false) }
     var copyStatus by remember { mutableStateOf("") }
     var cacheStatus by remember { mutableStateOf("Cache not measured") }
     var cacheBusy by remember { mutableStateOf(false) }
@@ -403,6 +400,8 @@ private fun LiveDiagnosticXRay(uiState: PanduUiState, viewModel: PanduViewModel)
             " · Lock wake: " + yes(s.screenLockWakeEnabled), color = OmegaColors.IceWhite, fontSize = 12.sp)
         Text("Overlay permission: " + yes(android.provider.Settings.canDrawOverlays(context)) + " (not required for wake notification)", color = OmegaColors.MutedSlate, fontSize = 12.sp)
         val latest = last
+        BrainToggleRow("Show detailed error logs", showRawLogs) { showRawLogs = it }
+        if (showRawLogs) {
         Text("Last exception", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold)
         if (latest == null) Text("No captured exception", color = OmegaColors.MutedSlate, fontSize = 12.sp)
         else {
@@ -417,6 +416,7 @@ private fun LiveDiagnosticXRay(uiState: PanduUiState, viewModel: PanduViewModel)
             val time = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(e.timestampMs))
             Text(DiagnosticRedaction.clean(time + " · " + e.provider + " · " + (e.httpStatus?.let { "HTTP " + it } ?: "No HTTP response") +
                 "\nAttempt " + e.chainId.take(8) + " · " + e.message), color = OmegaColors.IceWhite, fontSize = 11.sp)
+        }
         }
         val scope = rememberCoroutineScope()
         Text(cacheStatus, color = OmegaColors.MutedSlate, fontSize = 12.sp)
@@ -744,6 +744,7 @@ internal fun WakeSettingsSection(uiState: PanduUiState, viewModel: PanduViewMode
 
 @Composable
 private fun ModelDiscoverySection(uiState: PanduUiState, viewModel: PanduViewModel) {
+    var showQuotaDetails by rememberSaveable { mutableStateOf(false) }
     val budgetDiagnostics by com.example.data.ApiQuotaTracker.modelBudgetDiagnostics.collectAsState()
     LaunchedEffect(Unit) {
         while (true) {
@@ -760,7 +761,10 @@ private fun ModelDiscoverySection(uiState: PanduUiState, viewModel: PanduViewMod
             modifier = Modifier.fillMaxWidth()
         ) { Text("Discover Gemini Models Now") }
         Spacer(Modifier.height(8.dp))
-        Text("Discovered Gemini (${uiState.discoveredGeminiModels.size}): ${uiState.discoveredGeminiModels.take(6).joinToString()}", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+        Text("Discovered Gemini models: ${uiState.discoveredGeminiModels.size}", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+        BrainToggleRow("Show model & quota details", showQuotaDetails) { showQuotaDetails = it }
+        if (showQuotaDetails) {
+        Text(uiState.discoveredGeminiModels.take(6).joinToString(), color = OmegaColors.MutedSlate, fontSize = 11.sp)
         Spacer(Modifier.height(4.dp))
         Spacer(Modifier.height(8.dp))
         Text(budgetDiagnostics, color = OmegaColors.MutedSlate, fontSize = 11.sp)
@@ -775,6 +779,7 @@ private fun ModelDiscoverySection(uiState: PanduUiState, viewModel: PanduViewMod
             Spacer(Modifier.height(5.dp))
         }
         Text("Local estimates; provider billing and availability may differ.", color = OmegaColors.MutedSlate, fontSize = 10.sp)
+        }
     }
 }
 
@@ -950,6 +955,13 @@ private fun PrivateVaultDialog(onClose: () -> Unit) {
 
 @Composable
 private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewModel) {
+    var autoOpenVerifiedInstaller by remember { mutableStateOf(false) }
+    LaunchedEffect(autoOpenVerifiedInstaller, uiState.availableRelease, uiState.isCheckingUpdate) {
+        if (autoOpenVerifiedInstaller && uiState.availableRelease != null && !uiState.isCheckingUpdate) {
+            autoOpenVerifiedInstaller = false
+            viewModel.downloadVerifyAndInstall()
+        }
+    }
     var notice by remember { mutableStateOf("") }
     var token by remember(uiState.settings.evolutionActionsToken) { mutableStateOf(uiState.settings.evolutionActionsToken) }
     var visible by remember { mutableStateOf(false) }
@@ -969,6 +981,8 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
                 enabled = !uiState.isCheckingUpdate, modifier = Modifier.fillMaxWidth()) {
                 Text(if (uiState.isCheckingUpdate) "VERIFYING…" else if (uiState.availableRelease != null) "INSTALL SIGNED UPDATE" else "CHECK FOR UPDATE")
             }
+            BrainToggleRow("Auto-download & open verified update (once)", autoOpenVerifiedInstaller) { autoOpenVerifiedInstaller = it }
+            Text("Android installer confirmation required.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
             uiState.updateStatusMessage?.let { Text(DiagnosticRedaction.clean(it), color = OmegaColors.MutedSlate, fontSize = 11.sp) }
         }
         Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp)) {
