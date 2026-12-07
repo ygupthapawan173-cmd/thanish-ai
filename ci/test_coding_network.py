@@ -203,7 +203,7 @@ class NetworkRoutingTest(unittest.TestCase):
             self.assertEqual(response.provider, NIM.slug)
             self.assertEqual(response.model_used, model)
             self.assertEqual([c[2]["model"] for c in transport.post_calls],
-                             ["test:free", "coding-glm-5.3-free", model])
+                             ["coding-glm-5.3-free", "test:free", model])
             self.assertEqual(transport.post_timeouts, [12, 12, 120])
 
     def test_insufficient_credits_stops_gateway_without_paid_fallback(self):
@@ -497,6 +497,45 @@ class NetworkRoutingTest(unittest.TestCase):
         self.assertEqual(result["http_status"], 429)
         self.assertEqual(len(transport.post_calls), 1)
         self.assertFalse(net.quota.can_spend(KILO, self.now))
+
+    def test_routing_gate_uses_fresh_validated_result_after_failed_primary(self):
+        model = "z-ai/glm-5.3-flash"
+        with mock.patch.dict(os.environ, {
+            "AIHUBMIX_API_KEY": "test-aihubmix",
+            "EVO_FREE_MODEL_ALLOWLIST": "aihubmix:coding-glm-5.3-free,nvidia_nim:" + model,
+        }):
+            transport = FakeTransport(posts=[
+                chat_ok("wrong answer"), http_error(429), chat_ok("correct", model=model)
+            ])
+            net = CodingNetwork(transport=transport, clock=lambda: self.now)
+            net.register_model(AIHUBMIX, "coding-glm-5.3-free")
+            net.register_model(KILO, "test:free")
+            net.register_model(NIM, model)
+            attempts = []
+            response = net.generate("system", "task", response_validator=lambda t: t == "correct",
+                                    attempt_log=attempts)
+            self.assertEqual(response.provider, NIM.slug)
+            self.assertEqual([a["status"] for a in attempts],
+                             ["INDEPENDENT_CHECK_FAILED", "HTTP_ERROR", "LIVE_OK"])
+            self.assertEqual(attempts[1]["http_status"], 429)
+
+    def test_routing_gate_does_not_accept_cached_or_unverified_text(self):
+        transport = FakeTransport(posts=[chat_ok("unverified"), chat_ok("wrong"), chat_ok("wrong")])
+        net = self.network(transport)
+        net.generate("system", "task")
+        with self.assertRaises(CodingBlocked):
+            net.generate("system", "task", response_validator=lambda t: False)
+        self.assertEqual(len(transport.post_calls), 3)
+
+    def test_routing_cli_fails_when_no_provider_passes(self):
+        from tools.evo import coding_network
+        with mock.patch.object(coding_network, "CodingNetwork") as cls, mock.patch(
+            "sys.argv", ["coding_network", "--verify-routing", "--coding-e2e"]
+        ):
+            cls.return_value.generate.side_effect = CodingBlocked("no live provider")
+            with self.assertRaises(SystemExit) as ctx:
+                coding_network.main()
+            self.assertEqual(ctx.exception.code, 1)
 
     def test_cli_probe_all_fails_if_every_provider_is_blocked(self):
         from tools.evo import coding_network

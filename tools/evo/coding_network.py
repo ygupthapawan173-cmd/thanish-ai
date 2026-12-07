@@ -628,8 +628,8 @@ class CodingNetwork:
             if not models:
                 continue
             ranked.append((self.health.score(provider, now), provider, models))
-        # Preserve measured-health ranking; use Kilo, AIHubMix, NVIDIA on ties.
-        priority = {"kilo": 2, "aihubmix": 1, "nvidia_nim": 0}
+        # Preserve measured-health ranking; prefer the currently fastest verified gateway on ties.
+        priority = {"aihubmix": 2, "kilo": 1, "nvidia_nim": 0}
         ranked.sort(key=lambda item: (item[0], priority.get(item[1].slug, -1)), reverse=True)
         return [(provider, models) for _score, provider, models in ranked]
 
@@ -654,12 +654,15 @@ class CodingNetwork:
         user_prompt: str,
         temperature: float = 0.1,
         max_output_tokens: int = 4096,
+        *,
+        response_validator: Optional[Callable[[str], bool]] = None,
+        attempt_log: Optional[List[Dict[str, object]]] = None,
     ) -> CodingResponse:
         if not system_instruction.strip() and not user_prompt.strip():
             raise ValueError("empty coding request")
         now = self.clock()
         cache_key = self.cache.key(system_instruction, user_prompt, temperature, max_output_tokens)
-        cached = self.cache.get(cache_key, now)
+        cached = self.cache.get(cache_key, now) if response_validator is None else None
         if cached is not None:
             return cached
 
@@ -674,9 +677,13 @@ class CodingNetwork:
                     attempt_now = self.clock()
                     if not self.health.available(provider, attempt_now) or not self.quota.can_spend(provider, attempt_now):
                         break
+                    attempt: Dict[str, object] = {"provider": provider.slug, "status": "ATTEMPTED"}
+                    if attempt_log is not None:
+                        attempt_log.append(attempt)
                     try:
                         response = self._call(provider, model, system_instruction, user_prompt, temperature, max_output_tokens)
                     except urllib.error.HTTPError as exc:
+                        attempt.update(status="HTTP_ERROR", http_status=exc.code)
                         errors.append(f"{provider.slug}:{exc.code}")
                         if exc.code in (401, 403):
                             self._record_http_failure(provider, exc.code, exc.headers.get("Retry-After", "") if exc.headers else "")
@@ -695,21 +702,30 @@ class CodingNetwork:
                         self.health.record_model_defect(provider, f"HTTP {exc.code}")
                         continue
                     except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                        attempt.update(status="TRANSPORT_ERROR", detail=type(exc).__name__)
                         errors.append(f"{provider.slug}:{type(exc).__name__}")
                         # A timed-out request may still consume server-side quota.
                         self.quota.spend(provider, self.clock())
                         self.health.record_failure(provider, self.clock(), None, type(exc).__name__)
                         break
                     except (ValueError, KeyError, TypeError) as exc:
+                        attempt.update(status="INVALID_RESPONSE")
                         # A malformed successful response may still consume provider quota.
                         self.quota.spend(provider, self.clock())
                         # Model-level defect: try the next model without tripping the provider circuit.
                         errors.append(f"{provider.slug}:malformed")
                         self.health.record_model_defect(provider, type(exc).__name__)
                         continue
-                    self.quota.spend(provider, now)
+                    self.quota.spend(provider, self.clock())
+                    if response_validator is not None and not response_validator(response.text):
+                        attempt.update(status="INDEPENDENT_CHECK_FAILED")
+                        errors.append(f"{provider.slug}:independent-check")
+                        self.health.record_model_defect(provider, "independent coding cases failed")
+                        continue
+                    attempt.update(status="LIVE_OK")
                     self.health.record_success(provider, response.latency_ms)
-                    self.cache.put(cache_key, response, now)
+                    if response_validator is None:
+                        self.cache.put(cache_key, response, now)
                     return response
             raise CodingBlocked(
                 "No eligible free coding provider is available"
@@ -933,14 +949,17 @@ def main() -> None:
     parser.add_argument("--status", action="store_true")
     parser.add_argument("--discover", metavar="PROVIDER")
     parser.add_argument("--probe", metavar="PROVIDER")
-    parser.add_argument("--probe-all", action="store_true", help="Probe each automated provider with a configured key")
+    parser.add_argument("--probe-all", action="store_true", help="Strictly probe each automated provider with a configured key")
+    parser.add_argument("--verify-routing", action="store_true", help="Verify a fresh independent coding result through the actual fallback router")
     parser.add_argument("--coding-e2e", action="store_true", help="Verify generated code against independent bounded arithmetic cases")
     parser.add_argument("--state-dir", default=os.environ.get("EVO_STATE_DIR", ""))
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
 
-    if not (args.status or args.discover or args.probe or args.probe_all):
-        parser.error("pass --status, --discover PROVIDER, --probe PROVIDER or --probe-all")
+    if not (args.status or args.discover or args.probe or args.probe_all or args.verify_routing):
+        parser.error("pass --status, --discover PROVIDER, --probe PROVIDER, --probe-all or --verify-routing")
+    if args.verify_routing and (args.status or args.discover or args.probe or args.probe_all):
+        parser.error("--verify-routing is a separate live test mode")
 
     timeout = 120 if args.coding_e2e and args.probe == "nvidia_nim" else (
         45 if args.coding_e2e else (20 if args.probe or args.probe_all else 90)
@@ -950,13 +969,32 @@ def main() -> None:
     if args.status:
         print(json.dumps(network.status(), indent=2))
         return
-    if args.coding_e2e and not (args.probe_all or args.probe):
-        parser.error("--coding-e2e requires --probe-all or --probe")
+    if args.coding_e2e and not (args.probe_all or args.probe or args.verify_routing):
+        parser.error("--coding-e2e requires --probe-all, --probe or --verify-routing")
     coding_check = None
-    if args.coding_e2e:
+    if args.coding_e2e or args.verify_routing:
         import runpy
         check = runpy.run_path(str(Path(__file__).resolve().parents[2] / "ci/live-coding-e2e.py"))
         coding_check = (check["SYSTEM"], check["TASK"], check["verify_generated_code"])
+    if args.verify_routing:
+        attempts: List[Dict[str, object]] = []
+        system, task, validator = coding_check
+        try:
+            response = network.generate(system, task, temperature=0.0,
+                                        max_output_tokens=PROBE_OUTPUT_TOKENS,
+                                        response_validator=validator, attempt_log=attempts)
+        except (CodingBlocked, CodingDisabled):
+            print(json.dumps({"network_status": "BLOCKED", "live": False,
+                              "coding_cases_verified": False, "attempts": attempts}, indent=2))
+            sys.exit(1)
+        attempted = {a["provider"] for a in attempts}
+        print(json.dumps({
+            "network_status": "AVAILABLE", "live": True, "coding_cases_verified": True,
+            "provider": response.provider, "model_used": response.model_used,
+            "latency_ms": response.latency_ms, "attempts": attempts,
+            "not_attempted": [p.slug for p in network.providers if p.slug not in attempted],
+        }, indent=2))
+        return
     if args.probe_all:
         results = network.probe_all(coding_check) if coding_check else network.probe_all()
         print(json.dumps({"probes": results}, indent=2))

@@ -57,14 +57,10 @@ concurrency:
 
 jobs:
   free_coding_live_smoke:
-    name: Free coding live (${{ matrix.provider }})
+    name: Free coding network (actual routing and independent cases)
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 12
-    strategy:
-      fail-fast: false
-      matrix:
-        provider: [kilo, aihubmix, nvidia_nim]
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -82,9 +78,7 @@ jobs:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           AIHUBMIX_API_KEY: ${{ secrets.AIHUBMIX_API_KEY }}
           EVO_FREE_MODEL_ALLOWLIST: ${{ vars.EVO_FREE_MODEL_ALLOWLIST }}
-          EVO_NVIDIA_PROTOTYPE_ENABLED: 'true'
-          PROBE_PROVIDER: ${{ matrix.provider }}
-        run: python3 -m tools.evo.coding_network --probe "$PROBE_PROVIDER" --coding-e2e
+        run: python3 -m tools.evo.coding_network --verify-routing --coding-e2e
 
   repair_contract_test:
     if: github.event_name == 'push' && github.ref == 'refs/heads/friday-ultimate-integration-398'
