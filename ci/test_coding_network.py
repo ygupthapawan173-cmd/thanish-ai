@@ -527,6 +527,34 @@ class NetworkRoutingTest(unittest.TestCase):
             net.generate("system", "task", response_validator=lambda t: False)
         self.assertEqual(len(transport.post_calls), 3)
 
+    def test_failover_smoke_never_spends_primary_quota_and_bounds_backups(self):
+        import runpy
+        check = runpy.run_path(str(Path(__file__).resolve().with_name("live-coding-e2e.py")))
+        valid = json.dumps({"code": "def safe_div(a, b):\\n    return None if b == 0 else a / b"})
+        nim = "z-ai/glm-5.3-flash"
+        with mock.patch.dict(os.environ, {
+            "AIHUBMIX_API_KEY": "test-aihubmix",
+            "EVO_NVIDIA_PROTOTYPE_ENABLED": "true",
+            "EVO_FREE_MODEL_ALLOWLIST": "aihubmix:coding-glm-5.3-free,nvidia_nim:" + nim,
+        }):
+            catalogues = [
+                (200, {}, json.dumps({"data": [{"id": "test-a:free"}, {"id": "test-b:free"}]})),
+                (200, {}, json.dumps({"data": [{"id": nim}]})),
+                (200, {}, json.dumps({"data": [{"id": "coding-glm-5.3-free"}]})),
+            ]
+            transport = FakeTransport(
+                gets=catalogues, posts=[http_error(400), chat_ok(valid, model=nim)],
+            )
+            report = check["run_failover_once"](transport)
+            self.assertEqual(report["status"], "LIVE_FAILOVER_OK")
+            self.assertEqual(report["provider"], "nvidia_nim")
+            self.assertEqual(report["simulated_primary_429"], 1)
+            self.assertTrue(report["primary_cooldown_active"])
+            self.assertEqual(report["primary_real_inference_requests"], 0)
+            self.assertEqual(report["backup_real_inference_requests"], {"kilo": 1, "nvidia_nim": 1})
+            self.assertEqual(len(transport.post_calls), 2)
+            self.assertFalse(any("aihubmix.com" in c[0] for c in transport.post_calls))
+
     def test_routing_cli_fails_when_no_provider_passes(self):
         from tools.evo import coding_network
         with mock.patch.object(coding_network, "CodingNetwork") as cls, mock.patch(

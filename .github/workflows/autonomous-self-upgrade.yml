@@ -9,6 +9,7 @@ on:
       - 'ci/test_qa_recovery_policy.py'
       - 'tools/evo/coding_network.py'
       - 'ci/test_coding_network.py'
+      - 'ci/live-coding-e2e.py'
   repository_dispatch:
     types: [jarvis-self-upgrade]
   workflow_dispatch:
@@ -78,7 +79,13 @@ jobs:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           AIHUBMIX_API_KEY: ${{ secrets.AIHUBMIX_API_KEY }}
           EVO_FREE_MODEL_ALLOWLIST: ${{ vars.EVO_FREE_MODEL_ALLOWLIST }}
-        run: python3 -m tools.evo.coding_network --verify-routing --coding-e2e
+          FAILOVER_SMOKE: ${{ startsWith(github.event.head_commit.message, 'Verify bounded live failover') }}
+        run: |
+          if [[ "$FAILOVER_SMOKE" == "true" ]]; then
+            python3 ci/live-coding-e2e.py --failover-once
+          else
+            python3 -m tools.evo.coding_network --verify-routing --coding-e2e
+          fi
 
   repair_contract_test:
     if: github.event_name == 'push' && github.ref == 'refs/heads/friday-ultimate-integration-398'

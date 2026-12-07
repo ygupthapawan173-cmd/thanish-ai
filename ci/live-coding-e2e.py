@@ -104,9 +104,87 @@ def verify_generated_code(raw: str) -> bool:
         return False
 
 
+def run_failover_once(transport=None):
+    """Test-only fault injection; at most one real inference per backup gateway.
+
+    Use the actual router and catalogue discovery. Never send an inference to
+    AIHubMix, mutate production state, or execute provider-authored code.
+    """
+    import urllib.error
+    from tools.evo.coding_network import (
+        CodingBlocked, CodingDisabled, CodingNetwork, PROVIDERS_BY_SLUG,
+        UrllibTransport, PROBE_OUTPUT_TOKENS,
+    )
+
+    endpoints = {
+        p.base_url.rstrip("/") + "/chat/completions": p.slug
+        for p in PROVIDERS_BY_SLUG.values()
+    }
+    delegate = transport if transport is not None else UrllibTransport()
+
+    class LimitedFailoverTransport:
+        def __init__(self):
+            self.simulated = 0
+            self.forwarded = {"kilo": 0, "nvidia_nim": 0}
+
+        def get_json(self, url, headers, timeout):
+            return delegate.get_json(url, headers, timeout)
+
+        def post_json(self, url, headers, payload, timeout):
+            slug = endpoints.get(url)
+            if slug == "aihubmix":
+                self.simulated += 1
+                raise urllib.error.HTTPError(url, 429, "Simulated rate limit",
+                                             {"Retry-After": "60"}, None)
+            if slug not in self.forwarded or self.forwarded[slug] >= 1:
+                raise OSError("Test inference budget exhausted")
+            self.forwarded[slug] += 1
+            return delegate.post_json(url, headers, payload, timeout)
+
+    limited = LimitedFailoverTransport()
+    network = CodingNetwork(transport=limited, timeout_sec=45)
+    attempts = []
+    response = None
+    try:
+        response = network.generate(
+            SYSTEM, TASK, temperature=0.0, max_output_tokens=PROBE_OUTPUT_TOKENS,
+            response_validator=verify_generated_code, attempt_log=attempts,
+        )
+    except (CodingBlocked, CodingDisabled):
+        pass
+
+    primary = PROVIDERS_BY_SLUG["aihubmix"]
+    injected_first = bool(attempts and attempts[0].get("provider") == primary.slug
+                          and attempts[0].get("http_status") == 429
+                          and limited.simulated == 1)
+    cooldown = not network.quota.can_spend(primary, network.clock())
+    verified = bool(response is not None and injected_first and cooldown
+                    and response.provider in limited.forwarded
+                    and limited.forwarded[response.provider] == 1
+                    and verify_generated_code(response.text))
+    report = {
+        "test": "simulated_aihubmix_429_live_failover",
+        "status": "LIVE_FAILOVER_OK" if verified else "FAILOVER_NOT_VERIFIED",
+        "simulated_primary_429": limited.simulated,
+        "primary_cooldown_active": cooldown,
+        "primary_real_inference_requests": 0,
+        "backup_real_inference_requests": limited.forwarded,
+        "coding_cases_verified": verified,
+        "attempts": attempts,
+    }
+    if response is not None:
+        report.update(provider=response.provider, model_used=response.model_used,
+                      latency_ms=response.latency_ms)
+    return report
+
+
 if __name__ == "__main__":
     # Retain the standalone entry point, using the same single-request live probe.
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    if sys.argv[1:] == ["--failover-once"]:
+        report = run_failover_once()
+        print(json.dumps(report, indent=2))
+        sys.exit(0 if report["coding_cases_verified"] else 1)
     from tools.evo.coding_network import main
     sys.argv = [sys.argv[0], "--probe-all", "--coding-e2e"]
     main()
