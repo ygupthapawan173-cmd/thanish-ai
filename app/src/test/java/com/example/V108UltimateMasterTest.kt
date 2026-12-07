@@ -134,7 +134,12 @@ class V108UltimateMasterTest {
         assertFalse(manager.isSourceReviewRequest("upgrade yourself"))
         assertFalse(manager.isSourceReviewRequest("read my private file"))
         assertFalse(manager.allowedSourcePath("../secret.kt"))
-        assertFalse(manager.allowedSourcePath(".github/workflows/build-apk.yml"))
+        // Repository workflow source is readable; that does not grant mutation access.
+        assertTrue(manager.allowedSourcePath(".github/workflows/build-apk.yml"))
+        assertTrue(manager.isSourceReviewRequest("Read .github/workflows/build-apk.yml"))
+        assertFalse(manager.isSourceReviewRequest("Do not read .github/workflows/build-apk.yml"))
+        assertFalse(manager.allowedSourcePath(".env"))
+        assertFalse(manager.allowedSourcePath(".github/workflows/../secret.yml"))
         assertFalse(manager.allowedSourcePath("app/src/main/java/com/example/../Secret.kt"))
         val path = "app/src/main/java/com/example/voice/MicLease.kt"
         assertTrue(manager.allowedSourcePath(path))

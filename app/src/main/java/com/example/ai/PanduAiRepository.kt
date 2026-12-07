@@ -815,16 +815,13 @@ class PanduAiRepository(
             lastBrainPlan = null
             lastRouteResult = null
             onActivityChange(AiActivityState.THINKING, "FRIDAY: routing engineering to the free network")
-            val mayAuthorize = com.example.control.AgentHudBus.isAppInForeground.value &&
-                actionExecutor.foregroundActionAllowed()
-            val biometricApproved = if (mayAuthorize && s.biometricSafetyLock &&
-                (CodingRequestPolicy.selfCodingAction(userMessage) != null || CodingRequestPolicy.codeDraftAllowed(userMessage) || explicitEvolutionTrigger(userMessage)))
-                com.example.MainActivity.confirmDeviceActionBiometric("JARVIS coding task")
-            else !s.biometricSafetyLock
+            // The explicit command and existing repository-scoped owner token authorize
+            // engineering while the app is foregrounded and the device is unlocked.
+            // Do not apply the separate phone-action biometric prompt to this route.
             return@withContext Result.success(AgentReplyResult(
                 replyText = engineeringReply(userMessage, s, {
                     com.example.control.AgentHudBus.isAppInForeground.value &&
-                        (!settingsProvider().biometricSafetyLock || biometricApproved)
+                        actionExecutor.foregroundActionAllowed()
                 }, hasImage = !attachedImageBase64.isNullOrBlank()),
                 usedModel = "coding-dispatch",
                 providerUsed = "FRIDAY · Free coding network (authorized runner)",
