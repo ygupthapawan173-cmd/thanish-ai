@@ -500,7 +500,10 @@ class V110MasterIntelligenceTest {
         assertTrue(CreatorIdentity.reply("Who created JARVIS INFINITY?")!!.contains("Guptha"))
         assertTrue(CreatorIdentity.reply("నిన్ను ఎవరు తయారు చేశారు?")!!.contains("గుప్తా"))
         assertEquals(ReleaseVoiceAction.CHECK_FOR_UPDATES, VoiceUpgradeIntentParser.parse("కొత్త version ఉందా"))
-        assertEquals(ReleaseVoiceAction.UPGRADE_SELF, VoiceUpgradeIntentParser.parse("upgrade yourself"))
+        assertNull(VoiceUpgradeIntentParser.parse("upgrade yourself"))
+        assertEquals(ReleaseVoiceAction.UPGRADE_SELF, VoiceUpgradeIntentParser.parse("install the latest update"))
+        assertEquals(com.example.ai.CodingRequestPolicy.SelfCodingAction.SUBMIT,
+            com.example.ai.CodingRequestPolicy.selfCodingAction("upgrade yourself"))
         assertTrue(ReleaseVersionPolicy.newer("v111", "V110 MASTER INTELLIGENCE"))
         assertTrue(UpdateTransferPolicy.validRepo("ygupthapawan173-cmd/thanish-ai"))
     }

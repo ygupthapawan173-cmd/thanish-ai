@@ -28,8 +28,14 @@ class JarvisEndToEndDeviceVerificationTest {
         val plan = requireNotNull(DirectDeviceCommand.parsePlan("torch on then torch off"))
         assertEquals(listOf(true, false), plan.map { it.argument })
         assertNull(DirectDeviceCommand.parsePlan("don't turn on flashlight"))
-        assertTrue(source("control/PhoneControlManager.kt").contains("cm.setTorchMode(id, false)"))
-        assertTrue(source("control/PhoneControlManager.kt").contains("registerTorchCallback"))
+        val controller = source("control/PhoneControlManager.kt")
+        assertTrue(controller.contains("cm.setTorchMode(id, enabled)"))
+        assertTrue(controller.contains("registerTorchCallback"))
+        assertTrue(controller.contains("unregisterTorchCallback"))
+        assertTrue(controller.contains("CameraCharacteristics.LENS_FACING_BACK"))
+        assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("torch off"))
+        assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("టార్చ్ ఆన్ చెయ్"))
+        assertFalse(SmartAiTaskRouter.requiresPriorityLocalRoute("don't turn on flashlight"))
     }
     @Test fun s10VolumeUp() = action("volume penchu", "adjust_media_volume", "up")
     @Test fun s11VolumeDown() = action("వాల్యూమ్ తగ్గించు", "adjust_media_volume", "down")
@@ -48,6 +54,10 @@ class JarvisEndToEndDeviceVerificationTest {
         action("Ravi ki call chey", "dial_contact", "Ravi")
         action("వాట్సాప్ ఓపెన్ చెయ్", "open_app", "whatsapp")
         action("యూట్యూబ్ ఓపెన్ చెయ్", "open_app", "youtube")
+        assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("వాట్సాప్ ఓపెన్ చెయ్"))
+        assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("open YouTube"))
+        assertTrue(source("control/PhoneControlManager.kt").contains("svc?.launchResolvedApp(match.packageId)"))
+        assertTrue(source("control/PanduAccessibilityService.kt").contains("intent.component?.packageName != packageId"))
     }
     @Test fun s18WakeAckNotCommand() {
         assertTrue(HandsFreeWakePolicy.isWakeOnly("Hey JARVIS"))

@@ -133,7 +133,9 @@ class CodingProviderNetworkTest {
     fun `conversation review and release intents are not coding`() {
         assertFalse(CodingRequestPolicy.isCodingRequest("what is kotlin?"))
         assertFalse(CodingRequestPolicy.isCodingRequest("read your code and explain the wake pipeline"))
+        // An explicit evolution command is distinct from generic code generation.
         assertFalse(CodingRequestPolicy.isCodingRequest("upgrade yourself"))
+        assertEquals(CodingRequestPolicy.SelfCodingAction.SUBMIT, CodingRequestPolicy.selfCodingAction("upgrade yourself"))
         assertFalse(CodingRequestPolicy.isCodingRequest("check for updates"))
         assertFalse(CodingRequestPolicy.isCodingRequest("how does the microphone lease work?"))
     }
@@ -225,9 +227,19 @@ class CodingProviderNetworkTest {
         assertEquals(CodingRequestPolicy.SelfCodingAction.STATUS, CodingRequestPolicy.selfCodingAction("self-upgrade status"))
         assertNull(CodingRequestPolicy.selfCodingAction("self upgrade?"))
         assertNull(CodingRequestPolicy.selfCodingAction("do not self upgrade"))
-        assertNull(CodingRequestPolicy.selfCodingAction("upgrade yourself"))
+        assertEquals(submit, CodingRequestPolicy.selfCodingAction("upgrade yourself"))
+        assertEquals(submit, CodingRequestPolicy.selfCodingAction("Hey FRIDAY, upgrade yourself!"))
+        assertEquals(submit, CodingRequestPolicy.selfCodingAction("నిన్ను నువ్వు అప్‌గ్రేడ్ చేసుకో"))
+        assertTrue(com.example.ai.SmartAiTaskRouter.requiresPriorityLocalRoute("upgrade yourself"))
+        assertNull(CodingRequestPolicy.selfCodingAction("upgrade yourself?"))
+        assertNull(CodingRequestPolicy.selfCodingAction("install the latest update"))
         assertNotNull(com.example.ai.JarvisCapabilityManifest.engineeringAnswer("Do you have self-upgrade?", "en-IN"))
-        assertNotNull(com.example.ai.JarvisCapabilityManifest.engineeringAnswer("Add feature", "en-IN"))
+        assertEquals(submit, CodingRequestPolicy.selfCodingAction("Add feature"))
+        assertTrue(CodingRequestPolicy.isUndescribedFeatureRequest("Add feature"))
+        assertNull(CodingRequestPolicy.featureProposalRequest("Add feature"))
+        assertNull(com.example.ai.JarvisCapabilityManifest.engineeringAnswer("Add feature", "en-IN"))
+        assertNotNull(com.example.ai.JarvisCapabilityManifest.engineeringAnswer("Can you add a feature?", "en-IN"))
+        assertFalse(CodingRequestPolicy.isUndescribedFeatureRequest("Add feature: offline calculator"))
         assertTrue(CodingRequestPolicy.GEMINI_CODING_PROHIBITED)
     }
 

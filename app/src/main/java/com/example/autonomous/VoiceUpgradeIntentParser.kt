@@ -9,7 +9,7 @@ enum class ReleaseVoiceAction {
 
 /**
  * Recognizes explicit voice commands to check or apply verified release updates (Section 15):
- * - "Hey JARVIS, upgrade yourself."
+ * - "Hey JARVIS, install the latest update."
  * - "Hey JARVIS, check for updates."
  * - "JARVIS, కొత్త version ఉందా?"
  */
@@ -24,7 +24,7 @@ object VoiceUpgradeIntentParser {
         RegexOption.IGNORE_CASE
     )
     private val UPGRADE_SELF = Regex(
-        "^(?:hey\\s+)?(?:jarvis(?:\\s+infinity)?[,:\\s]+)?(?:please\\s+)?(?:upgrade\\s+yourself|self[-\\s]?upgrade|update\\s+yourself|install\\s+(?:the\\s+)?(?:latest\\s+)?update)(?:\\s+please)?$",
+        "^(?:hey\\s+)?(?:jarvis(?:\\s+infinity)?[,:\\s]+)?(?:please\\s+)?(?:update\\s+yourself|install\\s+(?:the\\s+)?(?:latest\\s+)?update)(?:\\s+please)?$",
         RegexOption.IGNORE_CASE
     )
 
@@ -33,6 +33,8 @@ object VoiceUpgradeIntentParser {
         if (clean.isBlank() || clean.length > 300) return null
         val lower = clean.lowercase(Locale.ROOT)
         if (!com.example.ai.SmartActionPolicy.permits(lower)) return null
+        // Explicit engineering commands belong to CodingDispatchBridge, never the APK installer.
+        if (com.example.ai.CodingRequestPolicy.selfCodingAction(clean) != null) return null
         val command = com.example.voice.HandsFreeWakePolicy.commandAfterWake(lower)
             .replace(Regex("^(?:jarvis(?:\\s+infinity)?|friday|జార్విస్|ఫ్రైడే)[,:\\s]+", RegexOption.IGNORE_CASE), "")
             .trimEnd('.', '!', '?').trim()
