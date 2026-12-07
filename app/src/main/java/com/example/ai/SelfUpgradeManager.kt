@@ -84,7 +84,7 @@ object SelfUpgradeManager {
             "ఎలా", "సమస్య", "ప్రాబ్లమ్", "ఎన్ని", "వివరించు").any { q.contains(it) }
         return (own && read) || q in setOf("self code review", "self code audit", "self code reading",
             "సెల్ఫ్ కోడ్ రివ్యూ", "సెల్ఫ్ కోడ్ ఆడిట్", "నీ సోర్స్ చదువు", "read your own source code",
-            "detect your bugs", "detect issues in jarvis",
+            "detect your bugs", "detect bugs in your code", "detect issues in jarvis",
             "diagnose your bugs", "diagnose your runtime errors", "నీ సమస్యలు గుర్తించు", "నీ బగ్స్ గుర్తించు",
             "నీ ఎర్రర్స్ చెక్ చేసుకో", "నీ ప్రాబ్లమ్స్ చెక్ చేసుకో")
     }
