@@ -8,6 +8,17 @@ on:
       - elite-voice-parity-test
       - friday-ultimate-integration-398
   workflow_dispatch:
+    inputs:
+      verified_evolution_run:
+        description: 'Owner-authorized verified Evolution run ID (automatic publication only)'
+        required: false
+        default: ''
+        type: string
+      verified_commit:
+        description: 'Exact verified main commit (automatic publication only)'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -24,13 +35,70 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
     outputs:
       signed: ${{ steps.verify.outputs.signed }}
+      authorized_main: ${{ steps.authorization.outputs.authorized_main }}
     steps:
       - name: Checkout source
         uses: actions/checkout@v5
         with:
+          fetch-depth: 2
           persist-credentials: false
+      - name: Verify main release authorization
+        id: authorization
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVO_RUN: ${{ inputs.verified_evolution_run || '' }}
+          EVO_COMMIT: ${{ inputs.verified_commit || '' }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            [[ -z "$EVO_RUN" && -z "$EVO_COMMIT" ]]
+            exit 0
+          fi
+          if [[ "$GITHUB_ACTOR" == "$GITHUB_REPOSITORY_OWNER" && -z "$EVO_RUN" && -z "$EVO_COMMIT" ]]; then
+            echo 'authorized_main=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # A bot dispatch is not owner authorization by itself. Require the exact
+          # successful owner run and its verified publication receipt.
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$EVO_RUN" =~ ^[1-9][0-9]{0,19}$ && "$EVO_COMMIT" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$EVO_COMMIT" == "$GITHUB_SHA" && "$(git rev-parse HEAD)" == "$EVO_COMMIT" ]]
+          parent=$(git rev-parse HEAD^)
+          for attempt in {1..24}; do
+            gh api "repos/$GH_REPO/actions/runs/$EVO_RUN" > "$RUNNER_TEMP/evo-run.json"
+            if [[ "$(jq -r .status "$RUNNER_TEMP/evo-run.json")" == completed ]]; then break; fi
+            sleep 5
+          done
+          jq -e --arg owner "$GITHUB_REPOSITORY_OWNER" --arg parent "$parent" --arg repo "$GH_REPO" '
+            .status == "completed" and .conclusion == "success" and
+            .actor.login == $owner and .head_branch == "main" and
+            .head_repository.full_name == $repo and .head_sha == $parent and
+            (.event == "workflow_dispatch" or .event == "repository_dispatch") and
+            (.path | split("@")[0]) == ".github/workflows/autonomous-self-upgrade.yml"
+          ' "$RUNNER_TEMP/evo-run.json" > /dev/null
+          gh api "repos/$GH_REPO/actions/runs/$EVO_RUN/jobs?per_page=100" > "$RUNNER_TEMP/evo-jobs.json"
+          jq -e '([.jobs[] | select(.name == "verify" and .conclusion == "success")] | length) == 1 and
+                 ([.jobs[] | select(.name == "publish" and .conclusion == "success")] | length) == 1' "$RUNNER_TEMP/evo-jobs.json" > /dev/null
+          gh run download "$EVO_RUN" --repo "$GH_REPO" --name FRIDAY-reviewed-rollback --dir "$RUNNER_TEMP/evo-receipt"
+          python3 - <<'PYTHON'
+          import hashlib, json, os, subprocess
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"]) / "evo-receipt"
+          receipt = json.loads((root / "friday-rollback-receipt.json").read_text())
+          patch = json.loads((root / "friday-rollback.json").read_text())
+          changed = subprocess.check_output(["git", "diff", "--name-only", "HEAD^", "HEAD"], text=True).splitlines()
+          assert receipt["base_sha"] == os.environ["EVO_COMMIT"]
+          assert sorted(changed) == sorted(receipt["paths"])
+          assert isinstance(patch, list) and len(patch) == 1 and isinstance(patch[0], str)
+          assert hashlib.sha256(patch[0].encode()).hexdigest() == receipt["patch_sha256"]
+          PYTHON
+          echo 'authorized_main=true' >> "$GITHUB_OUTPUT"
       - name: Set up Java 17
         uses: actions/setup-java@v5
         with:
@@ -58,11 +126,13 @@ jobs:
           python3 -m unittest discover -s ci -p 'test_*.py'
       - name: Build APK
         shell: bash
+        env:
+          MAIN_AUTHORIZED: ${{ steps.authorization.outputs.authorized_main }}
         run: |
           set -euo pipefail
           mkdir -p out
           if [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/heads/v115-omega-brain ]]; then
-            if [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ]]; then
+            if [[ "$GITHUB_REF" == refs/heads/main && "$MAIN_AUTHORIZED" != true ]]; then
               echo "::error::Main release builds require the repository owner."
               exit 1
             fi
@@ -73,7 +143,7 @@ jobs:
             cp app/build/outputs/apk/debug/app-debug.apk out/JARVIS-V1000-DEBUG.apk
           fi
       - name: Sign release with persistent owner certificate
-        if: github.ref == 'refs/heads/v115-omega-brain' || (github.ref == 'refs/heads/main' && github.actor == github.repository_owner)
+        if: github.ref == 'refs/heads/v115-omega-brain' || (github.ref == 'refs/heads/main' && steps.authorization.outputs.authorized_main == 'true')
         shell: bash
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -117,7 +187,7 @@ jobs:
 
   publish:
     needs: build
-    if: needs.build.outputs.signed == 'true' && (github.ref == 'refs/heads/v115-omega-brain' || (github.ref == 'refs/heads/main' && github.actor == github.repository_owner))
+    if: needs.build.outputs.signed == 'true' && (github.ref == 'refs/heads/v115-omega-brain' || (github.ref == 'refs/heads/main' && needs.build.outputs.authorized_main == 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

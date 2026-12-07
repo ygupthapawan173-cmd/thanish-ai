@@ -143,8 +143,13 @@ object CodingDispatchPolicy {
         val jobs = snapshot.jobs.associateBy { it.name }
         val featureIntake = jobs["owner_feature_intake"]
         if (!readOnly && featureIntake != null && featureIntake.conclusion != "skipped") {
-            return if (featureIntake.status == "completed" && featureIntake.conclusion == "success")
-                CodingRunPhase.VERIFIED else CodingRunPhase.FAILED
+            if (featureIntake.conclusion != "success") return CodingRunPhase.FAILED
+            val required = listOf("propose", VERIFICATION_JOB, "verify", "publish")
+            if (required.none { jobs[it] != null }) return CodingRunPhase.UNKNOWN // old queue-only receipt
+            if (required.any { jobs[it]?.conclusion != "success" }) return CodingRunPhase.FAILED
+            val artifacts = snapshot.artifacts.filterNot { it.expired }.map { it.name }.toSet()
+            return if ((PATCH_ARTIFACTS + "FRIDAY-reviewed-rollback").all { it in artifacts })
+                CodingRunPhase.VERIFIED else CodingRunPhase.UNKNOWN
         }
         val propose = jobs["propose"] ?: return CodingRunPhase.UNKNOWN
         if (propose.conclusion != "success") return CodingRunPhase.FAILED
@@ -180,12 +185,14 @@ object CodingDispatchPolicy {
             CodingRunPhase.VERIFIED -> {
                 val artifacts = expectedArtifacts(readOnly).joinToString(", ")
                 if (!readOnly && snapshot.jobs.any { it.name == "owner_feature_intake" && it.status == "completed" && it.conclusion == "success" })
-                    "$base · feature queue receipt accepted · implementation pending on isolated runner"
+                    "$base · two source verification gates passed · verified main publication completed · signed APK build dispatched; installation not yet confirmed"
                 else if (readOnly) "$base · review artifact verified ($artifacts) · no code changed"
                 else "$base · compile + unit tests passed on ${snapshot.headSha.take(7)} · " +
                     "review artifact ready ($artifacts) · durable queue accepted · not installed on this device"
             }
-            CodingRunPhase.FAILED -> "$base · " + (failedJobDetail(snapshot) ?: "see GitHub run") + " · nothing applied"
+            CodingRunPhase.FAILED -> "$base · " + (failedJobDetail(snapshot) ?: "see GitHub run") +
+                if (snapshot.jobs.any { it.name == "publish" && it.conclusion != "skipped" })
+                    " · check publication status before retrying" else " · nothing applied"
             CodingRunPhase.CANCELLED -> "$base · run cancelled; no code applied"
             CodingRunPhase.UNKNOWN -> "$base · result unverified; open GitHub run"
             else -> "$base · still executing"

@@ -22,7 +22,7 @@ RESTRICTED_KEYWORDS = re.compile(
 )
 
 
-def reviewed_feature_sources(task: str, repo_root: Path) -> Dict[str, str]:
+def reviewed_feature_sources(task: str, repo_root: Path, *, automatic_paths: Optional[Set[str]] = None) -> Dict[str, str]:
     """Select named existing non-privileged sources for the owner-reviewed pipeline only."""
     root = repo_root.resolve()
     names = re.findall(r"(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*\.kt)\b", task)
@@ -33,6 +33,27 @@ def reviewed_feature_sources(task: str, repo_root: Path) -> Dict[str, str]:
     # Class names are also accepted; never infer authorization from model output.
     selected.update(rel for rel in REVIEWED_FEATURE_PATHS
                     if re.search(r"(?<![A-Za-z0-9_])" + re.escape(Path(rel).stem) + r"(?![A-Za-z0-9_])", task))
+    if automatic_paths is not None:
+        if not selected <= set(automatic_paths):
+            raise ValueError("Protected source requires separate reviewed publication")
+        if not selected:
+            lower = task.lower()
+            topics = (
+                (r"calculator|conversion|convert|unit|కాలిక్యులేటర్|కన్వర్షన్", {"OfflineUnitConverter.kt"}),
+                (r"finance|expense|gst|gold|emi|sip|ఫైనాన్స్|బంగారం|ఖర్చు", {"FinancialPulseEngine.kt"}),
+                (r"theme|color|colour|sapphire|amoled|థీమ్|కలర్|రంగు", {"JarvisColors.kt", "OmegaTheme.kt"}),
+                (r"orb|waveform|animation|visual|ఆర్బ్|వేవ్", {"SapphireMicOrb.kt", "ParticleRibbonWaveform.kt"}),
+                (r"render|frame rate|fps|రెండర్", {"RenderQuality.kt"}),
+                (r"settings search|సెట్టింగ్స్ సెర్చ్", {"SettingsSearchPolicy.kt"}),
+                (r"self[- ]?(?:coding|repair|upgrade|improvement)|repair yourself|upgrade yourself|fix your (?:own )?code|సెల్ఫ్|నీ కోడ్ ఫిక్స్|నిన్ను నువ్వు",
+                 {"FinancialPulseEngine.kt", "OfflineUnitConverter.kt"}),
+            )
+            for pattern, files in topics:
+                if re.search(pattern, lower):
+                    selected = {rel for rel in automatic_paths if Path(rel).name in files}
+                    break
+            if not selected:
+                raise ValueError("No supported automatic source target; describe an eligible feature or name its source file")
     if not selected:
         selected = {rel for rel in REPAIR_PATHS if Path(rel).name in
                     {"FinancialPulseEngine.kt", "OfflineUnitConverter.kt"}}

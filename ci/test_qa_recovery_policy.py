@@ -8,6 +8,35 @@ spec=importlib.util.spec_from_file_location("qa_recovery",pathlib.Path(__file__)
 m=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 class RecoveryPolicyTest(unittest.TestCase):
+    def test_owner_automatic_scope_is_independent_and_rejects_privileged_changes(self):
+        from tools.evo.future_intelligence import reviewed_feature_sources
+        self.assertTrue(m.REPAIR_FILES <= m.AUTOMATIC_FEATURE_PATHS < m.REVIEWED_FEATURE_PATHS)
+        for name in ("GeminiLiveDuplexEngine.kt", "PanduAiRepository.kt", "PhoneControlManager.kt",
+                     "PanduAccessibilityService.kt", "LocalCommandRouter.kt", "MicLease.kt"):
+            self.assertNotIn(name, {pathlib.Path(p).name for p in m.AUTOMATIC_FEATURE_PATHS})
+        old = "package com.example.ai\nfun value() = 1\n"
+        safe = old.replace("= 1", "= 2")
+        bad = old.replace("= 1", '= System.getenv("TOKEN")')
+        self.assertEqual(m.candidate_sources({"files": {m.REPAIR_FILE: safe}},
+                         {m.REPAIR_FILE: old}, m.AUTOMATIC_FEATURE_PATHS), {m.REPAIR_FILE: safe})
+        with self.assertRaises(ValueError):
+            m.candidate_sources({"files": {m.REPAIR_FILE: bad}},
+                                {m.REPAIR_FILE: old}, m.AUTOMATIC_FEATURE_PATHS)
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            rel = next(p for p in m.AUTOMATIC_FEATURE_PATHS if p.endswith("OfflineUnitConverter.kt"))
+            target = root / rel
+            target.parent.mkdir(parents=True)
+            target.write_text(old, encoding="utf-8")
+            self.assertEqual(reviewed_feature_sources("offline calculator improvement", root,
+                             automatic_paths=m.AUTOMATIC_FEATURE_PATHS), {rel: old})
+            with self.assertRaises(ValueError):
+                reviewed_feature_sources("Modify PanduAiRepository.kt", root,
+                                         automatic_paths=m.AUTOMATIC_FEATURE_PATHS)
+            with self.assertRaises(ValueError):
+                reviewed_feature_sources("unrecognized feature", root,
+                                         automatic_paths=m.AUTOMATIC_FEATURE_PATHS)
+
     def test_expanded_reviewed_scope_preserves_automatic_and_protected_paths(self):
         from tools.evo.repair_engine import REPAIR_PATHS, REVIEWED_FEATURE_PATHS
         from tools.evo.future_intelligence import reviewed_feature_sources

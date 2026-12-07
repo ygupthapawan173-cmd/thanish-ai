@@ -111,7 +111,7 @@ class CodingDispatchBridge(
                     persist(receipt, CodingRunPhase.SUBMITTED)
                     val detail = when {
                         task.startsWith(CodingDispatchPolicy.FEATURE_EXECUTE_PREFIX) ->
-                            "Feature execution requested; the isolated runner receives the task after owner intake succeeds."
+                            "Owner-authorized feature execution requested; bounded coding, two verification gates and verified main publication run in GitHub Actions."
                         readOnly -> "Read-only review requested."
                         else -> "Utility correction requested; preflight and queue intake are required."
                     }

@@ -46,10 +46,22 @@ class CodingDispatchPolicyTest {
 
     @Test fun featureIntakeReportsQueueAcceptanceNotImplementation() {
         val queued = snapshot(jobs = listOf("owner_feature_intake" to "success"), artifacts = emptyList())
-        assertEquals(CodingRunPhase.VERIFIED, CodingDispatchPolicy.phaseOf(queued, false))
-        assertTrue(CodingDispatchPolicy.summary(queued, false).contains("implementation pending"))
+        assertEquals(CodingRunPhase.UNKNOWN, CodingDispatchPolicy.phaseOf(queued, false))
+        assertTrue(CodingDispatchPolicy.summary(queued, false).contains("unverified"))
         assertEquals(CodingRunPhase.FAILED, CodingDispatchPolicy.phaseOf(
             queued.copy(jobs = listOf(com.example.autonomous.CodingJob("owner_feature_intake", "completed", "failure", null))), false))
+    }
+
+    @Test fun automaticFeatureNeedsBothTestsAndPublicationNotJustIntake() {
+        val jobs = listOf("owner_feature_intake" to "success", "propose" to "success",
+            "proposal_preflight" to "success", "verify" to "success", "publish" to "success")
+        val artifacts = listOf("FRIDAY-owner-review-candidate" to false,
+            "FRIDAY-proposal-preflight-report" to false, "FRIDAY-reviewed-rollback" to false)
+        val verified = snapshot(jobs = jobs, artifacts = artifacts)
+        assertEquals(CodingRunPhase.VERIFIED, CodingDispatchPolicy.phaseOf(verified, false))
+        assertTrue(CodingDispatchPolicy.summary(verified, false).contains("main publication completed"))
+        assertEquals(CodingRunPhase.FAILED, CodingDispatchPolicy.phaseOf(snapshot(jobs = jobs.dropLast(1), artifacts = artifacts), false))
+        assertEquals(CodingRunPhase.UNKNOWN, CodingDispatchPolicy.phaseOf(snapshot(jobs = jobs, artifacts = artifacts.dropLast(1)), false))
     }
 
     @Test fun skippedFeatureIntakeDoesNotInvalidateOrdinaryProposal() {

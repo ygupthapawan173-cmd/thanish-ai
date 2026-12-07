@@ -174,9 +174,9 @@ jobs:
           echo "Requested one unchanged-source infrastructure retry for run $FAILED_RUN." >> "$GITHUB_STEP_SUMMARY"
 
   propose:
-    needs: diagnose
+    needs: [diagnose, owner_feature_intake]
     if: >-
-      always() && !cancelled() && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && !startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') && inputs.caption_track == '' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v115-omega-brain' || github.ref == 'refs/heads/friday-ultimate-integration-398') && ((inputs.failed_run_id == '' && inputs.proposal_task != '') || (needs.diagnose.result == 'success' && needs.diagnose.outputs.proposal_task != ''))
+      always() && !cancelled() && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && (!startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') || needs.owner_feature_intake.result == 'success') && inputs.caption_track == '' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v115-omega-brain' || github.ref == 'refs/heads/friday-ultimate-integration-398') && ((inputs.failed_run_id == '' && inputs.proposal_task != '') || (needs.diagnose.result == 'success' && needs.diagnose.outputs.proposal_task != ''))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -208,6 +208,9 @@ jobs:
           inputs = event.get('inputs', {})
           task = (os.environ.get('DIAGNOSED_TASK') or inputs.get('proposal_task', '')).strip()
           review_spec = inputs.get('review_source', '').strip()
+          automatic = task.startswith('JARVIS_FEATURE_EXECUTE: ')
+          if automatic:
+              task = task.removeprefix('JARVIS_FEATURE_EXECUTE: ').strip()
           if (not task or len(task) > 16000 or json.loads(inputs.get('patches') or '[]') != []
                   or inputs.get('reviewed_base') or inputs.get('reviewed_patch_sha256')
                   or (review_spec and inputs.get('failed_run_id'))):
@@ -251,9 +254,10 @@ jobs:
           else:
               from tools.evo.future_intelligence import reviewed_feature_sources
               try:
-                  sources = reviewed_feature_sources(task, Path.cwd())
+                  sources = reviewed_feature_sources(task, Path.cwd(),
+                      automatic_paths=policy['AUTOMATIC_FEATURE_PATHS'] if automatic else None)
               except (ValueError, OSError, PermissionError):
-                  raise SystemExit('Source outside reviewed scope or exceeds size budget.') from None
+                  raise SystemExit('Source outside permitted scope, unsupported feature or exceeds size budget.') from None
               with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
                   output.write('reviewed_only=' + str(not set(sources) <= policy['REPAIR_FILES']).lower() + '\n')
               context = {'task': task, 'sources': sources}
@@ -313,7 +317,7 @@ jobs:
                   return subprocess.run(['git', 'apply', '--check', '--index', '-'],
                                         input=patch, text=True, capture_output=True, timeout=15).returncode == 0
               try:
-                  proposal = policy['refine_proposal'](sources, request_model, check_patch, models=model_queue, allowed_paths=policy['REVIEWED_FEATURE_PATHS'])
+                  proposal = policy['refine_proposal'](sources, request_model, check_patch, models=model_queue, allowed_paths=policy['AUTOMATIC_FEATURE_PATHS'] if automatic else policy['REVIEWED_FEATURE_PATHS'])
               except (ValueError, TypeError, subprocess.SubprocessError):
                   raise SystemExit('No acceptable bounded Kotlin proposal; no candidate published.') from None
           if review_spec:
@@ -339,7 +343,8 @@ jobs:
           receipt = {'base_sha': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
                      'patch_sha256': proposal['patch_sha256'], 'paths': proposal['paths'],
                      'attempts': proposal['attempts'], 'model': actual_model, 'provider_failures': failures,
-                     'verification': 'structural_only_owner_review_and_ci_required'}
+                     'verification': 'structural_only_ci_required',
+                     'owner_automatic': automatic}
           (root / 'friday-proposal-receipt.json').write_text(json.dumps(receipt, indent=2), encoding='utf-8')
           PYTHON
           if [[ -f "$RUNNER_TEMP/friday-candidate.diff" ]]; then
@@ -373,6 +378,9 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+    outputs:
+      verified_tree: ${{ steps.preflight.outputs.verified_tree }}
+      patch_sha256: ${{ steps.preflight.outputs.patch_sha256 }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -404,6 +412,7 @@ jobs:
         id: preflight
         env:
           BASE_SHA: ${{ needs.propose.outputs.base_sha }}
+          JARVIS_AUTOMATIC_SCOPE: ${{ startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') && '1' || '0' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -458,6 +467,8 @@ jobs:
             echo '::error::Candidate compile or unit tests failed; see bounded preflight report.'
             exit "$result"
           fi
+          echo "verified_tree=$expected_tree" >> "$GITHUB_OUTPUT"
+          echo "patch_sha256=$(sha256sum "$RUNNER_TEMP/friday-preflight/friday-candidate.diff" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v6
         if: always() && steps.preflight.outcome != 'skipped'
         with:
@@ -468,22 +479,19 @@ jobs:
 
   owner_feature_intake:
     if: >-
-      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') && inputs.review_source == '' && inputs.failed_run_id == '' && inputs.caption_track == '' && (inputs.patches == '' || inputs.patches == '[]')
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') && inputs.review_source == '' && inputs.failed_run_id == '' && inputs.caption_track == '' && inputs.reviewed_base == '' && inputs.reviewed_patch_sha256 == '' && (inputs.patches == '' || inputs.patches == '[]')
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
       contents: read
-      issues: write
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - name: Persist explicit feature execution request
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Authorize explicit owner task for same-run bounded execution
         run: |
           python3 - <<'PYTHON'
-          import hashlib, json, os, urllib.request
+          import json, os
           from pathlib import Path
           from tools.evo.future_intelligence import RESTRICTED_KEYWORDS
           from tools.evo.repair_engine import SECRET_LIKE
@@ -493,20 +501,12 @@ jobs:
           _, findings = sanitize_untrusted_text(task, max_chars=16000)
           if not task or len(task) > 16000 or findings or SECRET_LIKE.search(task) or RESTRICTED_KEYWORDS.search(task):
               raise SystemExit("Request outside permitted feature scope")
-          receipt = {"run_id": int(os.environ["GITHUB_RUN_ID"]), "task": task,
-                     "task_sha256": hashlib.sha256(task.encode()).hexdigest(), "mode": "feature_execute"}
-          url = "https://api.github.com/repos/" + os.environ["GITHUB_REPOSITORY"] + "/issues/26/comments"
-          request = urllib.request.Request(url, data=json.dumps({"body": "JARVIS_OWNER_QUEUE_V1\n" + json.dumps(receipt, ensure_ascii=False)}).encode(),
-              headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"], "Accept": "application/vnd.github+json",
-                       "Content-Type": "application/json", "X-GitHub-Api-Version": "2022-11-28"}, method="POST")
-          with urllib.request.urlopen(request, timeout=30) as response:
-              if response.status != 201:
-                  raise SystemExit("Queue receipt not persisted")
+          print("Owner task authorized for same-run proposal and verification; no duplicate daemon receipt.")
           PYTHON
 
   owner_queue_intake:
     needs: [propose, proposal_preflight]
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && inputs.proposal_task != '' && inputs.review_source == '' && inputs.failed_run_id == '' && inputs.caption_track == '' && needs.propose.result == 'success' && needs.proposal_preflight.result == 'success' && needs.propose.outputs.reviewed_only != 'true'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && inputs.proposal_task != '' && !startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') && inputs.review_source == '' && inputs.failed_run_id == '' && inputs.caption_track == '' && needs.propose.result == 'success' && needs.proposal_preflight.result == 'success' && needs.propose.outputs.reviewed_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
@@ -638,7 +638,9 @@ jobs:
           if-no-files-found: error
 
   verify:
-    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v115-omega-brain' || github.ref == 'refs/heads/friday-ultimate-integration-398') && (github.event_name == 'repository_dispatch' || (github.event_name == 'workflow_dispatch' && inputs.failed_run_id == '' && inputs.proposal_task == '' && inputs.review_source == '' && inputs.caption_track == ''))
+    needs: [propose, proposal_preflight]
+    if: >-
+      always() && !cancelled() && ((github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') && inputs.review_source == '' && needs.propose.result == 'success' && needs.proposal_preflight.result == 'success') || ((github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v115-omega-brain' || github.ref == 'refs/heads/friday-ultimate-integration-398') && (github.event_name == 'repository_dispatch' || (github.event_name == 'workflow_dispatch' && inputs.failed_run_id == '' && inputs.proposal_task == '' && inputs.review_source == '' && inputs.caption_track == ''))))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -647,15 +649,22 @@ jobs:
       base: ${{ steps.base.outputs.sha }}
       selected: ${{ steps.verify.outputs.selected }}
       verified_tree: ${{ steps.verify.outputs.verified_tree }}
+      patch_sha256: ${{ steps.base.outputs.patch_sha256 }}
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - uses: actions/download-artifact@v7
+        if: startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ')
+        with:
+          name: FRIDAY-owner-review-candidate
+          path: ${{ runner.temp }}/evo-auto
       - id: base
         env:
-          REVIEWED_BASE: ${{ inputs.reviewed_base || github.event.client_payload.reviewed_base || '' }}
-          REVIEWED_PATCH_SHA256: ${{ inputs.reviewed_patch_sha256 || github.event.client_payload.reviewed_patch_sha256 || '' }}
+          AUTO_EXECUTE: ${{ startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') }}
+          REVIEWED_BASE: ${{ startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') && needs.propose.outputs.base_sha || inputs.reviewed_base || github.event.client_payload.reviewed_base || '' }}
+          REVIEWED_PATCH_SHA256: ${{ startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') && needs.proposal_preflight.outputs.patch_sha256 || inputs.reviewed_patch_sha256 || github.event.client_payload.reviewed_patch_sha256 || '' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -671,6 +680,12 @@ jobs:
           digest = os.environ.get('REVIEWED_PATCH_SHA256', '')
           event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
           raw = event.get('inputs', {}).get('patches') or event.get('client_payload', {}).get('patches') or []
+          if os.environ['AUTO_EXECUTE'] == 'true':
+              root = Path(os.environ['RUNNER_TEMP']) / 'evo-auto'
+              receipt = json.loads((root / 'friday-proposal-receipt.json').read_text())
+              if receipt.get('owner_automatic') is not True or receipt.get('base_sha') != base or receipt.get('patch_sha256') != digest:
+                  raise SystemExit('Automatic proposal receipt does not match verified preflight')
+              raw = (root / 'friday-candidate.json').read_text()
           patches = json.loads(raw) if isinstance(raw, str) else raw
           if patches == [] and not base and not digest:
               raise SystemExit(0)  # baseline QA only
@@ -678,6 +693,7 @@ jobs:
               raise SystemExit('One owner-reviewed patch and matching source/patch receipt required; no patch applied.')
           PYTHON
           echo "sha=$actual" >> "$GITHUB_OUTPUT"
+          echo "patch_sha256=$REVIEWED_PATCH_SHA256" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -699,6 +715,9 @@ jobs:
         id: verify
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}
+          AUTO_EXECUTE: ${{ startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') }}
+          JARVIS_AUTOMATIC_SCOPE: ${{ startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') && '1' || '0' }}
+          PREFLIGHT_TREE: ${{ needs.proposal_preflight.outputs.verified_tree }}
         shell: bash
         run: |
           set -euo pipefail
@@ -709,6 +728,8 @@ jobs:
           from pathlib import Path
           event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
           raw = event.get("inputs", {}).get("patches") or event.get("client_payload", {}).get("patches") or []
+          if os.environ["AUTO_EXECUTE"] == "true":
+              raw = (Path(os.environ["RUNNER_TEMP"]) / "evo-auto" / "friday-candidate.json").read_text()
           patches = json.loads(raw) if isinstance(raw, str) else raw
           if not isinstance(patches, list) or len(patches) > 1 or any(not isinstance(p, str) or not p.strip() or len(p.encode()) > 500000 for p in patches):
               raise SystemExit("Expected at most one reviewed diff string, 30 KB")
@@ -728,6 +749,9 @@ jobs:
             JARVIS_VALIDATE_STAGED=1 JARVIS_REVIEWED_SCOPE=1 python3 -I "$RUNNER_TEMP/trusted-repair-policy.py"
           fi
           expected_tree=$(git write-tree)
+          if [[ "$AUTO_EXECUTE" == "true" ]]; then
+            [[ "$PREFLIGHT_TREE" =~ ^[a-f0-9]{40}$ && "$expected_tree" == "$PREFLIGHT_TREE" ]]
+          fi
           # A deterministic source failure requires a new reviewed proposal, not repeated identical builds.
           python3 ci/check-v113-master-source.py
           python3 ci/check-level6-sql.py
@@ -754,13 +778,20 @@ jobs:
         with:
           ref: ${{ github.ref_name }}
           persist-credentials: false
+      - uses: actions/download-artifact@v7
+        if: startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ')
+        with:
+          name: FRIDAY-owner-review-candidate
+          path: ${{ runner.temp }}/evo-auto
       - name: Reconstruct verified candidate and enforce immutable core
         env:
+          AUTO_EXECUTE: ${{ startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') }}
+          JARVIS_AUTOMATIC_SCOPE: ${{ startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') && '1' || '0' }}
           BASE_SHA: ${{ needs.verify.outputs.base }}
           SELECTED: ${{ needs.verify.outputs.selected }}
           VERIFIED_TREE: ${{ needs.verify.outputs.verified_tree }}
-          REVIEWED_BASE: ${{ inputs.reviewed_base || github.event.client_payload.reviewed_base || '' }}
-          REVIEWED_PATCH_SHA256: ${{ inputs.reviewed_patch_sha256 || github.event.client_payload.reviewed_patch_sha256 || '' }}
+          REVIEWED_BASE: ${{ needs.verify.outputs.base }}
+          REVIEWED_PATCH_SHA256: ${{ needs.verify.outputs.patch_sha256 }}
         shell: bash
         run: |
           set -euo pipefail
@@ -770,6 +801,8 @@ jobs:
           from pathlib import Path
           event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
           raw = event.get("inputs", {}).get("patches") or event.get("client_payload", {}).get("patches") or []
+          if os.environ["AUTO_EXECUTE"] == "true":
+              raw = (Path(os.environ["RUNNER_TEMP"]) / "evo-auto" / "friday-candidate.json").read_text()
           patches = json.loads(raw) if isinstance(raw, str) else raw
           selected = int(os.environ["SELECTED"])
           assert isinstance(patches, list) and selected == 1 and len(patches) == 1
@@ -834,7 +867,11 @@ jobs:
           echo "Verified source committed to $TARGET_BRANCH at $(git rev-parse HEAD)." >> "$GITHUB_STEP_SUMMARY"
           # Token-authenticated pushes do not trigger ordinary push workflows.
           # The isolated FRIDAY branch produces QA APK artifacts only, never signed releases.
-          if ! gh workflow run build-apk.yml --ref "$TARGET_BRANCH"; then
+          dispatch_args=()
+          if [[ "$TARGET_BRANCH" == main ]]; then
+            dispatch_args=(-f "verified_evolution_run=$GITHUB_RUN_ID" -f "verified_commit=$(git rev-parse HEAD)")
+          fi
+          if ! gh workflow run build-apk.yml --ref "$TARGET_BRANCH" "${dispatch_args[@]}"; then
             echo "::error::Source was committed, but APK dispatch failed. Run build-apk.yml manually on the same branch; do not reapply the patch."
             exit 1
           fi

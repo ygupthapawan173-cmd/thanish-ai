@@ -44,6 +44,21 @@ REVIEWED_FEATURE_PATHS = frozenset({
     "app/src/main/java/com/example/ai/GeminiLiveDuplexEngine.kt",
 })
 
+# Owner-authorized unattended execution remains limited to existing non-privileged
+# modules. The broader reviewed scope is NOT an unattended publication allowlist.
+AUTOMATIC_FEATURE_PATHS = frozenset(path for path in REVIEWED_FEATURE_PATHS if pathlib.Path(path).name in {
+    "FinancialPulseEngine.kt", "OfflineUnitConverter.kt", "MasterIntelligenceCore.kt",
+    "RenderQuality.kt", "SettingsSearchPolicy.kt", "GyroscopeParallax.kt",
+    "ParticleRibbonWaveform.kt", "RenderQualityProvider.kt", "SapphireMicOrb.kt",
+    "JarvisColors.kt", "OmegaTheme.kt",
+})
+AUTOMATIC_UNSAFE_ADDITION = re.compile(
+    r"(?i)(?:\b(?:java\.io|java\.net|java\.nio|kotlin\.io|okhttp3|android\.content|"
+    r"android\.permission|com\.example\.(?:security|autonomous)|Runtime\.getRuntime|ProcessBuilder|"
+    r"Class\.forName|javaClass|System\.getenv|System\.getProperty|reflect|loadLibrary|"
+    r"exec\s*\(|File\s*\(|URL\s*\(|Socket\s*\(|getSystemService\s*\(|@Ignore)\b)"
+)
+
 def checked_paths(paths, allowed_paths=REPAIR_FILES):
     return bool(paths) and len(paths) == len(set(paths)) and set(paths) <= set(allowed_paths)
 
@@ -83,6 +98,11 @@ def candidate_sources(value, sources, allowed_paths=REPAIR_FILES):
             raise ValueError("Sensitive source")
         if re.findall(r"(?m)^\s*import\s+.*$", old) != re.findall(r"(?m)^\s*import\s+.*$", code):
             raise ValueError("Import changes require manual repair")
+        if allowed_paths == AUTOMATIC_FEATURE_PATHS:
+            added = "\n".join(line[2:] for line in difflib.ndiff(old.splitlines(), code.splitlines())
+                              if line.startswith("+ "))
+            if AUTOMATIC_UNSAFE_ADDITION.search(added):
+                raise ValueError("Automatic candidate introduces a privileged or unsafe operation")
         code = code.rstrip() + "\n"
         if code != old:
             result[path] = code
@@ -420,7 +440,10 @@ def main():
     with open(os.environ["GITHUB_OUTPUT"],"a") as f: f.write("action="+action+"\n")
 if __name__=="__main__":
     if os.environ.get("JARVIS_VALIDATE_STAGED") == "1":
-        validate_staged(REVIEWED_FEATURE_PATHS if os.environ.get("JARVIS_REVIEWED_SCOPE") == "1" else REPAIR_FILES)
+        scope = (AUTOMATIC_FEATURE_PATHS if os.environ.get("JARVIS_AUTOMATIC_SCOPE") == "1"
+                 else REVIEWED_FEATURE_PATHS if os.environ.get("JARVIS_REVIEWED_SCOPE") == "1"
+                 else REPAIR_FILES)
+        validate_staged(scope)
     elif os.environ.get("JARVIS_DIAGNOSE_RUN_ID"):
         diagnose_run()
     else:
