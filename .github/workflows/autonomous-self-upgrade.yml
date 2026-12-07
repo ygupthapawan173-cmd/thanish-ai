@@ -412,7 +412,7 @@ jobs:
         id: preflight
         env:
           BASE_SHA: ${{ needs.propose.outputs.base_sha }}
-          JARVIS_AUTOMATIC_SCOPE: ${{ startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') && '1' || '0' }}
+          JARVIS_AUTOMATIC_SCOPE: "${{ startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') && '1' || '0' }}"
         shell: bash
         run: |
           set -euo pipefail
@@ -506,7 +506,7 @@ jobs:
 
   owner_queue_intake:
     needs: [propose, proposal_preflight]
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && inputs.proposal_task != '' && !startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') && inputs.review_source == '' && inputs.failed_run_id == '' && inputs.caption_track == '' && needs.propose.result == 'success' && needs.proposal_preflight.result == 'success' && needs.propose.outputs.reviewed_only != 'true'
+    if: "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && inputs.proposal_task != '' && !startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') && inputs.review_source == '' && inputs.failed_run_id == '' && inputs.caption_track == '' && needs.propose.result == 'success' && needs.proposal_preflight.result == 'success' && needs.propose.outputs.reviewed_only != 'true'"
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
@@ -656,15 +656,15 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/download-artifact@v7
-        if: startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ')
+        if: "startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ')"
         with:
           name: FRIDAY-owner-review-candidate
           path: ${{ runner.temp }}/evo-auto
       - id: base
         env:
-          AUTO_EXECUTE: ${{ startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') }}
-          REVIEWED_BASE: ${{ startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') && needs.propose.outputs.base_sha || inputs.reviewed_base || github.event.client_payload.reviewed_base || '' }}
-          REVIEWED_PATCH_SHA256: ${{ startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') && needs.proposal_preflight.outputs.patch_sha256 || inputs.reviewed_patch_sha256 || github.event.client_payload.reviewed_patch_sha256 || '' }}
+          AUTO_EXECUTE: "${{ startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') }}"
+          REVIEWED_BASE: "${{ startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') && needs.propose.outputs.base_sha || inputs.reviewed_base || github.event.client_payload.reviewed_base || '' }}"
+          REVIEWED_PATCH_SHA256: "${{ startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') && needs.proposal_preflight.outputs.patch_sha256 || inputs.reviewed_patch_sha256 || github.event.client_payload.reviewed_patch_sha256 || '' }}"
         shell: bash
         run: |
           set -euo pipefail
@@ -715,8 +715,8 @@ jobs:
         id: verify
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}
-          AUTO_EXECUTE: ${{ startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') }}
-          JARVIS_AUTOMATIC_SCOPE: ${{ startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') && '1' || '0' }}
+          AUTO_EXECUTE: "${{ startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') }}"
+          JARVIS_AUTOMATIC_SCOPE: "${{ startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') && '1' || '0' }}"
           PREFLIGHT_TREE: ${{ needs.proposal_preflight.outputs.verified_tree }}
         shell: bash
         run: |
@@ -779,14 +779,14 @@ jobs:
           ref: ${{ github.ref_name }}
           persist-credentials: false
       - uses: actions/download-artifact@v7
-        if: startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ')
+        if: "startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ')"
         with:
           name: FRIDAY-owner-review-candidate
           path: ${{ runner.temp }}/evo-auto
       - name: Reconstruct verified candidate and enforce immutable core
         env:
-          AUTO_EXECUTE: ${{ startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') }}
-          JARVIS_AUTOMATIC_SCOPE: ${{ startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') && '1' || '0' }}
+          AUTO_EXECUTE: "${{ startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') }}"
+          JARVIS_AUTOMATIC_SCOPE: "${{ startsWith(inputs.proposal_task, 'JARVIS_FEATURE_EXECUTE: ') && '1' || '0' }}"
           BASE_SHA: ${{ needs.verify.outputs.base }}
           SELECTED: ${{ needs.verify.outputs.selected }}
           VERIFIED_TREE: ${{ needs.verify.outputs.verified_tree }}
