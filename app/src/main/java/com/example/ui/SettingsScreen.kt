@@ -678,7 +678,7 @@ private fun CodingNetworkSection() {
             }
         }
         Text(
-            "OpenCode CLI: keyless cloud engine; live availability is verified by the GitHub runner.",
+            "Kilo, NVIDIA NIM and AIHubMix: cloud availability is verified by the GitHub runner.",
             color = OmegaColors.MutedSlate, fontSize = 11.sp
         )
         Text("Local keys are Keystore-encrypted and never logged. Cloud coding uses repository Actions secrets; local keys are not uploaded. Only proven-free models are eligible; paid fallback is disabled.",

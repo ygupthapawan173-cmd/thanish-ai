@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Independent source/security gate for the OMEGA singularity integration batch.
 
-Verifies only what can be proven from the repository: the four audited
+Verifies only what can be proven from the repository: the three audited
 providers exist in both registries, Gemini is unreachable from the coding path,
 protected voice components are untouched by this batch, credentials are
 Keystore-encrypted, no secret is committed, paid fallback is disabled, and the
@@ -41,7 +41,7 @@ CONTINUITY_TEST = "app/src/test/java/com/example/VoiceLockContinuityTest.kt"
 CONTINUITY_MAX_ADDED_LINES = 60
 CONTINUITY_GUARD_TOKENS = ("cloudAudioConsentGranted", "micPrivacyMuted", "lockedVoiceConversationEnabled")
 
-REQUIRED_SLUGS = {"kilo", "nvidia_nim", "aihubmix", "opencode_zen"}
+REQUIRED_SLUGS = {"kilo", "nvidia_nim", "aihubmix"}
 
 
 CODING_MODULES = ("tools/evo/repair_engine.py", "tools/evo/future_intelligence.py")
@@ -165,8 +165,8 @@ def check_providers(root: Path, report: Report) -> None:
     report.check("automated_provider_set",
                  automated == REQUIRED_SLUGS,
                  ", ".join(sorted(automated)))
-    report.check("four_automated_engines", len(coding_network.PROVIDERS) == 4 and all(p.automated for p in coding_network.PROVIDERS),
-                 "4 audited cloud engines")
+    report.check("three_automated_engines", len(coding_network.PROVIDERS) == 3 and all(p.automated for p in coding_network.PROVIDERS),
+                 "3 audited cloud engines")
 
     kotlin = read(root, "app/src/main/java/com/example/ai/CodingProviderCatalog.kt")
     kotlin_slugs = set(re.findall(r'slug = "([a-z0-9_]+)"', kotlin))

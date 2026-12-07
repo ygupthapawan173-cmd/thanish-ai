@@ -17,9 +17,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
-import subprocess
-import tempfile
 import sys
 import time
 import urllib.error
@@ -57,7 +54,6 @@ class CatalogFormatError(ValueError):
 
 class AccessMode:
     OPENAI_COMPATIBLE = "openai_compatible"
-    CLI = "cli"
     MANUAL_ONLY = "manual_only"
 
 
@@ -83,21 +79,14 @@ class FreeProvider:
 
     @property
     def automated(self) -> bool:
-        return self.access in (AccessMode.OPENAI_COMPATIBLE, AccessMode.CLI)
+        return self.access == AccessMode.OPENAI_COMPATIBLE
 
     @property
     def requires_key(self) -> bool:
         return self.automated and not self.keyless
 
 
-# Official free model IDs. An environment allowlist cannot widen CLI eligibility.
-OPENCODE_FREE_MODELS = (
-    "opencode/deepseek-v4.1-flash-free",
-    "opencode/mimo-v2.6-flash-free",
-    "opencode/nemotron-3.5-lightning-free",
-)
-
-# The four audited cloud engines. "documented" means the official documentation
+# The three audited cloud engines. "documented" means the official documentation
 # publishes an automation interface; it is not a claim that a free quota exists.
 PROVIDERS: Tuple[FreeProvider, ...] = (
     FreeProvider(
@@ -132,15 +121,7 @@ PROVIDERS: Tuple[FreeProvider, ...] = (
         docs_url="https://docs.aihubmix.com/en/api/reference/openai-compatible/create-a-chat-completion",
         note="Pay-per-use gateway: blocked unless a model is explicitly allowlisted as free.",
     ),
-    FreeProvider(
-        slug="opencode_zen",
-        name="OpenCode CLI",
-        access=AccessMode.CLI,
-        support=SupportLevel.DOCUMENTED,
-        docs_url="https://opencode.ai/docs/cli/commands",
-        keyless=True,
-        note="Official keyless CLI; only the pinned free model IDs are eligible.",
-    ),
+
 )
 
 PROVIDERS_BY_SLUG: Dict[str, FreeProvider] = {p.slug: p for p in PROVIDERS}
@@ -201,8 +182,6 @@ def is_free_model(provider: FreeProvider, model: str, allowlist: Optional[Dict[s
     """A model is eligible only when its free status is provable, never guessed."""
     if not provider.automated or is_forbidden_model(model):
         return False
-    if provider.access == AccessMode.CLI:
-        return model in OPENCODE_FREE_MODELS
     allow = (allowlist if allowlist is not None else allowlisted_free_models()).get(provider.slug, [])
     if model in allow:
         return True
@@ -561,8 +540,6 @@ class CodingNetwork:
 
     # -- model catalogue -------------------------------------------------
     def models(self, provider: FreeProvider) -> List[str]:
-        if provider.access == AccessMode.CLI:
-            return list(OPENCODE_FREE_MODELS) if shutil.which("opencode") else []
         stored = self._models.get(provider.slug, [])
         if isinstance(stored, list):
             return [m for m in stored if isinstance(m, str) and not is_forbidden_model(m)]
@@ -580,8 +557,6 @@ class CodingNetwork:
         """Fetch /models over the provider's documented interface."""
         if not provider.automated:
             raise CodingDisabled(f"{provider.name} is manual-only; no API discovery is permitted.")
-        if provider.access == AccessMode.CLI:
-            return self.models(provider)
         key = self.credential(provider)
         if not key and not provider.keyless:
             raise CodingBlocked(f"{provider.auth_env} is not configured for {provider.name}.")
@@ -642,7 +617,7 @@ class CodingNetwork:
             if not models:
                 continue
             ranked.append((self.health.score(provider, now), provider, models))
-        ranked.sort(key=lambda item: (item[1].access == AccessMode.CLI, item[0]), reverse=True)
+        ranked.sort(key=lambda item: item[0], reverse=True)
         return [(provider, models) for _score, provider, models in ranked]
 
     def discover_missing_models(self) -> None:
@@ -742,8 +717,6 @@ class CodingNetwork:
         temperature: float,
         max_output_tokens: int,
     ) -> CodingResponse:
-        if provider.access == AccessMode.CLI:
-            return self._call_opencode(provider, model, system_instruction, user_prompt)
         headers = self._authorization_headers(provider)
         payload = {
             "model": model,
@@ -792,103 +765,6 @@ class CodingNetwork:
             prompt_tokens=int(usage.get("prompt_tokens", 0) or 0),
             candidate_tokens=int(usage.get("completion_tokens", 0) or 0),
         )
-
-    def _call_opencode(
-        self, provider: FreeProvider, model: str, system_instruction: str, user_prompt: str
-    ) -> CodingResponse:
-        # The CLI generates inert text; existing review and CI are the only
-        # way to modify or publish repository files.
-        executable = shutil.which("opencode")
-        if not executable:
-            raise OSError("OpenCode CLI is not installed")
-        if model not in OPENCODE_FREE_MODELS:
-            raise ValueError("provider model is not on the CLI free list")
-        prompt = system_instruction + "\n\n" + user_prompt
-        if len(prompt.encode("utf-8")) > 100_000:
-            raise ValueError("provider request exceeds CLI input limit")
-        started = time.monotonic()
-        with tempfile.TemporaryDirectory(prefix="evo-cli-") as directory:
-            root = Path(directory)
-            home = root / "home"
-            home.mkdir()
-            project = root / "project"
-            project.mkdir()
-            # Explicit deny rules remain in force even with --auto.
-            # Fresh project and home; never inherit runner credentials.
-            config = {
-                "model": model,
-                "agents": {"title": {"model": model}},
-                "permissions": [{"action": "*", "resource": "*", "effect": "deny"}],
-                "policies": [
-                    {"action": "provider.use", "resource": "*", "effect": "deny"},
-                    {"action": "provider.use", "resource": "opencode", "effect": "allow"},
-                    {"action": "tool.use", "resource": "*", "effect": "deny"},
-                ],
-            }
-            global_config = home / "config" / "opencode"
-            global_config.mkdir(parents=True)
-            (global_config / "opencode.json").write_text(json.dumps({"update": "disable"}), encoding="utf-8")
-            (project / "opencode.json").write_text(json.dumps(config), encoding="utf-8")
-            env = {k: os.environ[k] for k in ("PATH", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR")
-                   if k in os.environ}
-            env.update({"HOME": str(home), "XDG_CONFIG_HOME": str(home / "config"),
-                        "XDG_DATA_HOME": str(home / "data"), "XDG_CACHE_HOME": str(home / "cache"),
-                        "XDG_STATE_HOME": str(home / "state"), "CI": "true", "NO_COLOR": "1",
-                        "OPENCODE_DISABLE_AUTOUPDATE": "1"})
-            try:
-                result = subprocess.run(
-                    [executable, "run", "--standalone", "--auto", "--format", "json",
-                     "--model", model, "Coding request:\n" + prompt],
-                    cwd=project, env=env, stdin=subprocess.DEVNULL,
-                    capture_output=True, text=True, encoding="utf-8", errors="replace",
-                    timeout=max(30, min(self.timeout_sec, 90)), check=False,
-                )
-            except subprocess.TimeoutExpired:
-                raise TimeoutError("OpenCode CLI timed out") from None
-        # Never print raw CLI output: it may contain code or diagnostics.
-        if result.returncode != 0:
-            diagnostic = (result.stderr or "") + "\n" + result.stdout
-            raise ValueError(self._opencode_failure(diagnostic, result.returncode))
-        if len(result.stdout) > 2_000_000:
-            raise ValueError("provider CLI response exceeded limit")
-        parts = []
-        for line in result.stdout.splitlines():
-            try:
-                event = json.loads(line)
-            except ValueError:
-                continue
-            if not isinstance(event, dict):
-                continue
-            if event.get("type") == "error":
-                raise ValueError(self._opencode_failure(json.dumps(event), 0))
-            if event.get("type") == "text":
-                part = event.get("part")
-                content = part.get("text") if isinstance(part, dict) else event.get("text")
-                if isinstance(content, str):
-                    parts.append(content)
-        content = "\n".join(parts).strip()
-        if not content:
-            raise ValueError("provider CLI returned no final text")
-        return CodingResponse(provider=provider.slug, model_used=model, text=content,
-                              latency_ms=round((time.monotonic() - started) * 1000.0, 2))
-
-    @staticmethod
-    def _opencode_failure(diagnostic: str, exit_code: int) -> str:
-        # Report only fixed classifications, never CLI text, keys or prompts.
-        text = diagnostic.lower()
-        if re.search(r"\b429\b|rate.limit|too many requests|quota exceeded", text):
-            return "provider CLI rate limited"
-        if re.search(r"\b401\b|\b403\b|unauthorized|forbidden|authentication|sign.in|not logged in|credential", text):
-            return "provider CLI authentication or access rejected"
-        if re.search(r"model.{0,40}(unavailable|not found|unknown)|unknown model|modelnotfound", text):
-            return "provider CLI model unavailable"
-        if re.search(r"config.{0,60}(invalid|error|schema)|invalid.{0,40}config|unrecognized key", text):
-            return "provider CLI configuration rejected"
-        if re.search(r"unknown (option|argument)|unexpected argument|unrecognized (option|argument)", text):
-            return "provider CLI arguments rejected"
-        if re.search(r"postinstall|binary.{0,40}(missing|not found)|cannot find module|enoent", text):
-            return "provider CLI installation incomplete"
-        return f"provider CLI execution failed (exit {exit_code})"
 
     # -- diagnostics -----------------------------------------------------
     def probe(self, provider: FreeProvider, coding_check=None) -> Dict[str, object]:
@@ -1025,7 +901,7 @@ def main() -> None:
         parser.error("pass --status, --discover PROVIDER, --probe PROVIDER or --probe-all")
 
     network = CodingNetwork(Path(args.state_dir) if args.state_dir else None,
-                            timeout_sec=20 if args.probe or args.probe_all else 90)
+                            timeout_sec=45 if args.coding_e2e else (20 if args.probe or args.probe_all else 90))
     if args.status:
         print(json.dumps(network.status(), indent=2))
         return

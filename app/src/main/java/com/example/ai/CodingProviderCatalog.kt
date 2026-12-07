@@ -7,7 +7,7 @@ package com.example.ai
  * key-free status without embedding credentials or provider secrets. Gemini is
  * absent by design: it stays reserved for the conversation/voice pipeline.
  */
-enum class CodingAccess { OPENAI_COMPATIBLE, CLI, MANUAL_ONLY }
+enum class CodingAccess { OPENAI_COMPATIBLE, MANUAL_ONLY }
 
 enum class CodingSupport { DOCUMENTED, UNVERIFIED, MANUAL_ONLY }
 
@@ -23,7 +23,7 @@ data class CodingProvider(
     val freeModelSuffixes: List<String> = emptyList(),
     val note: String = ""
 ) {
-    val automated: Boolean get() = access == CodingAccess.OPENAI_COMPATIBLE || access == CodingAccess.CLI
+    val automated: Boolean get() = access == CodingAccess.OPENAI_COMPATIBLE
     val requiresKey: Boolean get() = automated && !keyless
     val supportsKeySlot: Boolean get() = automated && authEnv.isNotBlank()
 }
@@ -52,12 +52,7 @@ object CodingProviderCatalog {
             docsUrl = "https://docs.aihubmix.com/en/api/reference/openai-compatible/create-a-chat-completion",
             note = "Pay-per-use gateway: blocked unless a model is explicitly allowlisted as free."
         ),
-        CodingProvider(
-            slug = "opencode_zen", name = "OpenCode CLI",
-            access = CodingAccess.CLI, support = CodingSupport.DOCUMENTED,
-            docsUrl = "https://opencode.ai/docs/cli/commands", keyless = true,
-            note = "Keyless cloud CLI; only explicit free models; verified by GitHub runner."
-        )
+
     )
 
     val automated: List<CodingProvider> = all.filter { it.automated }
@@ -85,11 +80,6 @@ object CodingProviderPolicy {
         allowlist: Map<String, Set<String>> = emptyMap()
     ): Boolean {
         if (!provider.automated || model.isBlank() || isForbiddenModel(model)) return false
-        if (provider.access == CodingAccess.CLI) return model in setOf(
-            "opencode/deepseek-v4.1-flash-free",
-            "opencode/mimo-v2.6-flash-free",
-            "opencode/nemotron-3.5-lightning-free"
-        )
         if (allowlist[provider.slug]?.contains(model) == true) return true
         return provider.freeModelSuffixes.any { model.endsWith(it) }
     }

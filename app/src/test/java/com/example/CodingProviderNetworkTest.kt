@@ -15,9 +15,9 @@ import org.junit.Test
 class CodingProviderNetworkTest {
 
     @Test
-    fun `four cloud engines are registered once`() {
-        assertEquals(4, CodingProviderCatalog.all.size)
-        assertEquals(setOf("kilo", "nvidia_nim", "aihubmix", "opencode_zen"), CodingProviderCatalog.all.map { it.slug }.toSet())
+    fun `three cloud engines are registered once`() {
+        assertEquals(3, CodingProviderCatalog.all.size)
+        assertEquals(setOf("kilo", "nvidia_nim", "aihubmix"), CodingProviderCatalog.all.map { it.slug }.toSet())
         assertEquals(CodingProviderCatalog.all, CodingProviderCatalog.automated)
         assertTrue(CodingProviderCatalog.all.all { it.support == CodingSupport.DOCUMENTED })
         assertTrue(CodingProviderCatalog.manualOnly.isEmpty())
@@ -58,13 +58,11 @@ class CodingProviderNetworkTest {
     }
 
     @Test
-    fun `opencode uses keyless CLI and only pinned free models`() {
-        val cli = CodingProviderCatalog.bySlug("opencode_zen")!!
-        assertEquals(CodingAccess.CLI, cli.access)
-        assertFalse(cli.requiresKey)
-        assertFalse(cli.supportsKeySlot)
-        assertTrue(CodingProviderPolicy.isFreeModel(cli, "opencode/deepseek-v4.1-flash-free"))
-        assertFalse(CodingProviderPolicy.isFreeModel(cli, "opencode/paid", mapOf(cli.slug to setOf("opencode/paid"))))
+    fun `nvidia prototype requires explicit free allowlist`() {
+        val nim = CodingProviderCatalog.bySlug("nvidia_nim")!!
+        val model = "z-ai/glm-5.3-flash"
+        assertFalse(CodingProviderPolicy.isFreeModel(nim, model))
+        assertTrue(CodingProviderPolicy.isFreeModel(nim, model, mapOf(nim.slug to setOf(model))))
     }
 
     @Test

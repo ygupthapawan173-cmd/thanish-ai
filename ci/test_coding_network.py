@@ -31,7 +31,6 @@ from tools.evo.coding_network import (
 KILO = PROVIDERS_BY_SLUG["kilo"]
 NIM = PROVIDERS_BY_SLUG["nvidia_nim"]
 AIHUBMIX = PROVIDERS_BY_SLUG["aihubmix"]
-OPENCODE = PROVIDERS_BY_SLUG["opencode_zen"]
 
 
 class FakeTransport:
@@ -71,12 +70,10 @@ def http_error(code, retry_after=None):
 
 
 class RegistryTest(unittest.TestCase):
-    def test_four_automated_engines_registered_once(self):
-        self.assertEqual(len(PROVIDERS), 4)
-        self.assertEqual({p.slug for p in PROVIDERS}, {"opencode_zen", "nvidia_nim", "aihubmix", "kilo"})
+    def test_three_automated_engines_registered_once(self):
+        self.assertEqual(len(PROVIDERS), 3)
+        self.assertEqual({p.slug for p in PROVIDERS}, {"nvidia_nim", "aihubmix", "kilo"})
         self.assertTrue(all(p.automated and p.support == SupportLevel.DOCUMENTED for p in PROVIDERS))
-        self.assertEqual(OPENCODE.access, AccessMode.CLI)
-        self.assertFalse(OPENCODE.requires_key)
 
 
 class LiveRankingTest(unittest.TestCase):
@@ -101,10 +98,10 @@ class FreeModelPolicyTest(unittest.TestCase):
         self.assertTrue(is_free_model(AIHUBMIX, "deepseek-v3", {"aihubmix": ["deepseek-v3"]}))
         self.assertFalse(is_free_model(AIHUBMIX, "gpt-5", {}))
 
-    def test_cli_free_model_policy_cannot_be_widened_by_allowlist(self):
-        self.assertTrue(is_free_model(OPENCODE, "opencode/deepseek-v4.1-flash-free"))
-        self.assertFalse(is_free_model(OPENCODE, "opencode/paid", {"opencode_zen": ["opencode/paid"]}))
-        self.assertFalse(is_free_model(OPENCODE, "other/unknown-free"))
+    def test_nvidia_prototype_requires_explicit_free_allowlist(self):
+        model = "z-ai/glm-5.3-flash"
+        self.assertFalse(is_free_model(NIM, model, {}))
+        self.assertTrue(is_free_model(NIM, model, {"nvidia_nim": [model]}))
 
     def test_allowlist_parsing_skips_unknown_and_gemini(self):
         with mock.patch.dict(os.environ, {"EVO_FREE_MODEL_ALLOWLIST": "kilo:model-a,nvidia_nim:gemini-pro,bogus:x,kilo:model-b"}):
@@ -152,15 +149,12 @@ class NetworkRoutingTest(unittest.TestCase):
         self.addCleanup(self.dir.cleanup)
         self.env = mock.patch.dict(os.environ, {
             "KILO_API_KEY": "test-kilo", "NVIDIA_API_KEY": "test-nim",
-            "AIHUBMIX_API_KEY": "", "OPENCODE_ZEN_API_KEY": "",
+            "AIHUBMIX_API_KEY": "",
             "EVO_FREE_MODEL_ALLOWLIST": "nvidia_nim:meta/llama-free",
         })
         self.env.start()
         self.addCleanup(self.env.stop)
         self.now = 1_800_000_000.0
-        cli = mock.patch("tools.evo.coding_network.shutil.which", return_value=None)
-        cli.start()
-        self.addCleanup(cli.stop)
 
     def network(self, transport):
         net = CodingNetwork(state_dir=Path(self.dir.name), transport=transport, clock=lambda: self.now)
@@ -342,39 +336,6 @@ class NetworkRoutingTest(unittest.TestCase):
             self.assertEqual(result["detail"], "provider returned invalid model catalogue JSON")
             self.assertFalse(result["live"])
 
-    def test_opencode_cli_uses_isolated_keyless_free_model_and_real_text(self):
-        from tools.evo import coding_network
-        model = coding_network.OPENCODE_FREE_MODELS[0]
-        with mock.patch.object(coding_network.shutil, "which", return_value="/usr/bin/opencode"), \
-             mock.patch.object(coding_network.subprocess, "run", return_value=mock.Mock(
-                 returncode=0, stdout=json.dumps({"type": "text", "part": {"text": "OK"}}))) as cli:
-            transport = FakeTransport()
-            net = CodingNetwork(transport=transport, providers=[OPENCODE])
-            self.assertTrue(net.probe(OPENCODE)["live"])
-            args, kwargs = cli.call_args
-            self.assertEqual(args[0][:8], ["/usr/bin/opencode", "run", "--standalone", "--auto", "--format", "json", "--model", model])
-            self.assertNotIn("NVIDIA_API_KEY", kwargs["env"])
-            self.assertNotIn("GITHUB_TOKEN", kwargs["env"])
-            self.assertEqual(transport.get_calls, [])
-            self.assertEqual(transport.post_calls, [])
-            self.assertFalse(is_free_model(OPENCODE, "opencode/paid", {"opencode_zen": ["opencode/paid"]}))
-
-    def test_cli_failure_classifications_do_not_disclose_raw_diagnostics(self):
-        for detail, expected in (
-            ("HTTP 403 secret-value", "provider CLI authentication or access rejected"),
-            ("model not found", "provider CLI model unavailable"),
-            ("invalid config", "provider CLI configuration rejected"),
-            ("unknown option", "provider CLI arguments rejected"),
-            ("postinstall failed", "provider CLI installation incomplete"),
-            ("HTTP 429", "provider CLI rate limited"),
-            ("private prompt", "provider CLI execution failed (exit 1)"),
-        ):
-            self.assertEqual(CodingNetwork._opencode_failure(detail, 1), expected)
-
-    def test_opencode_cli_missing_binary_never_claims_success(self):
-        net = CodingNetwork(transport=FakeTransport(), providers=[OPENCODE])
-        self.assertEqual(net.probe(OPENCODE)["status"], "NO_FREE_MODEL")
-
     def test_nvidia_catalogue_reports_ids_without_unapproved_inference(self):
         with mock.patch.dict(os.environ, {"NVIDIA_API_KEY": "test-nim", "EVO_FREE_MODEL_ALLOWLIST": ""}):
             transport = FakeTransport(gets=[(200, {}, json.dumps({"data": [{"id": "nvidia/test-model"}, {"id": "meta/other-model"}]}))])
@@ -480,7 +441,7 @@ class NetworkRoutingTest(unittest.TestCase):
         status = self.network(FakeTransport()).status()
         self.assertFalse(status["gemini_coding_enabled"])
         self.assertFalse(status["paid_fallback_enabled"])
-        self.assertEqual(len(status["providers"]), 4)
+        self.assertEqual(len(status["providers"]), 3)
 
 
 class FeatureFlowTest(unittest.TestCase):
