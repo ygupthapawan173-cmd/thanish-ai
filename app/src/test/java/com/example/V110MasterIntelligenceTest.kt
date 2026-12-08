@@ -740,6 +740,23 @@ class V110MasterIntelligenceTest {
     @Test fun localPhoneHealthCommandsAreExactAndNeverInventReadings() {
         val q = com.example.ai.PhoneHealthQuery.Companion
         val advice = com.example.ai.PhoneHealthAdvice
+        assertEquals(com.example.ai.PhoneHealthQuery.HARDWARE, q.parse("hardware status"))
+        assertEquals(com.example.ai.PhoneHealthQuery.HARDWARE, q.parse("Hey Friday, sensor status"))
+        assertEquals(com.example.ai.PhoneHealthQuery.HARDWARE, q.parse("డిస్ప్లే స్టేటస్"))
+        assertNull(q.parse("do not report hardware status"))
+        assertNull(q.parse("hardware status and delete files"))
+        assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("hardware status"))
+        val hardware = com.example.ai.PhoneHealthReading(hardware = com.example.ai.HardwareStatusReading(
+            accelerometer = true, gyroscope = false, displayWidth = 1080, displayHeight = 2400,
+            refreshRate = 60f, rotationEnabled = false, screenTimeoutMs = 30000, powerSource = "USB power"))
+        val report = advice.render(com.example.ai.PhoneHealthQuery.HARDWARE, hardware, false)
+        assertTrue(report.contains("1080 x 2400, 60.0 Hz"))
+        assertTrue(report.contains("Accelerometer: Available"))
+        assertTrue(report.contains("Gyroscope: Not available"))
+        assertTrue(report.contains("Ambient light: Unknown"))
+        assertTrue(report.contains("USB power"))
+        assertTrue(report.contains("live sensor values not sampled"))
+        assertTrue(advice.render(com.example.ai.PhoneHealthQuery.HARDWARE, com.example.ai.PhoneHealthReading(), false).contains("Unknown"))
         assertEquals(com.example.ai.PhoneHealthQuery.HEALTH, q.parse("check phone health"))
         assertEquals(com.example.ai.PhoneHealthQuery.HEAT, q.parse("phone temperature"))
         assertEquals(com.example.ai.PhoneHealthQuery.NETWORK, q.parse("network health"))

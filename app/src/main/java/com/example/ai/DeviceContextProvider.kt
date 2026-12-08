@@ -44,7 +44,7 @@ object DeviceContextProvider {
                 else "Unlock and open JARVIS and enable Usage Access for the local app-usage report."
             return readUsageReport(context, te)
         }
-        return PhoneHealthAdvice.render(query, captureHealth(context), te)
+        return PhoneHealthAdvice.render(query, captureHealth(context, includeHardware = query == PhoneHealthQuery.HARDWARE), te)
     }
 
     /** Special Android access; the owner must grant it in system settings. No polling. */
@@ -95,7 +95,48 @@ object DeviceContextProvider {
         return PhoneHealthAdvice.usageReport(top, te)
     }
 
-    internal fun captureHealth(context: Context): PhoneHealthReading {
+    /** Explicit hardware report only: no sensor sampling, listeners, or new permissions. */
+    private fun captureHardware(context: Context, battery: Intent?): HardwareStatusReading {
+        val sensors = runCatching { context.getSystemService(android.hardware.SensorManager::class.java) }.getOrNull()
+        fun available(type: Int): Boolean? = runCatching { sensors?.let { it.getDefaultSensor(type) != null } }.getOrNull()
+        val mode = runCatching {
+            context.getSystemService(android.hardware.display.DisplayManager::class.java)
+                ?.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.mode
+        }.getOrNull()
+        val source = when (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1)) {
+            0 -> "Unplugged"
+            BatteryManager.BATTERY_PLUGGED_AC -> "AC"
+            BatteryManager.BATTERY_PLUGGED_USB -> "USB power"
+            BatteryManager.BATTERY_PLUGGED_WIRELESS -> "Wireless"
+            else -> null
+        }
+        val resolver = context.contentResolver
+        return HardwareStatusReading(
+            accelerometer = available(android.hardware.Sensor.TYPE_ACCELEROMETER),
+            gyroscope = available(android.hardware.Sensor.TYPE_GYROSCOPE),
+            proximity = available(android.hardware.Sensor.TYPE_PROXIMITY),
+            ambientLight = available(android.hardware.Sensor.TYPE_LIGHT),
+            displayWidth = mode?.physicalWidth?.takeIf { it > 0 },
+            displayHeight = mode?.physicalHeight?.takeIf { it > 0 },
+            refreshRate = mode?.refreshRate?.takeIf { it.isFinite() && it > 0f },
+            rotationEnabled = runCatching {
+                android.provider.Settings.System.getInt(resolver, android.provider.Settings.System.ACCELEROMETER_ROTATION)
+            }.getOrNull()?.let { when (it) { 0 -> false; 1 -> true; else -> null } },
+            adaptiveBrightness = runCatching {
+                android.provider.Settings.System.getInt(resolver, android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE)
+            }.getOrNull()?.let { when (it) {
+                android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL -> false
+                android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC -> true
+                else -> null
+            } },
+            screenTimeoutMs = runCatching {
+                android.provider.Settings.System.getInt(resolver, android.provider.Settings.System.SCREEN_OFF_TIMEOUT)
+            }.getOrNull()?.takeIf { it > 0 },
+            powerSource = source
+        )
+    }
+
+    internal fun captureHealth(context: Context, includeHardware: Boolean = false): PhoneHealthReading {
         val battery = runCatching { context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }.getOrNull()
         val bm = context.getSystemService(BatteryManager::class.java)
         val pct = runCatching { bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 } }.getOrNull()
@@ -133,7 +174,8 @@ object DeviceContextProvider {
             lowMemory = memory?.lowMemory,
             storageAvailableMb = storage?.availableBytes?.takeIf { it >= 0L }?.div(mb),
             storageTotalMb = storage?.totalBytes?.takeIf { it > 0L }?.div(mb),
-            network = network, metered = metered, jarvisProcessMinutes = processMinutes
+            network = network, metered = metered, jarvisProcessMinutes = processMinutes,
+            hardware = if (includeHardware) captureHardware(context, battery) else null
         )
     }
 
@@ -198,10 +240,11 @@ object DeviceContextProvider {
 
 /** Exact read-only commands, never a trigger for phone actions or persistent tracking. */
 internal enum class PhoneHealthQuery {
-    HEALTH, HEAT, NETWORK, BATTERY_SAVING, USAGE, PROCESS_USAGE, PRIORITY_NOTIFICATIONS, CHARGING, EMERGENCY_INFO;
+    HEALTH, HEAT, NETWORK, BATTERY_SAVING, USAGE, PROCESS_USAGE, PRIORITY_NOTIFICATIONS, CHARGING, EMERGENCY_INFO, HARDWARE;
 
     companion object {
         private val phrases = mapOf(
+            HARDWARE to setOf("hardware status", "phone hardware status", "sensor status", "display status", "ఫోన్ హార్డ్‌వేర్ స్టేటస్", "సెన్సార్ స్టేటస్", "డిస్ప్లే స్టేటస్"),
             HEALTH to setOf("phone health", "device health", "check phone health", "check device health", "phone health report", "battery health monitor", "ఫోన్ హెల్త్", "ఫోన్ హెల్త్ చెక్ చేయి", "ఫోన్ పరిస్థితి చెప్పు", "ram and storage"),
             HEAT to setOf("phone temperature", "phone overheating", "is my phone overheating", "check phone temperature", "ఫోన్ వేడిగా ఉందా", "ఫోన్ టెంపరేచర్ చెప్పు"),
             NETWORK to setOf("network health", "network advisory", "check internet connection", "network status", "నెట్‌వర్క్ స్టేటస్", "ఇంటర్నెట్ కనెక్షన్ చెక్ చేయి"),
@@ -241,7 +284,22 @@ data class PhoneHealthReading(
     val storageTotalMb: Long? = null,
     val network: String = "Unknown",
     val metered: Boolean? = null,
-    val jarvisProcessMinutes: Long? = null
+    val jarvisProcessMinutes: Long? = null,
+    val hardware: HardwareStatusReading? = null
+)
+
+data class HardwareStatusReading(
+    val accelerometer: Boolean? = null,
+    val gyroscope: Boolean? = null,
+    val proximity: Boolean? = null,
+    val ambientLight: Boolean? = null,
+    val displayWidth: Int? = null,
+    val displayHeight: Int? = null,
+    val refreshRate: Float? = null,
+    val rotationEnabled: Boolean? = null,
+    val adaptiveBrightness: Boolean? = null,
+    val screenTimeoutMs: Int? = null,
+    val powerSource: String? = null
 )
 
 /** Pure formatter; unknown readings are not zero, 100%, or fabricated health scores. */
@@ -284,6 +342,26 @@ internal object PhoneHealthAdvice {
             else -> label("Android reports a validated network; speed is not measured.", "Android validated network చూపిస్తోంది; speed కొలవలేదు.")
         }
         return when (query) {
+            PhoneHealthQuery.HARDWARE -> {
+                val hw = h.hardware ?: HardwareStatusReading()
+                val resolution = if (hw.displayWidth != null && hw.displayHeight != null)
+                    "${hw.displayWidth} x ${hw.displayHeight}" else unknown
+                val refresh = hw.refreshRate?.let { String.format(Locale.ROOT, "%.1f Hz", it) } ?: unknown
+                val timeout = hw.screenTimeoutMs?.let { "${it / 1000.0} s" } ?: unknown
+                fun sensor(value: Boolean?) = when (value) {
+                    true -> label("Available", "ఉంది")
+                    false -> label("Not available", "లేదు")
+                    null -> unknown
+                }
+                label("Display mode", "డిస్ప్లే మోడ్") + ": $resolution, $refresh. " +
+                    label("Auto rotation", "ఆటో రొటేషన్") + ": " + yesNo(hw.rotationEnabled) + ". " +
+                    label("Adaptive brightness", "ఆటో బ్రైట్నెస్") + ": " + yesNo(hw.adaptiveBrightness) + ". " +
+                    label("Configured screen timeout", "స్క్రీన్ టైమౌట్ సెట్టింగ్") + ": $timeout. " +
+                    label("Power source", "పవర్ సోర్స్") + ": " + (hw.powerSource ?: unknown) + ". " +
+                    "Accelerometer: " + sensor(hw.accelerometer) + ". Gyroscope: " + sensor(hw.gyroscope) +
+                    ". Proximity: " + sensor(hw.proximity) + ". Ambient light: " + sensor(hw.ambientLight) + ". " +
+                    label("Sensor availability only; live sensor values not sampled.", "సెన్సార్లు ఉన్నాయో లేదో మాత్రమే; లైవ్ రీడింగ్స్ తీసుకోలేదు.")
+            }
             PhoneHealthQuery.HEALTH -> label("Battery", "బ్యాటరీ") + ": $pct ($charge). " +
                 label("Battery temperature", "బ్యాటరీ ఉష్ణోగ్రత") + ": $temp. " +
                 label("Available RAM", "అందుబాటులో RAM") + ": " + (h.ramAvailableMb?.let { "$it MB" } ?: unknown) +
