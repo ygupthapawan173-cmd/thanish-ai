@@ -112,7 +112,10 @@ object CodingRequestPolicy {
                 "సెల్ఫ్ అప్‌గ్రేడ్ కోడ్", "సెల్ఫ్ అప్ గ్రేడ్ కోడ్", "సెల్ఫ్ అప్గ్రేడ్ కోడ్", "self upgrade cheyi",
                 "సెల్ఫ్ కోడింగ్", "సెల్ఫ్ కోడింగ్ చేయి", "సెల్ఫ్ రిపేర్", "సెల్ఫ్ రిపేర్ చేయి",
                 "కోడ్ ఫిక్స్ చేయి", "నీ కోడ్ ఫిక్స్ చేసుకో", "నీ కోడ్ ని ఫిక్స్ చేసుకో",
-                "నీ కోడింగ్ నువ్వే చేసుకో", "నిన్ను నువ్వు ఫిక్స్ చేసుకో", "నిన్ను నువ్వు అప్‌గ్రేడ్ చేసుకో", "నిన్ను నువ్వు అప్గ్రేడ్ చేసుకో", "సెల్ఫ్ అప్‌గ్రేడ్ చేయి", "సెల్ఫ్ అప్గ్రేడ్ చేయి", "self repair chey", "self upgrade chey"))
+                "నీ కోడింగ్ నువ్వే చేసుకో", "నిన్ను నువ్వు ఫిక్స్ చేసుకో", "నిన్ను నువ్వు అప్‌గ్రేడ్ చేసుకో", "నిన్ను నువ్వు అప్గ్రేడ్ చేసుకో", "సెల్ఫ్ అప్‌గ్రేడ్ చేయి", "సెల్ఫ్ అప్గ్రేడ్ చేయి", "self repair chey", "self upgrade chey",
+                "self coding chey", "self coding cheyi", "self repair cheyi", "self upgrade chesuko",
+                "నీ కోడ్ లో బగ్స్ గుర్తించి ఫిక్స్ చేసుకో", "నీ కోడ్‌లో బగ్స్ గుర్తించి ఫిక్స్ చేసుకో",
+                "find and fix bugs in your code", "నీ కోడ్ ని అప్‌గ్రేడ్ చేసుకో", "నీ కోడ్ ని అప్గ్రేడ్ చేసుకో"))
             return SelfCodingAction.SUBMIT
         if (q.startsWith("self coding:") || q.startsWith("self repair:") || q.startsWith("self-repair:") ||
             q.startsWith("self upgrade:") || q.startsWith("self-upgrade:") ||

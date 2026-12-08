@@ -26,6 +26,22 @@ class CodingDispatchPolicyTest {
     }
 
 
+    @Test fun explicitNaturalEngineeringCommandsRouteWithoutCapabilityConfusion() {
+        val policy = com.example.ai.CodingRequestPolicy
+        val repairCommands = listOf("self repair cheyi", "నీ కోడ్ లో బగ్స్ గుర్తించి ఫిక్స్ చేసుకో",
+            "నీ కోడ్‌లో బగ్స్ గుర్తించి ఫిక్స్ చేసుకో", "find and fix bugs in your code")
+        repairCommands.forEach { command ->
+            assertEquals(com.example.ai.CodingRequestPolicy.SelfCodingAction.SUBMIT, policy.selfCodingAction(command))
+            assertTrue(com.example.autonomous.AutonomousEvolutionEngine.isBareRepairRequest(command))
+        }
+        listOf("self coding chey", "self upgrade chesuko", "నీ కోడ్ ని అప్‌గ్రేడ్ చేసుకో").forEach { command ->
+            assertEquals(com.example.ai.CodingRequestPolicy.SelfCodingAction.SUBMIT, policy.selfCodingAction(command))
+        }
+        assertNull(policy.selfCodingAction("do not find and fix bugs in your code"))
+        assertNull(policy.selfCodingAction("find and fix bugs in your code?"))
+        assertNull(policy.selfCodingAction("నీ కోడ్ ఫిక్స్ చేయకు"))
+    }
+
     private fun snapshot(
         status: String = "completed",
         conclusion: String = "success",

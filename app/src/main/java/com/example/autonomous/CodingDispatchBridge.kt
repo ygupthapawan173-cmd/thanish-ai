@@ -268,6 +268,6 @@ class CodingDispatchBridge(
         private const val JSON = "application/json"
         internal const val INVALID_TOKEN = "Add a valid owner Actions token in Settings."
         internal const val TASK_REJECTED =
-            "Task rejected: keep it under 1200 characters, use a tracked Kotlin path only, and never include credentials."
+            "Task rejected by input validation. Use a supported source target, keep the task within 16000 characters, and do not include credentials or unsupported control characters."
     }
 }

@@ -270,7 +270,9 @@ class AutonomousEvolutionEngine(
             return command in setOf("self repair", "self-repair", "start self repair", "repair yourself",
                 "repair your code", "repair your detected bugs", "fix your own code", "fix your code", "fix yourself",
                 "automatic bug repair", "auto repair your code", "self repair chey", "సెల్ఫ్ రిపేర్", "సెల్ఫ్ రిపేర్ చేయి",
-                "కోడ్ ఫిక్స్ చేయి", "నీ కోడ్ ఫిక్స్ చేసుకో", "నీ కోడ్ ని ఫిక్స్ చేసుకో", "నిన్ను నువ్వు ఫిక్స్ చేసుకో")
+                "కోడ్ ఫిక్స్ చేయి", "నీ కోడ్ ఫిక్స్ చేసుకో", "నీ కోడ్ ని ఫిక్స్ చేసుకో", "నిన్ను నువ్వు ఫిక్స్ చేసుకో",
+                "self repair cheyi", "నీ కోడ్ లో బగ్స్ గుర్తించి ఫిక్స్ చేసుకో",
+                "నీ కోడ్‌లో బగ్స్ గుర్తించి ఫిక్స్ చేసుకో", "find and fix bugs in your code")
         }
         private val TARGET_PATH = Regex("app/src/main/java/com/example/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\\.kt")
         private val RUN_ID = Regex("Coding task #([1-9][0-9]{0,19}) submitted")
