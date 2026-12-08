@@ -395,28 +395,31 @@ private fun CommandCenterBentoCard(
     viewModel: PanduViewModel
 ) {
     val context = LocalContext.current
-    var commandState by remember { mutableStateOf(com.example.ai.AutomationWorkflowCompiler.currentState()) }
-    androidx.compose.runtime.LaunchedEffect(Unit) {
+    val commandState by com.example.ai.AutomationWorkflowCompiler.stateFlow.collectAsState()
+    var managedOwner by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(context) {
         while (true) {
-            commandState = com.example.ai.AutomationWorkflowCompiler.currentState()
-            kotlinx.coroutines.delay(500)
+            managedOwner = runCatching {
+                val dpm = context.getSystemService(android.app.admin.DevicePolicyManager::class.java)
+                val admin = android.content.ComponentName(context, com.example.control.JarvisManagedDeviceAdminReceiver::class.java)
+                dpm != null && dpm.isDeviceOwnerApp(context.packageName) && dpm.isAdminActive(admin)
+            }.getOrDefault(false)
+            kotlinx.coroutines.delay(2000L)
         }
     }
     var expandedCard by rememberSaveable { mutableStateOf(true) }
     var tileOrder by rememberSaveable { mutableStateOf(listOf("ACCESS", "TELEMETRY", "EXECUTION")) }
     val routes = remember { com.example.ai.JarvisCapabilityManifest.deviceRoutes() }
     val accessibilityConnected by com.example.control.PanduAccessibilityService.isConnected.collectAsState()
-    val layers = remember(uiState.usageAccessGranted, accessibilityConnected) {
-        listOf(
-            "L1 Native Hardware" to true,
-            "L2 App Intents" to true,
-            "L3 SAF Documents" to true,
-            "L4 Accessibility" to accessibilityConnected,
-            "L5 Notifications" to NotificationInbox.listenerConnected,
-            "L6 Usage Stats" to uiState.usageAccessGranted,
-            "L7 Privileged Root/ADB" to false
-        )
-    }
+    val layers = listOf(
+        "L1 Native Android (API path)" to true,
+        "L2 System intents (API path)" to true,
+        "L3 Accessibility" to accessibilityConnected,
+        "L4 Shizuku (not integrated)" to false,
+        "L5 ADB (not integrated)" to false,
+        "L6 Device Owner" to managedOwner,
+        "L7 Root (not integrated)" to false
+    )
     val matrix = com.example.ai.AutomationWorkflowCompiler.MasterFeatureMatrix
     Column(
         Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp),
@@ -493,14 +496,12 @@ private fun CommandCenterBentoCard(
                             OutlinedButton(
                                 onClick = {
                                     com.example.ai.AutomationWorkflowCompiler.pauseExecution()
-                                    commandState = com.example.ai.AutomationWorkflowCompiler.currentState()
                                 },
                                 modifier = Modifier.weight(1f)
                             ) { Text("Pause", fontSize = 11.sp) }
                             OutlinedButton(
                                 onClick = {
                                     com.example.ai.AutomationWorkflowCompiler.resumeExecution()
-                                    commandState = com.example.ai.AutomationWorkflowCompiler.currentState()
                                 },
                                 modifier = Modifier.weight(1f)
                             ) { Text("Resume", fontSize = 11.sp) }
@@ -508,7 +509,6 @@ private fun CommandCenterBentoCard(
                                 onClick = {
                                     com.example.ai.AutomationWorkflowCompiler.triggerHumanTakeover("UI Takeover button")
                                     viewModel.stopAllActivity()
-                                    commandState = com.example.ai.AutomationWorkflowCompiler.currentState()
                                 },
                                 modifier = Modifier.weight(1f)
                             ) { Text("Takeover", fontSize = 11.sp) }

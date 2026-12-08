@@ -1453,11 +1453,12 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveLocalMacro(name: String, commands: String) {
         val clean = name.trim()
-        val actions = com.example.ai.DirectDeviceCommand.macroSteps(commands)
-        if (!com.example.ai.DirectDeviceCommand.validMacroName(clean) || actions == null) {
+        val compiled = com.example.ai.AutomationWorkflowCompiler.compile(clean, commands)
+        if (!com.example.ai.DirectDeviceCommand.validMacroName(clean) || compiled == null) {
             _uiState.update { it.copy(statusBanner = "Use a unique name and up to three distinct torch, volume or brightness commands separated by semicolons.") }
             return
         }
+        val actions = compiled.nodes.map { it.action }
         viewModelScope.launch(engineHandler) {
             if (!AgentHudBus.isAppInForeground.value || !actionExecutor.foregroundActionAllowed()) {
                 _uiState.update { it.copy(statusBanner = "Unlock and open JARVIS to save a macro.") }

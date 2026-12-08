@@ -59,8 +59,8 @@ internal object JarvisCapabilityManifest {
         }
         val locked = routes.filter { it.lockedOptIn }.size
         return if (locale.startsWith("te"))
-            "స్థానిక command registry: ${routes.size} route identifiers ($summary). Lock screenలో owner opt-in ఉంటే మాత్రమే $locked పరిమిత torch/media volume routes. Native Android, Accessibility, system intents ఉపయోగిస్తాను. Shizuku, ADB, Device Owner, root backends ఇంకా అందుబాటులో లేవు. ఇది source policy మాత్రమే; permissions లేదా device execution పరీక్ష కాదు."
-        else "Local command registry: ${routes.size} route identifiers ($summary). $locked limited torch/media-volume routes are eligible for owner-opted-in lock-screen use. Native Android, accessibility and system intents are supported paths. Shizuku, ADB, Device Owner and root backends are not integrated. This is source policy, not a permission check or device execution test."
+            "స్థానిక command registry: ${routes.size} route identifiers ($summary). Lock screenలో owner opt-in ఉంటే మాత్రమే $locked పరిమిత torch/media volume routes. Native Android, Accessibility, system intents ఉపయోగిస్తాను. Device Owner పరిమిత managed commands provision చేసినప్పుడు మాత్రమే పనిచేస్తాయి. Shizuku, ADB, root backends ఇంకా అందుబాటులో లేవు. ఇది source policy మాత్రమే; permissions లేదా device execution పరీక్ష కాదు."
+        else "Local command registry: ${routes.size} route identifiers ($summary). $locked limited torch/media-volume routes are eligible for owner-opted-in lock-screen use. Native Android, accessibility and system intents are supported paths. Limited managed Wi-Fi, Bluetooth, Private DNS and app suspension routes require Device Owner provisioning. Shizuku, ADB and root backends are not integrated. This is source policy, not a permission check or device execution test."
     }
 
     private fun engineeringQuestion(raw: String): Boolean {

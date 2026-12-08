@@ -245,14 +245,21 @@ class LocalCommandRouter(
         val evidence = mutableListOf<StepReceipt>()
         if (sequence && !sequenceLease.tryLock())
             return LocalRouteResult("Another multi-step workflow is active; repeat after it finishes.", "device_control", status = "blocked")
+        val workflow = AutomationWorkflowCompiler
+        if (sequence && !workflow.beginRoutine("Manual command sequence", plan.size)) {
+            sequenceLease.unlock()
+            return LocalRouteResult("Another workflow is active.", "device_control", status = "blocked")
+        }
         val stepAllowed: () -> Boolean = {
-            allowed() && (!sequence || sequenceAuthorized(generation, AgentHudBus.currentAbortGeneration(), true))
+            allowed() && (!sequence || (!workflow.routineTakenOver() &&
+                sequenceAuthorized(generation, AgentHudBus.currentAbortGeneration(), true)))
         }
         try {
-        for (action in plan) {
+        for ((index, action) in plan.withIndex()) {
             coroutineContext.ensureActive()
+            while (sequence && workflow.routinePaused() && stepAllowed()) kotlinx.coroutines.delay(150L)
             if (!stepAllowed()) {
-                status = if (sequence && generation != AgentHudBus.currentAbortGeneration()) "cancelled" else "blocked"
+                status = if (sequence && (workflow.routineTakenOver() || generation != AgentHudBus.currentAbortGeneration())) "cancelled" else "blocked"
                 messages.add(if (status == "cancelled") "Remaining actions cancelled by owner; completed actions were not undone."
                     else "Device action no longer authorized.")
                 break
@@ -296,7 +303,10 @@ class LocalCommandRouter(
             executed.add(action.tool)
             val reply = out.responseJson.optString("result")
             val verified = out.responseJson.optBoolean("verified")
-            if (sequence) evidence.add(StepReceipt(action.tool, status, verified))
+            if (sequence) {
+                evidence.add(StepReceipt(action.tool, status, verified))
+                workflow.recordRoutineStep(index + 1, verified)
+            }
             val telugu = com.example.voice.VoiceSpeechPolicy.recognizedLocale(rawPrompt) == "te-IN"
             messages.add(if (verified && telugu && action.tool == "toggle_flashlight") {
                 if (action.argument == true) "Boss, టార్చ్ ఆన్ అయింది." else "Boss, టార్చ్ ఆఫ్ అయింది."
@@ -324,7 +334,10 @@ class LocalCommandRouter(
                 try {
                     recordWorkflowReceipt(WorkflowReceipt(plan.size, evidence.toList(),
                         if (verifiedCount == plan.size) "verified" else status))
-                } finally { sequenceLease.unlock() }
+                } finally {
+                    try { workflow.finishRoutine(verifiedCount == plan.size) }
+                    finally { sequenceLease.unlock() }
+                }
             }
         }
         return LocalRouteResult(messages.joinToString(" "), executed.firstOrNull().orEmpty(), executed.toList(), verifiedCount == plan.size, if (verifiedCount == plan.size) "verified" else status)

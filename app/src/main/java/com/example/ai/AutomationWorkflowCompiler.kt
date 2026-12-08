@@ -1,6 +1,9 @@
 package com.example.ai
 
 import org.json.JSONObject
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -139,17 +142,18 @@ internal object AutomationWorkflowCompiler {
     private val activeRoutine = AtomicBoolean(false)
     private val paused = AtomicBoolean(false)
     private val humanTakeover = AtomicBoolean(false)
-    private val state = AtomicReference(CommandCenterState())
+    private val state = MutableStateFlow(CommandCenterState())
+    val stateFlow = state.asStateFlow()
     private val lastRollback = AtomicReference<RollbackSnapshot?>(null)
     private val lastShortcutMs = AtomicLong(0L)
 
-    fun currentState(): CommandCenterState = state.get()
+    fun currentState(): CommandCenterState = state.value
 
     @Synchronized fun beginRoutine(name: String, total: Int): Boolean {
         if (total <= 0 || !activeRoutine.compareAndSet(false, true)) return false
         paused.set(false)
         humanTakeover.set(false)
-        state.set(CommandCenterState(activeSkill = name, phase = ExecutionPhase.RUNNING, totalSteps = total))
+        state.value = CommandCenterState(activeSkill = name, phase = ExecutionPhase.RUNNING, totalSteps = total)
         return true
     }
 
@@ -157,15 +161,18 @@ internal object AutomationWorkflowCompiler {
     fun routineTakenOver(): Boolean = humanTakeover.get()
 
     fun recordRoutineStep(completed: Int, verified: Boolean) {
-        state.updateAndGet { current ->
+        state.update { current ->
             val detail = "Step $completed: ${if (verified) "verified" else "unverified"}"
-            current.copy(completedSteps = if (verified) completed else current.completedSteps,
+            val verifiedSteps = if (verified) completed.coerceIn(0, current.totalSteps) else current.completedSteps
+            val checkpoint = JSONObject().put("skill", current.activeSkill)
+                .put("completed", verifiedSteps).put("total", current.totalSteps).toString()
+            current.copy(completedSteps = verifiedSteps, lastCheckpointJson = checkpoint,
                 auditTrail = (current.auditTrail + detail).takeLast(32))
         }
     }
 
     @Synchronized fun finishRoutine(success: Boolean) {
-        state.updateAndGet { current -> current.copy(phase = when {
+        state.update { current -> current.copy(phase = when {
             humanTakeover.get() -> ExecutionPhase.TAKEN_OVER
             success -> ExecutionPhase.COMPLETED
             else -> ExecutionPhase.FAILED
@@ -182,19 +189,19 @@ internal object AutomationWorkflowCompiler {
 
     fun pauseExecution() {
         paused.set(true)
-        state.updateAndGet { if (it.phase == ExecutionPhase.RUNNING) it.copy(phase = ExecutionPhase.PAUSED) else it }
+        state.update { if (it.phase == ExecutionPhase.RUNNING) it.copy(phase = ExecutionPhase.PAUSED) else it }
     }
 
     fun resumeExecution() {
         paused.set(false)
-        state.updateAndGet { if (it.phase == ExecutionPhase.PAUSED) it.copy(phase = ExecutionPhase.RUNNING) else it }
+        state.update { if (it.phase == ExecutionPhase.PAUSED) it.copy(phase = ExecutionPhase.RUNNING) else it }
     }
 
     /** ID 129 & ID 195: Instant human takeover halts any active workflow immediately. */
     fun triggerHumanTakeover(reason: String = "Human touch/voice takeover") {
         humanTakeover.set(true)
         paused.set(false)
-        state.updateAndGet {
+        state.update {
             it.copy(
                 phase = ExecutionPhase.TAKEN_OVER,
                 auditTrail = (it.auditTrail + "TAKEOVER: $reason").takeLast(32)
@@ -301,7 +308,7 @@ internal object AutomationWorkflowCompiler {
             .put("total", workflow.nodes.size)
             .put("offlineCapable", workflow.offlineCapable)
             .toString()
-        state.updateAndGet { current ->
+        state.update { current ->
             val phase = when {
                 humanTakeover.get() -> ExecutionPhase.TAKEN_OVER
                 completed >= workflow.nodes.size -> ExecutionPhase.COMPLETED
