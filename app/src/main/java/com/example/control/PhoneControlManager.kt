@@ -921,7 +921,7 @@ class PhoneControlManager(private val context: Context) {
     }
 
     fun openSystemSetting(section: String): String {
-        val action = when (section.lowercase()) {
+        val action = when (section.lowercase(Locale.ROOT)) {
             "wifi", "wi-fi" -> Settings.ACTION_WIFI_SETTINGS
             "internet" -> Settings.ACTION_WIRELESS_SETTINGS
             "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
@@ -929,9 +929,22 @@ class PhoneControlManager(private val context: Context) {
             "sound", "volume", "dnd" -> Settings.ACTION_SOUND_SETTINGS
             "battery" -> Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS
             "accessibility" -> Settings.ACTION_ACCESSIBILITY_SETTINGS
-            else -> Settings.ACTION_SETTINGS
+            "airplane mode" -> Settings.ACTION_AIRPLANE_MODE_SETTINGS
+            "vpn" -> Settings.ACTION_VPN_SETTINGS
+            "mobile network" -> Settings.ACTION_DATA_ROAMING_SETTINGS
+            "data usage" -> Settings.ACTION_DATA_USAGE_SETTINGS
+            "battery saver" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
+            "nfc" -> Settings.ACTION_NFC_SETTINGS
+            "general" -> Settings.ACTION_SETTINGS
+            else -> return "Invalid settings section."
         }
-        context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        return "Opened $section settings."
+        // OEMs may omit particular settings activities. Never claim a toggle or
+        // substitute an unrelated activity when the requested page is unavailable.
+        return try {
+            context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            "Requested $section settings; no setting changed."
+        } catch (e: Exception) {
+            "Settings error: requested page unavailable."
+        }
     }
 }

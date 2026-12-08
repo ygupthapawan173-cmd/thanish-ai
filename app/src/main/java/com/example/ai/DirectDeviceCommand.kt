@@ -386,8 +386,21 @@ internal object DirectDeviceCommand {
         }
         if (nav != null) return Action("navigate_device",nav)
         if (q in setOf("scroll up","scroll down","scroll left","scroll right")) return Action("scroll_screen",q.substringAfter("scroll "))
-        val section = Regex("^(?:open|launch) (wifi|wi-fi|internet|bluetooth|display|brightness|sound|volume|battery|accessibility|general) settings$").matchEntire(q)
+        // Restricted network and power controls use Android's owner-visible settings.
+        // Opening a settings page does not imply the setting itself was changed.
+        val section = Regex("^(?:open|launch) (wifi|wi-fi|internet|bluetooth|display|brightness|sound|volume|battery|accessibility|general|airplane mode|vpn|mobile network|data usage|battery saver|nfc) settings$").matchEntire(q)
         if (section != null) return Action("open_system_settings",section.groupValues[1])
+        val extraSettings = mapOf(
+            "ఎయిర్‌ప్లేన్ మోడ్ సెట్టింగ్స్ ఓపెన్ చేయి" to "airplane mode",
+            "వీపీఎన్ సెట్టింగ్స్ ఓపెన్ చేయి" to "vpn",
+            "మొబైల్ నెట్‌వర్క్ సెట్టింగ్స్ ఓపెన్ చేయి" to "mobile network",
+            "డేటా యూసేజ్ సెట్టింగ్స్ ఓపెన్ చేయి" to "data usage",
+            "బ్యాటరీ సేవర్ సెట్టింగ్స్ ఓపెన్ చేయి" to "battery saver",
+            "ఎన్ఎఫ్‌సీ సెట్టింగ్స్ ఓపెన్ చేయి" to "nfc"
+        )
+        extraSettings.entries.firstOrNull { it.key.replace(Regex("[\\u200C\\u200D]"), "") == q }?.let {
+            return Action("open_system_settings", it.value)
+        }
         val regionalSettings = Regex("""^(wifi|wi-fi|వైఫై|వై ఫై|bluetooth|బ్లూటూత్|బ్లూటూతు) (?:settings|సెట్టింగ్స్|సెట్టింగులు) (?:open chey|open cheyyi|open cheyi|ఓపెన్ చెయ్|ఓపెన్ చేయి|తెరువు|తెరవండి)$""").matchEntire(q)
         if (regionalSettings != null) return Action("open_system_settings", if (regionalSettings.groupValues[1] in setOf("bluetooth", "బ్లూటూత్", "బ్లూటూతు")) "bluetooth" else "wifi")
         if (q in setOf("open settings","launch settings","సెట్టింగ్స్ ఓపెన్ చేయి","సెట్టింగ్స్ తెరువు")) return Action("open_system_settings","general")

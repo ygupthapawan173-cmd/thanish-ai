@@ -126,6 +126,19 @@ class JarvisEndToEndDeviceVerificationTest {
         action("రేపు ఉదయం 7 కి అలారం పెట్టు", "set_alarm", DirectDeviceCommand.Alarm(7, 0, true))
         action("5 నిమిషాల టైమర్ పెట్టు", "set_timer", 300)
     }
+    @Test fun extendedNativeConnectivitySettingsStayOwnerVisible() {
+        for (section in listOf("airplane mode", "vpn", "mobile network", "data usage", "battery saver", "nfc")) {
+            val command = "open $section settings"
+            action(command, "open_system_settings", section)
+            assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute(command))
+            assertNull(DirectDeviceCommand.lockedHardwareAction(command))
+        }
+        action("బ్యాటరీ సేవర్ సెట్టింగ్స్ ఓపెన్ చేయి", "open_system_settings", "battery saver")
+        assertNull(DirectDeviceCommand.parsePlan("don't open vpn settings"))
+        assertEquals("dispatched_unverified", AgentExecutionPolicy.resultStatus("open_system_settings", "Requested vpn settings; no setting changed."))
+        assertEquals("failed", AgentExecutionPolicy.resultStatus("open_system_settings", "Settings error: requested page unavailable."))
+    }
+
     @Test fun s16ConnectivitySettings() {
         action("వైఫై సెట్టింగ్స్ ఓపెన్ చెయ్", "open_system_settings", "wifi")
         action("bluetooth settings open chey", "open_system_settings", "bluetooth")
