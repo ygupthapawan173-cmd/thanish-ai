@@ -697,6 +697,21 @@ class PhoneControlManager(private val context: Context) {
         }
     }
 
+    /** Observe public display and power state without writing protected settings. */
+    internal fun getDisplayStatus(): String = try {
+        val display = context.getSystemService(android.hardware.display.DisplayManager::class.java)
+            ?.getDisplay(android.view.Display.DEFAULT_DISPLAY)
+        val power = context.getSystemService(android.os.PowerManager::class.java)
+        val mode = display?.mode
+        if (display == null || mode == null || power == null || !display.refreshRate.isFinite()) {
+            "Display status unavailable."
+        } else {
+            val hz = String.format(Locale.ROOT, "%.1f", display.refreshRate)
+            val density = context.resources.configuration.densityDpi
+            "Display status observed: ${mode.physicalWidth} x ${mode.physicalHeight} px; $hz Hz; app density $density dpi; interactive ${power.isInteractive}; battery saver ${power.isPowerSaveMode}. No settings changed."
+        }
+    } catch (_: Exception) { "Display status unavailable." }
+
     internal fun setAutoRotation(enabled: Boolean): String =
         writeVerifiedDisplaySetting(Settings.System.ACCELEROMETER_ROTATION, if (enabled) 1 else 0,
             if (enabled) "Auto rotation enabled; setting verified." else "Auto rotation disabled; setting verified.")

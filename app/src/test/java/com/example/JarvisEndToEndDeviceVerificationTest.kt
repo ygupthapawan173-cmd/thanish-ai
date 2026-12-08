@@ -93,6 +93,25 @@ class JarvisEndToEndDeviceVerificationTest {
         assertEquals("verified", AgentExecutionPolicy.resultStatus("get_vibrator_status", "Vibration hardware verified: available."))
     }
 
+    @Test fun sectionOneDisplayDiagnosticsAndOwnerSettings() {
+        for (command in listOf("screen status", "screen power status", "screen refresh rate", "screen resolution", "display density", "battery saver status", "display status")) {
+            action(command, "get_display_status", null)
+            assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute(command))
+            assertNull(DirectDeviceCommand.lockedHardwareAction(command))
+            assertEquals(0, LocalCommandRouter.arguments(requireNotNull(DirectDeviceCommand.parse(command))).length())
+        }
+        for (command in listOf("open refresh rate settings", "open display density settings", "open screen resolution settings", "open screen timeout settings", "open adaptive brightness settings", "open auto rotation settings")) {
+            action(command, "open_system_settings", "display")
+            assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute(command))
+            assertNull(DirectDeviceCommand.lockedHardwareAction(command))
+        }
+        action("open extra dim settings", "open_system_settings", "accessibility")
+        action("open night light settings", "open_system_settings", "night display")
+        assertNull(DirectDeviceCommand.parsePlan("do not open refresh rate settings"))
+        assertEquals("unverified", AgentExecutionPolicy.resultStatus("get_display_status", "Display status unavailable."))
+        assertEquals("verified", AgentExecutionPolicy.resultStatus("get_display_status", "Display status observed: 1080 x 2400 px; 60.0 Hz; app density 420 dpi; interactive true; battery saver false. No settings changed."))
+    }
+
     @Test fun nativeDisplayControlsUseExactUnlockedLocalCommands() {
         action("auto rotate on", "set_auto_rotation", true)
         action("auto rotation off", "set_auto_rotation", false)

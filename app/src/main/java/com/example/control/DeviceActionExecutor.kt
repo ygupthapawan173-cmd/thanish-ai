@@ -445,6 +445,7 @@ class DeviceActionExecutor(
                     phoneControl.sendSmsDirect(args.optString("target"), args.optString("message"))
                     else "Invalid SMS authorization."
                 "get_battery_status" -> phoneControl.getBatterySummary()
+                "get_display_status" -> phoneControl.getDisplayStatus()
                 "set_alarm" -> if (args.optBoolean("tomorrow", false)) {
                     if (explicitClockRequest) phoneControl.setTomorrowAlarm(args.optInt("hour_24", -1), args.optInt("minute", -1), args.optString("label"))
                     else "Could not schedule a date-specific alarm without an explicit local request."

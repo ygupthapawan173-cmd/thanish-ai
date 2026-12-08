@@ -210,7 +210,7 @@ internal object DirectDeviceCommand {
         "set_auto_rotation", "set_adaptive_brightness", "set_screen_timeout", "set_torch_strength", "get_torch_status",
         "set_ring_volume", "set_alarm_volume", "get_audio_levels", "get_playback_status", "seek_media", "get_media_queue", "get_audio_output",
         "set_fixed_rotation", "vibrate_once", "get_vibrator_status",
-        "get_ringer_status", "get_dnd_status", "get_communication_audio")
+        "get_ringer_status", "get_dnd_status", "get_communication_audio", "get_display_status")
     val liveForegroundTools = setOf("open_app", "set_alarm", "set_timer", "open_system_settings", "open_website",
         "browser_search", "youtube_search", "youtube_play", "youtube_fullscreen", "go_background", "navigate_device",
         "scroll_screen", "open_app_instance", "youtube_subscribe", "youtube_first_result", "youtube_like",
@@ -714,6 +714,19 @@ internal object DirectDeviceCommand {
                 return Action("set_fixed_rotation", "portrait")
             "set screen rotation to landscape", "screen rotation landscape", "స్క్రీన్ ల్యాండ్‌స్కేప్ మోడ్ పెట్టు".replace("\u200C", "") ->
                 return Action("set_fixed_rotation", "landscape")
+        }
+        // Display diagnostics are read-only; protected controls use owner-visible settings.
+        when (core) {
+            "screen status", "screen power status", "screen refresh rate", "screen resolution",
+            "display density", "battery saver status", "display status", "స్క్రీన్ స్టేటస్",
+            "స్క్రీన్ రిఫ్రెష్ రేట్", "స్క్రీన్ రిజల్యూషన్", "బ్యాటరీ సేవర్ స్టేటస్" ->
+                return Action("get_display_status")
+            "open refresh rate settings", "open display density settings", "open screen resolution settings",
+            "open screen timeout settings", "open adaptive brightness settings",
+            "open auto rotation settings" -> return Action("open_system_settings", "display")
+            "open extra dim settings" -> return Action("open_system_settings", "accessibility")
+            "open night light settings", "నైట్ లైట్ సెట్టింగ్స్ తెరువు" ->
+                return Action("open_system_settings", "night display")
         }
         // Exact display requests only; the locked-hardware allowlist is unchanged.
         when (core) {
