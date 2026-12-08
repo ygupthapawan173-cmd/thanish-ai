@@ -130,9 +130,9 @@ class V1000MasterPatch02Test {
     @Test
     fun runnerPolicyKeepsLocalCommandsAvailableAndExplainsActualPermissionFailures() {
         val c = AutomationWorkflowCompiler
-        assertNull(c.evaluatePreconditions(c.Precondition(), 1, false, true))
-        assertNotNull(c.evaluatePreconditions(c.Precondition(), 100, true, false))
-        assertNotNull(c.evaluatePreconditions(c.Precondition(requireValidatedNetwork = true), 100, false, true))
+        assertNull(c.evaluatePreconditions(AutomationWorkflowCompiler.Precondition(), 1, false, true))
+        assertNotNull(c.evaluatePreconditions(AutomationWorkflowCompiler.Precondition(), 100, true, false))
+        assertNotNull(c.evaluatePreconditions(AutomationWorkflowCompiler.Precondition(requireValidatedNetwork = true), 100, false, true))
         assertEquals(0L, c.interStepDelayMs(0, false, false))
         assertEquals(320L, c.interStepDelayMs(2, false, false))
         assertEquals(640L, c.interStepDelayMs(3, false, false))
