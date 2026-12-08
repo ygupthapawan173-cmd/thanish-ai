@@ -592,8 +592,12 @@ class PanduAiRepository(
         if (hasImage || (action == null && !draft)) return message(
             "Say Self coding: for an approved utility repair, AI review your code for analysis, or Add feature: to queue a feature implementation. Images are not supported by this coding route.",
             "యుటిలిటీ బగ్ కోసం Self coding:, విశ్లేషణ కోసం AI review your code, కొత్త ఫీచర్ కోసం Add feature: అని చెప్పండి. ఈ coding routeలో images అందుబాటులో లేవు.")
-        if (!allowed() || !actionExecutor.foregroundActionAllowed()) return message(
-            "Unlock JARVIS to authorize this coding task.", "కోడింగ్ పని కోసం ఫోన్ అన్‌లాక్ చేయండి.")
+        if (!actionExecutor.foregroundActionAllowed()) return message(
+            "The device is locked. Unlock it to authorize a new coding task; already accepted tasks can continue.",
+            "ఫోన్ లాక్‌లో ఉంది. కొత్త కోడింగ్ పనికి అన్‌లాక్ చేయండి; ఇప్పటికే స్వీకరించిన పనులు కొనసాగుతాయి.")
+        if (!allowed()) return message(
+            "This voice or app session is not authorized for engineering. Open JARVIS and repeat the request.",
+            "ఈ వాయిస్ లేదా యాప్ సెషన్‌కు కోడింగ్ అనుమతి లేదు. JARVIS తెరిచి మళ్లీ చెప్పండి.")
         val token = settingsProvider().evolutionActionsToken
         if (!OmegaSettings.validEvolutionToken(token)) return message(
             "Self-Upgrade, Self-Repair and Add Feature are available. Open Settings > Autonomous Evolution Hub and enter your repository-scoped GitHub Actions token. Then repeat the command.",

@@ -33,6 +33,8 @@ _SOURCE_TOPICS = (
     (r"\b(?:gyroscope|parallax)\b|జైరోస్కోప్", {"GyroscopeParallax.kt"}),
     (r"\b(?:render|frame rate|fps|render quality)\b|రెండర్", {"RenderQuality.kt", "RenderQualityProvider.kt"}),
     (r"\bsettings search\b|సెట్టింగ్స్ సెర్చ్", {"SettingsSearchPolicy.kt"}),
+    (r"\b(?:haptics?|vibration)\b|వైబ్రేషన్", {"HapticFeedbackHelper.kt"}),
+    (r"\b(?:daily telugu report|daily voice report)\b|రోజువారీ తెలుగు నివేదిక", {"DailyTeluguReport.kt"}),
     (r"\b(?:master intelligence|reasoning policy|task classification)\b|మాస్టర్ ఇంటెలిజెన్స్", {"MasterIntelligenceCore.kt"}),
 )
 _GENERIC_EVOLUTION = re.compile(

@@ -45,7 +45,10 @@ object CodingRequestPolicy {
             .trim().trimEnd('.', '!', '?').trim()
         val lower = command.lowercase(java.util.Locale.ROOT)
         if (SmartActionPolicy.permits(command) && lower in setOf("ai review your code", "ai analyze your code", "ai analyse your code",
-                "నీ కోడ్ ఏఐ విశ్లేషణ చేయి", "నీ కోడ్ ai విశ్లేషణ చేయి", "సెల్ఫ్ కోడ్ విశ్లేషణ"))
+                "నీ కోడ్ ఏఐ విశ్లేషణ చేయి", "నీ కోడ్ ai విశ్లేషణ చేయి", "సెల్ఫ్ కోడ్ విశ్లేషణ",
+                "detect your bugs", "detect bugs in your code", "scan your code for bugs",
+                "detect issues in jarvis", "నీ సమస్యలు గుర్తించు", "నీ కోడ్ లో బగ్స్ గుర్తించు",
+                "నీ కోడ్‌లో బగ్స్ గుర్తించు", "సెల్ఫ్ బగ్ డిటెక్షన్"))
             return com.example.autonomous.CodingDispatchPolicy.REPOSITORY_OVERVIEW
         val match = Regex("(?i)^(?:self code analysis|ai source review|సెల్ఫ్ కోడ్ విశ్లేషణ)\\s*:\\s*(.+)$")
             .matchEntire(command) ?: return null
@@ -53,7 +56,7 @@ object CodingRequestPolicy {
         // action filter rejects the word "example", which is part of our package.
         if (!SmartActionPolicy.permits(command.substringBefore(':').trim())) return null
         val path = match.groupValues[1].trim()
-        return path.takeIf { it.matches(Regex("""app/src/(?:main|test|androidTest)/(?:java|kotlin)/com/example/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.kt(?::[1-9][0-9]{0,5})?""")) }
+        return path.takeIf(SelfUpgradeManager::allowedReviewSpec)
     }
 
     /** Explicit owner feature requests enter the verified engineering execution queue.
@@ -74,7 +77,7 @@ object CodingRequestPolicy {
         if (!SmartActionPolicy.permitsEngineering(SelfUpgradeManager.sourcePathGuardText(raw))) return null
         val natural = Regex("""(?i)^(?:please\s+)?(?:add|implement)\s+(.{3,15000}?)\s+(?:to|in)\s+your (?:app|codebase|repository)$""").matchEntire(q)
         if (natural != null) return natural.groupValues[1].trim()
-        val telugu = Regex("""^(?:నీ యాప్‌లో|నీ యాప్ లో|నీలో|నీ కోడ్ లో)\s+(.{3,15000}?)\s+(?:ఫీచర్ యాడ్ చేయి|ఫీచర్ జోడించు|ఫీచర్ ఇంప్లిమెంట్ చేయి|యాడ్ చేసుకో|జోడించు)$""").matchEntire(q)
+        val telugu = Regex("""^(?:నీ యాప్‌లో|నీ యాప్లో|నీ యాప్ లో|నీలో|నీ కోడ్‌లో|నీ కోడ్లో|నీ కోడ్ లో)\s+(.{3,15000}?)\s+(?:(?:ఫీచర్|ఫ్యూచర్|ఫీచర్స్|ఫ్యూచర్స్)\s+)?(?:(?:యాడ్|ఆడ్|అడ్|ఇంప్లిమెంట్)\s+(?:చేయి|చెయ్|చేయండి|చేసుకో|చేసుకోండి)|జోడించు|చేర్చుకో)$""").matchEntire(q)
         return telugu?.groupValues?.get(1)?.trim()
     }
 

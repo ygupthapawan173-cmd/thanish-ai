@@ -50,7 +50,7 @@ AUTOMATIC_FEATURE_PATHS = frozenset(path for path in REVIEWED_FEATURE_PATHS if p
     "FinancialPulseEngine.kt", "OfflineUnitConverter.kt", "MasterIntelligenceCore.kt",
     "RenderQuality.kt", "SettingsSearchPolicy.kt", "GyroscopeParallax.kt",
     "ParticleRibbonWaveform.kt", "RenderQualityProvider.kt", "SapphireMicOrb.kt",
-    "JarvisColors.kt", "OmegaTheme.kt",
+    "JarvisColors.kt", "OmegaTheme.kt", "HapticFeedbackHelper.kt", "DailyTeluguReport.kt",
 })
 AUTOMATIC_UNSAFE_ADDITION = re.compile(
     r"(?i)(?:\b(?:java\.io|java\.net|java\.nio|kotlin\.io|okhttp3|android\.content|"
@@ -202,18 +202,26 @@ def refine_proposal(sources, request, check_patch, models=PROPOSAL_MODELS[:2], a
                 "attempts": attempt, "model": models[model_index]}
     raise ValueError("Proposal validation exhausted; no candidate")
 
-# Review-only mode reads one tracked Kotlin source excerpt, never writes a file.
-REVIEW_SPEC = re.compile(r"(app/src/(?:main|test|androidTest)/(?:java|kotlin)/com/example/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.kt)(?::([1-9][0-9]{0,5}))?")
+# Review-only mode reads tracked source/config excerpts; never grants mutation access.
+REVIEW_SPEC = re.compile(
+    r"(app/src/(?:main|test|androidTest)/(?:java|kotlin)/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.(?:kt|java)"
+    r"|(?:ci|tools|scripts)/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.(?:py|sh|kt|kts|json)"
+    r"|\.github/workflows/[A-Za-z0-9_-]+\.ya?ml"
+    r"|app/src/(?:main|test|androidTest)/res/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.(?:xml|agsl|html|css|js|svg)"
+    r"|(?:app/)?build\.gradle\.kts|settings\.gradle\.kts|gradle/libs\.versions\.toml"
+    r"|gradle/wrapper/gradle-wrapper\.properties|app/src/main/AndroidManifest\.xml|app/proguard-rules\.pro)"
+    r"(?::([1-9][0-9]{0,5}))?"
+)
 SECRET_LIKE = re.compile(r"AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[0-9A-Za-z]{20,}|github_pat_[0-9A-Za-z_]{20,}|-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----")
 
 def review_source_excerpt(spec):
     match = REVIEW_SPEC.fullmatch(spec) if isinstance(spec, str) and len(spec) <= 250 else None
     if match is None:
-        raise ValueError("Expected tracked Kotlin path, optionally followed by :line")
+        raise ValueError("Expected tracked source path, optionally followed by :line")
     path, anchor = match[1], int(match[2] or 1)
     entry = subprocess.check_output(["git", "ls-tree", "-z", "HEAD", "--", path]).decode("utf-8")
     if not entry or not entry.startswith("100644 blob ") or entry.split("\t", 1)[-1] != path + "\0":
-        raise ValueError("Review source must be an existing tracked regular Kotlin file")
+        raise ValueError("Review source must be an existing tracked regular source file")
     data = subprocess.check_output(["git", "show", "HEAD:" + path])
     if len(data) > 262144:
         raise ValueError("Source exceeds review size limit")
@@ -302,11 +310,11 @@ def repository_review_targets(task, indexed_paths):
 
 
 def repository_review_context(task=""):
-    """Index tracked Kotlin sources and inspect up to five task-relevant excerpts."""
+    """Index tracked source files and inspect up to five task-relevant excerpts."""
     raw = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", "-z", "HEAD"]).decode("utf-8")
     paths = sorted({path for path in raw.split("\0") if REVIEW_SPEC.fullmatch(path)})
     if not paths or len(paths) > 4000:
-        raise ValueError("Repository Kotlin index unavailable or exceeds limit")
+        raise ValueError("Repository source index unavailable or exceeds limit")
     index = []
     size = 0
     for path in paths:

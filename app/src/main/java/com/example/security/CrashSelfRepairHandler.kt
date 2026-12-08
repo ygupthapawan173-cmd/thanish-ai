@@ -12,16 +12,44 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** Durable, minimal crash repair intake; the existing fatal handler retains the full redacted log. */
 internal object CrashSelfRepairHandler {
     private val attempted = AtomicBoolean(false)
+    // Mirrors the non-privileged owner-approved automatic candidate scope.
+    // CI independently validates every target; other crashes receive diagnosis only.
+    private val automaticTargets = setOf(
+        "app/src/main/java/com/example/ai/FinancialPulseEngine.kt",
+        "app/src/main/java/com/example/ai/OfflineUnitConverter.kt",
+        "app/src/main/java/com/example/ai/MasterIntelligenceCore.kt",
+        "app/src/main/java/com/example/data/RenderQuality.kt",
+        "app/src/main/java/com/example/ui/SettingsSearchPolicy.kt",
+        "app/src/main/java/com/example/ui/components/GyroscopeParallax.kt",
+        "app/src/main/java/com/example/ui/components/ParticleRibbonWaveform.kt",
+        "app/src/main/java/com/example/ui/components/RenderQualityProvider.kt",
+        "app/src/main/java/com/example/ui/components/SapphireMicOrb.kt",
+        "app/src/main/java/com/example/ui/theme/JarvisColors.kt",
+        "app/src/main/java/com/example/ui/theme/OmegaTheme.kt",
+        "app/src/main/java/com/example/control/HapticFeedbackHelper.kt",
+        "app/src/main/java/com/example/evo/DailyTeluguReport.kt"
+    )
+
+    internal fun automaticTarget(className: String, fileName: String?, line: Int, runtimeState: Boolean): String? {
+        if (!runtimeState || line !in 1..999999 || !className.startsWith("com.example.") ||
+            fileName == null || !fileName.matches(Regex("[A-Za-z0-9_]+[.]kt"))) return null
+        val path = "app/src/main/java/" + className.substringBeforeLast('.').replace('.', '/') + "/" + fileName
+        return if (path in automaticTargets) "$path:$line" else null
+    }
     private fun marker(context: Context) = AtomicFile(File(context.filesDir, "jarvis_pending_crash_repair.txt"))
 
     @Synchronized fun capture(context: Context, error: Throwable) {
         // Do not export exception messages, arguments, user text, or full stack traces.
-        val frames = error.stackTrace.filter { it.className.startsWith("com.example.") }
-            .take(12).map { it.className + "." + it.methodName + ":" + it.lineNumber }
-        if (frames.isEmpty()) return
+        val frames = error.stackTrace.filter { it.className.startsWith("com.example.") }.take(12)
+        val hint = frames.firstOrNull()?.let {
+            automaticTarget(it.className, it.fileName, it.lineNumber,
+                error is NullPointerException || error is IllegalStateException)
+        }
         val evidence = DiagnosticRedaction.clean(
             "Investigate a prior JARVIS runtime crash: " + error.javaClass.name + "\n" +
-                frames.joinToString("\n")
+                (hint?.let { "Auto repair target: " + it + "\n" } ?: "") +
+                frames.joinToString("\n") { it.className + "." + it.methodName + ":" + it.lineNumber }
+                    .ifBlank { "No reliable application frame; source diagnosis required." }
         ).take(1800)
         val file = marker(context)
         val stream = file.startWrite()
@@ -46,16 +74,27 @@ internal object CrashSelfRepairHandler {
         if (readEvidence(context) == evidence) marker(context).delete()
     }
 
-    suspend fun submitPending(context: Context, bridge: CodingDispatchBridge, token: String) {
-        if (!OmegaSettings.validEvolutionToken(token)) return
+    suspend fun submitPending(context: Context, bridge: CodingDispatchBridge, token: String,
+        authorized: () -> Boolean) {
+        if (!authorized() || !OmegaSettings.validEvolutionToken(token)) return
         val evidence = withContext(Dispatchers.IO) { readEvidence(context) } ?: return
         if (!attempted.compareAndSet(false, true)) return
         if (DiagnosticRedaction.clean(evidence) != evidence) return
         val fingerprint = com.example.autonomous.CodingDispatchPolicy.sha256(evidence)
-        val task = "Inspect prior runtime crash evidence (fingerprint " + fingerprint +
-            "). Propose a minimal supported repair only when source evidence confirms the defect. Include reproducible regression checks. " + evidence
-        // The dispatch bridge performs existing owner authorization, validation and run tracking.
-        val result = bridge.submit(token, task, "")
+        val hint = Regex("""(?m)^Auto repair target: (app/src/main/java/com/example/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.kt):([1-9][0-9]{0,5})$""")
+            .find(evidence)?.takeIf { it.groupValues[1] in automaticTargets }
+        val task = if (hint != null) {
+            com.example.autonomous.CodingDispatchPolicy.FEATURE_EXECUTE_PREFIX +
+                "Investigate runtime-state crash at " + hint.value.substringAfter(": ") +
+                " (fingerprint " + fingerprint + "). " + evidence.lineSequence().first() +
+                ". Repair only a source-evidenced defect; otherwise abstain. Preserve existing behavior and regression checks."
+        } else {
+            "Read-only crash diagnosis (fingerprint " + fingerprint +
+                "). Identify source-evidenced defects and tests; do not modify source. " + evidence
+        }
+        val source = if (hint != null) "" else com.example.autonomous.CodingDispatchPolicy.REPOSITORY_OVERVIEW
+        // Existing encrypted FIFO handles a busy runner; no duplicate submission on an uncertain result.
+        val result = bridge.submit(token, task, source, queueIfBusy = true, authorized = authorized)
         if (result.isSuccess) withContext(Dispatchers.IO) { clearIfUnchanged(context, evidence) }
     }
 

@@ -42,6 +42,32 @@ class CodingDispatchPolicyTest {
         assertNull(policy.selfCodingAction("నీ కోడ్ ఫిక్స్ చేయకు"))
     }
 
+    @Test fun spokenFeatureRequestsAndReadOnlySourceScope() {
+        val policy = com.example.ai.CodingRequestPolicy
+        val reader = com.example.ai.SelfUpgradeManager
+        assertEquals("కొత్త థీమ్", policy.featureProposalRequest("నీ యాప్‌లో కొత్త థీమ్ ఫ్యూచర్ యాడ్ చేసుకో"))
+        assertEquals("కొత్త రంగు", policy.featureProposalRequest("నీ కోడ్‌లో కొత్త రంగు ఫీచర్ యాడ్ చెయ్"))
+        assertNull(policy.featureProposalRequest("నీ యాప్‌లో కొత్త థీమ్ ఫీచర్ యాడ్ చేయకు"))
+        assertEquals(CodingDispatchPolicy.REPOSITORY_OVERVIEW, policy.sourceAnalysisTarget("detect your bugs"))
+        val path = "tools/evo/repair_engine.py:12"
+        assertTrue(reader.allowedReviewSpec(path))
+        assertEquals(path, policy.sourceAnalysisTarget("AI source review: " + path))
+        assertNotNull(com.example.autonomous.SecureSelfUpdater.evolutionProposalInputs("Review source", path))
+        assertFalse(reader.allowedReviewSpec("../secret.kt"))
+        assertFalse(reader.allowedReviewSpec(".env"))
+        assertFalse(reader.allowedReviewSpec(path + ":1"))
+        assertNull(com.example.autonomous.SecureSelfUpdater.evolutionProposalInputs("Review source", ".env"))
+    }
+
+    @Test fun automaticCrashTargetsKeepProtectedFilesReadOnly() {
+        val handler = com.example.security.CrashSelfRepairHandler
+        assertEquals("app/src/main/java/com/example/ai/OfflineUnitConverter.kt:42",
+            handler.automaticTarget("com.example.ai.OfflineUnitConverter", "OfflineUnitConverter.kt", 42, true))
+        assertNull(handler.automaticTarget("com.example.omega.OnlineBackgroundVoiceService", "OnlineBackgroundVoiceService.kt", 42, true))
+        assertNull(handler.automaticTarget("com.example.ai.OfflineUnitConverter", "OfflineUnitConverter.kt", 42, false))
+        assertNull(handler.automaticTarget("com.example.ai.OfflineUnitConverter", "SourceFile", 42, true))
+    }
+
     @Test fun onlyTerminalPhasesPermitNextQueuedCodingTaskWithoutRefresh() {
         CodingRunPhase.entries.forEach { phase ->
             assertEquals(phase !in setOf(CodingRunPhase.VERIFIED, CodingRunPhase.FAILED, CodingRunPhase.CANCELLED),

@@ -300,7 +300,10 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                 val settings = preferences.settings.value
                 if (active && settings.automaticDiagnostics && actionExecutor.foregroundActionAllowed()) {
                     val previousRun = codingBridge.storedReceipt()?.runId
-                    com.example.security.CrashSelfRepairHandler.submitPending(appContext, codingBridge, settings.evolutionActionsToken)
+                    com.example.security.CrashSelfRepairHandler.submitPending(appContext, codingBridge, settings.evolutionActionsToken) {
+                        val current = preferences.settings.value
+                        current.automaticDiagnostics && current.evolutionActionsToken == settings.evolutionActionsToken
+                    }
                     val newRun = codingBridge.storedReceipt()?.runId
                     if (newRun != null && newRun != previousRun && preferences.settings.value.evolutionActionsToken == settings.evolutionActionsToken) {
                         evolutionEngine.reconnect(settings.evolutionActionsToken, autoStageRelease = false)

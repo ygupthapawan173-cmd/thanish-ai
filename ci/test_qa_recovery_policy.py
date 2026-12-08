@@ -339,7 +339,15 @@ class RecoveryPolicyTest(unittest.TestCase):
             self.assertEqual(excerpt["first_line"], 20)
             self.assertEqual(excerpt["last_line"], 180)
             self.assertEqual(excerpt["total_lines"], 181)
-        for invalid in ("../secret.kt", ".github/workflows/build-apk.yml", path + ":0", path + ":1:2"):
+        for allowed in (".github/workflows/build-apk.yml", "tools/evo/repair_engine.py",
+                        "app/src/main/AndroidManifest.xml", "gradle/libs.versions.toml",
+                        "app/src/main/res/values/strings.xml"):
+            self.assertIsNotNone(m.REVIEW_SPEC.fullmatch(allowed + ":1"))
+            self.assertFalse(m.checked_paths([allowed], m.AUTOMATIC_FEATURE_PATHS))
+            entry = ("100644 blob " + "a"*40 + "\t" + allowed + "\0").encode()
+            with patch.object(m.subprocess, "check_output", side_effect=[entry, b"source line\n"]):
+                self.assertEqual(m.review_source_excerpt(allowed)["path"], allowed)
+        for invalid in ("../secret.kt", ".github/secrets.yml", ".env", "local.properties", path + ":0", path + ":1:2"):
             with self.assertRaises(ValueError):
                 m.review_source_excerpt(invalid)
         with patch.object(m.subprocess, "check_output", side_effect=[listing, b"AIza" + b"A"*35]):

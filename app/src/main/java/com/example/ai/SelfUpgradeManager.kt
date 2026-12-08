@@ -24,10 +24,11 @@ object SelfUpgradeManager {
     private const val BRANCH = "main"
     private const val ROOT = "app/src/main/java/com/example/"
     private val shaPattern = Regex("[a-f0-9]{40}")
-    private val sourcePath = Regex("app/src/(?:main|test|androidTest)/(?:java|kotlin)/com/example/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\\.kt")
-    private val engineeringSourcePath = Regex("""(?:ci|tools/evo|scripts)/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.(?:py|sh|kt|kts)|\.github/workflows/[A-Za-z0-9_-]+\.ya?ml|app/src/main/res/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.xml""")
+    private val sourcePath = Regex("""app/src/(?:main|test|androidTest)/(?:java|kotlin)/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.(?:kt|java)""")
+    private val engineeringSourcePath = Regex("""(?:ci|tools|scripts)/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.(?:py|sh|kt|kts|json)|\.github/workflows/[A-Za-z0-9_-]+\.ya?ml|app/src/(?:main|test|androidTest)/res/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.(?:xml|agsl|html|css|js|svg)""")
     private val configPaths = setOf("app/build.gradle.kts", "build.gradle.kts", "settings.gradle.kts",
-        "gradle/libs.versions.toml", "gradle/wrapper/gradle-wrapper.properties", "app/src/main/AndroidManifest.xml")
+        "gradle/libs.versions.toml", "gradle/wrapper/gradle-wrapper.properties", "app/src/main/AndroidManifest.xml",
+        "app/proguard-rules.pro")
 
     private fun explicitSourcePaths(raw: String): List<String> =
         raw.split(Regex("\\s+")).map { it.trim('`', '"', '\'', ',', ';', '(', ')', '[', ']')
@@ -105,6 +106,14 @@ object SelfUpgradeManager {
 
     internal fun allowedSourcePath(path: String): Boolean = path.length <= 240 &&
         (sourcePath.matches(path) || engineeringSourcePath.matches(path) || path in configPaths)
+
+    /** Read-only review scope, including an optional exact positive line anchor. */
+    internal fun allowedReviewSpec(spec: String): Boolean {
+        if (spec.length !in 1..250) return false
+        val path = spec.substringBefore(':')
+        return allowedSourcePath(path) &&
+            (spec == path || spec.substringAfter(':').matches(Regex("[1-9][0-9]{0,5}")))
+    }
 
     internal fun isDiagnosticReview(command: String): Boolean = isSourceReviewRequest(command) &&
         listOf("bug", "problem", "issue", "error", "diagnos", "crash", "audit", "సమస్య", "ప్రాబ్లమ్",
