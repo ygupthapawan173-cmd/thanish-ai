@@ -815,6 +815,8 @@ class PanduAiRepository(
         onSpeechPartial: (String) -> Unit = {}
     ): Result<AgentReplyResult> = withContext(Dispatchers.IO) {
         if (fastVoice) OmegaSupremeOrchestrator.recordVoiceInput() else OmegaSupremeOrchestrator.recordTextInput()
+        if (!attachedImageBase64.isNullOrBlank() && !com.example.control.VisionEncodingPolicy.acceptsJpegPayload(attachedImageBase64))
+            return@withContext Result.failure(IOException("Image is invalid or exceeds the JPEG size limit. Attach a new photo."))
         val s = settingsProvider()
         val started = System.currentTimeMillis()
         if (attachedImageBase64.isNullOrBlank()) {
@@ -1128,7 +1130,7 @@ class PanduAiRepository(
                 MasterIntelligenceCore.recordVerified(EngineId.AI_BRAIN)
                 MasterIntelligenceCore.recordVerified(EngineId.API)
                 slotManager.recordOutcome(slot.id, 200, System.currentTimeMillis() - slotStarted, null)
-                rememberSessionTurn(userMessage, out.replyText)
+                if (attachedImageBase64.isNullOrBlank()) rememberSessionTurn(userMessage, out.replyText)
                 return@withContext Result.success(out)
             }
             val err = attempt.exceptionOrNull() as? Exception
@@ -1331,6 +1333,20 @@ class PanduAiRepository(
         plan: BrainTaskPlan,
         s: OmegaSettings,
         onActivityChange: (AiActivityState, String) -> Unit
+    ): Result<WebResearchResult> = runSearchPipelineRaw(orderedSlots, query, plan, s, onActivityChange).map { result ->
+        if (plan.domain in setOf(KnowledgeDomain.FACT_VERIFICATION, KnowledgeDomain.MULTI_SOURCE_ANALYSIS,
+                KnowledgeDomain.DEEP_RESEARCH, KnowledgeDomain.CURRENT_AFFAIRS, KnowledgeDomain.LIVE_NEWS_ANALYSIS,
+                KnowledgeDomain.LATEST_TECHNOLOGY) || plan.intelligenceMode == IntelligenceMode.DEEP)
+            WebResearchClient.withResearchReport(result, plan.responseLanguage == "te-IN")
+        else result
+    }
+
+    private suspend fun runSearchPipelineRaw(
+        orderedSlots: List<ApiSlot>,
+        query: String,
+        plan: BrainTaskPlan,
+        s: OmegaSettings,
+        onActivityChange: (AiActivityState, String) -> Unit
     ): Result<WebResearchResult> {
         // Send only the current public query to the built-in search providers.
         if (!SmartAiTaskRouter.safeAutomaticVoiceSearch(query))
@@ -1355,7 +1371,7 @@ class PanduAiRepository(
                         ?: throw IOException("Gemini 2.5 Flash-Lite unavailable or cooling down")
                     onActivityChange(AiActivityState.SEARCHING, "Google Search grounding · Gemini 2.5 Flash-Lite")
                     val response = webResearch.searchGeminiGrounded(slot.apiKey, model, query,
-                        plan.workflowInstruction + " Use Google Search evidence only. Answer in the requested language. Cite sources, state dates and units, and never invent current facts. If evidence is incomplete, say so.",
+                        plan.workflowInstruction + " Use Google Search evidence only. Answer in the requested language. Cite sources, state dates and units, and never invent current facts. For a disputed claim, separate the claim, supporting evidence, contrary evidence and unknowns. Publication dates are not event dates; do not label a claim false or verified solely from headlines or the number of links. If evidence is incomplete, say so.",
                         requireGrounding = true, allowPaid = false)
                     val error = response.exceptionOrNull()
                     if (error != null) {
@@ -1544,13 +1560,16 @@ class PanduAiRepository(
         var activeModel = chain.first()
 
         val contents = JSONArray()
-        val userParts = contextParts(prompt)
+        val imageOnly = !imageBase64.isNullOrBlank()
+        val userParts = if (imageOnly) JSONArray().put(JSONObject().put("text", originalUserRequest)) else contextParts(prompt)
         if (!imageBase64.isNullOrBlank()) {
             userParts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", imageBase64)))
         }
         contents.put(JSONObject().put("role", "user").put("parts", userParts))
 
-        val systemText = buildSystemPrompt(settings, plan) +
+        val systemText = if (imageOnly) plan.workflowInstruction + " " +
+            com.example.control.VisionEncodingPolicy.analysisInstruction(originalUserRequest)
+        else buildSystemPrompt(settings, plan) +
             (if (DirectDeviceCommand.parsePlan(originalUserRequest) == null)
                 personaInstruction(settings, originalUserRequest) else "")
         var finalText = ""
@@ -1560,7 +1579,7 @@ class PanduAiRepository(
             val payload = JSONObject()
                 .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemText))))
                 .put("contents", contents)
-                .put("tools", buildGeminiToolsSchema(includeWebSearch = settings.webSearchGrounding))
+            if (!imageOnly) payload.put("tools", buildGeminiToolsSchema(includeWebSearch = settings.webSearchGrounding))
 
             val (resJson, usedModel) = postGeminiWithFallback(slot, chain, payload, settings.freeModelPriority, taskPlan = plan)
             activeModel = usedModel
@@ -1587,6 +1606,7 @@ class PanduAiRepository(
                 break
             }
 
+            if (imageOnly) throw IOException("Unexpected tool request during read-only image analysis")
             if (!AgentExecutionPolicy.batchAllowed(executedTools.size, calls.size)) {
                 finalText = "Action batch limit reached safely."
                 break

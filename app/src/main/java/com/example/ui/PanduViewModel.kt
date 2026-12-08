@@ -804,7 +804,14 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         val s = preferences.settings.value
         val imgBitmap = if (voiceTurn && com.example.ai.DirectDeviceCommand.parsePlan(text) != null) null
             else overrideBitmap ?: _uiState.value.visionBitmap
-        val imgBase64 = imgBitmap?.let { runCatching { VisionHelper.bitmapToBase64Jpeg(it) }.getOrNull() }
+        val imgBase64 = imgBitmap?.let { bitmap ->
+            runCatching { VisionHelper.bitmapToBase64Jpeg(bitmap,
+                highDetailText = com.example.control.VisionEncodingPolicy.needsTextDetail(text)) }.getOrNull()
+        }
+        if (imgBitmap != null && imgBase64 == null) {
+            _uiState.update { it.copy(statusBanner = "Image encoding failed — attach a smaller or clearer photo") }
+            return
+        }
 
         activeQueryJob?.cancel()
         ttsController.stop()

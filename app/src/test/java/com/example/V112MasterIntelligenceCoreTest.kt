@@ -324,4 +324,43 @@ class V112MasterIntelligenceCoreTest {
         assertEquals(68L, sample.p50Ms)
         assertEquals(97L, sample.p95Ms)
     }
+    @Test fun researchCoverageDoesNotTreatGoogleRedirectsAsPublisherDomains() {
+        val sources = listOf(
+            WebSourceReference("News", "https://news.google.com/rss/articles/abc", "Google News RSS",
+                "Indexed headline: News | Published: Tue, 8 Dec 2026 09:00:00 GMT"),
+            WebSourceReference("Grounding", "https://vertexaisearch.cloud.google.com/grounding-api-redirect/abc", "Google Search"),
+            WebSourceReference("Direct", "https://example.org/report", "Web")
+        )
+        val now = java.time.Instant.parse("2026-12-08T10:00:00Z")
+        val result = com.example.ai.WebResearchResult("Evidence", sources, "Google", evidenceSufficient = false)
+        val coverage = WebResearchClient.evidenceCoverage(result, now)
+        assertEquals(3, coverage.references)
+        assertEquals(1, coverage.directDomains)
+        assertEquals(1, coverage.recentPublications)
+        assertEquals(2, coverage.score)
+        val report = WebResearchClient.withResearchReport(result, false, now).answerText
+        assertTrue(report.contains("not an accuracy probability"))
+        assertTrue(report.contains("scope insufficient"))
+        assertEquals("Hyderabad వాతావరణం 2026", WebResearchClient.acceptEnglishRewrite("Hyderabad వాతావరణం 2026", "weather in Vijayawada 2026"))
+    }
+
+    @Test fun imageAnalysisUsesBoundedReadOnlyTaskSpecificPolicy() {
+        val v = VisionEncodingPolicy
+        assertEquals(VisionEncodingPolicy.Task.DOCUMENT, v.task("scan this invoice"))
+        assertEquals(VisionEncodingPolicy.Task.CODE, v.task("read QR code"))
+        assertEquals(VisionEncodingPolicy.Task.TRANSLATION, v.task("translate to Telugu"))
+        assertEquals(VisionEncodingPolicy.Task.OBJECTS, v.task("identify objects"))
+        assertEquals(VisionEncodingPolicy.Task.SCENE, v.task("describe scene"))
+        assertEquals(VisionEncodingPolicy.Task.QUESTION, v.task("what color is it"))
+        assertTrue(v.needsTextDetail("read QR code"))
+        assertFalse(v.needsTextDetail("describe scene"))
+        assertTrue(v.acceptsJpegPayload("/9j/AA=="))
+        assertFalse(v.acceptsJpegPayload("iVBORw0K"))
+        assertFalse(v.acceptsJpegPayload("/9j/=A=="))
+        assertTrue(v.analysisInstruction("read QR code").contains("not verified machine decoding"))
+        val plan = MasterAiBrain.classifyAndPlan("verify https://example.org from this photo", hasImage = true)
+        assertFalse(plan.requiresWebSearch)
+        org.junit.Assert.assertNull(plan.extractedUrl)
+    }
+
 }

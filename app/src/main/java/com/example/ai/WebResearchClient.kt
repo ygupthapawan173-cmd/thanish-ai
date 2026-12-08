@@ -570,6 +570,52 @@ internal class WebResearchClient(private val context: Context? = null) {
                 evidenceSufficient = rows.isNotEmpty() && result.evidenceSufficient)
         }
 
+        internal data class EvidenceCoverage(val references: Int, val directDomains: Int,
+            val indexedDates: Int, val recentPublications: Int, val scopeSufficient: Boolean) {
+            // Checklist coverage, not a calibrated probability of truth.
+            val score: Int get() = (if (references > 0) 1 else 0) +
+                (if (directDomains >= 2) 1 else 0) + (if (indexedDates > 0) 1 else 0)
+        }
+
+        internal fun evidenceCoverage(result: WebResearchResult, now: java.time.Instant): EvidenceCoverage {
+            val linked = result.sources.asSequence().filter { ref ->
+                val u = ref.url.toHttpUrlOrNull()
+                u != null && u.isHttps && u.username.isEmpty() && u.password.isEmpty() &&
+                    u.topPrivateDomain() != null
+            }.distinctBy { it.url }.take(32).toList()
+            val direct = linked.filterNot { ref ->
+                val u = ref.url.toHttpUrlOrNull() ?: return@filterNot true
+                u.host in setOf("news.google.com", "vertexaisearch.cloud.google.com", "www.google.com", "google.com") ||
+                    u.encodedPath.startsWith("/grounding-api-redirect/")
+            }
+            val dates = linked.filter { it.provider == "Google News RSS" }.mapNotNull { ref ->
+                val raw = ref.excerpt.substringAfterLast(" | Published: ", "").trim()
+                runCatching { java.time.ZonedDateTime.parse(raw, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant() }
+                    .getOrNull()?.takeIf { !it.isAfter(now) }
+            }
+            return EvidenceCoverage(linked.size, independentHostCount(direct), dates.size,
+                dates.count { !it.isBefore(now.minusSeconds(86_400L)) }, result.evidenceSufficient)
+        }
+
+        internal fun withResearchReport(result: WebResearchResult, telugu: Boolean,
+            now: java.time.Instant = java.time.Instant.now()): WebResearchResult {
+            val c = evidenceCoverage(result, now)
+            val note = if (telugu) {
+                "ఆధారాల కవరేజ్: " + c.score + "/3 (ఖచ్చితత్వ శాతం కాదు). లింకులు " + c.references +
+                    "; ప్రత్యక్ష డొమైన్లు " + c.directDomains + "; తేదీ ఉన్న RSS ఫలితాలు " + c.indexedDates +
+                    "; గత 24 గంటల్లో ప్రచురితమైనవి " + c.recentPublications + ". " +
+                    (if (!c.scopeSufficient) "తగిన ఆధారాలు లభించలేదు. " else "") +
+                    "ప్రచురణ తేదీ సంఘటన తేదీ కాదు; వార్త నిజమా, మూలాలు స్వతంత్రమా ఇంకా నిర్ధారణ కాలేదు."
+            } else {
+                "Evidence coverage: " + c.score + "/3 (not an accuracy probability). Links " + c.references +
+                    "; direct domains " + c.directDomains + "; dated RSS entries " + c.indexedDates +
+                    "; publications in past 24h " + c.recentPublications + ". " +
+                    (if (!c.scopeSufficient) "Retrieval scope insufficient. " else "") +
+                    "Publication time is not event time; publisher independence and factual accuracy remain unverified."
+            }
+            return result.copy(answerText = note + "\n" + result.answerText)
+        }
+
         internal fun independentHostCount(sources: List<WebSourceReference>): Int =
             sources.mapNotNull { ref ->
                 val url = ref.url.toHttpUrlOrNull() ?: return@mapNotNull null
@@ -648,7 +694,12 @@ internal class WebResearchClient(private val context: Context? = null) {
                 com.example.security.DiagnosticRedaction.clean(clean) != clean ||
                 clean.contains("://") || clean.contains("[REDACTED]")) return original
             // Don't let the model silently invent dates or quantities.
-            if (numericEvidenceTokens(clean) != numericEvidenceTokens(original)) return original
+            if (numericEvidenceTokens(clean) != numericEvidenceTokens(original) || clean.any { it.isISOControl() }) return original
+            val stop = setOf("please", "tell", "about", "what", "when", "where", "which", "how", "the", "and", "for", "with", "search", "check", "chey", "cheyi", "cheppu")
+            val tokens = Regex("""[a-z][a-z0-9-]{2,}""")
+            val oldWords = tokens.findAll(original.lowercase(java.util.Locale.ROOT)).map { it.value }.filterNot { it in stop }.toSet()
+            val newWords = tokens.findAll(clean.lowercase(java.util.Locale.ROOT)).map { it.value }.toSet()
+            if (!newWords.containsAll(oldWords)) return original
             return clean
         }
 
