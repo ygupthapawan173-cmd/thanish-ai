@@ -384,6 +384,12 @@ class DeviceActionExecutor(
                     if (args.has("percentage")) args.optInt("percentage") else null)
                 "set_brightness" -> phoneControl.setBrightness(args.optInt("percent",-1))
                 "adjust_brightness" -> phoneControl.adjustBrightness(args.optString("direction"))
+                "set_auto_rotation" -> (args.opt("enabled") as? Boolean)?.let { phoneControl.setAutoRotation(it) }
+                    ?: "Invalid auto rotation argument."
+                "set_adaptive_brightness" -> (args.opt("enabled") as? Boolean)?.let { phoneControl.setAdaptiveBrightness(it) }
+                    ?: "Invalid adaptive brightness argument."
+                "set_screen_timeout" -> (args.opt("seconds") as? Int)?.let { phoneControl.setScreenTimeout(it) }
+                    ?: "Invalid screen timeout argument."
                 "set_brightness_action" -> phoneControl.setBrightnessAction(
                     args.optString("action"),
                     if (args.has("percentage")) args.optInt("percentage") else null)

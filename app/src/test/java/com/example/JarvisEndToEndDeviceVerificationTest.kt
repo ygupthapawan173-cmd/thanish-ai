@@ -9,6 +9,29 @@ import java.io.File
 
 /** JVM routing and source-contract regressions; hardware behavior requires instrumentation. */
 class JarvisEndToEndDeviceVerificationTest {
+    @Test fun nativeDisplayControlsUseExactUnlockedLocalCommands() {
+        action("auto rotate on", "set_auto_rotation", true)
+        action("auto rotation off", "set_auto_rotation", false)
+        action("ఆటో రొటేషన్ ఆన్ చేయి", "set_auto_rotation", true)
+        action("adaptive brightness on", "set_adaptive_brightness", true)
+        action("auto brightness off", "set_adaptive_brightness", false)
+        action("set screen timeout to 30 seconds", "set_screen_timeout", 30)
+        action("స్క్రీన్ టైమౌట్ ౬౦ సెకన్లు పెట్టు", "set_screen_timeout", 60)
+        assertNull(DirectDeviceCommand.parsePlan("don't enable auto rotation"))
+        assertNull(DirectDeviceCommand.parsePlan("set screen timeout to 999 seconds"))
+        assertNull(DirectDeviceCommand.lockedHardwareAction("auto rotate on"))
+        assertNull(DirectDeviceCommand.lockedHardwareAction("adaptive brightness on"))
+        assertNull(DirectDeviceCommand.lockedHardwareAction("set screen timeout to 30 seconds"))
+        assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("auto rotate on"))
+        assertEquals(true, LocalCommandRouter.arguments(requireNotNull(DirectDeviceCommand.parse("auto rotate on"))).getBoolean("enabled"))
+        assertEquals(30, LocalCommandRouter.arguments(requireNotNull(DirectDeviceCommand.parse("set screen timeout to 30 seconds"))).getInt("seconds"))
+        assertEquals("verified", AgentExecutionPolicy.resultStatus("set_auto_rotation", "Auto rotation disabled; setting verified."))
+        assertEquals("verified", AgentExecutionPolicy.resultStatus("set_adaptive_brightness", "Adaptive brightness enabled; setting verified."))
+        assertEquals("verified", AgentExecutionPolicy.resultStatus("set_screen_timeout", "Screen timeout set to 30 seconds; setting verified."))
+        assertEquals("unverified", AgentExecutionPolicy.resultStatus("set_screen_timeout", "Display setting request not verified."))
+        assertEquals("failed", AgentExecutionPolicy.resultStatus("set_auto_rotation", "System Settings permission not granted."))
+    }
+
     @Test fun masterKernelClaimsBlockedAndUnverifiedCommandsWithoutRetry() = kotlinx.coroutines.runBlocking {
         val kernel = com.example.control.DeviceControlEngine
         var dispatches = 0

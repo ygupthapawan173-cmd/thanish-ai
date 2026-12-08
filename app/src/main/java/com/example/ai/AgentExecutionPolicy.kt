@@ -116,6 +116,9 @@ object AgentExecutionPolicy {
             }
             "whatsapp_call" -> if (m.startsWith("whatsapp chat opened")) "pending_confirmation" else "dispatched_unverified"
             "get_battery_status" -> if (m.startsWith("battery is at ")) "verified" else "unverified"
+            "set_auto_rotation" -> if (m in setOf("auto rotation enabled; setting verified.", "auto rotation disabled; setting verified.")) "verified" else "unverified"
+            "set_adaptive_brightness" -> if (m in setOf("adaptive brightness enabled; setting verified.", "adaptive brightness disabled; setting verified.")) "verified" else "unverified"
+            "set_screen_timeout" -> if (Regex("screen timeout set to (15|30|60|120) seconds; setting verified[.]").matches(m)) "verified" else "unverified"
             "type_screen_text", "type_text" -> if (m == "typed text; field value verified.") "verified" else "dispatched_unverified"
             "capture_screen_vision" -> if (m.startsWith("live screen screenshot captured")) "verified" else "unverified"
             "inspect_screen" -> if (m.startsWith("screen inspected")) "verified" else "unverified"

@@ -93,7 +93,8 @@ class LocalCommandRouter(
     internal companion object {
         fun arguments(action: DirectDeviceCommand.Action): JSONObject = JSONObject().apply {
             when (action.tool) {
-                "toggle_flashlight" -> put("enabled", action.argument as Boolean)
+                "toggle_flashlight", "set_auto_rotation", "set_adaptive_brightness" -> put("enabled", action.argument as Boolean)
+                "set_screen_timeout" -> put("seconds", action.argument as Int)
                 "set_media_volume", "set_brightness" -> put("percent", action.argument as Int)
                 "adjust_media_volume", "adjust_brightness" -> put("direction", action.argument as String)
                 "set_timer" -> put("seconds", action.argument as Int)

@@ -206,7 +206,8 @@ internal object EliteCamTools {
 internal object DirectDeviceCommand {
     data class Action(val tool: String, val argument: Any? = null)
     val liveHardwareTools = setOf("toggle_flashlight", "set_media_volume", "adjust_media_volume", "get_battery_status",
-        "set_brightness", "adjust_brightness", "media_control", "set_volume_action", "set_brightness_action")
+        "set_brightness", "adjust_brightness", "media_control", "set_volume_action", "set_brightness_action",
+        "set_auto_rotation", "set_adaptive_brightness", "set_screen_timeout")
     val liveForegroundTools = setOf("open_app", "set_alarm", "set_timer", "open_system_settings", "open_website",
         "browser_search", "youtube_search", "youtube_play", "youtube_fullscreen", "go_background", "navigate_device",
         "scroll_screen", "open_app_instance", "youtube_subscribe", "youtube_first_result", "youtube_like",
@@ -610,6 +611,20 @@ internal object DirectDeviceCommand {
             .replace(Regex("^(?:(?:can|could|would) you |please |just )+"), "")
             .removeSuffix(" please").trim()
         if (!SmartActionPolicy.permits(core)) return null
+        // Exact display requests only; the locked-hardware allowlist is unchanged.
+        when (core) {
+            "auto rotate on", "auto rotation on", "enable auto rotation", "turn on auto rotate",
+            "ఆటో రొటేషన్ ఆన్ చేయి", "ఆటో రొటేషన్ ఆన్ చెయ్" -> return Action("set_auto_rotation", true)
+            "auto rotate off", "auto rotation off", "disable auto rotation", "turn off auto rotate",
+            "ఆటో రొటేషన్ ఆఫ్ చేయి", "ఆటో రొటేషన్ ఆఫ్ చెయ్" -> return Action("set_auto_rotation", false)
+            "adaptive brightness on", "enable adaptive brightness", "auto brightness on",
+            "ఆటో బ్రైట్నెస్ ఆన్ చేయి", "ఆటో బ్రైట్నెస్ ఆన్ చెయ్" -> return Action("set_adaptive_brightness", true)
+            "adaptive brightness off", "disable adaptive brightness", "auto brightness off",
+            "ఆటో బ్రైట్నెస్ ఆఫ్ చేయి", "ఆటో బ్రైట్నెస్ ఆఫ్ చెయ్" -> return Action("set_adaptive_brightness", false)
+        }
+        val timeout = Regex("""^(?:set )?screen timeout (?:to )?(15|30|60|120) seconds?$""").matchEntire(core)
+            ?: Regex("""^స్క్రీన్ టైమౌట్ (15|30|60|120) సెకన్లు (?:పెట్టు|చేయి|చెయ్)$""").matchEntire(core)
+        if (timeout != null) return Action("set_screen_timeout", timeout.groupValues[1].toInt())
         parseExplicitSms(raw)?.let { return it }
         parseExplicitAlarm(core)?.let { return it }
         // Explicit notification replies bind both the recipient and the body to this utterance.

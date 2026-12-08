@@ -512,6 +512,39 @@ class PhoneControlManager(private val context: Context) {
                 "Screen brightness set to $percent%." else "Brightness request not verified."
         } catch (e: Exception) { "Brightness error: "+(e.message ?: "unavailable") }
     }
+    // Only public Settings.System keys, with the existing owner-granted access.
+    // No shell, hidden API or secure-lock setting is used.
+    private fun writeVerifiedDisplaySetting(key: String, value: Int, success: String): String {
+        if (!Settings.System.canWrite(context)) {
+            if (AgentHudBus.isAppInForeground.value)
+                startNative(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:" + context.packageName)))
+            return "System Settings permission not granted. Allow modify system settings once."
+        }
+        return try {
+            val resolver = context.contentResolver
+            if (Settings.System.putInt(resolver, key, value) &&
+                Settings.System.getInt(resolver, key, Int.MIN_VALUE) == value) success
+            else "Display setting request not verified."
+        } catch (e: Exception) {
+            "Display setting error: unavailable."
+        }
+    }
+
+    internal fun setAutoRotation(enabled: Boolean): String =
+        writeVerifiedDisplaySetting(Settings.System.ACCELEROMETER_ROTATION, if (enabled) 1 else 0,
+            if (enabled) "Auto rotation enabled; setting verified." else "Auto rotation disabled; setting verified.")
+
+    internal fun setAdaptiveBrightness(enabled: Boolean): String =
+        writeVerifiedDisplaySetting(Settings.System.SCREEN_BRIGHTNESS_MODE,
+            if (enabled) Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC else Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL,
+            if (enabled) "Adaptive brightness enabled; setting verified." else "Adaptive brightness disabled; setting verified.")
+
+    internal fun setScreenTimeout(seconds: Int): String {
+        if (seconds !in setOf(15, 30, 60, 120)) return "Invalid screen timeout."
+        return writeVerifiedDisplaySetting(Settings.System.SCREEN_OFF_TIMEOUT, seconds * 1000,
+            "Screen timeout set to $seconds seconds; setting verified.")
+    }
+
     fun adjustBrightness(direction: String): String {
         if (direction !in setOf("up","down")) return "Invalid brightness direction."
         if (!Settings.System.canWrite(context)) {
