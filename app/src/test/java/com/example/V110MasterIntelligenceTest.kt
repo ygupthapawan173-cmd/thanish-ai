@@ -788,6 +788,17 @@ class V110MasterIntelligenceTest {
         assertTrue(report.contains("No settings changed"))
     }
 
+    @Test fun selectedFileMetadataIsBoundedAndDoesNotClaimContentInspection() {
+        val summary = com.example.ui.selectedFileSummary("report.pdf", 2048L, "application/pdf")
+        assertTrue(summary.contains("2048 bytes"))
+        assertTrue(summary.contains("file contents not read"))
+        val unknown = com.example.ui.selectedFileSummary(null, -1L, null)
+        assertTrue(unknown.contains("Size: Unknown"))
+        val bounded = com.example.ui.selectedFileSummary("x".repeat(500) + "\nsecret", null, "text/plain")
+        assertFalse(bounded.contains("secret"))
+        assertTrue(bounded.length < 300)
+    }
+
     @Test fun sectionFiveStorageAndDiagnosticReportsAreLocalAndTruthful() {
         val q = com.example.ai.PhoneHealthQuery.Companion
         val advice = com.example.ai.PhoneHealthAdvice

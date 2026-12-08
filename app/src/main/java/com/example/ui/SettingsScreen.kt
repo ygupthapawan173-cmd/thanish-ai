@@ -1044,6 +1044,21 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
     }
 }
 
+/** Display only bounded, sanitized document metadata; never read the document body. */
+internal fun selectedFileSummary(name: String?, bytes: Long?, mime: String?): String {
+    fun safe(value: String?, limit: Int): String =
+        value?.filterNot { it.isISOControl() || it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069' }
+            ?.take(limit)?.takeIf { it.isNotBlank() } ?: "Unknown"
+    val size = bytes?.takeIf { it >= 0L }?.let { "$it bytes" } ?: "Unknown"
+    return "Selected file: ${safe(name, 120)} · Size: $size · Type: ${safe(mime, 80)}. Provider metadata only; file contents not read."
+}
+
+private fun backupOwnerVisible(context: android.content.Context): Boolean =
+    com.example.control.AgentHudBus.isAppInForeground.value && runCatching {
+        context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked == false &&
+            context.getSystemService(android.os.PowerManager::class.java)?.isInteractive == true
+    }.getOrDefault(false)
+
 @Composable
 private fun ExportConfigSection(uiState: PanduUiState, viewModel: PanduViewModel) {
     val context = LocalContext.current
@@ -1051,6 +1066,71 @@ private fun ExportConfigSection(uiState: PanduUiState, viewModel: PanduViewModel
     val scope = rememberCoroutineScope()
     var note by remember { mutableStateOf("") }
     var exportingExpenses by remember { mutableStateOf(false) }
+    var fileBusy by remember { mutableStateOf(false) }
+    fun snapshot(): String = DiagnosticRedaction.clean(
+        org.json.JSONObject().put("schema", 1).put("language", s.languageTag)
+            .put("renderQuality", s.renderQuality.name).put("intelligenceMode", s.intelligenceMode.name)
+            .put("freeModelPriority", s.freeModelPriority).put("autoSpeak", s.autoSpeak)
+            .put("voicePlaybackSpeed", s.voicePlaybackSpeed).put("offlineVoicePreferred", s.offlineVoicePreferred)
+            .put("webSearchGrounding", s.webSearchGrounding).toString(2)
+    )
+    val configSave = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri == null) note = "Configuration save cancelled"
+        else {
+            fileBusy = true
+            scope.launch {
+                try {
+                    val saved = withContext(Dispatchers.IO) {
+                        if (uri.scheme != "content" || !backupOwnerVisible(context)) false
+                        else runCatching {
+                            val bytes = snapshot().toByteArray(Charsets.UTF_8)
+                            if (bytes.size > 8192 || !backupOwnerVisible(context)) false
+                            else {
+                                val output = context.contentResolver.openOutputStream(uri, "w")
+                                if (output == null) false else {
+                                    output.use { it.write(bytes); it.flush() }
+                                    true
+                                }
+                            }
+                        }.getOrDefault(false)
+                    }
+                    note = if (saved) "Non-secret preferences written to the selected document; readback not verified."
+                        else "Configuration save not confirmed. Unlock and check the selected destination."
+                } finally { fileBusy = false }
+            }
+        }
+    }
+    val inspectFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) note = "File selection cancelled"
+        else {
+            fileBusy = true
+            scope.launch {
+                try {
+                    val summary = withContext(Dispatchers.IO) {
+                        if (uri.scheme != "content" || !backupOwnerVisible(context)) null
+                        else runCatching {
+                            val resolver = context.contentResolver
+                            val columns = arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE)
+                            var name: String? = null
+                            var bytes: Long? = null
+                            resolver.query(uri, columns, null, null, null)?.use { cursor ->
+                                if (cursor.moveToFirst()) {
+                                    val n = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                                    val b = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                                    if (n >= 0 && !cursor.isNull(n)) name = cursor.getString(n)
+                                    if (b >= 0 && !cursor.isNull(b)) bytes = cursor.getLong(b)
+                                }
+                            }
+                            val mime = resolver.getType(uri)
+                            if (backupOwnerVisible(context)) selectedFileSummary(name, bytes, mime) else null
+                        }.getOrNull()
+                    }
+                    note = if (backupOwnerVisible(context)) summary ?: "Selected file metadata unavailable."
+                        else "Open and unlock JARVIS to inspect a file."
+                } finally { fileBusy = false }
+            }
+        }
+    }
     val expenseExport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         if (uri == null) {
             note = "Expense export cancelled"
@@ -1069,13 +1149,7 @@ private fun ExportConfigSection(uiState: PanduUiState, viewModel: PanduViewModel
         Text("Export a non-secret preferences snapshot. API keys, access tokens, logs and conversation content are excluded.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
         OutlinedButton(onClick = {
             scope.launch {
-                val config = withContext(Dispatchers.IO) {
-                    org.json.JSONObject().put("schema", 1).put("language", s.languageTag)
-                        .put("renderQuality", s.renderQuality.name).put("intelligenceMode", s.intelligenceMode.name)
-                        .put("freeModelPriority", s.freeModelPriority).put("autoSpeak", s.autoSpeak)
-                        .put("voicePlaybackSpeed", s.voicePlaybackSpeed).put("offlineVoicePreferred", s.offlineVoicePreferred)
-                        .put("webSearchGrounding", s.webSearchGrounding).toString(2)
-                }
+                val config = withContext(Dispatchers.IO) { snapshot() }
                 note = runCatching {
                     val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                         type = "application/json"
@@ -1085,12 +1159,19 @@ private fun ExportConfigSection(uiState: PanduUiState, viewModel: PanduViewModel
                     "Preferences snapshot prepared"
                 }.getOrElse { "Export unavailable" }
             }
-        }, modifier = Modifier.fillMaxWidth()) { Text("Export configuration") }
+        }, enabled = !fileBusy, modifier = Modifier.fillMaxWidth()) { Text("Export configuration") }
+        OutlinedButton(onClick = {
+            runCatching { configSave.launch("jarvis-preferences.json") }.onFailure { note = "File picker unavailable" }
+        }, enabled = !fileBusy && !exportingExpenses, modifier = Modifier.fillMaxWidth()) { Text("SAVE CONFIGURATION FILE") }
+        Text("Inspect a file you select in Android's document picker. Only name, size and type are displayed; no broad storage access.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        OutlinedButton(onClick = {
+            runCatching { inspectFile.launch(arrayOf("*/*")) }.onFailure { note = "File picker unavailable" }
+        }, enabled = !fileBusy && !exportingExpenses, modifier = Modifier.fillMaxWidth()) { Text("INSPECT SELECTED FILE") }
         Text("Export up to 90 days of private expense totals as CSV. The selected destination is outside encrypted app storage; share it only with trusted apps.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
         OutlinedButton(onClick = {
             runCatching { expenseExport.launch("jarvis-expenses.csv") }
                 .onFailure { note = "File picker unavailable" }
-        }, enabled = !exportingExpenses, modifier = Modifier.fillMaxWidth()) { Text(if (exportingExpenses) "EXPORTING…" else "EXPORT EXPENSES CSV") }
+        }, enabled = !exportingExpenses && !fileBusy, modifier = Modifier.fillMaxWidth()) { Text(if (exportingExpenses) "EXPORTING…" else "EXPORT EXPENSES CSV") }
         if (note.isNotBlank()) Text(note, color = OmegaColors.MutedSlate, fontSize = 12.sp)
     }
 }
