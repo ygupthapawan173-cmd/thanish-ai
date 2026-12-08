@@ -363,4 +363,36 @@ class V112MasterIntelligenceCoreTest {
         org.junit.Assert.assertNull(plan.extractedUrl)
     }
 
+    @Test fun recoveryDistinguishesCredentialQuotaAndTransportFailures() {
+        val r = com.example.ai.ConnectionRecoveryManager
+        assertFalse(r.isTransientError("HTTP 402 payment required"))
+        assertFalse(r.isTransientError("TLS handshake connection failed"))
+        assertFalse(r.isTransientError("connection canceled"))
+        assertFalse(r.isTransientError("provider rate limit reached"))
+        assertTrue(r.isTransientError("HTTP 503 connection unavailable"))
+        assertTrue(r.isQuotaError("HTTP 429"))
+        assertFalse(r.isQuotaError("operation took 429 milliseconds"))
+        assertEquals("Access", com.example.ai.GuardianPolicy.classify("HTTP 402"))
+        assertEquals("Quota", com.example.ai.GuardianPolicy.classify("provider rate limit reached"))
+        assertFalse(SystemResourceSnapshot(freeRamMb = Long.MAX_VALUE, totalRamMb = Long.MAX_VALUE).lowMemory)
+        assertFalse(SystemResourceSnapshot(freeRamMb = -1L, totalRamMb = 1024L).lowMemory)
+        assertTrue(SystemResourceSnapshot(freeRamMb = 15L, totalRamMb = 100L).lowMemory)
+    }
+
+    @Test fun staleUpdateCleanupDoesNotDeleteSymlinkTargets() {
+        val root = java.nio.file.Files.createTempDirectory("jarvis-cache-safety").toFile()
+        try {
+            val updates = java.io.File(root, "updates").apply { mkdirs() }
+            val target = java.io.File(updates, "keep.apk").apply {
+                writeText("keep")
+                setLastModified(1000L)
+            }
+            val link = java.io.File(updates, "infinity-update-stale.apk")
+            java.nio.file.Files.createSymbolicLink(link.toPath(), target.toPath())
+            assertEquals(0, com.example.autonomous.UpdateTransferPolicy.pruneStaleUpdates(root, 900_000_000L))
+            assertTrue(target.isFile)
+            assertTrue(java.nio.file.Files.isSymbolicLink(link.toPath()))
+        } finally { root.deleteRecursively() }
+    }
+
 }

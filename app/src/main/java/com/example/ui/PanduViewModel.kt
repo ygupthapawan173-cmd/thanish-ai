@@ -445,6 +445,14 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(engineHandler) {
             OnlineBackgroundVoiceService.status.collect { st ->
                 _uiState.update { it.copy(bgServiceStatus = st) }
+                // Observe existing watchdog signals; never restart the microphone from this observer.
+                when {
+                    st.startsWith("Wake start failed") || st.startsWith("Wake library unavailable") ||
+                        st.startsWith("Wake service failed") -> com.example.ai.MasterIntelligenceCore.recordFailure(
+                            com.example.ai.EngineId.BACKGROUND, st)
+                    st.startsWith("Listening • Offline local wake") -> com.example.ai.MasterIntelligenceCore.recordSuccess(
+                        com.example.ai.EngineId.BACKGROUND, 0L, "Offline wake listener reports active")
+                }
                 if (st.startsWith("Wake start failed") || st.startsWith("Wake library unavailable") || st.startsWith("Wake service failed") || st.startsWith("Stopped by privacy") || st.startsWith("Android foreground") || st.startsWith("Grant Microphone")) {
                     if (preferences.settings.value.wakeWordEnabled) preferences.update { it.copy(wakeWordEnabled = false) }
                 }
@@ -683,7 +691,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             }
             val summary = "Normal cache " + (result.normalBytes / 1_048_576L) + " MiB; protected updates " +
                 (result.protectedUpdateBytes / 1_048_576L) + " MiB; removed " + result.removedFiles +
-                (if (result.withinTarget) "; within 50 MiB target" else "; above target or scan incomplete (protected files retained)")
+                (if (result.withinTarget) "; within 50 MiB target" else "; above target or scan incomplete (protected files retained)") +
+                "; active voice scratch reservations " + com.example.autonomous.UpdateTransferPolicy.activeVoiceReservations()
             if (result.withinTarget) {
                 com.example.ai.MasterIntelligenceCore.recordSuccess(com.example.ai.EngineId.PERFORMANCE, 0L, summary)
             } else {

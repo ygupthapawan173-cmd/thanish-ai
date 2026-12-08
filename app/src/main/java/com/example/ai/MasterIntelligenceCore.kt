@@ -107,7 +107,8 @@ data class SystemResourceSnapshot(
     val updatedAtMs: Long = System.currentTimeMillis()
 ) {
     val lowBattery: Boolean get() = !isCharging && batteryPercent <= 18
-    val lowMemory: Boolean get() = totalRamMb > 0L && (freeRamMb * 100L / totalRamMb) <= 15L
+    val lowMemory: Boolean get() = totalRamMb > 0L && freeRamMb >= 0L &&
+        freeRamMb.toDouble() / totalRamMb.toDouble() <= 0.15
 }
 
 data class EngineTelemetry(
@@ -130,10 +131,12 @@ data class EngineTelemetry(
 data class CoreSupervisionEvent(val engine: EngineId, val stage: String, val detail: String, val timeMs: Long)
 
 object GuardianPolicy {
+    private val statusCode = Regex("""(?i)\bHTTP\s*[:=]?\s*(\d{3})\b""")
     fun classify(error: String): String = when {
-        error.contains("429") || error.contains("quota", true) -> "Quota"
+        ConnectionRecoveryManager.isQuotaError(error) -> "Quota"
         error.contains("timeout", true) || error.contains("timed out", true) || error.contains("stall", true) -> "Timeout"
-        error.contains("401") || error.contains("403") || error.contains("permission", true) -> "Access"
+        statusCode.find(error)?.groupValues?.get(1) in setOf("401", "402", "403") ||
+            error.contains("permission", true) || error.contains("certificate", true) -> "Access"
         error.contains("microphone", true) || error.contains("audio", true) -> "Audio"
         else -> "Runtime"
     }
@@ -292,7 +295,7 @@ object MasterIntelligenceCore {
             "CPU ${resources.cpuCores} cores • Free RAM ${resources.freeRamMb}MB"
         )
         if (resources.lowMemory) {
-            val now = System.currentTimeMillis()
+            val now = System.nanoTime() / 1_000_000L
             val previousTrim = lastTrimAtMs.get()
             if (now - previousTrim > 15_000L && lastTrimAtMs.compareAndSet(previousTrim, now)) {
                 com.example.voice.VoiceResponseCache.clear()

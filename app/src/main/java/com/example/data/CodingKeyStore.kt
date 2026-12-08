@@ -57,7 +57,7 @@ class CodingKeyStore(context: Context) {
 
     fun credentialFor(slug: String): CodingCredential? = _credentials.value.firstOrNull { it.provider.slug == slug }
 
-    fun saveKey(slug: String, rawKey: String): Result<Unit> = runCatching {
+    @Synchronized fun saveKey(slug: String, rawKey: String): Result<Unit> = runCatching {
         val provider = CodingProviderCatalog.bySlug(slug)
             ?: error("Unknown provider")
         require(provider.supportsKeySlot) { "Provider does not use a key slot" }
@@ -78,23 +78,23 @@ class CodingKeyStore(context: Context) {
         )
     }
 
-    fun removeKey(slug: String) {
+    @Synchronized fun removeKey(slug: String) {
         val next = _credentials.value.filterNot { it.provider.slug == slug }
         persist(next)
     }
 
-    fun setEnabled(slug: String, enabled: Boolean) {
+    @Synchronized fun setEnabled(slug: String, enabled: Boolean) {
         val next = _credentials.value.map { if (it.provider.slug == slug) it.copy(enabled = enabled) else it }
         persist(next)
     }
 
     /** Record a real probe/build outcome; never upgrades an unverified slot to VERIFIED by assumption. */
-    fun recordOutcome(slug: String, httpCode: Int, latencyMs: Long, detail: String = "") {
+    @Synchronized fun recordOutcome(slug: String, httpCode: Int, latencyMs: Long, detail: String = "") {
         val status = when {
             httpCode in 200..299 -> CodingCredentialStatus.VERIFIED
             httpCode == 401 || httpCode == 403 -> CodingCredentialStatus.INVALID_AUTH
             httpCode == 429 -> CodingCredentialStatus.RATE_LIMITED
-            httpCode > 0 -> CodingCredentialStatus.UNREACHABLE
+            httpCode == 0 || httpCode in 100..599 -> CodingCredentialStatus.UNREACHABLE
             else -> return
         }
         val next = _credentials.value.map { credential ->
@@ -103,7 +103,7 @@ class CodingKeyStore(context: Context) {
                 status = status,
                 lastHttpCode = httpCode,
                 lastLatencyMs = latencyMs.coerceAtLeast(0L),
-                lastDetail = detail.take(120)
+                lastDetail = safeDetail(detail, credential.apiKey)
             )
         }
         persist(next)
@@ -138,13 +138,17 @@ class CodingKeyStore(context: Context) {
             }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { 503 to "Connection or model catalog unavailable" }
-        val current = credentialFor(slug)
-        if (current?.apiKey.orEmpty() != key || current?.enabled != saved?.enabled) return "Credential changed; test again"
-        if (current != null) recordOutcome(slug, code, android.os.SystemClock.elapsedRealtime() - started, detail)
-        return detail
+        return synchronized(this) {
+            val current = credentialFor(slug)
+            if (current != saved) "Credential changed; test again"
+            else {
+                if (current != null) recordOutcome(slug, code, android.os.SystemClock.elapsedRealtime() - started, detail)
+                detail
+            }
+        }
     }
 
-    fun clearAll() = persist(emptyList())
+    @Synchronized fun clearAll() = persist(emptyList())
 
     private fun upsert(credential: CodingCredential, encrypted: String) {
         val current = _credentials.value
@@ -185,6 +189,11 @@ class CodingKeyStore(context: Context) {
         _credentials.value = credentials.toList()
     }
 
+    private fun safeDetail(detail: String, key: String): String {
+        val masked = if (key.isNotBlank()) detail.replace(key, "[REDACTED]") else detail
+        return com.example.security.DiagnosticRedaction.clean(masked).take(120)
+    }
+
     private fun load(): List<CodingCredential> {
         val raw = prefs.getString(KEY_CREDENTIALS, "").orEmpty()
         if (raw.isBlank()) return emptyList()
@@ -199,10 +208,12 @@ class CodingKeyStore(context: Context) {
                     provider = provider,
                     apiKey = key,
                     enabled = item.optBoolean("enabled", true),
-                    status = CodingCredentialStatus.fromStored(item.optString("status")),
-                    lastHttpCode = item.optInt("lastHttpCode", 0),
-                    lastLatencyMs = item.optLong("lastLatencyMs", 0L),
-                    lastDetail = item.optString("lastDetail")
+                    status = if (provider.requiresKey && key.isBlank()) CodingCredentialStatus.UNVERIFIED
+                        else CodingCredentialStatus.fromStored(item.optString("status")),
+                    lastHttpCode = item.optInt("lastHttpCode", 0).takeIf { it in 100..599 } ?: 0,
+                    lastLatencyMs = item.optLong("lastLatencyMs", 0L).coerceAtLeast(0L),
+                    lastDetail = if (provider.requiresKey && key.isBlank()) "Key unavailable; save and verify again"
+                        else safeDetail(item.optString("lastDetail"), key)
                 )
             }
         }.getOrDefault(emptyList())

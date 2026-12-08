@@ -96,9 +96,11 @@ object CrashRecoveryHandler {
     @Synchronized
     private fun restoreLast(ctx: Context) {
         if (_lastException.value != null) return
-        val f = File(ctx.filesDir, LAST_FILE)
-        if (!f.isFile || f.length() > LIMIT * 4L + 4096) return
-        val fields = DiagnosticRedaction.clean(f.readText()).split("\n", limit = 4)
+        val f = AtomicFile(File(ctx.filesDir, LAST_FILE))
+        val fields = f.openRead().use { stream ->
+            if (stream.channel.size() > LIMIT * 4L + 4096L) return
+            DiagnosticRedaction.clean(stream.bufferedReader(Charsets.UTF_8).readText()).split("\n", limit = 4)
+        }
         if (fields.size == 4) _lastException.value = CrashLogEntry(fields[0], fields[1], fields[2], fields[3])
     }
     private fun sanitize(raw: CrashLogEntry): CrashLogEntry = CrashLogEntry(
@@ -145,7 +147,17 @@ object CrashRecoveryHandler {
         val e = sanitize(raw)
         val latestSaved = if (retainLatest) {
             _lastException.value = e
-            runCatching { File(ctx.filesDir, LAST_FILE).writeText(encode(e)) }.isSuccess
+            runCatching {
+                val file = AtomicFile(File(ctx.filesDir, LAST_FILE))
+                val stream = file.startWrite()
+                try {
+                    stream.write(encode(e).toByteArray(Charsets.UTF_8))
+                    file.finishWrite(stream)
+                } catch (failure: Throwable) {
+                    file.failWrite(stream)
+                    throw failure
+                }
+            }.isSuccess
         } else true
         val historySaved = append(ctx, exceptionText(e))
         return latestSaved && historySaved
@@ -172,10 +184,10 @@ object CrashRecoveryHandler {
         val safeChain = DiagnosticRedaction.clean(chainId).take(160)
         val safeProvider = DiagnosticRedaction.clean(provider).take(160)
         val event = ProviderAttemptError(safeChain, safeProvider, now, httpStatus ?: http.find(message)?.groupValues?.get(1)?.toIntOrNull(), message, trace)
-        if (_attempts.value.lastOrNull()?.let {
+        if (_attempts.value.any {
                 it.provider == safeProvider && it.message == message && it.httpStatus == event.httpStatus &&
-                    it.chainId == safeChain && now - it.timestampMs in 0L..5_000L
-            } == true && throwable == null) return
+                    it.chainId == safeChain && it.stackTrace == trace && now - it.timestampMs in 0L..5_000L
+            }) return
         _attempts.value = (_attempts.value + event).takeLast(64)
         event.httpStatus?.let { recordHttpStatus(safeProvider, it) }
         val entry = CrashLogEntry(stamp(now), safeProvider, message.replace('\n', ' '), trace)
@@ -234,7 +246,7 @@ object CrashRecoveryHandler {
         logEpoch++
         val ctx = context.applicationContext
         File(ctx.filesDir, LOG_FILE).delete()
-        File(ctx.filesDir, LAST_FILE).delete()
+        AtomicFile(File(ctx.filesDir, LAST_FILE)).delete()
         AtomicFile(File(ctx.filesDir, FATAL_FILE)).delete()
         CrashSelfRepairHandler.clear(ctx)
         ctx.getSharedPreferences("diagnostic_exit_cursor", Context.MODE_PRIVATE).edit()

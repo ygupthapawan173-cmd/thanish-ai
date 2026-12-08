@@ -9,10 +9,10 @@ internal object UpdateTransferPolicy {
     // Only own stale APKs are eligible, never arbitrary files, active downloads or models.
     fun pruneStaleUpdates(cacheDir: java.io.File, nowMs: Long = System.currentTimeMillis()): Int {
         val dir = java.io.File(cacheDir, "updates")
-        if (!dir.isDirectory || dir.canonicalFile.parentFile != cacheDir.canonicalFile) return 0
-        return dir.listFiles().orEmpty().count { file ->
+        if (!dir.isDirectory || dir.canonicalFile != java.io.File(cacheDir.canonicalFile, "updates")) return 0
+        return dir.listFiles().orEmpty().take(4096).count { file ->
             runCatching {
-                file.isFile && file.canonicalFile.parentFile == dir.canonicalFile &&
+                file.isFile && file.canonicalFile == java.io.File(dir.canonicalFile, file.name) &&
                     staleUpdateFile(file.name, file.lastModified(), nowMs) && file.delete()
             }.getOrDefault(false)
         }
@@ -41,8 +41,14 @@ internal object UpdateTransferPolicy {
 
     @Synchronized
     fun releaseVoiceScratch(file: java.io.File) {
-        if (activeVoiceScratch.remove(file)) file.delete()
+        if (activeVoiceScratch.remove(file)) {
+            // A replaced or redirected scratch path is not owned audio.
+            if (runCatching { file.canonicalFile == file.absoluteFile }.getOrDefault(false)) file.delete()
+        }
     }
+
+    @Synchronized
+    internal fun activeVoiceReservations(): Int = activeVoiceScratch.size
     data class CacheMaintenance(val normalBytes: Long, val protectedUpdateBytes: Long, val removedFiles: Int, val scanComplete: Boolean) {
         val withinTarget: Boolean get() = scanComplete && normalBytes <= NORMAL_CACHE_LIMIT_BYTES
         val withinIdleTarget: Boolean get() = scanComplete && normalBytes <= IDLE_CACHE_TARGET_BYTES

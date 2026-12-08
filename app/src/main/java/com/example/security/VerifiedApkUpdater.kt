@@ -29,7 +29,10 @@ object VerifiedApkUpdater {
     }
 
     fun verifyAndInstall(context: Context, apkFile: File, expectedSha256: String? = null): String {
-        require(apkFile.isFile) { "APK file not found" }
+        require(apkFile.isFile && apkFile.canonicalFile == apkFile.absoluteFile) { "APK file missing or unsafe path" }
+        val originalLength = apkFile.length()
+        val originalModified = apkFile.lastModified()
+        require(originalLength in 1L..com.example.autonomous.UpdateTransferPolicy.MAX_APK_BYTES) { "APK size outside supported range" }
         val expected = expectedSha256?.trim().orEmpty()
         require(Regex("[0-9a-fA-F]{64}").matches(expected)) { "Mandatory SHA-256 missing or invalid" }
         require(sha256OfFile(apkFile).equals(expected, ignoreCase = true)) { "SHA-256 mismatch" }
@@ -46,6 +49,9 @@ object VerifiedApkUpdater {
             error("Verified in-app updates require Android 8 or newer.")
         }
         require(pm.canRequestPackageInstalls()) { "Allow installation from this app in Android settings" }
+        // The verified private file must remain unchanged while package metadata is read.
+        require(apkFile.canonicalFile == apkFile.absoluteFile && apkFile.length() == originalLength &&
+            apkFile.lastModified() == originalModified) { "APK changed during verification" }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")

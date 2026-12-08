@@ -46,8 +46,10 @@ object ConnectionRecoveryManager {
             return synchronized(dnsCache) { dnsCache[hostname]?.takeIf { it.expiresNs > now } }?.addresses
                 ?: Dns.SYSTEM.lookup(hostname).also { addresses ->
                     synchronized(dnsCache) {
-                        if (dnsCache.size >= 64) dnsCache.clear()
-                        dnsCache[hostname] = DnsEntry(addresses, System.nanoTime() + TimeUnit.SECONDS.toNanos(30))
+                        val resolvedAt = System.nanoTime()
+                        dnsCache.entries.removeAll { it.value.expiresNs <= resolvedAt }
+                        if (dnsCache.size >= 64 && hostname !in dnsCache) dnsCache.remove(dnsCache.keys.first())
+                        dnsCache[hostname] = DnsEntry(addresses.toList(), resolvedAt + TimeUnit.SECONDS.toNanos(30))
                     }
                 }
         }
@@ -116,7 +118,8 @@ object ConnectionRecoveryManager {
     fun isTransientError(message: String?): Boolean {
         val m = message?.lowercase(java.util.Locale.ROOT).orEmpty()
         if (isQuotaError(m) || listOf("http 400", "http 401", "http 403", "permission",
-                "consent", "privacy", "already started", "replay disabled", "cancelled",
+                "consent", "privacy", "already started", "replay disabled", "cancelled", "canceled",
+                "certificate", "ssl", "tls", "handshake", "hostname verification", "http 402",
                 "disabled", "device locked", "no discovered", "no eligible").any { it in m }) return false
         val status = httpStatus.find(m)?.groupValues?.get(1)?.toIntOrNull()
         if (status != null) return status in setOf(408, 500, 502, 503, 504)
@@ -126,8 +129,9 @@ object ConnectionRecoveryManager {
     }
 
     fun isQuotaError(message: String?): Boolean {
-        val m = message?.lowercase().orEmpty()
-        return "429" in m || "quota" in m || "resource_exhausted" in m
+        val m = message?.lowercase(java.util.Locale.ROOT).orEmpty()
+        return httpStatus.find(m)?.groupValues?.get(1) == "429" ||
+            m == "429" || "quota" in m || "resource_exhausted" in m || "rate limit" in m
     }
 
     suspend fun <T> runWithAutoRecovery(
