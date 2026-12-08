@@ -18,7 +18,8 @@ object DeviceControlEngine {
             val reply: String,
             val tool: String,
             val verified: Boolean,
-            val domain: Domain = Domain.HARDWARE_APP
+            val domain: Domain = Domain.HARDWARE_APP,
+            val status: String = if (verified) "verified" else "unverified"
         ) : ControlResult()
 
         object PassThrough : ControlResult()
@@ -49,7 +50,16 @@ object DeviceControlEngine {
         executeLocal: suspend (String, () -> Boolean) -> ControlResult.Handled?
     ): ControlResult {
         val domain = classifyDomain(transcript) ?: return ControlResult.PassThrough
-        if (!allowed()) return ControlResult.PassThrough
-        return executeLocal(transcript, allowed)?.copy(domain = domain) ?: ControlResult.PassThrough
+        // A recognized command is claimed by the kernel even if authorization
+        // expires or the backend cannot confirm an outcome. Never fall through
+        // to another executor after a possibly side-effecting dispatch.
+        if (!allowed()) return ControlResult.Handled(
+            "Device action no longer authorized.", "device_control", false, domain, "blocked"
+        )
+        return executeLocal(transcript, allowed)?.copy(domain = domain)
+            ?: ControlResult.Handled(
+                "Command result unavailable; not retrying automatically.",
+                "device_control", false, domain, "unverified"
+            )
     }
 }

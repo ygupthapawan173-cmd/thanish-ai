@@ -730,24 +730,26 @@ class PanduAiRepository(
             }
             coroutineContext.ensureActive()
             if (!allowExplicitLocal()) return@withContext Result.failure(IllegalStateException("Device action no longer authorized"))
-            var localRouteAttempted = false
             val engineResult = com.example.control.DeviceControlEngine.tryExecute(
                 transcript = prompt,
                 allowed = allowExplicitLocal
             ) { cmd, ok ->
-                localRouteAttempted = true
                 localRouter.executeExplicit(cmd, ok)?.let { hit ->
                     com.example.control.DeviceControlEngine.ControlResult.Handled(
                         reply = hit.replyText,
-                        tool = "device_control",
-                        verified = hit.status == "verified"
+                        tool = hit.executedTool.ifBlank { "device_control" },
+                        verified = hit.verified && hit.status == "verified",
+                        status = hit.status
                     )
                 }
             }
             if (engineResult is com.example.control.DeviceControlEngine.ControlResult.Handled) {
                 return@withContext Result.success(BackgroundSearchReply(engineResult.reply))
             }
-            if (localRouteAttempted) return@withContext Result.success(BackgroundSearchReply("Command result unavailable; not retrying automatically."))
+            // PassThrough means the facade did not claim or dispatch this command.
+            if (!allowExplicitLocal()) return@withContext Result.success(
+                BackgroundSearchReply("Device action no longer authorized.")
+            )
             return@withContext runCatching { BackgroundSearchReply(requireNotNull(localRouter.executeExplicit(prompt, allowExplicitLocal)).replyText) }
                 .onFailure { if (it is CancellationException) throw it }
         }

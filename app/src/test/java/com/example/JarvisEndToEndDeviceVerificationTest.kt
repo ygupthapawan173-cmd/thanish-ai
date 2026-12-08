@@ -9,6 +9,45 @@ import java.io.File
 
 /** JVM routing and source-contract regressions; hardware behavior requires instrumentation. */
 class JarvisEndToEndDeviceVerificationTest {
+    @Test fun masterKernelClaimsBlockedAndUnverifiedCommandsWithoutRetry() = kotlinx.coroutines.runBlocking {
+        val kernel = com.example.control.DeviceControlEngine
+        var dispatches = 0
+        val blocked = kernel.tryExecute("torch on", { false }) { _, _ ->
+            dispatches++
+            null
+        } as com.example.control.DeviceControlEngine.ControlResult.Handled
+        assertEquals("blocked", blocked.status)
+        assertFalse(blocked.verified)
+        assertEquals(0, dispatches)
+
+        val unknown = kernel.tryExecute("torch on", { true }) { _, _ ->
+            dispatches++
+            null
+        } as com.example.control.DeviceControlEngine.ControlResult.Handled
+        assertEquals("unverified", unknown.status)
+        assertFalse(unknown.verified)
+        assertEquals(1, dispatches)
+
+        val verified = kernel.tryExecute("torch on", { true }) { _, _ ->
+            dispatches++
+            com.example.control.DeviceControlEngine.ControlResult.Handled(
+                "Torch on", "toggle_flashlight", true
+            )
+        } as com.example.control.DeviceControlEngine.ControlResult.Handled
+        assertTrue(verified.verified)
+        assertEquals("verified", verified.status)
+        assertEquals("toggle_flashlight", verified.tool)
+        assertEquals(com.example.control.DeviceControlEngine.Domain.HARDWARE_APP, verified.domain)
+        assertEquals(2, dispatches)
+
+        val unrelated = kernel.tryExecute("photosynthesis", { true }) { _, _ ->
+            dispatches++
+            null
+        }
+        assertSame(com.example.control.DeviceControlEngine.ControlResult.PassThrough, unrelated)
+        assertEquals(2, dispatches)
+    }
+
     private fun action(text: String, tool: String, arg: Any?) {
         val result = requireNotNull(DirectDeviceCommand.parsePlan(text)) { text }.single()
         assertEquals(text, tool, result.tool)
