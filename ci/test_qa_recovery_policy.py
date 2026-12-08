@@ -37,6 +37,42 @@ class RecoveryPolicyTest(unittest.TestCase):
                 reviewed_feature_sources("unrecognized feature", root,
                                          automatic_paths=m.AUTOMATIC_FEATURE_PATHS)
 
+    def test_multitopic_selection_is_bounded_and_preserves_independent_scope(self):
+        from tools.evo.future_intelligence import reviewed_feature_sources, MAX_REVIEW_SOURCE_FILES
+        names = {"OfflineUnitConverter.kt", "FinancialPulseEngine.kt", "JarvisColors.kt",
+                 "OmegaTheme.kt", "SettingsSearchPolicy.kt"}
+        paths = {rel for rel in m.AUTOMATIC_FEATURE_PATHS if pathlib.Path(rel).name in names}
+        self.assertEqual(len(paths), MAX_REVIEW_SOURCE_FILES)
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            for rel in paths:
+                target = root / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("val fixture = 1\n", encoding="utf-8")
+            result = reviewed_feature_sources("Improve calculator, finance, theme and settings search", root,
+                                              automatic_paths=m.AUTOMATIC_FEATURE_PATHS)
+            self.assertEqual(set(result), paths)
+            named = "Improve " + ", ".join(sorted(names))
+            self.assertEqual(set(reviewed_feature_sources(named, root,
+                             automatic_paths=m.AUTOMATIC_FEATURE_PATHS)), paths)
+            self.assertEqual(set(reviewed_feature_sources("కాలిక్యులేటర్ మరియు థీమ్", root,
+                             automatic_paths=m.AUTOMATIC_FEATURE_PATHS)),
+                             {p for p in paths if pathlib.Path(p).name in
+                              {"OfflineUnitConverter.kt", "JarvisColors.kt", "OmegaTheme.kt"}})
+            with self.assertRaisesRegex(ValueError, "at most 5"):
+                reviewed_feature_sources("calculator finance theme settings search orb", root,
+                                         automatic_paths=m.AUTOMATIC_FEATURE_PATHS)
+            with self.assertRaisesRegex(ValueError, "Protected source"):
+                reviewed_feature_sources("Improve JarvisColors.kt and PanduAiRepository.kt", root,
+                                         automatic_paths=m.AUTOMATIC_FEATURE_PATHS)
+            with self.assertRaises(ValueError):
+                reviewed_feature_sources("community improvement", root,
+                                         automatic_paths=m.AUTOMATIC_FEATURE_PATHS)
+            for rel in paths:
+                (root / rel).write_text("x" * 60000, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "250 KB"):
+                reviewed_feature_sources(named, root, automatic_paths=m.AUTOMATIC_FEATURE_PATHS)
+
     def test_expanded_reviewed_scope_preserves_automatic_and_protected_paths(self):
         from tools.evo.repair_engine import REPAIR_PATHS, REVIEWED_FEATURE_PATHS
         from tools.evo.future_intelligence import reviewed_feature_sources

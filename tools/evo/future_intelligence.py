@@ -22,8 +22,27 @@ RESTRICTED_KEYWORDS = re.compile(
 )
 
 
+MAX_REVIEW_SOURCE_FILES = 5
+
+# Topic routing is advisory: only paths in the independent CI scope can be selected.
+_SOURCE_TOPICS = (
+    (r"\b(?:calculator|conversion|convert|units?)\b|కాలిక్యులేటర్|కన్వర్షన్", {"OfflineUnitConverter.kt"}),
+    (r"\b(?:finance|expense|gst|gold|emi|sip)\b|ఫైనాన్స్|బంగారం|ఖర్చు", {"FinancialPulseEngine.kt"}),
+    (r"\b(?:theme|colou?rs?|sapphire|amoled)\b|థీమ్|కలర్|రంగు", {"JarvisColors.kt", "OmegaTheme.kt"}),
+    (r"\b(?:orb|waveform|animation|visual)\b|ఆర్బ్|వేవ్", {"SapphireMicOrb.kt", "ParticleRibbonWaveform.kt"}),
+    (r"\b(?:gyroscope|parallax)\b|జైరోస్కోప్", {"GyroscopeParallax.kt"}),
+    (r"\b(?:render|frame rate|fps|render quality)\b|రెండర్", {"RenderQuality.kt", "RenderQualityProvider.kt"}),
+    (r"\bsettings search\b|సెట్టింగ్స్ సెర్చ్", {"SettingsSearchPolicy.kt"}),
+    (r"\b(?:master intelligence|reasoning policy|task classification)\b|మాస్టర్ ఇంటెలిజెన్స్", {"MasterIntelligenceCore.kt"}),
+)
+_GENERIC_EVOLUTION = re.compile(
+    r"self[- ]?(?:coding|repair|upgrade|improvement)|repair yourself|upgrade yourself|fix your (?:own )?code|సెల్ఫ్|నీ కోడ్ ఫిక్స్|నిన్ను నువ్వు",
+    re.IGNORECASE,
+)
+
+
 def reviewed_feature_sources(task: str, repo_root: Path, *, automatic_paths: Optional[Set[str]] = None) -> Dict[str, str]:
-    """Select named existing non-privileged sources for the owner-reviewed pipeline only."""
+    """Select a bounded set of existing approved sources; never infer write access."""
     root = repo_root.resolve()
     names = re.findall(r"(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*\.kt)\b", task)
     allowed = {Path(rel).name: rel for rel in REVIEWED_FEATURE_PATHS}
@@ -38,27 +57,22 @@ def reviewed_feature_sources(task: str, repo_root: Path, *, automatic_paths: Opt
             raise ValueError("Protected source requires separate reviewed publication")
         if not selected:
             lower = task.lower()
-            topics = (
-                (r"calculator|conversion|convert|unit|కాలిక్యులేటర్|కన్వర్షన్", {"OfflineUnitConverter.kt"}),
-                (r"finance|expense|gst|gold|emi|sip|ఫైనాన్స్|బంగారం|ఖర్చు", {"FinancialPulseEngine.kt"}),
-                (r"theme|color|colour|sapphire|amoled|థీమ్|కలర్|రంగు", {"JarvisColors.kt", "OmegaTheme.kt"}),
-                (r"orb|waveform|animation|visual|ఆర్బ్|వేవ్", {"SapphireMicOrb.kt", "ParticleRibbonWaveform.kt"}),
-                (r"render|frame rate|fps|రెండర్", {"RenderQuality.kt"}),
-                (r"settings search|సెట్టింగ్స్ సెర్చ్", {"SettingsSearchPolicy.kt"}),
-                (r"self[- ]?(?:coding|repair|upgrade|improvement)|repair yourself|upgrade yourself|fix your (?:own )?code|సెల్ఫ్|నీ కోడ్ ఫిక్స్|నిన్ను నువ్వు",
-                 {"FinancialPulseEngine.kt", "OfflineUnitConverter.kt"}),
-            )
-            for pattern, files in topics:
+            matched_names = set()
+            for pattern, files in _SOURCE_TOPICS:
                 if re.search(pattern, lower):
-                    selected = {rel for rel in automatic_paths if Path(rel).name in files}
-                    break
+                    matched_names.update(files)
+            # Retain the established generic utility route only when no specific topic matched.
+            if not matched_names and _GENERIC_EVOLUTION.search(task):
+                matched_names.update({"FinancialPulseEngine.kt", "OfflineUnitConverter.kt"})
+            selected = {rel for rel in automatic_paths
+                        if rel in REVIEWED_FEATURE_PATHS and Path(rel).name in matched_names}
             if not selected:
                 raise ValueError("No supported automatic source target; describe an eligible feature or name its source file")
     if not selected:
         selected = {rel for rel in REPAIR_PATHS if Path(rel).name in
                     {"FinancialPulseEngine.kt", "OfflineUnitConverter.kt"}}
-    if len(selected) > 3:
-        raise ValueError("Request at most three named source files per reviewed proposal")
+    if len(selected) > MAX_REVIEW_SOURCE_FILES:
+        raise ValueError(f"Request at most {MAX_REVIEW_SOURCE_FILES} approved source files per proposal; split the requirement")
     sources = {}
     for rel in sorted(selected):
         target = root / rel
