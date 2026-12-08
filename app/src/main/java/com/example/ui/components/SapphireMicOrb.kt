@@ -229,7 +229,7 @@ private class LiquidMetalShader {
             shader.setFloatUniform("phase", time)
             shader.setFloatUniform("energy", amplitude.coerceIn(0f, 1f))
             shader.setFloatUniform("tilt", tilt)
-            shader.setFloatUniform("accent", *accent)
+            shader.setFloatUniform("accent", accent)
             canvas.drawRect(0f, 0f, width, height, paint)
             true
         }.getOrElse {
