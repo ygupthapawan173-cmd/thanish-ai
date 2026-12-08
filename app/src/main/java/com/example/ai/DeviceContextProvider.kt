@@ -115,9 +115,11 @@ object DeviceContextProvider {
         val displays = runCatching {
             context.getSystemService(android.hardware.display.DisplayManager::class.java)?.displays?.toList()
         }.getOrNull()
-        val inputs = runCatching {
-            android.view.InputDevice.getDeviceIds().mapNotNull { android.view.InputDevice.getDevice(it) }
-                .filterNot { it.isVirtual }
+        val inputs: List<android.view.InputDevice>? = runCatching {
+            android.view.InputDevice.getDeviceIds().asSequence()
+                .mapNotNull { id: Int -> android.view.InputDevice.getDevice(id) }
+                .filterNot { device -> device.isVirtual }
+                .toList()
         }.getOrNull()
         val service = com.example.control.PanduAccessibilityService.instance
         return WorkspaceReading(
