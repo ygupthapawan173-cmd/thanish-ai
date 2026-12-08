@@ -767,6 +767,7 @@ private fun OwnedIrControlCard() {
     var sending by remember { mutableStateOf(false) }
     var profile by remember { mutableStateOf("") }
     var minutes by remember { mutableStateOf("30") }
+    var lux by remember { mutableStateOf("20") }
     var timer by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val local = remember(context) { context.getSharedPreferences("owned_ir_scene", android.content.Context.MODE_PRIVATE) }
     Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp),
@@ -782,9 +783,10 @@ private fun OwnedIrControlCard() {
             Button(enabled = !sending && timer == null && com.example.control.IrPulsePolicy.parse(codes) != null,
                 onClick = {
                     val request = codes
+                    val generation = com.example.control.AgentHudBus.currentAbortGeneration()
                     sending = true
                     scope.launch {
-                        try { result = manager.transmitOwnedIr(request) }
+                        try { result = manager.transmitOwnedIr(request, generation) }
                         finally { sending = false }
                     }
                 }) { Text(if (sending) "TRANSMITTING…" else "SEND OWNED DEVICE CODES") }
@@ -817,18 +819,54 @@ private fun OwnedIrControlCard() {
                     onClick = {
                         val request = codes
                         val seconds = (delayMinutes ?: 1) * 60
+                        val generation = com.example.control.AgentHudBus.currentAbortGeneration()
                         timer = scope.launch {
                             try {
                                 for (remaining in seconds downTo 1) {
-                                    if (!manager.irSessionAllowed()) { result = "Timer stopped: device locked or app backgrounded."; return@launch }
+                                    if (!manager.irSessionAllowed() || com.example.control.AgentHudBus.currentAbortGeneration() != generation) {
+                                        result = "Timer stopped: session ended or emergency stop."; return@launch
+                                    }
                                     result = "Delayed send in ${remaining}s"
                                     kotlinx.coroutines.delay(1000L)
                                 }
-                                result = manager.transmitOwnedIr(request)
+                                result = manager.transmitOwnedIr(request, generation)
                             } finally { timer = null }
                         }
                     }) { Text("ARM DELAYED SEND") }
-            } else OutlinedButton(onClick = { timer?.cancel(); result = "Timer cancelled." }) { Text("CANCEL TIMER") }
+            } else OutlinedButton(onClick = { timer?.cancel(); result = "Automation cancelled." }) { Text("CANCEL AUTOMATION") }
+            Text("Sensor IR: arm one scene for a measured bright-to-dark crossing within 60 seconds. Remain on this screen.",
+                color = OmegaColors.MutedSlate, fontSize = 12.sp)
+            OutlinedTextField(value = lux, onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) lux = it },
+                label = { Text("Darkness threshold (lux, 1–1000)") }, modifier = Modifier.fillMaxWidth(),
+                enabled = timer == null && !sending)
+            val threshold = lux.toFloatOrNull()
+            OutlinedButton(enabled = !sending && timer == null && threshold != null && threshold in 1f..1000f &&
+                com.example.control.IrPulsePolicy.parse(codes) != null, onClick = {
+                val request = codes
+                val generation = com.example.control.AgentHudBus.currentAbortGeneration()
+                val target = threshold ?: 20f
+                result = "Waiting for light to cross below the threshold…"
+                timer = scope.launch {
+                    try { result = manager.awaitDarknessAndTransmit(request, target, generation) }
+                    finally { timer = null }
+                }
+            }) { Text("ARM SENSOR SCENE") }
+            Text("DSLR shutter: save one known compatible IR shutter frame. No camera brand is inferred.",
+                color = OmegaColors.MutedSlate, fontSize = 12.sp)
+            OutlinedButton(enabled = !sending && timer == null && com.example.control.IrPulsePolicy.parse(codes)?.size == 1,
+                onClick = { local.edit().putString("dslr_shutter", codes).apply(); result = "Shutter frame saved." }) {
+                Text("SAVE DSLR SHUTTER")
+            }
+            val shutter = local.getString("dslr_shutter", "").orEmpty()
+            OutlinedButton(enabled = !sending && timer == null && com.example.control.IrPulsePolicy.parse(shutter)?.size == 1,
+                onClick = {
+                    val generation = com.example.control.AgentHudBus.currentAbortGeneration()
+                    sending = true
+                    scope.launch {
+                        try { result = manager.transmitOwnedIr(shutter, generation) }
+                        finally { sending = false }
+                    }
+                }) { Text("SEND DSLR SHUTTER") }
             if (result.isNotBlank()) Text(result, color = OmegaColors.MutedSlate, fontSize = 12.sp)
         }
     }

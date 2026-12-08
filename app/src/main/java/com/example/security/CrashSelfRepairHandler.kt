@@ -33,11 +33,18 @@ internal object CrashSelfRepairHandler {
         "app/src/main/java/com/example/ai/OmegaSupremeOrchestrator.kt"
     )
 
-    internal fun automaticTarget(className: String, fileName: String?, line: Int, runtimeState: Boolean): String? {
-        if (!runtimeState || line !in 1..999999 || !className.startsWith("com.example.") ||
+    internal fun diagnosticTarget(className: String, fileName: String?, line: Int): String? {
+        if (line !in 1..999999 || !className.startsWith("com.example.") ||
+            !className.matches(Regex("[A-Za-z0-9_.$]+")) ||
             fileName == null || !fileName.matches(Regex("[A-Za-z0-9_]+[.]kt"))) return null
         val path = "app/src/main/java/" + className.substringBeforeLast('.').replace('.', '/') + "/" + fileName
-        return if (path in automaticTargets) "$path:$line" else null
+        return "$path:$line".takeIf(com.example.ai.SelfUpgradeManager::allowedReviewSpec)
+    }
+
+    internal fun automaticTarget(className: String, fileName: String?, line: Int, runtimeState: Boolean): String? {
+        if (!runtimeState) return null
+        val target = diagnosticTarget(className, fileName, line) ?: return null
+        return target.takeIf { it.substringBefore(':') in automaticTargets }
     }
     private fun marker(context: Context) = AtomicFile(File(context.filesDir, "jarvis_pending_crash_repair.txt"))
 
@@ -48,9 +55,11 @@ internal object CrashSelfRepairHandler {
             automaticTarget(it.className, it.fileName, it.lineNumber,
                 error is NullPointerException || error is IllegalStateException)
         }
+        val diagnosis = frames.firstNotNullOfOrNull { diagnosticTarget(it.className, it.fileName, it.lineNumber) }
         val evidence = DiagnosticRedaction.clean(
             "Investigate a prior JARVIS runtime crash: " + error.javaClass.name + "\n" +
                 (hint?.let { "Auto repair target: " + it + "\n" } ?: "") +
+                (diagnosis?.let { "Read-only source location: " + it + "\n" } ?: "") +
                 frames.joinToString("\n") { it.className + "." + it.methodName + ":" + it.lineNumber }
                     .ifBlank { "No reliable application frame; source diagnosis required." }
         ).take(1800)

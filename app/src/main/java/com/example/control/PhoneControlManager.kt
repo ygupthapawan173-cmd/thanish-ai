@@ -29,6 +29,20 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** Bounded owner-entered raw IR codes, not a guessed brand/power-code database. */
 internal object IrPulsePolicy {
     data class Frame(val frequency: Int, val pulses: IntArray)
+
+    /** Require a measured crossing, rather than firing on the initial sensor sample. */
+    internal class DarknessCrossing(private val threshold: Float) {
+        init { require(threshold.isFinite() && threshold in 1f..1000f) }
+        private var armed = false
+        private var fired = false
+        fun sample(lux: Float): Boolean {
+            if (fired || !lux.isFinite() || lux < 0f) return false
+            if (lux >= threshold + maxOf(2f, threshold * 0.1f)) armed = true
+            if (!armed || lux >= threshold) return false
+            fired = true
+            return true
+        }
+    }
     /** Import only raw Flipper IR records. Parsed protocols require verified encoders. */
     fun importRaw(raw: String): String? {
         if (raw.length !in 1..24000) return null
@@ -91,12 +105,14 @@ class PhoneControlManager(private val context: Context) {
     }.getOrDefault(false)
 
     /** Explicit foreground UI action only. Transmission does not verify the target state. */
-    internal suspend fun transmitOwnedIr(raw: String): String = withContext(Dispatchers.IO) {
+    internal suspend fun transmitOwnedIr(raw: String,
+        expectedGeneration: Long = AgentHudBus.currentAbortGeneration()): String = withContext(Dispatchers.IO) {
         val frames = IrPulsePolicy.parse(raw) ?: return@withContext "Invalid IR codes. Use frequency: on,off pulses (microseconds), up to four lines."
         val keyguard = context.getSystemService(android.app.KeyguardManager::class.java)
             ?: return@withContext "Device lock state unavailable."
-        fun allowed() = AgentHudBus.isAppInForeground.value && !keyguard.isDeviceLocked
-        if (!allowed()) return@withContext "Open unlocked JARVIS to transmit IR."
+        fun allowed() = AgentHudBus.isAppInForeground.value && !keyguard.isDeviceLocked &&
+            AgentHudBus.currentAbortGeneration() == expectedGeneration
+        if (!allowed()) return@withContext "IR action cancelled or device locked."
         val ir = context.getSystemService(android.hardware.ConsumerIrManager::class.java)
             ?: return@withContext "No Android IR service."
         if (!hasIrEmitter()) return@withContext "This phone has no supported IR emitter."
@@ -117,6 +133,42 @@ class PhoneControlManager(private val context: Context) {
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { "IR transmission failed or was interrupted; target state unknown." }
         finally { irMutex.unlock() }
+    }
+
+    /** One owner-armed light-to-dark crossing, maximum 60 seconds. No background listener. */
+    internal suspend fun awaitDarknessAndTransmit(raw: String, threshold: Float,
+        generation: Long): String = withContext(Dispatchers.Main) {
+        if (IrPulsePolicy.parse(raw) == null || !threshold.isFinite() || threshold !in 1f..1000f)
+            return@withContext "Invalid IR scene or light threshold."
+        fun allowed() = irSessionAllowed() && AgentHudBus.currentAbortGeneration() == generation
+        if (!allowed() || !hasIrEmitter()) return@withContext "IR or unlocked session unavailable."
+        val manager = context.getSystemService(android.hardware.SensorManager::class.java)
+            ?: return@withContext "Light sensor unavailable."
+        val sensor = manager.getDefaultSensor(android.hardware.Sensor.TYPE_LIGHT)
+            ?: return@withContext "Light sensor unavailable."
+        val samples = Channel<Float>(Channel.CONFLATED)
+        val crossing = IrPulsePolicy.DarknessCrossing(threshold)
+        val listener = object : android.hardware.SensorEventListener {
+            override fun onAccuracyChanged(sensor: android.hardware.Sensor?, accuracy: Int) = Unit
+            override fun onSensorChanged(event: android.hardware.SensorEvent) {
+                event.values.firstOrNull()?.let { samples.trySend(it) }
+            }
+        }
+        val triggered = try {
+            if (!manager.registerListener(listener, sensor, android.hardware.SensorManager.SENSOR_DELAY_NORMAL))
+                return@withContext "Light sensor registration failed."
+            val deadline = android.os.SystemClock.elapsedRealtime() + 60_000L
+            var matched = false
+            while (!matched && allowed() && android.os.SystemClock.elapsedRealtime() < deadline) {
+                val value = withTimeoutOrNull(250L) { samples.receive() }
+                if (value != null) matched = crossing.sample(value)
+            }
+            matched && allowed()
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { false }
+        finally { manager.unregisterListener(listener); samples.close() }
+        if (!triggered) return@withContext "Sensor trigger expired or cancelled; no IR sent."
+        transmitOwnedIr(raw, generation)
     }
 
     fun getBatterySummary(): String {

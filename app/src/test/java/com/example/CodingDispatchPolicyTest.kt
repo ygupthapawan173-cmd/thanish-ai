@@ -94,11 +94,28 @@ class CodingDispatchPolicyTest {
             com.example.ai.CodingRequestPolicy.sourceAnalysisTarget("full source audit"))
     }
 
+    @Test fun sensorSceneRequiresCrossingAndFiresOnlyOnce() {
+        val crossing = com.example.control.IrPulsePolicy.DarknessCrossing(20f)
+        assertFalse(crossing.sample(5f))
+        assertFalse(crossing.sample(Float.NaN))
+        assertFalse(crossing.sample(21f))
+        assertFalse(crossing.sample(25f))
+        assertFalse(crossing.sample(20f))
+        assertTrue(crossing.sample(19f))
+        assertFalse(crossing.sample(2f))
+        assertFalse(crossing.sample(40f))
+        assertFalse(crossing.sample(1f))
+    }
+
     @Test fun automaticCrashTargetsKeepProtectedFilesReadOnly() {
         val handler = com.example.security.CrashSelfRepairHandler
         assertEquals("app/src/main/java/com/example/ai/OfflineUnitConverter.kt:42",
             handler.automaticTarget("com.example.ai.OfflineUnitConverter", "OfflineUnitConverter.kt", 42, true))
         assertNull(handler.automaticTarget("com.example.omega.OnlineBackgroundVoiceService", "OnlineBackgroundVoiceService.kt", 42, true))
+        assertEquals("app/src/main/java/com/example/omega/OnlineBackgroundVoiceService.kt:42",
+            handler.diagnosticTarget("com.example.omega.OnlineBackgroundVoiceService", "OnlineBackgroundVoiceService.kt", 42))
+        assertNull(handler.diagnosticTarget("com.example.omega.Other", "../secret.kt", 42))
+        assertNull(handler.diagnosticTarget("other.App", "App.kt", 42))
         assertNull(handler.automaticTarget("com.example.ai.OfflineUnitConverter", "OfflineUnitConverter.kt", 42, false))
         assertNull(handler.automaticTarget("com.example.ai.OfflineUnitConverter", "SourceFile", 42, true))
     }
