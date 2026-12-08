@@ -134,7 +134,7 @@ internal object SystemBackendGateway {
     }
 
     /** ID 120: Capture prior modifiable setting value before mutating so rollback is possible. */
-    fun recordPreviousSetting(key: String, previousValue: Int, nowMs: Long = System.currentTimeMillis()) {
+    @Synchronized fun recordPreviousSetting(key: String, previousValue: Int, nowMs: Long = System.currentTimeMillis()) {
         if (key.isNotBlank()) {
             lastReversibleSetting.set(ReversibleSettingState(key, previousValue, nowMs))
         }
@@ -145,10 +145,10 @@ internal object SystemBackendGateway {
     fun consumeLastReversibleSetting(): ReversibleSettingState? = lastReversibleSetting.getAndSet(null)
 
     /** ID 120: Roll back the last captured reversible system setting via authorized Android API. */
-    fun rollbackLastSetting(context: Context): String {
-        val prev = consumeLastReversibleSetting()
+    @Synchronized fun rollbackLastSetting(context: Context): String {
+        val prev = peekLastReversibleSetting()
             ?: return "No reversible system setting transaction recorded."
-        return try {
+        val outcome = try {
             when (prev.key) {
                 "media_volume" -> {
                     val am = context.getSystemService(AudioManager::class.java)
@@ -177,6 +177,8 @@ internal object SystemBackendGateway {
         } catch (_: Exception) {
             "Rollback failed: system restricted modification."
         }
+        if (outcome.endsWith("; verified.")) lastReversibleSetting.compareAndSet(prev, null)
+        return outcome
     }
 
     /** IDs 108, 150, 159, 160: Build non-secret local policy & permission status snapshot JSON. */

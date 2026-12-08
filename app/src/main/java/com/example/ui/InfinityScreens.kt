@@ -396,6 +396,9 @@ private fun CommandCenterBentoCard(
 ) {
     val context = LocalContext.current
     val commandState by com.example.ai.AutomationWorkflowCompiler.stateFlow.collectAsState()
+    val previousProgress = remember(context) {
+        com.example.ai.AutomationWorkflowCompiler.readPersistedProgress(context)
+    }
     var managedOwner by remember { mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(context) {
         while (true) {
@@ -436,6 +439,10 @@ private fun CommandCenterBentoCard(
             color = OmegaColors.IceWhite,
             fontSize = 11.sp
         )
+        if (commandState.totalSteps == 0 && previousProgress != null) {
+            Text("Previous workflow: ${previousProgress.phase} (${previousProgress.completed}/${previousProgress.total}) · no automatic replay",
+                color = OmegaColors.MutedSlate, fontSize = 10.sp)
+        }
         // Dynamic Task Status Island & Dual Brain Activity Monitor (IDs 226, 227, 273)
         Text(
             "Brain: ${uiState.settings.activePersona.displayName} · Mode: ${uiState.settings.intelligenceMode.label} · Session: ${commandState.phase.name} (${commandState.completedSteps}/${commandState.totalSteps})",

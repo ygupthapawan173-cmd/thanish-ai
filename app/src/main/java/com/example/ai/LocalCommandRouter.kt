@@ -250,6 +250,7 @@ class LocalCommandRouter(
             sequenceLease.unlock()
             return LocalRouteResult("Another workflow is active.", "device_control", status = "blocked")
         }
+        if (sequence) workflow.persistProgress(executor.webSearchContext)
         val stepAllowed: () -> Boolean = {
             allowed() && (!sequence || (!workflow.routineTakenOver() &&
                 sequenceAuthorized(generation, AgentHudBus.currentAbortGeneration(), true)))
@@ -306,6 +307,7 @@ class LocalCommandRouter(
             if (sequence) {
                 evidence.add(StepReceipt(action.tool, status, verified))
                 workflow.recordRoutineStep(index + 1, verified)
+                workflow.persistProgress(executor.webSearchContext)
             }
             val telugu = com.example.voice.VoiceSpeechPolicy.recognizedLocale(rawPrompt) == "te-IN"
             messages.add(if (verified && telugu && action.tool == "toggle_flashlight") {
@@ -335,7 +337,7 @@ class LocalCommandRouter(
                     recordWorkflowReceipt(WorkflowReceipt(plan.size, evidence.toList(),
                         if (verifiedCount == plan.size) "verified" else status))
                 } finally {
-                    try { workflow.finishRoutine(verifiedCount == plan.size) }
+                    try { workflow.finishRoutine(verifiedCount == plan.size, executor.webSearchContext) }
                     finally { sequenceLease.unlock() }
                 }
             }

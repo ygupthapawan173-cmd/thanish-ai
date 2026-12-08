@@ -149,6 +149,41 @@ internal object AutomationWorkflowCompiler {
 
     fun currentState(): CommandCenterState = state.value
 
+    // Persist only progress metadata, never workflow names, command text, arguments,
+    // contact information or credentials. Restoration is informational, never a replay.
+    internal data class StoredProgress(val completed: Int, val total: Int, val phase: String)
+
+    internal fun encodeProgress(snapshot: CommandCenterState): String = JSONObject()
+        .put("schema", 1).put("completed", snapshot.completedSteps)
+        .put("total", snapshot.totalSteps).put("phase", snapshot.phase.name).toString()
+
+    internal fun decodeProgress(raw: String): StoredProgress? = runCatching {
+        val json = JSONObject(raw)
+        val completed = json.optInt("completed", -1)
+        val total = json.optInt("total", -1)
+        val phase = ExecutionPhase.valueOf(json.optString("phase"))
+        if (json.optInt("schema") != 1 || total !in 1..1000 || completed !in 0..total ||
+            phase == ExecutionPhase.IDLE) return null
+        StoredProgress(completed, total,
+            if (phase == ExecutionPhase.RUNNING || phase == ExecutionPhase.PAUSED) "INTERRUPTED" else phase.name)
+    }.getOrNull()
+
+    internal fun persistProgress(context: android.content.Context) {
+        val snapshot = currentState()
+        if (snapshot.totalSteps <= 0) return
+        runCatching {
+            context.applicationContext.getSharedPreferences("jarvis_workflow_progress", android.content.Context.MODE_PRIVATE)
+                .edit().putString("last_progress", encodeProgress(snapshot)).apply()
+        }
+    }
+
+    internal fun readPersistedProgress(context: android.content.Context): StoredProgress? = runCatching {
+        val raw = context.applicationContext
+            .getSharedPreferences("jarvis_workflow_progress", android.content.Context.MODE_PRIVATE)
+            .getString("last_progress", null) ?: return null
+        decodeProgress(raw)
+    }.getOrNull()
+
     @Synchronized fun beginRoutine(name: String, total: Int): Boolean {
         if (total <= 0 || !activeRoutine.compareAndSet(false, true)) return false
         paused.set(false)
@@ -171,13 +206,14 @@ internal object AutomationWorkflowCompiler {
         }
     }
 
-    @Synchronized fun finishRoutine(success: Boolean) {
+    @Synchronized fun finishRoutine(success: Boolean, context: android.content.Context? = null) {
         state.update { current -> current.copy(phase = when {
             humanTakeover.get() -> ExecutionPhase.TAKEN_OVER
             success -> ExecutionPhase.COMPLETED
             else -> ExecutionPhase.FAILED
         }) }
         paused.set(false)
+        if (context != null) persistProgress(context)
         activeRoutine.set(false)
     }
 

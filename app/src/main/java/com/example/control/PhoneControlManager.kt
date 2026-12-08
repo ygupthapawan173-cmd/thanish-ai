@@ -236,11 +236,14 @@ class PhoneControlManager(private val context: Context) {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val clamped = percent.coerceIn(0, 100)
         val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-        SystemBackendGateway.recordPreviousSetting("media_volume", am.getStreamVolume(AudioManager.STREAM_MUSIC))
+        val previous = am.getStreamVolume(AudioManager.STREAM_MUSIC)
         val target = kotlin.math.round(clamped * maxVol / 100.0).toInt().coerceIn(0,maxVol)
         am.setStreamVolume(AudioManager.STREAM_MUSIC, target, if (showSystemUi) AudioManager.FLAG_SHOW_UI or AudioManager.FLAG_PLAY_SOUND else 0)
         if (maxVol <= 0 || am.getStreamVolume(AudioManager.STREAM_MUSIC) != target) "Volume request not verified."
-        else "Media volume set to ${getMediaVolumePercent()}%."
+        else {
+            if (previous != target) SystemBackendGateway.recordPreviousSetting("media_volume", previous)
+            "Media volume set to ${getMediaVolumePercent()}%."
+        }
     } catch (e: Exception) {
         "Volume error: ${e.message}"
     }
@@ -746,12 +749,11 @@ class PhoneControlManager(private val context: Context) {
         return try {
             val resolver = context.contentResolver
             val prior = Settings.System.getInt(resolver, key, Int.MIN_VALUE)
-            if (prior != Int.MIN_VALUE) {
-                SystemBackendGateway.recordPreviousSetting(key, prior)
-            }
             if (Settings.System.putInt(resolver, key, value) &&
-                Settings.System.getInt(resolver, key, Int.MIN_VALUE) == value) success
-            else "Display setting request not verified."
+                Settings.System.getInt(resolver, key, Int.MIN_VALUE) == value) {
+                if (prior != Int.MIN_VALUE && prior != value) SystemBackendGateway.recordPreviousSetting(key, prior)
+                success
+            } else "Display setting request not verified."
         } catch (e: Exception) {
             "Display setting error: unavailable."
         }

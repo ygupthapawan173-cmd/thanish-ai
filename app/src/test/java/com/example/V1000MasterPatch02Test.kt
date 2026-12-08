@@ -166,6 +166,24 @@ class V1000MasterPatch02Test {
     }
 
     @Test
+    fun persistedProgressContainsNoCommandsAndNeverRestoresAnActiveSession() {
+        val compiler = AutomationWorkflowCompiler
+        val state = AutomationWorkflowCompiler.CommandCenterState(
+            activeSkill = "private command text",
+            phase = AutomationWorkflowCompiler.ExecutionPhase.RUNNING,
+            completedSteps = 1, totalSteps = 3, auditTrail = listOf("private arguments")
+        )
+        val encoded = compiler.encodeProgress(state)
+        assertFalse(encoded.contains("private"))
+        assertEquals(AutomationWorkflowCompiler.StoredProgress(1, 3, "INTERRUPTED"), compiler.decodeProgress(encoded))
+        assertEquals(AutomationWorkflowCompiler.StoredProgress(3, 3, "COMPLETED"),
+            compiler.decodeProgress(compiler.encodeProgress(state.copy(
+                phase = AutomationWorkflowCompiler.ExecutionPhase.COMPLETED, completedSteps = 3))))
+        assertNull(compiler.decodeProgress("invalid"))
+        assertNull(compiler.decodeProgress(compiler.encodeProgress(state.copy(completedSteps = 4))))
+    }
+
+    @Test
     fun masterFeatureMatrixCoversAll280IdsWithoutOverlap() {
         val m = AutomationWorkflowCompiler.MasterFeatureMatrix
         assertEquals(68, m.existingBaselineIds.size)

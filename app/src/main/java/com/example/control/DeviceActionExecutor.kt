@@ -642,6 +642,7 @@ class DeviceActionExecutor(
         val results = mutableListOf<String>()
         val workflow = com.example.ai.AutomationWorkflowCompiler
         if (!workflow.beginRoutine(routine.name, validated.size)) return "Another saved routine is active."
+        workflow.persistProgress(appContext)
         val generation = AgentHudBus.currentAbortGeneration()
         var successful = false
         fun active(): Boolean = authorized() && !workflow.routineTakenOver() &&
@@ -659,6 +660,7 @@ class DeviceActionExecutor(
                     results.add(out.responseJson.optString("result"))
                     val verified = AgentExecutionPolicy.routineMayContinue(out.responseJson.optString("status"))
                     workflow.recordRoutineStep(index + 1, verified)
+                    workflow.persistProgress(appContext)
                     if (!verified) return "Automation paused at an unsuccessful or unconfirmed step: " + results.joinToString(" | ")
                     if (!active()) return "Routine stopped after step ${index + 1}; completed actions were not undone."
                     delay(320)
@@ -667,7 +669,7 @@ class DeviceActionExecutor(
             successful = true
             return "Automation '${routine.name}' completed: ${results.joinToString(" | ")}"
         } finally {
-            workflow.finishRoutine(successful)
+            workflow.finishRoutine(successful, appContext)
         }
     }
 }
