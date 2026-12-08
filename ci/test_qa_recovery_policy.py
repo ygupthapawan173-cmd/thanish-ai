@@ -152,6 +152,38 @@ class RecoveryPolicyTest(unittest.TestCase):
         self.assertLessEqual(len(result["excerpts"]), 5)
         self.assertFalse(m.checked_paths([path]))
 
+    def test_repository_review_prioritizes_named_and_relevant_tracked_sources(self):
+        prefix = "app/src/main/java/com/example/"
+        paths = [prefix + name for name in (
+            "ai/PanduAiRepository.kt", "ai/WebResearchClient.kt",
+            "ai/SmartAiTaskRouter.kt", "ai/MasterAiBrain.kt",
+            "autonomous/CodingDispatchBridge.kt",
+            "autonomous/AutonomousEvolutionEngine.kt",
+            "autonomous/CodingDispatchPolicy.kt",
+            "autonomous/SecureSelfUpdater.kt",
+            "security/VerifiedApkUpdater.kt",
+        )]
+        exact = prefix + "autonomous/CodingDispatchBridge.kt"
+        result = m.repository_review_targets("Review " + exact + ":208 and queue status", paths)
+        self.assertEqual(result[0], exact + ":208")
+        self.assertIn(prefix + "autonomous/AutonomousEvolutionEngine.kt:124", result)
+        self.assertLessEqual(len(result), 5)
+        self.assertEqual(len({s.split(":")[0] for s in result}), len(result))
+        self.assertTrue(all(s.split(":")[0] in paths for s in result))
+        search = m.repository_review_targets("ఇంటర్నెట్ సెర్చ్ సమస్య", paths)
+        self.assertEqual(search[0], prefix + "ai/WebResearchClient.kt:339")
+        ambiguous = paths + ["app/src/test/java/com/example/ai/WebResearchClient.kt"]
+        self.assertNotIn("app/src/test/java/com/example/ai/WebResearchClient.kt",
+                         m.repository_review_targets("Review WebResearchClient.kt", ambiguous))
+        self.assertNotIn("../secret.kt", m.repository_review_targets("Review ../secret.kt", paths))
+        for spec in (exact, prefix + "autonomous/SecureSelfUpdater.kt",
+                     prefix + "ai/WebResearchClient.kt"):
+            related = m.related_review_specs(spec)
+            self.assertTrue(related)
+            self.assertLessEqual(len(related), 3)
+            self.assertTrue(all(m.REVIEW_SPEC.fullmatch(s) for s in related))
+            self.assertFalse(m.checked_paths([spec], m.AUTOMATIC_FEATURE_PATHS))
+
     def test_torch_review_related_sources_do_not_expand_patch_scope(self):
         path = "app/src/main/java/com/example/control/DeviceActionExecutor.kt:377"
         related = m.related_review_specs(path)

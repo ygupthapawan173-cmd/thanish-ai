@@ -230,8 +230,79 @@ def review_source_excerpt(spec):
         raise ValueError("Review excerpt too large; select a narrower source location")
     return {"path": path, "first_line": first, "last_line": last, "total_lines": len(lines), "source": excerpt}
 
-def repository_review_context():
-    """Index the tracked Kotlin repository, then inspect a bounded representative sample."""
+# Fixed read-only call-chain entry points. These are never a mutation allowlist.
+_REVIEW_GROUPS = (
+    (r"\b(?:torch|flashlight)\b|టార్చ్|ఫ్లాష్", (
+        "app/src/main/java/com/example/control/DeviceActionExecutor.kt:377",
+        "app/src/main/java/com/example/control/PhoneControlManager.kt:96",
+        "app/src/main/java/com/example/ai/DirectDeviceCommand.kt:618",
+        "app/src/main/java/com/example/ai/LocalCommandRouter.kt:224",
+    )),
+    (r"\b(?:queue|dispatch|self[- ]coding|self[- ]repair|evolution|coding task)\b|కోడింగ్|క్యూ|సెల్ఫ్ రిపేర్", (
+        "app/src/main/java/com/example/autonomous/CodingDispatchBridge.kt:208",
+        "app/src/main/java/com/example/autonomous/AutonomousEvolutionEngine.kt:124",
+        "app/src/main/java/com/example/autonomous/CodingDispatchPolicy.kt:153",
+        "app/src/main/java/com/example/ai/PanduAiRepository.kt:579",
+    )),
+    (r"\b(?:search|grounding|web research|citations)\b|సెర్చ్|శోధన|ఇంటర్నెట్", (
+        "app/src/main/java/com/example/ai/WebResearchClient.kt:339",
+        "app/src/main/java/com/example/ai/PanduAiRepository.kt:493",
+        "app/src/main/java/com/example/ai/SmartAiTaskRouter.kt:225",
+    )),
+    (r"\b(?:apk|update|install|release)\b|అప్డేట్|అప్‌డేట్|ఇన్‌స్టాల్", (
+        "app/src/main/java/com/example/autonomous/SecureSelfUpdater.kt:290",
+        "app/src/main/java/com/example/security/VerifiedApkUpdater.kt:31",
+        "app/src/main/java/com/example/ai/SelfUpgradeManager.kt:352",
+    )),
+    (r"\b(?:routing|classification|reasoning|master brain)\b|రూటింగ్|మాస్టర్ బ్రెయిన్", (
+        "app/src/main/java/com/example/ai/SmartAiTaskRouter.kt:225",
+        "app/src/main/java/com/example/ai/MasterAiBrain.kt:153",
+        "app/src/main/java/com/example/ai/PanduAiRepository.kt:579",
+    )),
+)
+
+_DEFAULT_REVIEW_TARGETS = (
+    "app/src/main/java/com/example/ai/PanduAiRepository.kt:579",
+    "app/src/main/java/com/example/ai/SelfUpgradeManager.kt:352",
+    "app/src/main/java/com/example/autonomous/CodingDispatchBridge.kt:208",
+    "app/src/main/java/com/example/ai/MasterAiBrain.kt:153",
+    "app/src/main/java/com/example/ai/WebResearchClient.kt:339",
+)
+
+
+def repository_review_targets(task, indexed_paths):
+    """Prefer explicitly named indexed Kotlin paths, then relevant fixed entry points."""
+    paths = set(indexed_paths)
+    selected = {}
+    for path in sorted(paths):
+        if not REVIEW_SPEC.fullmatch(path):
+            continue
+        match = re.search(r"(?<![A-Za-z0-9_])" + re.escape(path) + r"(?::([1-9][0-9]{0,5}))?(?![A-Za-z0-9_])", task)
+        if match:
+            selected[path] = path + (":" + match[1] if match[1] else "")
+    # A basename is useful only when it identifies exactly one tracked file.
+    names = {}
+    for path in sorted(paths):
+        if REVIEW_SPEC.fullmatch(path):
+            names.setdefault(path.rsplit("/", 1)[-1], []).append(path)
+    for name, matching in sorted(names.items()):
+        if len(matching) == 1 and re.search(r"(?<![A-Za-z0-9_])" + re.escape(name) + r"(?![A-Za-z0-9_])", task):
+            selected.setdefault(matching[0], matching[0])
+    for pattern, targets in _REVIEW_GROUPS:
+        if re.search(pattern, task, re.IGNORECASE):
+            for target in targets:
+                path = target.split(":")[0]
+                if path in paths:
+                    selected.setdefault(path, target)
+    for target in _DEFAULT_REVIEW_TARGETS:
+        path = target.split(":")[0]
+        if path in paths:
+            selected.setdefault(path, target)
+    return list(selected.values())[:5]
+
+
+def repository_review_context(task=""):
+    """Index tracked Kotlin sources and inspect up to five task-relevant excerpts."""
     raw = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", "-z", "HEAD"]).decode("utf-8")
     paths = sorted({path for path in raw.split("\0") if REVIEW_SPEC.fullmatch(path)})
     if not paths or len(paths) > 4000:
@@ -243,13 +314,9 @@ def repository_review_context():
         if size > 24000:
             break
         index.append(path)
-    targets = (
-        "app/src/main/java/com/example/ai/PanduAiRepository.kt:590",
-        "app/src/main/java/com/example/ai/SelfUpgradeManager.kt:321",
-        "app/src/main/java/com/example/autonomous/CodingDispatchBridge.kt:59",
-        "app/src/main/java/com/example/ai/MasterAiBrain.kt:200",
-        "app/src/main/java/com/example/ai/WebResearchClient.kt:314",
-    )
+    targets = repository_review_targets(task, paths)
+    if not targets:
+        targets = paths[:5]
     excerpts = []
     unavailable = []
     total = 0
@@ -259,32 +326,33 @@ def repository_review_context():
         except (ValueError, OSError, subprocess.SubprocessError):
             unavailable.append(target)
             continue
-        total += len(item["source"].encode())
-        if total > 44000:
+        size = len(item["source"].encode())
+        if total + size > 44000:
             unavailable.append(target)
-            break
+            continue
+        total += size
         excerpts.append(item)
     if not excerpts:
         raise ValueError("No representative source excerpts available")
     return {"indexed_file_count": len(paths), "indexed_paths": index, "index_truncated": len(index) < len(paths),
-            "excerpts": excerpts, "unavailable": unavailable, "scope": "repository index and representative excerpts, not exhaustive audit"}
+            "excerpts": excerpts, "unavailable": unavailable, "scope": "repository index and task-relevant excerpts, not exhaustive audit"}
 
 
 def related_review_specs(spec):
-    """Fixed, read-only torch routing context; no arbitrary filesystem traversal."""
+    """Fixed, read-only related modules; no arbitrary filesystem traversal."""
     match = REVIEW_SPEC.fullmatch(spec) if isinstance(spec, str) else None
     if not match:
         return []
-    targets = (
-        "app/src/main/java/com/example/control/DeviceActionExecutor.kt:377",
-        "app/src/main/java/com/example/control/PhoneControlManager.kt:96",
-        "app/src/main/java/com/example/ai/DirectDeviceCommand.kt:618",
-        "app/src/main/java/com/example/ai/LocalCommandRouter.kt:224",
-    )
-    paths = {entry.split(":")[0] for entry in targets}
-    if match[1] not in paths:
-        return []
-    return [entry for entry in targets if entry.split(":")[0] != match[1]][:3]
+    path = match[1]
+    related = {}
+    for _, targets in _REVIEW_GROUPS:
+        if path not in {entry.split(":")[0] for entry in targets}:
+            continue
+        for entry in targets:
+            candidate = entry.split(":")[0]
+            if candidate != path:
+                related.setdefault(candidate, entry)
+    return list(related.values())[:3]
 
 def proposal_failure_action(provider, status, gateway_ready):
     """A quota/auth failure is never retried with the same credential."""
