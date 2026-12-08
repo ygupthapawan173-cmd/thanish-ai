@@ -26,6 +26,7 @@ import com.example.voice.StreamingVoiceEngineKind
 import com.example.voice.VoiceEngineSelector
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
