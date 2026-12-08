@@ -29,18 +29,18 @@ object VerifiedApkUpdater {
     }
 
     fun verifyAndInstall(context: Context, apkFile: File, expectedSha256: String? = null): String {
-        require(apkFile.isFile && apkFile.canonicalFile == apkFile.absoluteFile) { "APK file missing or unsafe path" }
-        val originalLength = apkFile.length()
-        val originalModified = apkFile.lastModified()
+        val verifiedFile = com.example.autonomous.UpdateTransferPolicy.verifiedApkPath(context.cacheDir, apkFile)
+        val originalLength = verifiedFile.length()
+        val originalModified = verifiedFile.lastModified()
         require(originalLength in 1L..com.example.autonomous.UpdateTransferPolicy.MAX_APK_BYTES) { "APK size outside supported range" }
         val expected = expectedSha256?.trim().orEmpty()
         require(Regex("[0-9a-fA-F]{64}").matches(expected)) { "Mandatory SHA-256 missing or invalid" }
-        require(sha256OfFile(apkFile).equals(expected, ignoreCase = true)) { "SHA-256 mismatch" }
+        require(sha256OfFile(verifiedFile).equals(expected, ignoreCase = true)) { "SHA-256 mismatch" }
         val pm = context.packageManager
         @Suppress("DEPRECATION")
         val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
         val installed = pm.getPackageInfo(context.packageName, flags)
-        val incoming = pm.getPackageArchiveInfo(apkFile.absolutePath, flags) ?: throw SecurityException("Unreadable APK")
+        val incoming = pm.getPackageArchiveInfo(verifiedFile.absolutePath, flags) ?: throw SecurityException("Unreadable APK")
         require(incoming.packageName == context.packageName) { "APK package mismatch" }
         val currentSigners = signers(installed)
         require(currentSigners.isNotEmpty() && currentSigners == signers(incoming)) { "APK signer mismatch" }
@@ -50,9 +50,10 @@ object VerifiedApkUpdater {
         }
         require(pm.canRequestPackageInstalls()) { "Allow installation from this app in Android settings" }
         // The verified private file must remain unchanged while package metadata is read.
-        require(apkFile.canonicalFile == apkFile.absoluteFile && apkFile.length() == originalLength &&
-            apkFile.lastModified() == originalModified) { "APK changed during verification" }
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
+        require(com.example.autonomous.UpdateTransferPolicy.verifiedApkPath(context.cacheDir, apkFile) == verifiedFile &&
+            verifiedFile.length() == originalLength && verifiedFile.lastModified() == originalModified &&
+            sha256OfFile(verifiedFile).equals(expected, ignoreCase = true)) { "APK changed during verification" }
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", verifiedFile)
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)

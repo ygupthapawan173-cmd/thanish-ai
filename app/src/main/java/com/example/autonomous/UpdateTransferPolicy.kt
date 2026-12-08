@@ -3,6 +3,33 @@ package com.example.autonomous
 internal object UpdateTransferPolicy {
     const val MAX_APK_BYTES = 512L * 1024 * 1024
     private const val STALE_UPDATE_AGE_MS = 7L * 24L * 60L * 60L * 1000L
+
+    /** Android may expose the app cache through a platform path alias. Trust only
+     * its canonical root, never a redirected updates directory or APK descendant. */
+    internal fun updateDirectory(cacheDir: java.io.File): java.io.File {
+        val root = cacheDir.canonicalFile
+        require(root.isDirectory) { "App cache directory unavailable" }
+        val dir = java.io.File(root, "updates")
+        require(dir.canonicalFile == dir) { "Unsafe update directory" }
+        check(dir.isDirectory || dir.mkdirs() || dir.isDirectory) { "Update directory unavailable" }
+        require(dir.canonicalFile == dir && dir.isDirectory) { "Unsafe update directory" }
+        return dir
+    }
+
+    internal fun verifiedApkPath(cacheDir: java.io.File, candidate: java.io.File): java.io.File {
+        val dir = java.io.File(cacheDir.canonicalFile, "updates")
+        val supplied = candidate.absoluteFile
+        require(dir.isDirectory && dir.canonicalFile == dir &&
+            (supplied.parentFile == dir || supplied.parentFile == java.io.File(cacheDir.absoluteFile, "updates")) &&
+            supplied.name.startsWith("infinity-update-") && supplied.name.endsWith(".apk")) {
+            "APK outside private update directory"
+        }
+        val expected = java.io.File(dir, supplied.name)
+        require(supplied.isFile && supplied.canonicalFile == expected && expected.canonicalFile == expected) {
+            "APK file missing or unsafe path"
+        }
+        return expected
+    }
     fun staleUpdateFile(name: String, modifiedMs: Long, nowMs: Long): Boolean =
         name.startsWith("infinity-update-") && (name.endsWith(".apk") || name.endsWith(".jdp.gz")) &&
             modifiedMs > 0L && nowMs >= modifiedMs && nowMs - modifiedMs >= STALE_UPDATE_AGE_MS

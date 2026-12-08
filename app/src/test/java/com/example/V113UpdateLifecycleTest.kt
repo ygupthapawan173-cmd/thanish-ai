@@ -49,7 +49,9 @@ class V113UpdateLifecycleTest {
         val path = "app/src/main/java/com/example/voice/MicLease.kt:42"
         assertEquals(path, input("Review null handling", path)!!.getString("review_source"))
         assertNull(input("Review", "../secret.kt"))
-        assertNull(input("Review", ".github/workflows/build-apk.yml"))
+        val workflow = ".github/workflows/build-apk.yml"
+        assertEquals(workflow, input("Review", workflow)!!.getString("review_source"))
+        assertNull(input("Review", ".github/secrets.yml"))
         assertNull(input("Review", path + ":1"))
         assertNull(input("", ""))
         assertNull(input("AIza" + "A".repeat(35), ""))
@@ -100,6 +102,39 @@ class V113UpdateLifecycleTest {
         assertFalse(policy.newerBuild("v113-build-9999", "V1000.321", 1321L))
         assertFalse(policy.newerBuild("v1000-build-2100000001", "V1000.321", 1321L))
     }
+    @Test fun apkPathAllowsPlatformCacheAliasButRejectsRedirectedDescendants() {
+        val root = java.nio.file.Files.createTempDirectory("jarvis-update-path").toFile()
+        val policy = com.example.autonomous.UpdateTransferPolicy
+        try {
+            val cache = java.io.File(root, "cache").apply { mkdirs() }
+            val alias = java.io.File(root, "cache-alias")
+            java.nio.file.Files.createSymbolicLink(alias.toPath(), cache.toPath())
+            val dir = policy.updateDirectory(alias)
+            assertEquals(java.io.File(cache.canonicalFile, "updates"), dir)
+            val apk = java.io.File(dir, "infinity-update-test.apk").apply { writeText("test") }
+            assertEquals(apk, policy.verifiedApkPath(alias, java.io.File(alias, "updates/" + apk.name)))
+            val outside = java.io.File(root, "infinity-update-outside.apk").apply { writeText("outside") }
+            val redirected = java.io.File(dir, "infinity-update-link.apk")
+            java.nio.file.Files.createSymbolicLink(redirected.toPath(), outside.toPath())
+            for (candidate in listOf(outside, redirected, java.io.File(dir, "infinity-update-missing.apk"))) {
+                try {
+                    policy.verifiedApkPath(alias, candidate)
+                    fail("Expected APK path rejection: " + candidate.name)
+                } catch (_: IllegalArgumentException) { }
+            }
+            val otherCache = java.io.File(root, "other-cache").apply { mkdirs() }
+            java.nio.file.Files.createSymbolicLink(java.io.File(otherCache, "updates").toPath(), dir.toPath())
+            try {
+                policy.updateDirectory(otherCache)
+                fail("Expected redirected update directory rejection")
+            } catch (_: IllegalArgumentException) { }
+        } finally {
+            java.nio.file.Files.walk(root.toPath()).use { stream ->
+                stream.sorted(java.util.Comparator.reverseOrder()).forEach { java.nio.file.Files.deleteIfExists(it) }
+            }
+        }
+    }
+
     @Test fun onlyOldOwnedUpdateFilesAreEligibleForCleanup() {
         val now = 10L * 24L * 60L * 60L * 1000L
         val policy = com.example.autonomous.UpdateTransferPolicy

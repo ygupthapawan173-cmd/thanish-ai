@@ -327,7 +327,7 @@ class SecureSelfUpdater(
             val size = if (useDelta) release.deltaBytes else release.apkBytes
             val url = if (useDelta) requireNotNull(deltaUrl) else release.apkDownloadUrl
             onProgress("Downloading ${release.tagName} ${if (useDelta) "delta" else "signed APK"} (${size / 1024} KiB)...")
-            val updateDir = File(context.cacheDir, "updates").apply { mkdirs() }
+            val updateDir = UpdateTransferPolicy.updateDirectory(context.cacheDir)
             runCatching { UpdateTransferPolicy.pruneStaleUpdates(context.cacheDir) }
             val apkFile = File.createTempFile("infinity-update-", ".apk", updateDir)
             var handedOff = false
