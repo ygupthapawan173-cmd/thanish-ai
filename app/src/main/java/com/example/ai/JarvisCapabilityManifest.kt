@@ -12,7 +12,7 @@ internal object JarvisCapabilityManifest {
         return Module(en, te, entries(local, Status.IMPLEMENTED) + entries(conditional, Status.CONDITIONAL) + entries(planned, Status.PLANNED))
     }
     val modules = listOf(
-        module("Voice", "వాయిస్", "Cached wake acknowledgement|Sentence queue|Measured acknowledgement scheduling", "Offline wake|Locked wake|Gemini Live|Telugu recognition|English recognition|Gemini command TTS|Local TTS|FRIDAY voice selection", "Verified sub-second reply|Sarvam premium voice"),
+        module("Voice", "వాయిస్", "Cached wake acknowledgement|Sentence queue|Measured acknowledgement scheduling", "Offline wake|Locked wake|Gemini Live|Telugu recognition|English recognition|Gemini command TTS|Local TTS|FRIDAY voice selection", "Verified sub-second reply"),
         module("Intelligence", "మేధస్సు", "Task classification|Language selection|Four-perspective council|Session context|Offline QR/barcode decoding", "Gemini text|LLM Gateway free routing|Deep reasoning|Image analysis|Model discovery|Separate expert-role model calls", "Guaranteed factual accuracy"),
         module("Public web", "వెబ్ శోధన", "Public query privacy filter|Query normalization|Evidence cache|Evidence coverage report", "Keyless retrieval|Cited excerpts|Multi-source retrieval|Website extraction|News publication timeline", "Guaranteed truth verification|Automatic price comparison"),
         module("Device control", "ఫోన్ నియంత్రణ", "Explicit command parsing", "Torch|Volume|Brightness|App launch|Settings launch|Phone call|SMS|WhatsApp|Timer|YouTube playback request", ""),
@@ -75,7 +75,7 @@ internal object JarvisCapabilityManifest {
 
     internal fun isRequest(raw: String): Boolean {
         if (raw.length !in 3..200) return false
-        val q = raw.trim().lowercase(Locale.ROOT).replace(Regex("^(?:(?:hey |hi )?jarvis|హే జార్విస్|జార్విస్)[, :]+"), "")
+        val q = raw.trim().lowercase(Locale.ROOT).replace(Regex("^(?:(?:hey |hi )?(?:jarvis|friday)|హే జార్విస్|జార్విస్|హే ఫ్రైడే|ఫ్రైడే)[, :]+"), "")
             .trim().trimEnd('?', '.', '!').trim().replace(Regex("\\s+"), " ")
         return q in questions
     }

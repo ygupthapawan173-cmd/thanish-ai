@@ -148,6 +148,7 @@ data class PanduUiState(
     val networkLabel: String = "Checking...",
     val accessibilityConnected: Boolean = false,
     val notificationAccessGranted: Boolean = false,
+    val notificationListenerConnected: Boolean = false,
     val unreadNotifCount: Int = 0,
     val pendingNotifReply: PendingNotificationReply? = null,
     val routines: List<VoiceRoutine> = emptyList(),
@@ -516,6 +517,12 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch(engineHandler) {
+            NotificationInbox.connection.collect { connected ->
+                _uiState.update { it.copy(notificationListenerConnected = connected) }
+                refreshDerivedMetrics()
+            }
+        }
+        viewModelScope.launch(engineHandler) {
             NotificationInbox.priorityAlerts.collect { alert ->
                 // Only generic, opted-in alerts. Wait for idle foreground audio; expire
                 // after 60 seconds and never interrupt a call or another microphone owner.
@@ -527,7 +534,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                             appContext.getSystemService(PowerManager::class.java)?.isInteractive == true &&
                             appContext.getSystemService(android.media.AudioManager::class.java)?.mode == android.media.AudioManager.MODE_NORMAL
                     }.getOrDefault(false)
-                    return s.privatePriorityAlerts && s.autoSpeak && !s.micPrivacyMuted &&
+                    return s.privatePriorityAlerts && s.autoSpeak && !s.micPrivacyMuted && !s.silentExecution &&
+                        NotificationInbox.listenerConnected &&
                         AgentHudBus.isAppInForeground.value && safe &&
                         !cur.isThinking && !cur.isListening && !cur.isSpeaking &&
                         !cur.liveDuplexState.isConnected && !cur.liveDuplexState.isConnecting &&
@@ -537,7 +545,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                 val permitted = withTimeoutOrNull(60_000L) {
                     while (!ready()) {
                         val s = preferences.settings.value
-                        if (!s.privatePriorityAlerts || !s.autoSpeak || s.micPrivacyMuted) return@withTimeoutOrNull false
+                        if (!s.privatePriorityAlerts || !s.autoSpeak || s.micPrivacyMuted || s.silentExecution ||
+                            !NotificationInbox.listenerConnected) return@withTimeoutOrNull false
                         delay(500L)
                     }
                     true
@@ -1763,8 +1772,9 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             else -> "Online Validated"
         }
 
+        val listenerComponent = android.content.ComponentName(appContext, com.example.control.AssistantNotificationListener::class.java)
         val notifListenerEnabled = Settings.Secure.getString(appContext.contentResolver, "enabled_notification_listeners")
-            ?.contains(appContext.packageName) == true
+            .orEmpty().split(':').any { android.content.ComponentName.unflattenFromString(it) == listenerComponent }
 
         val micPerm = ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         val notifPerm = Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -1871,7 +1881,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             DashboardIndicator("14", "Battery Telemetry", "${cur.batteryPercent}%", if (cur.isCharging) "Charging now" else "Discharging", cur.batteryPercent > 20 || cur.isCharging, JarvisTab.CONTROL),
             DashboardIndicator("15", "Memory Available", "${cur.ramFreeMb} MB free", "Total ${cur.ramTotalMb} MB RAM", cur.ramFreeMb > 350L, JarvisTab.SETTINGS, 3),
             DashboardIndicator("16", "Accessibility Control", if (cur.accessibilityConnected) "Connected" else "Disabled", "Cross-app taps & screen vision", cur.accessibilityConnected, JarvisTab.CONTROL),
-            DashboardIndicator("17", "Smart Notifications", if (cur.notificationAccessGranted) "${cur.unreadNotifCount} cached" else "Permission Needed", if (cur.notificationAccessGranted) "Reader active" else "Tap to grant listener", cur.notificationAccessGranted, JarvisTab.CONTROL),
+            DashboardIndicator("17", "Smart Notifications", if (cur.notificationListenerConnected) "${cur.unreadNotifCount} captured" else if (cur.notificationAccessGranted) "Disconnected" else "Permission Needed", if (cur.notificationListenerConnected) "Reader connected" else if (cur.notificationAccessGranted) "Reconnect notification access" else "Tap to grant listener", cur.notificationListenerConnected, JarvisTab.CONTROL),
             DashboardIndicator("18", "Scheduled Automation", "$armedSchedules armed", "${cur.routines.size} saved routines", cur.routines.isNotEmpty(), JarvisTab.CONTROL),
             DashboardIndicator("19", "Permissions Health", "$permsReadyCount/5 Ready", if (cur.micPermGranted) "Mic granted" else "Mic permission needed", cur.micPermGranted && cur.notifPermGranted, JarvisTab.SETTINGS, 4),
             DashboardIndicator("20", "Self-Upgrade Build", BuildConfig.VERSION_NAME, cur.availableRelease?.let { if (it.isNewerThanInstalled) "Update ${it.tagName} ready" else "Signed v${BuildConfig.VERSION_CODE}" } ?: "Build #${BuildConfig.VERSION_CODE}", true, JarvisTab.SETTINGS, 6)

@@ -46,15 +46,30 @@ fun OmegaLiveCameraPreview(onFrame:(ByteArray)->Boolean,onFailure:(String)->Unit
                 if(active.get() && !framePending.get() && now-last>=1000L) {
                     last=now
                     val bitmap=image.toBitmap()
-                    val ratio=minOf(1f,768f/maxOf(bitmap.width,bitmap.height))
-                    val scaled=if(ratio<1f) Bitmap.createScaledBitmap(bitmap,(bitmap.width*ratio).toInt().coerceAtLeast(1),(bitmap.height*ratio).toInt().coerceAtLeast(1),true) else bitmap
-                    val rotated=if(image.imageInfo.rotationDegrees!=0) Bitmap.createBitmap(scaled,0,0,scaled.width,scaled.height,Matrix().apply{postRotate(image.imageInfo.rotationDegrees.toFloat())},true) else scaled
-                    val jpeg=try{ByteArrayOutputStream().use{out->check(rotated.compress(Bitmap.CompressFormat.JPEG,65,out));out.toByteArray()}}
-                    finally{if(rotated!==scaled)rotated.recycle();if(scaled!==bitmap)scaled.recycle();bitmap.recycle()}
+                    val jpeg=try {
+                        val ratio=minOf(1f,768f/maxOf(bitmap.width,bitmap.height))
+                        val scaled=if(ratio<1f) Bitmap.createScaledBitmap(bitmap,(bitmap.width*ratio).toInt().coerceAtLeast(1),(bitmap.height*ratio).toInt().coerceAtLeast(1),true) else bitmap
+                        try {
+                            val rotated=if(image.imageInfo.rotationDegrees!=0) Bitmap.createBitmap(scaled,0,0,scaled.width,scaled.height,Matrix().apply{postRotate(image.imageInfo.rotationDegrees.toFloat())},true) else scaled
+                            try { ByteArrayOutputStream().use{out->check(rotated.compress(Bitmap.CompressFormat.JPEG,65,out));out.toByteArray()} }
+                            finally { if(rotated!==scaled)rotated.recycle() }
+                        } finally { if(scaled!==bitmap)scaled.recycle() }
+                    } finally { bitmap.recycle() }
                     framePending.set(true)
-                    main.execute{try { if(active.get()){
-                        if(jpeg.size in 1..500000 && send(jpeg)){count++;status="Streaming JPEG · "+count+" frames sent"}else status="Frame not sent — connection unavailable or busy"
-                    }} finally { framePending.set(false) }}
+                    try {
+                        main.execute {
+                            try {
+                                if(active.get()){
+                                    if(jpeg.size in 1..500000 && send(jpeg)){count++;status="Streaming JPEG · "+count+" frames sent"}else status="Frame not sent — connection unavailable or busy"
+                                }
+                            } catch (_: Exception) {
+                                if(active.get())status="Camera frame delivery failed"
+                            } finally { framePending.set(false) }
+                        }
+                    } catch (e: Exception) {
+                        framePending.set(false)
+                        throw e
+                    }
                 }
             }catch(_:Exception){main.execute{if(active.get())status="Camera frame conversion failed"}}
             finally{image.close()}

@@ -58,7 +58,19 @@ internal enum class PrivatePriorityAlert {
 }
 
 object NotificationInbox {
-    @Volatile internal var listenerConnected = false
+    private val _connection = MutableStateFlow(false)
+    internal val connection = _connection.asStateFlow()
+    internal val listenerConnected: Boolean get() = _connection.value
+
+    @Synchronized internal fun setListenerConnected(connected: Boolean) {
+        _connection.value = connected
+        if (!connected) {
+            _pendingReply.value = null
+            replyHandles.clear()
+            _items.value = emptyList()
+            recentAlerts.clear()
+        }
+    }
     internal fun prioritySummary(te: Boolean): String {
         if (!listenerConnected) return if (te) "Notification listener కనెక్ట్ కాలేదు; సమరీ అందుబాటులో లేదు." else "Notification listener is not connected; summary unavailable."
         val current = _items.value
@@ -228,21 +240,21 @@ class AssistantNotificationListener : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
-        NotificationInbox.listenerConnected = true
+        NotificationInbox.setListenerConnected(true)
     }
 
     override fun onListenerDisconnected() {
-        NotificationInbox.listenerConnected = false
+        NotificationInbox.setListenerConnected(false)
         super.onListenerDisconnected()
     }
 
     override fun onDestroy() {
-        NotificationInbox.listenerConnected = false
+        NotificationInbox.setListenerConnected(false)
         super.onDestroy()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        if (sbn == null || sbn.isOngoing || sbn.packageName == packageName) return
+        if (!NotificationInbox.listenerConnected || sbn == null || sbn.isOngoing || sbn.packageName == packageName) return
         val extras = sbn.notification.extras
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()
@@ -255,7 +267,8 @@ class AssistantNotificationListener : NotificationListenerService() {
             packageManager.getApplicationLabel(info).toString()
         }.getOrDefault(sbn.packageName)
 
-        val priority = PrivatePriorityAlert.classify(title, text)
+        val priority = PrivatePriorityAlert.classify(title, text) ?: if (sbn.notification.category in setOf(
+            Notification.CATEGORY_ALARM, Notification.CATEGORY_CALL, Notification.CATEGORY_EVENT, Notification.CATEGORY_REMINDER)) PrivatePriorityAlert.URGENT else null
         val sensitive = priority == PrivatePriorityAlert.VERIFICATION || priority == PrivatePriorityAlert.FINANCIAL ||
             sbn.notification.visibility == Notification.VISIBILITY_SECRET
         val handle = if (sensitive) null else extractReplyAction(sbn.notification)
@@ -271,7 +284,7 @@ class AssistantNotificationListener : NotificationListenerService() {
             ),
             replyHandle = handle
         )
-        priority?.let { NotificationInbox.publishPriority(it) }
+        if (NotificationInbox.listenerConnected) priority?.let { NotificationInbox.publishPriority(it) }
     }
 
     private fun extractReplyAction(notification: Notification): ReplyActionHandle? {

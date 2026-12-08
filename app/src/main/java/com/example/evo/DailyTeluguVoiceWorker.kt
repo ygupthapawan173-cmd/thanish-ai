@@ -52,7 +52,7 @@ class DailyTeluguVoiceWorker(
         val locked = runCatching {
             applicationContext.getSystemService(KeyguardManager::class.java).isDeviceLocked
         }.getOrDefault(true)
-        val micBusy = runCatching { AgentHudBus.isMainMicBusy.value }.getOrDefault(true)
+        val micBusy = !audioIdle()
 
         val decision = TeluguReportGate.decide(
             report = report,
@@ -93,12 +93,19 @@ class DailyTeluguVoiceWorker(
         return DailyTeluguReport(now.toLocalDate().toString(), now.toOffsetDateTime().toString(), text, DailyTeluguReport.VOICE_ROUTE)
     }
 
+    private fun audioIdle(): Boolean = runCatching {
+        !AgentHudBus.isMainMicBusy.value && !AgentHudBus.isTtsBusy.value &&
+            !com.example.voice.VoiceMic.lease.isBusy() &&
+            applicationContext.getSystemService(android.media.AudioManager::class.java)?.mode ==
+                android.media.AudioManager.MODE_NORMAL
+    }.getOrDefault(false)
+
     private suspend fun speakLocalOnly(text: String): Boolean = withContext(Dispatchers.Main) {
         if (text.isBlank()) return@withContext false
         val preferences = OmegaPreferences(applicationContext)
         if (!TeluguReportScheduling.config(applicationContext).enabled || !preferences.settings.value.autoSpeak || preferences.settings.value.micPrivacyMuted || preferences.settings.value.silentExecution) return@withContext false
         if (runCatching { applicationContext.getSystemService(KeyguardManager::class.java).isDeviceLocked }.getOrDefault(true) ||
-            AgentHudBus.isMainMicBusy.value) return@withContext false
+            !audioIdle()) return@withContext false
         val controller = TeluguTtsController(
             context = applicationContext,
             backgroundOwned = true,
@@ -106,7 +113,8 @@ class DailyTeluguVoiceWorker(
             slotManager = null,
             // Local-only report speech, gated by the owner's own auto-speak/privacy settings.
             backgroundCloudAllowed = {
-                preferences.settings.value.autoSpeak && !preferences.settings.value.micPrivacyMuted
+                preferences.settings.value.autoSpeak && !preferences.settings.value.micPrivacyMuted &&
+                    !preferences.settings.value.silentExecution
             }
         )
         try {
