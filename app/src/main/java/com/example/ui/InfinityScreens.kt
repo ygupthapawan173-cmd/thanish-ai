@@ -52,6 +52,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.text.style.TextAlign
@@ -749,6 +751,40 @@ fun ControlTabScreen(uiState: PanduUiState, viewModel: PanduViewModel, onOpenCam
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { DeviceQuickControls(uiState, viewModel, onOpenCamera) }
+        item { OwnedIrControlCard() }
+    }
+}
+
+@Composable
+private fun OwnedIrControlCard() {
+    val context = LocalContext.current
+    val manager = remember(context) { com.example.control.PhoneControlManager(context.applicationContext) }
+    val scope = rememberCoroutineScope()
+    val supported = remember(manager) { manager.hasIrEmitter() }
+    var codes by remember { mutableStateOf("") }
+    var result by remember { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("IR REMOTE & ROOM SCENE", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
+        Text(if (supported) "Use known raw codes for your own appliances. One line per command, up to four commands."
+            else "No Android-supported IR emitter detected. An external bridge is not configured.",
+            color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        if (supported) {
+            OutlinedTextField(value = codes, onValueChange = { if (it.length <= 12000) codes = it },
+                label = { Text("Frequency (Hz): on,off pulses (µs)") },
+                modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 6, enabled = !sending)
+            Button(enabled = !sending && com.example.control.IrPulsePolicy.parse(codes) != null,
+                onClick = {
+                    val request = codes
+                    sending = true
+                    scope.launch {
+                        try { result = manager.transmitOwnedIr(request) }
+                        finally { sending = false }
+                    }
+                }) { Text(if (sending) "TRANSMITTING…" else "SEND OWNED DEVICE CODES") }
+            if (result.isNotBlank()) Text(result, color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        }
     }
 }
 

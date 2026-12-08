@@ -41,11 +41,23 @@ class RecoveryPolicyTest(unittest.TestCase):
         from tools.evo.repair_engine import REPAIR_PATHS, REVIEWED_FEATURE_PATHS
         for name in ("CreatorIdentity.kt", "OmniWebSwarmEngine.kt"):
             self.assertIn("app/src/main/java/com/example/ai/" + name, m.AUTOMATIC_FEATURE_PATHS)
-        for path in ("ai/OmegaSupremeOrchestrator.kt", "ai/ModelCooldownLedger.kt",
+        self.assertIn("app/src/main/java/com/example/ai/OmegaSupremeOrchestrator.kt", m.AUTOMATIC_FEATURE_PATHS)
+        for path in ("ai/ModelCooldownLedger.kt",
                      "ai/VoiceExpenseLedger.kt", "ui/components/MicPremiumPanels.kt"):
             full = "app/src/main/java/com/example/" + path
             self.assertIn(full, REVIEWED_FEATURE_PATHS)
             self.assertIn(full, REPAIR_PATHS)
+            self.assertNotIn(full, m.AUTOMATIC_FEATURE_PATHS)
+        for full in (
+            "app/src/main/java/com/example/ui/InfinityScreens.kt",
+            "app/src/main/java/com/example/ui/OfflineHdVoiceSettings.kt",
+            "app/src/main/java/com/example/ui/OmegaDashboardApp.kt",
+            "app/src/main/java/com/example/ui/components/OmegaLiveCameraPreview.kt",
+            "app/src/main/java/com/example/evo/TeluguReportScheduling.kt",
+            "app/src/main/java/com/example/evo/TeluguReportStore.kt",
+        ):
+            self.assertIn(full, m.REVIEWED_FEATURE_PATHS)
+            self.assertNotIn(full, REPAIR_PATHS)
             self.assertNotIn(full, m.AUTOMATIC_FEATURE_PATHS)
         for path in ("control/BiometricSafetyGate.kt", "MainActivity.kt", "security/KeystoreCryptoManager.kt",
                      "autonomous/SecureSelfUpdater.kt", "omega/OnlineBackgroundVoiceService.kt",

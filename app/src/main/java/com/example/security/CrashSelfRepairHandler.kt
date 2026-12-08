@@ -29,7 +29,8 @@ internal object CrashSelfRepairHandler {
         "app/src/main/java/com/example/control/HapticFeedbackHelper.kt",
         "app/src/main/java/com/example/evo/DailyTeluguReport.kt",
         "app/src/main/java/com/example/ai/CreatorIdentity.kt",
-        "app/src/main/java/com/example/ai/OmniWebSwarmEngine.kt"
+        "app/src/main/java/com/example/ai/OmniWebSwarmEngine.kt",
+        "app/src/main/java/com/example/ai/OmegaSupremeOrchestrator.kt"
     )
 
     internal fun automaticTarget(className: String, fileName: String?, line: Int, runtimeState: Boolean): String? {

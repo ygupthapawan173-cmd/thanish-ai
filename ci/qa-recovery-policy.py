@@ -47,6 +47,12 @@ REVIEWED_FEATURE_PATHS = frozenset({
     "app/src/main/java/com/example/ai/ModelCooldownLedger.kt",
     "app/src/main/java/com/example/ai/VoiceExpenseLedger.kt",
     "app/src/main/java/com/example/ui/components/MicPremiumPanels.kt",
+    "app/src/main/java/com/example/ui/InfinityScreens.kt",
+    "app/src/main/java/com/example/ui/OfflineHdVoiceSettings.kt",
+    "app/src/main/java/com/example/ui/OmegaDashboardApp.kt",
+    "app/src/main/java/com/example/ui/components/OmegaLiveCameraPreview.kt",
+    "app/src/main/java/com/example/evo/TeluguReportScheduling.kt",
+    "app/src/main/java/com/example/evo/TeluguReportStore.kt",
 })
 
 # Owner-authorized unattended execution remains limited to existing non-privileged
@@ -56,7 +62,7 @@ AUTOMATIC_FEATURE_PATHS = frozenset(path for path in REVIEWED_FEATURE_PATHS if p
     "RenderQuality.kt", "SettingsSearchPolicy.kt", "GyroscopeParallax.kt",
     "ParticleRibbonWaveform.kt", "RenderQualityProvider.kt", "SapphireMicOrb.kt",
     "JarvisColors.kt", "OmegaTheme.kt", "HapticFeedbackHelper.kt", "DailyTeluguReport.kt",
-    "CreatorIdentity.kt", "OmniWebSwarmEngine.kt",
+    "CreatorIdentity.kt", "OmniWebSwarmEngine.kt", "OmegaSupremeOrchestrator.kt",
 })
 AUTOMATIC_UNSAFE_ADDITION = re.compile(
     r"(?i)(?:\b(?:java\.io|java\.net|java\.nio|kotlin\.io|okhttp3|android\.content|"

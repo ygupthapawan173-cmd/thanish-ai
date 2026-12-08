@@ -79,10 +79,24 @@ REVIEWED_FEATURE_PATHS = frozenset({
     "app/src/main/java/com/example/ai/ModelCooldownLedger.kt",
     "app/src/main/java/com/example/ai/VoiceExpenseLedger.kt",
     "app/src/main/java/com/example/ui/components/MicPremiumPanels.kt",
+    "app/src/main/java/com/example/ui/InfinityScreens.kt",
+    "app/src/main/java/com/example/ui/OfflineHdVoiceSettings.kt",
+    "app/src/main/java/com/example/ui/OmegaDashboardApp.kt",
+    "app/src/main/java/com/example/ui/components/OmegaLiveCameraPreview.kt",
+    "app/src/main/java/com/example/evo/TeluguReportScheduling.kt",
+    "app/src/main/java/com/example/evo/TeluguReportStore.kt",
 })
 
-# The automated repair cycle may use reviewed application sources except the core Live transport.
-REPAIR_PATHS = REPAIR_PATHS | (REVIEWED_FEATURE_PATHS - {"app/src/main/java/com/example/ai/GeminiLiveDuplexEngine.kt"})
+# New UI/camera/report integrations require owner-reviewed publication, not unattended compiler repair.
+REPAIR_PATHS = REPAIR_PATHS | (REVIEWED_FEATURE_PATHS - {
+    "app/src/main/java/com/example/ai/GeminiLiveDuplexEngine.kt",
+    "app/src/main/java/com/example/ui/InfinityScreens.kt",
+    "app/src/main/java/com/example/ui/OfflineHdVoiceSettings.kt",
+    "app/src/main/java/com/example/ui/OmegaDashboardApp.kt",
+    "app/src/main/java/com/example/ui/components/OmegaLiveCameraPreview.kt",
+    "app/src/main/java/com/example/evo/TeluguReportScheduling.kt",
+    "app/src/main/java/com/example/evo/TeluguReportStore.kt",
+})
 SOURCE_CONTEXT_BYTES = 250_000
 
 SECRET_LIKE = re.compile(r"AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[0-9A-Za-z]{20,}|github_pat_[0-9A-Za-z_]{20,}|-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----|(?i:bearer\s+[A-Za-z0-9._~+/=-]{12,})")

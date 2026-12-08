@@ -68,6 +68,17 @@ class CodingDispatchPolicyTest {
         assertFalse(pending.matches("nonce", -1L))
     }
 
+    @Test fun irScenesRequireBoundedExplicitPulsePairs() {
+        val policy = com.example.control.IrPulsePolicy
+        val scene = policy.parse("38000: 9000,4500,560,560\n40000: 1000,1000")!!
+        assertEquals(2, scene.size)
+        assertEquals(38000, scene.first().frequency)
+        assertArrayEquals(intArrayOf(9000,4500,560,560), scene.first().pulses)
+        listOf("", "0: 100,100", "38000: 0,100", "38000: 100", "38000: 100,abc",
+            "38000: 100000,100000,100000,100000,100000,100000",
+            List(5) { "38000: 100,100" }.joinToString("\n")).forEach { assertNull(it, policy.parse(it)) }
+    }
+
     @Test fun automaticCrashTargetsKeepProtectedFilesReadOnly() {
         val handler = com.example.security.CrashSelfRepairHandler
         assertEquals("app/src/main/java/com/example/ai/OfflineUnitConverter.kt:42",

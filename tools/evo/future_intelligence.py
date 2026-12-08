@@ -38,6 +38,7 @@ _SOURCE_TOPICS = (
     (r"\b(?:master intelligence|reasoning policy|task classification)\b|మాస్టర్ ఇంటెలిజెన్స్", {"MasterIntelligenceCore.kt"}),
     (r"\b(?:search query expansion|query translation|search keyword bridge)\b|సెర్చ్ క్వెరీ", {"OmniWebSwarmEngine.kt"}),
     (r"\b(?:creator identity|creator introduction)\b|సృష్టికర్త పరిచయం", {"CreatorIdentity.kt"}),
+    (r"\b(?:pillar scoreboard|engine scoreboard|orchestrator status)\b|ఇంజిన్ స్కోర్", {"OmegaSupremeOrchestrator.kt"}),
 )
 _GENERIC_EVOLUTION = re.compile(
     r"self[- ]?(?:coding|repair|upgrade|improvement)|repair yourself|upgrade yourself|fix your (?:own )?code|సెల్ఫ్|నీ కోడ్ ఫిక్స్|నిన్ను నువ్వు",

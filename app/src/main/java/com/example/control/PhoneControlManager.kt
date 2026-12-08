@@ -26,10 +26,66 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
+/** Bounded owner-entered raw IR codes, not a guessed brand/power-code database. */
+internal object IrPulsePolicy {
+    data class Frame(val frequency: Int, val pulses: IntArray)
+    fun parse(raw: String): List<Frame>? {
+        if (raw.length !in 1..12000) return null
+        val lines = raw.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        if (lines.size !in 1..4) return null
+        val frames = mutableListOf<Frame>()
+        for (line in lines) {
+            val parts = line.split(':', limit = 2)
+            if (parts.size != 2) return null
+            val frequency = parts[0].trim().toIntOrNull() ?: return null
+            if (frequency !in 20_000..100_000) return null
+            val tokens = parts[1].trim().split(Regex("[,\\s]+"))
+            if (tokens.size !in 2..512 || tokens.size % 2 != 0) return null
+            val pulses = tokens.map { it.toIntOrNull()?.takeIf { n -> n in 1..100_000 } ?: return null }.toIntArray()
+            if (pulses.sumOf { it.toLong() } > 500_000L) return null
+            frames.add(Frame(frequency, pulses))
+        }
+        return frames
+    }
+}
+
 class PhoneControlManager(private val context: Context) {
 
     private val contactsHelper = ContactsHelper(context)
-    private companion object { val torchMutex = Mutex() }
+    private companion object { val torchMutex = Mutex(); val irMutex = Mutex() }
+
+    internal fun hasIrEmitter(): Boolean = runCatching {
+        context.getSystemService(android.hardware.ConsumerIrManager::class.java)?.hasIrEmitter() == true
+    }.getOrDefault(false)
+
+    /** Explicit foreground UI action only. Transmission does not verify the target state. */
+    internal suspend fun transmitOwnedIr(raw: String): String = withContext(Dispatchers.IO) {
+        val frames = IrPulsePolicy.parse(raw) ?: return@withContext "Invalid IR codes. Use frequency: on,off pulses (microseconds), up to four lines."
+        val keyguard = context.getSystemService(android.app.KeyguardManager::class.java)
+            ?: return@withContext "Device lock state unavailable."
+        fun allowed() = AgentHudBus.isAppInForeground.value && !keyguard.isDeviceLocked
+        if (!allowed()) return@withContext "Open unlocked JARVIS to transmit IR."
+        val ir = context.getSystemService(android.hardware.ConsumerIrManager::class.java)
+            ?: return@withContext "No Android IR service."
+        if (!hasIrEmitter()) return@withContext "This phone has no supported IR emitter."
+        if (!irMutex.tryLock()) return@withContext "IR transmission already in progress."
+        try {
+            val ranges = ir.carrierFrequencies.orEmpty()
+            if (ranges.isEmpty() || frames.any { frame -> ranges.none { frame.frequency in it.minFrequency..it.maxFrequency } })
+                return@withContext "IR carrier frequency not supported by this emitter."
+            var sent = 0
+            for (frame in frames) {
+                kotlin.coroutines.coroutineContext.ensureActive()
+                if (!allowed()) return@withContext "IR stopped after $sent frames; target state not verified."
+                ir.transmit(frame.frequency, frame.pulses)
+                sent++
+                if (sent < frames.size) kotlinx.coroutines.delay(150L)
+            }
+            "IR transmitted: $sent frame(s). Check your appliance; response cannot be verified by the emitter."
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { "IR transmission failed or was interrupted; target state unknown." }
+        finally { irMutex.unlock() }
+    }
 
     fun getBatterySummary(): String {
         val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
