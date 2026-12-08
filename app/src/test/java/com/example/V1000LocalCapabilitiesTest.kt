@@ -361,4 +361,50 @@ class V1000LocalCapabilitiesTest {
         org.junit.Assert.assertTrue(vault.findReferenceLines("alpha", "").isEmpty())
     }
 
+    @Test fun responseToneUsesExplicitTextWithoutChangingNeutralJarvis() {
+        val policy = com.example.cognitive.FridayInteractionPolicy
+        val mode = com.example.cognitive.AssistantPersonaMode.JARVIS
+        val cases = listOf(
+            "Set an alarm for 6 AM" to "DEFAULT",
+            "I am very happy today" to "HAPPY",
+            "I feel sad about this" to "SAD",
+            "I am not happy" to "DEFAULT",
+            "I am not sad" to "DEFAULT",
+            "He said \"I am sad\"" to "DEFAULT",
+            "I'm not happy" to "DEFAULT",
+            "ఈ రోజు నేను చాలా happy" to "HAPPY",
+            "I am happy, no problems today" to "HAPPY",
+            "I am not happy, this is an emergency" to "URGENT",
+            "He said \"I am sad\" but I am happy" to "HAPPY",
+            "She is happy" to "DEFAULT",
+            "నాకు సంతోషం లేదు" to "DEFAULT",
+            "నాకు బాధ లేదు" to "DEFAULT",
+            "I know she is happy" to "DEFAULT",
+            "I am not sad but I am happy" to "HAPPY",
+            "I am not happy but this is an emergency" to "URGENT",
+            "Congratulations!" to "HAPPY",
+            "I don’t feel sad" to "DEFAULT",
+            "I said 'I'm sad'" to "DEFAULT",
+            "I am happy and sad" to "DEFAULT",
+            "I have no idea and this is an emergency" to "URGENT",
+            "This is not an emergency" to "DEFAULT",
+            "నేను చాలా విచారంగా ఉన్నాను" to "SAD",
+            "నేను సంతోషంగా లేను" to "DEFAULT",
+            "I am happy that she is sad" to "HAPPY",
+            "I am happy and I am sad" to "DEFAULT",
+            "I am reading a sad novel" to "DEFAULT",
+            "I am happy but I am not sad" to "HAPPY",
+            "I feel tired" to "TIRED",
+            "I am happy " + "x".repeat(1000) to "DEFAULT",
+            "\"I am sad" to "DEFAULT"
+        )
+        for ((input, expected) in cases) {
+            assertEquals(input, expected, policy.tone(input).name)
+        }
+        assertEquals("", policy.toneGuidance(mode, "Set an alarm"))
+        assertEquals(policy.tone("I feel sad").guidance, policy.toneGuidance(mode, "I feel sad"))
+        assertEquals(policy.tone("Set an alarm").guidance,
+            policy.toneGuidance(com.example.cognitive.AssistantPersonaMode.FRIDAY, "Set an alarm"))
+    }
+
 }

@@ -61,27 +61,104 @@ internal object FridayInteractionPolicy {
         SERIOUS("Be precise and measured."),
         TIRED("Use a relaxed, unhurried cadence."),
         URGENT("Lead with the immediate useful information; remain clear and calm."),
-        CALM("Use steady, gentle speech.")
+        CALM("Use steady, gentle speech."),
+        SAD("Use a gentle, supportive, calm tone.")
     }
     private fun normalized(text: String) = text.lowercase(java.util.Locale.ROOT)
     private fun has(text: String, vararg terms: String) = terms.any { term ->
         if (term.all { it.code < 128 }) Regex("(?<![a-z0-9])" + Regex.escape(term) + "(?![a-z0-9])").containsMatchIn(text)
         else text.contains(term)
     }
-    fun tone(text: String): Tone {
-        val q = normalized(text)
-        return when {
-            has(q, "emergency", "urgent", "critical", "అత్యవసరం") -> Tone.URGENT
-            has(q, "warning", "failed", "problem", "error", "సమస్య", "ప్రమాదం") -> Tone.CONCERNED
-            has(q, "great news", "amazing", "అద్భుతం") -> Tone.EXCITED
-            has(q, "congratulations", "happy", "సంతోషం") -> Tone.HAPPY
-            has(q, "joke", "funny", "జోక్") -> Tone.PLAYFUL
-            has(q, "thank you", "thanks", "ధన్యవాదాలు") -> Tone.WARM
-            has(q, "audit", "report", "serious", "నివేదిక") -> Tone.SERIOUS
-            has(q, "tired", "sleepy", "అలసట") -> Tone.TIRED
-            has(q, "relax", "calm", "ప్రశాంతంగా") -> Tone.CALM
-            else -> Tone.DEFAULT
+    // Text-only style hints: do not infer emotions from audio, identity or health data.
+    private const val MAX_TONE_INPUT_CHARS = 1000
+    private val toneClauseSplit = Regex("""[.!?;,\n]+|\s+(?:but|however|కానీ|కాని|అయితే)\s+|\s+and\s+(?=(?:i|you|he|she|they|it|this|that|we)\b)""")
+    private val toneWord = "[\\p{L}\\p{M}\\p{N}]"
+    private fun tonePattern(terms: List<String>): Regex = Regex(
+        "(?<!$toneWord)(?:" + terms.sortedByDescending { it.length }.joinToString("|") { Regex.escape(it) } + ")(?!$toneWord)"
+    )
+    private val contextualTones = linkedMapOf(
+        Tone.URGENT to tonePattern(listOf("emergency", "urgent", "critical", "అత్యవసరం")),
+        Tone.CONCERNED to tonePattern(listOf("warning", "failed", "problem", "error", "సమస్య", "ప్రమాదం")),
+        Tone.EXCITED to tonePattern(listOf("great news", "amazing", "అద్భుతం")),
+        Tone.HAPPY to tonePattern(listOf("congratulations")),
+        Tone.PLAYFUL to tonePattern(listOf("joke", "funny", "జోక్")),
+        Tone.WARM to tonePattern(listOf("thank you", "thanks", "ధన్యవాదాలు")),
+        Tone.SERIOUS to tonePattern(listOf("audit", "report", "serious", "నివేదిక")),
+        Tone.CALM to tonePattern(listOf("relax", "calm", "ప్రశాంతంగా"))
+    )
+    private val emotionTerms = linkedMapOf(
+        Tone.HAPPY to listOf("happy", "సంతోషం", "సంతోషంగా", "ఆనందంగా"),
+        Tone.SAD to listOf("sad", "unhappy", "దుఃఖం", "దుఃఖంగా", "బాధ", "బాధగా", "విచారంగా"),
+        Tone.TIRED to listOf("tired", "sleepy", "అలసట", "అలసిపోయాను")
+    )
+    private val emotionAlternation = emotionTerms.values.flatten().sortedByDescending { it.length }
+        .joinToString("|") { Regex.escape(it) }
+    private val explicitEmotion = Regex(
+        """^(?:(?:today|right now|ఈ రోజు|ఈరోజు|ఇప్పుడు)\s+)?(?:i(?:\s+(?:am|feel)|'m)|నేను|నాకు)\s+(?:(?:very|really|so|quite|a little|చాలా|కొంచెం)\s+)*($emotionAlternation)(?!$toneWord)"""
+    )
+    private val pairedEmotion = Regex("""^\s+(?:and|మరియు)\s+(?:(?:very|really|so|చాలా)\s+)*($emotionAlternation)(?!$toneWord)""")
+    private val prefixNegation = Regex("""(?<!$toneWord)(?:not|never|no|don't|doesn't|didn't|isn't|wasn't|won't|cannot|can't|లేదు|కాదు|వద్దు)(?:\s+(?:a|an|the|very|really|so|any|feel|be|at all)){0,3}\s*$""")
+    private val postfixNegation = Regex("""^\s*(?:(?:గా|అసలు|ఇప్పుడు|ఏమీ|అంతగా)\s+)*(?:లేదు|కాదు|వద్దు|లేను|లేము|అనిపించడం లేదు)(?!$toneWord)""")
+
+    private fun affirmedToneTerm(clause: String, match: MatchResult): Boolean =
+        !prefixNegation.containsMatchIn(clause.substring(0, match.range.first)) &&
+            !postfixNegation.containsMatchIn(clause.substring(match.range.last + 1))
+
+    private fun unquotedToneText(text: String): String {
+        val q = normalized(text).map { if (it in "‘’‚‛ʼ＇") '\'' else it }.joinToString("")
+        val out = StringBuilder(q.length)
+        var quote: Char? = null
+        for (i in q.indices) {
+            val c = q[i]
+            val contraction = c == '\'' && i > 0 && i + 1 < q.length &&
+                q[i - 1].isLetterOrDigit() && q[i + 1].isLetterOrDigit()
+            val delimiter = when {
+                c == '"' || c == '“' || c == '”' -> '"'
+                c == '\'' && !contraction -> '\''
+                else -> null
+            }
+            if (quote != null) {
+                if (delimiter == quote) quote = null
+                out.append(' ')
+            } else if (delimiter != null) {
+                quote = delimiter
+                out.append(' ')
+            } else out.append(c)
         }
+        return out.toString()
+    }
+
+    fun tone(text: String): Tone {
+        // Do not classify an artificially truncated sentence or discard its negation.
+        if (text.length > MAX_TONE_INPUT_CHARS) return Tone.DEFAULT
+        val found = mutableSetOf<Tone>()
+        for (clause in unquotedToneText(text).split(toneClauseSplit).map { it.trim() }) {
+            if (clause.isEmpty()) continue
+            for ((tone, pattern) in contextualTones) {
+                if (pattern.findAll(clause).any { affirmedToneTerm(clause, it) }) found.add(tone)
+            }
+            val explicit = explicitEmotion.find(clause) ?: continue
+            val rest = clause.substring(explicit.range.last + 1)
+            if (postfixNegation.containsMatchIn(rest)) continue
+            emotionTerms.entries.firstOrNull { explicit.groupValues[1] in it.value }?.let { found.add(it.key) }
+            val paired = pairedEmotion.find(rest) ?: continue
+            if (!postfixNegation.containsMatchIn(rest.substring(paired.range.last + 1))) {
+                emotionTerms.entries.firstOrNull { paired.groupValues[1] in it.value }?.let { found.add(it.key) }
+            }
+        }
+        return when {
+            Tone.URGENT in found -> Tone.URGENT
+            Tone.CONCERNED in found -> Tone.CONCERNED
+            Tone.HAPPY in found && Tone.SAD in found -> Tone.DEFAULT
+            Tone.EXCITED in found -> Tone.EXCITED
+            else -> listOf(Tone.HAPPY, Tone.SAD, Tone.PLAYFUL, Tone.WARM, Tone.SERIOUS, Tone.TIRED, Tone.CALM)
+                .firstOrNull { it in found } ?: Tone.DEFAULT
+        }
+    }
+
+    fun toneGuidance(mode: AssistantPersonaMode, text: String): String {
+        val tone = tone(text)
+        return if (mode == AssistantPersonaMode.JARVIS && tone == Tone.DEFAULT) "" else tone.guidance
     }
     fun needsDeepReasoning(text: String): Boolean {
         val q = normalized(text)

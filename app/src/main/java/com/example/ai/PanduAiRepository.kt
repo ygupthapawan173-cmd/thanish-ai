@@ -1981,10 +1981,12 @@ class PanduAiRepository(
 
     private fun personaInstruction(s: OmegaSettings, prompt: String): String {
         val persona = effectivePersona(s, prompt)
-        if (persona != com.example.cognitive.AssistantPersonaMode.FRIDAY) return ""
+        val guidance = com.example.cognitive.FridayInteractionPolicy.toneGuidance(persona, prompt)
+        if (persona != com.example.cognitive.AssistantPersonaMode.FRIDAY) {
+            return if (guidance.isBlank()) "" else " " + guidance + " "
+        }
         return " " + com.example.cognitive.FridayInteractionPolicy.instruction(persona) +
-            com.example.cognitive.FridayInteractionPolicy.tone(prompt).guidance + " " +
-            com.example.cognitive.FridayInteractionPolicy.taskGuidance(prompt)
+            guidance + " " + com.example.cognitive.FridayInteractionPolicy.taskGuidance(prompt)
     }
     private fun cognitiveMode(s: OmegaSettings, prompt: String): IntelligenceMode {
         if (effectivePersona(s, prompt) != com.example.cognitive.AssistantPersonaMode.FRIDAY ||
