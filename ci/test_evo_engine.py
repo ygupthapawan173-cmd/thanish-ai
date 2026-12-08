@@ -359,6 +359,13 @@ class Stage4PerformanceGateTest(unittest.TestCase):
         self.assertFalse(self.gate.compare_candidate({"build_time_ms": 120.0, "apk_size_bytes": 1000.0}, baseline)["accepted"])
         self.assertFalse(self.gate.compare_candidate({"build_time_ms": float("nan"), "apk_size_bytes": 900.0}, baseline)["accepted"])
 
+    def test_missing_or_boolean_candidate_measurement_is_not_a_pass(self):
+        base = {"build_time_ms": 100.0, "apk_size_bytes": 1000.0}
+        result = self.gate.compare_candidate({"build_time_ms": 90.0}, base)
+        self.assertFalse(result["accepted"])
+        self.assertIn("apk_size_bytes: candidate measurement missing", result["regressions"])
+        self.assertFalse(self.gate.compare_candidate({"build_time_ms": True, "apk_size_bytes": 900.0}, base)["accepted"])
+
     def test_missing_baseline_is_never_fabricated(self):
         result = self.gate.compare_candidate({"voice_response_latency_ms": 100.0})
         self.assertFalse(result["accepted"])

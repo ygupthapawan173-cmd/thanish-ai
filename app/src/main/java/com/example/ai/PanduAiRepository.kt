@@ -616,7 +616,7 @@ class PanduAiRepository(
                 evolutionEngine.executeFeatureUpgrade(token, feature, authorized = stillAuthorized)
             } else if (reviewSource != null) {
                 codingDispatch.submit(token,
-                    "Read-only AI source analysis: identify evidenced defects, cite file and line, suggest minimal corrections and regression tests. Do not modify source. Answer in " + (if (te) "Telugu" else "English") + ".",
+                    "Read-only AI source analysis: state the exact checked-out revision and files actually inspected; distinguish confirmed defects from lexical hypotheses. Cite path and line, describe reproducible evidence and confidence limits. Map observed imports and affected existing JUnit/Python tests without guessing unresolved dependencies. Suggest a minimal deterministic regression test with expected pre-fix failure and post-fix success; mark tests not executed. Do not modify source or disclose secrets. Answer in " + (if (te) "Telugu" else "English") + ".",
                     reviewSource, queueIfBusy = true, authorized = stillAuthorized)
             } else if (com.example.autonomous.AutonomousEvolutionEngine.isBareRepairRequest(command)) {
                 evolutionEngine.triggerSelfHealingIfNeeded(token, authorized = stillAuthorized)
@@ -1883,7 +1883,7 @@ class PanduAiRepository(
                 (if (te) "ఈ buildలో root cause నిర్ధారణ కాలేదు." else "Root cause and log revision are not confirmed.")
             val hints = if (report.risks.isEmpty()) "" else "\n" +
                 (if (te) "పరిశీలించాల్సిన source సంకేతాలు (నిర్ధారిత bugs కాదు): " else "Lexical review cues (not confirmed bugs): ") +
-                report.risks.take(5).joinToString("; ") { it.path.substringAfterLast('/') + ":" + it.line + " " + it.kind }
+                report.risks.take(5).joinToString("; ") { it.path + ":" + it.line + " " + it.kind + " — " + it.check }
             observed + hints
         }
         val local = summary + scope + diagnosticSummary + packageSummary + factSummary + "\n" + report.excerpts.joinToString("\n") {

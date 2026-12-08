@@ -7,7 +7,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
@@ -21,7 +20,7 @@ internal class GeminiVoiceRateLimitException(val retryAfterMs: Long, val project
 
 /** Gemini direct speech generation. Never sends a gateway credential to Google. */
 internal object GeminiSpeechOutput {
-    private val http = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS)
+    private val http = com.example.ai.ConnectionRecoveryManager.providerBuilder().connectTimeout(10, TimeUnit.SECONDS)
         .callTimeout(22, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build()
     private val cooldowns = com.example.ai.ModelCooldownLedger()
     private val discovery = com.example.ai.ModelDiscoveryService()

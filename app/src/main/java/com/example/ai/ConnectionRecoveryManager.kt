@@ -79,12 +79,18 @@ object ConnectionRecoveryManager {
         val ready = CompletableDeferred<Unit>()
         // 0 waiting, 1 committed to provider, 2 timed out (suppress late callbacks).
         val state = AtomicInteger(0)
+        val requestStartedNs = System.nanoTime()
         val task = async {
             try {
                 Result.success(block { text ->
-                    if (text.isNotBlank() && (state.compareAndSet(0, 1) || state.get() == 1)) {
-                        ready.complete(Unit)
-                        onPartial(text)
+                    if (text.isNotBlank()) {
+                        val first = state.compareAndSet(0, 1)
+                        if (first || state.get() == 1) {
+                            val elapsedMs = if (first) (System.nanoTime() - requestStartedNs) / 1_000_000L else 0L
+                            ready.complete(Unit)
+                            onPartial(text)
+                            if (first) MasterIntelligenceCore.recordFirstResponseText(elapsedMs)
+                        }
                     }
                 })
             } catch (e: CancellationException) { throw e }

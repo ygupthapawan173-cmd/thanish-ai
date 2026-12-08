@@ -19,4 +19,23 @@ class VoiceRecoveryPolicyTest {
         assertTrue(VoiceRecoveryPolicy.retryable(7,true,0))
         assertFalse(VoiceRecoveryPolicy.retryable(7,false,0))
     }
+    @Test fun mixedLanguageAndRetryEvidenceRemainBounded() {
+        val language = com.example.voice.AutoLanguageSession
+        try {
+            language.reset()
+            assertEquals("te-IN", language.recordRecognizedText("ఈరోజు battery health", "invalid"))
+            assertEquals("en-IN", language.recordRecognizedText("Open camera", "test"))
+            assertEquals("te-IN", language.recordRecognizedText("hello", "te-IN"))
+            assertEquals("en-IN", language.recordRecognizedText("", "en_US"))
+        } finally { language.reset() }
+        val retry = com.example.ai.LiveRetryPolicy
+        assertFalse(retry.mayRetry("http 403", 0, "a", "b"))
+        assertFalse(retry.mayRetry("HTTP 402", 0, "a", "b"))
+        assertFalse(retry.mayRetry("HTTP 429", 0, "a", "a"))
+        assertFalse(retry.mayRetry("HTTP 404", 0, "a", ""))
+        assertFalse(retry.mayRetry("connection", -1, "a", "b"))
+        assertFalse(retry.mayRetry("connection", 2, "a", "b"))
+        assertTrue(retry.mayRetry("HTTP 404", 0, "models/a", "b"))
+        assertTrue(retry.mayRetry("connection reset", 1, "a", "a"))
+    }
 }

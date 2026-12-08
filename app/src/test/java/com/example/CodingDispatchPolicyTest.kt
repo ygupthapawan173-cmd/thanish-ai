@@ -263,4 +263,10 @@ class CodingDispatchPolicyTest {
         assertEquals(1, artifacts.size)
         assertFalse(artifacts.single().expired)
     }
+    @Test fun cancelledPublicationNeverClaimsNoCodeWasApplied() {
+        val cancelled = snapshot(conclusion = "cancelled", jobs = listOf("publish" to "cancelled"))
+        assertTrue(CodingDispatchPolicy.summary(cancelled, false).contains("verify publication"))
+        val failed = snapshot(conclusion = "failure", jobs = listOf("proposal_preflight" to "failure"))
+        assertTrue(CodingDispatchPolicy.summary(failed, false).contains(failed.headSha))
+    }
 }

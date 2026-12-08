@@ -25,11 +25,10 @@ internal object AutoLanguageSession {
         return clean
     }
 
-    fun recordRecognizedText(text: String, explicitLocale: String? = null): String {
-        val explicit = explicitLocale?.trim().orEmpty()
+    @Synchronized fun recordRecognizedText(text: String, explicitLocale: String? = null): String {
+        val explicit = supportedLocale(explicitLocale.orEmpty())
         val updated = when {
-            explicit.startsWith("te", ignoreCase = true) -> "te-IN"
-            explicit.startsWith("en", ignoreCase = true) -> "en-IN"
+            explicit != null -> explicit
             text.isNotBlank() -> normalizeSupportedLocale(
                 VoiceRecoveryPolicy.localeFromText(text, lastRecognizedLocale)
             )
@@ -39,13 +38,18 @@ internal object AutoLanguageSession {
         return updated
     }
 
-    fun reset(initialLocale: String = DEFAULT_AUTO_LOCALE) {
+    @Synchronized fun reset(initialLocale: String = DEFAULT_AUTO_LOCALE) {
         lastRecognizedLocale = normalizeSupportedLocale(initialLocale)
     }
 
-    private fun normalizeSupportedLocale(locale: String): String = when {
-        locale.startsWith("te", ignoreCase = true) -> "te-IN"
-        locale.startsWith("en", ignoreCase = true) -> "en-IN"
-        else -> DEFAULT_AUTO_LOCALE
+    private fun supportedLocale(locale: String): String? = when (
+        locale.trim().substringBefore('-').substringBefore('_').lowercase(java.util.Locale.ROOT)
+    ) {
+        "te" -> "te-IN"
+        "en" -> "en-IN"
+        else -> null
     }
+
+    private fun normalizeSupportedLocale(locale: String): String =
+        supportedLocale(locale) ?: DEFAULT_AUTO_LOCALE
 }

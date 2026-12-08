@@ -154,6 +154,25 @@ object GuardianPolicy {
     }
 }
 
+/** Recent actual elapsed-time samples. No data is represented by null percentiles. */
+data class MeasuredLatencyDistribution(val samples: Int = 0, val p50Ms: Long? = null, val p95Ms: Long? = null)
+
+internal class MeasuredLatencyWindow {
+    private val values = ArrayDeque<Long>()
+    @Synchronized fun record(elapsedMs: Long) {
+        if (elapsedMs !in 1L..600_000L) return
+        if (values.size == 64) values.removeFirst()
+        values.addLast(elapsedMs)
+    }
+
+    @Synchronized fun snapshot(): MeasuredLatencyDistribution {
+        if (values.isEmpty()) return MeasuredLatencyDistribution()
+        val ordered = values.sorted()
+        fun percentile(percent: Int): Long = ordered[((ordered.size * percent + 99) / 100 - 1).coerceIn(0, ordered.lastIndex)]
+        return MeasuredLatencyDistribution(ordered.size, percentile(50), percentile(95))
+    }
+}
+
 data class MasterCoreSnapshot(
     val budget: ComputeBudget = ComputeBudget.FULL,
     val resources: SystemResourceSnapshot = SystemResourceSnapshot(),
@@ -161,7 +180,9 @@ data class MasterCoreSnapshot(
     val healthyEngineCount: Int = 0,
     val isolatedEngineCount: Int = 0,
     val lastSelfTestSummary: String = "Not run",
-    val supervisionEvents: List<CoreSupervisionEvent> = emptyList()
+    val supervisionEvents: List<CoreSupervisionEvent> = emptyList(),
+    val ackScheduleLatency: MeasuredLatencyDistribution = MeasuredLatencyDistribution(),
+    val firstTextLatency: MeasuredLatencyDistribution = MeasuredLatencyDistribution()
 )
 
 /**
@@ -214,6 +235,16 @@ object MasterIntelligenceCore {
     private val telemetryMap = ConcurrentHashMap<EngineId, EngineTelemetry>().apply {
         EngineId.entries.forEach { put(it, EngineTelemetry(engine = it)) }
     }
+    private val ackScheduleWindow = MeasuredLatencyWindow()
+    private val firstTextWindow = MeasuredLatencyWindow()
+
+    // Audio scheduling is not proof that the listener heard the first audio sample.
+    internal fun recordVoiceAckScheduled(elapsedMs: Long) { ackScheduleWindow.record(elapsedMs) }
+    internal fun recordFirstResponseText(elapsedMs: Long) {
+        firstTextWindow.record(elapsedMs)
+        publishSnapshot()
+    }
+
     private val activeTasks = AtomicInteger(0)
     private val snapshotLock = Any()
     private val lastTrimAtMs = AtomicLong(0L)
@@ -423,7 +454,9 @@ object MasterIntelligenceCore {
             healthyEngineCount = healthy,
             isolatedEngineCount = isolated,
             lastSelfTestSummary = selfTestSummary ?: lastSelfTestSummary,
-            supervisionEvents = synchronized(snapshotLock) { supervisionEvents.toList() }
+            supervisionEvents = synchronized(snapshotLock) { supervisionEvents.toList() },
+            ackScheduleLatency = ackScheduleWindow.snapshot(),
+            firstTextLatency = firstTextWindow.snapshot()
         )
     }
 

@@ -252,7 +252,9 @@ class FutureIntelligenceEngine:
             "Return ONLY a minimal unified git diff (`diff --git ...`) implementing the requested feature. "
             "Rules: edit only the supplied existing non-privileged core files, preserve their public signatures and existing tests, "
             "never restore retired voice providers, never change permissions or signing, "
-            "never weaken tests or CI guards."
+            "never weaken tests or CI guards. Reuse existing code; include only changes required by the acceptance criteria. "
+            "Use deterministic regression cases in supplied existing test files when available; never claim unexecuted tests passed. "
+            "Do not delete, skip, or rewrite unrelated tests; keep the diff reviewable."
         )
         user_prompt = (
             f"Feature: {proposal.title}\nRationale: {proposal.rationale}\n"

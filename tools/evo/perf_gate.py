@@ -61,7 +61,7 @@ class PerformanceGate:
         if not self.baseline_file.exists():
             return {}
         data = json.loads(self.baseline_file.read_text(encoding="utf-8"))
-        return {k: float(v) for k, v in data.get("metrics", {}).items()}
+        return dict(data.get("metrics", {}))
 
     def compare_candidate(
         self,
@@ -83,10 +83,17 @@ class PerformanceGate:
         compared_count = 0
 
         for key, rule in self.rules.items():
-            if key not in base or key not in candidate_metrics:
+            if key not in base:
                 continue
-            b_val = float(base[key])
-            c_val = float(candidate_metrics[key])
+            if key not in candidate_metrics:
+                regressions.append(f"{key}: candidate measurement missing")
+                continue
+            b_raw, c_raw = base[key], candidate_metrics[key]
+            if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in (b_raw, c_raw)):
+                regressions.append(f"{key}: invalid measurement type")
+                continue
+            b_val = float(b_raw)
+            c_val = float(c_raw)
             if not math.isfinite(b_val) or not math.isfinite(c_val) or b_val <= 0.0 or c_val <= 0.0:
                 regressions.append(f"{key}: invalid measurement")
                 continue
@@ -144,7 +151,7 @@ class PerformanceGate:
             data = json.loads(source.read_text(encoding="utf-8"))
             baseline_metrics = data.get("metrics", data)
         return self.compare_candidate(
-            candidate_metrics={k: float(v) for k, v in candidate_metrics.items()},
+            candidate_metrics=candidate_metrics,
             baseline_metrics=baseline_metrics,
             require_improvement=require_improvement,
         )

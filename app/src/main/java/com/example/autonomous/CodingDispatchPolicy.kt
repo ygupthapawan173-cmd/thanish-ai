@@ -228,9 +228,12 @@ object CodingDispatchPolicy {
                     "review artifact ready ($artifacts) · durable queue accepted · not installed on this device"
             }
             CodingRunPhase.FAILED -> "$base · " + (failedJobDetail(snapshot) ?: "see GitHub run") +
+                " · source " + snapshot.headSha.takeIf { it.matches(Regex("[a-f0-9]{40}")) }.orEmpty().ifBlank { "unknown" } +
                 if (snapshot.jobs.any { it.name == "publish" && it.conclusion != "skipped" })
                     " · check publication status before retrying" else " · nothing applied"
-            CodingRunPhase.CANCELLED -> "$base · run cancelled; no code applied"
+            CodingRunPhase.CANCELLED -> if (snapshot.jobs.any { it.name == "publish" && it.conclusion != "skipped" })
+                "$base · run cancelled; verify publication and release status before retrying"
+            else "$base · run cancelled; no publication job reported"
             CodingRunPhase.UNKNOWN -> "$base · result unverified; open GitHub run"
             else -> "$base · still executing"
         }

@@ -391,7 +391,7 @@ object SelfUpgradeManager {
         }
         // Prefer the two most relevant roots; for architecture requests follow one actual import.
         for (file in selected.take(2)) inspect(file)
-        val followImports = listOf("architecture", "relationship", "connections", "ఆర్కిటెక్చర్", "సంబంధం").any { q.contains(it) }
+        val followImports = listOf("architecture", "relationship", "connections", "dependencies", "dependency", "ఆర్కిటెక్చర్", "సంబంధం", "డిపెండెన్సీ", "డిపెండెన్సీలు").any { q.contains(it) }
         val explicitlyNamed = selected.drop(2).firstOrNull { q.contains(it.path.substringAfterLast('/').lowercase(Locale.ROOT)) }
         val next = explicitlyNamed ?: (if (followImports) related.firstOrNull { it.path !in attempted } else null)
             ?: selected.firstOrNull { it.path !in attempted }

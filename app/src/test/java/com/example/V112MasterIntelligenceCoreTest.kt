@@ -311,4 +311,17 @@ class V112MasterIntelligenceCoreTest {
         org.junit.Assert.assertNull(parser.parse("వాల్యూమ్ ౧౦౧ శాతం"))
         org.junit.Assert.assertNull(parser.parse("if volume ౫౦"))
     }
+    @Test fun latencyWindowReportsOnlyMeasuredBoundedSamples() {
+        val window = com.example.ai.MeasuredLatencyWindow()
+        assertEquals(0, window.snapshot().samples)
+        assertEquals(null, window.snapshot().p95Ms)
+        window.record(0L)
+        window.record(-1L)
+        window.record(Long.MAX_VALUE)
+        for (i in 1L..100L) window.record(i)
+        val sample = window.snapshot()
+        assertEquals(64, sample.samples)
+        assertEquals(68L, sample.p50Ms)
+        assertEquals(97L, sample.p95Ms)
+    }
 }

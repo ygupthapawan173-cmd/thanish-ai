@@ -220,6 +220,7 @@ object PreloadedAckPlayer {
                     usingCachedLocalAudio = true
                     lastUsedPremiumAck = premium
                     lastMeasuredAckMs = (SystemClock.elapsedRealtime() - detectedAt).coerceAtLeast(1L)
+                    if (detectedAt > 0L) com.example.ai.MasterIntelligenceCore.recordVoiceAckScheduled(SystemClock.elapsedRealtime() - detectedAt)
                     com.example.security.CrashRecoveryHandler.recordAudioFocus("Wake acknowledgement: SoundPool audio focus granted")
                     com.example.ai.MasterIntelligenceCore.recordSuccess(com.example.ai.EngineId.VOICE,
                         lastMeasuredAckMs, "${if (premium) "Premium cached" else "Bundled"} Yes Boss scheduled (${lastMeasuredAckMs}ms)")
@@ -413,6 +414,7 @@ object PreloadedAckPlayer {
                             started = true
                             val elapsed = (SystemClock.elapsedRealtime() - wakeDetectedAtMs).coerceAtLeast(1L)
                             lastMeasuredAckMs = elapsed
+                            if (allowChimeFallback && wakeDetectedAtMs > 0L) com.example.ai.MasterIntelligenceCore.recordVoiceAckScheduled(SystemClock.elapsedRealtime() - wakeDetectedAtMs)
                             com.example.ai.MasterIntelligenceCore.recordSuccess(
                                 com.example.ai.EngineId.VOICE, elapsed,
                                 if (allowChimeFallback) "Yes Boss playback scheduled (${elapsed}ms)" else "Chime playback scheduled (${elapsed}ms)"
