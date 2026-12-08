@@ -210,7 +210,7 @@ internal object DirectDeviceCommand {
         "set_auto_rotation", "set_adaptive_brightness", "set_screen_timeout", "set_torch_strength", "get_torch_status",
         "set_ring_volume", "set_alarm_volume", "get_audio_levels", "get_playback_status", "seek_media", "get_media_queue", "get_audio_output",
         "set_fixed_rotation", "vibrate_once", "get_vibrator_status",
-        "get_ringer_status", "get_dnd_status", "get_communication_audio", "get_display_status")
+        "get_ringer_status", "get_dnd_status", "get_communication_audio", "get_display_status", "get_radio_status")
     val liveForegroundTools = setOf("open_app", "set_alarm", "set_timer", "open_system_settings", "open_website",
         "browser_search", "youtube_search", "youtube_play", "youtube_fullscreen", "go_background", "navigate_device",
         "scroll_screen", "open_app_instance", "youtube_subscribe", "youtube_first_result", "youtube_like",
@@ -714,6 +714,32 @@ internal object DirectDeviceCommand {
                 return Action("set_fixed_rotation", "portrait")
             "set screen rotation to landscape", "screen rotation landscape", "స్క్రీన్ ల్యాండ్‌స్కేప్ మోడ్ పెట్టు".replace("\u200C", "") ->
                 return Action("set_fixed_rotation", "landscape")
+        }
+        // Radio controls that require OS privileges are handed to native Settings.
+        // Do not claim that opening a page actually changes a radio or connects a device.
+        when (core) {
+            "wifi status", "wi-fi status", "airplane mode status", "radio status",
+            "mobile data status", "వైఫై స్టేటస్", "ఎయిర్‌ప్లేన్ మోడ్ స్టేటస్".replace("\u200C", "") ->
+                return Action("get_radio_status")
+            "turn on wifi", "turn off wifi", "enable wifi", "disable wifi", "wifi on", "wifi off",
+            "turn on wi-fi", "turn off wi-fi", "వైఫై ఆన్ చేయి", "వైఫై ఆఫ్ చేయి" ->
+                return Action("open_system_settings", "wifi")
+            "open saved wifi settings", "manage saved wifi networks", "open saved wi-fi settings" ->
+                return Action("open_system_settings", "wifi")
+            "turn on bluetooth", "turn off bluetooth", "enable bluetooth", "disable bluetooth",
+            "bluetooth on", "bluetooth off", "connect bluetooth device", "disconnect bluetooth device",
+            "pair bluetooth device", "బ్లూటూత్ ఆన్ చేయి", "బ్లూటూత్ ఆఫ్ చేయి" ->
+                return Action("open_system_settings", "bluetooth")
+            "turn on mobile data", "turn off mobile data", "mobile data on", "mobile data off",
+            "మొబైల్ డేటా ఆన్ చేయి", "మొబైల్ డేటా ఆఫ్ చేయి" ->
+                return Action("open_system_settings", "mobile network")
+            "turn on airplane mode", "turn off airplane mode", "airplane mode on", "airplane mode off" ->
+                return Action("open_system_settings", "airplane mode")
+            "open hotspot settings", "open wifi hotspot settings", "turn on hotspot", "turn off hotspot",
+            "open usb tethering settings", "enable usb tethering", "disable usb tethering",
+            "open private dns settings", "open network recovery settings" ->
+                return Action("open_system_settings", "internet")
+            "connect vpn", "disconnect vpn", "manage vpn" -> return Action("open_system_settings", "vpn")
         }
         // Display diagnostics are read-only; protected controls use owner-visible settings.
         when (core) {

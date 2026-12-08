@@ -93,6 +93,34 @@ class JarvisEndToEndDeviceVerificationTest {
         assertEquals("verified", AgentExecutionPolicy.resultStatus("get_vibrator_status", "Vibration hardware verified: available."))
     }
 
+    @Test fun sectionTwoRadioRoutesDoNotClaimProtectedMutations() {
+        val commands = mapOf(
+            "turn on wifi" to "wifi", "turn off wi-fi" to "wifi", "manage saved wifi networks" to "wifi",
+            "turn on bluetooth" to "bluetooth", "turn off bluetooth" to "bluetooth",
+            "connect bluetooth device" to "bluetooth", "disconnect bluetooth device" to "bluetooth",
+            "turn on mobile data" to "mobile network", "turn off mobile data" to "mobile network",
+            "turn on airplane mode" to "airplane mode", "turn off airplane mode" to "airplane mode",
+            "open hotspot settings" to "internet", "open usb tethering settings" to "internet",
+            "open private dns settings" to "internet", "open network recovery settings" to "internet",
+            "connect vpn" to "vpn", "disconnect vpn" to "vpn")
+        for ((command, section) in commands) {
+            action(command, "open_system_settings", section)
+            assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute(command))
+            assertNull(DirectDeviceCommand.lockedHardwareAction(command))
+        }
+        for (command in listOf("wifi status", "radio status", "airplane mode status", "mobile data status")) {
+            action(command, "get_radio_status", null)
+            assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute(command))
+            assertNull(DirectDeviceCommand.lockedHardwareAction(command))
+            assertEquals(0, LocalCommandRouter.arguments(requireNotNull(DirectDeviceCommand.parse(command))).length())
+        }
+        assertNull(DirectDeviceCommand.parsePlan("do not turn on wifi"))
+        assertNull(DirectDeviceCommand.parsePlan("do not connect vpn"))
+        assertEquals("unverified", AgentExecutionPolicy.resultStatus("get_radio_status", "Radio status unavailable."))
+        assertEquals("verified", AgentExecutionPolicy.resultStatus("get_radio_status", "Radio status observed: Wi-Fi on; airplane mode off; active transport Wi-Fi; Android validated true. Mobile-data toggle and Bluetooth state not inspected. No settings changed."))
+        assertEquals("dispatched_unverified", AgentExecutionPolicy.resultStatus("open_system_settings", "Requested wifi settings; no setting changed."))
+    }
+
     @Test fun sectionOneDisplayDiagnosticsAndOwnerSettings() {
         for (command in listOf("screen status", "screen power status", "screen refresh rate", "screen resolution", "display density", "battery saver status", "display status")) {
             action(command, "get_display_status", null)

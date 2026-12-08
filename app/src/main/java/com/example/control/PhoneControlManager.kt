@@ -697,6 +697,34 @@ class PhoneControlManager(private val context: Context) {
         }
     }
 
+    /** Read public radio state only. Active transport is not a mobile-data toggle reading. */
+    internal fun getRadioStatus(): String = try {
+        val wifi = context.applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
+        val caps = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        val airplane = Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, -1)
+        val wifiState = when (wifi?.wifiState) {
+            android.net.wifi.WifiManager.WIFI_STATE_ENABLED -> "on"
+            android.net.wifi.WifiManager.WIFI_STATE_DISABLED -> "off"
+            android.net.wifi.WifiManager.WIFI_STATE_ENABLING -> "enabling"
+            android.net.wifi.WifiManager.WIFI_STATE_DISABLING -> "disabling"
+            else -> "unknown"
+        }
+        val airplaneState = when (airplane) { 1 -> "on"; 0 -> "off"; else -> "unknown" }
+        val transport = when {
+            caps == null -> "no observed active network"
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+            else -> "other"
+        }
+        val validated = caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            ?.toString() ?: "unknown"
+        if (wifiState == "unknown" && airplaneState == "unknown" && caps == null) "Radio status unavailable."
+        else "Radio status observed: Wi-Fi $wifiState; airplane mode $airplaneState; active transport $transport; Android validated $validated. Mobile-data toggle and Bluetooth state not inspected. No settings changed."
+    } catch (_: Exception) { "Radio status unavailable." }
+
     /** Observe public display and power state without writing protected settings. */
     internal fun getDisplayStatus(): String = try {
         val display = context.getSystemService(android.hardware.display.DisplayManager::class.java)
