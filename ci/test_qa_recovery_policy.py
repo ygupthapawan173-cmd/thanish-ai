@@ -144,11 +144,15 @@ class RecoveryPolicyTest(unittest.TestCase):
     def test_repository_overview_is_bounded_and_read_only(self):
         path = "app/src/main/java/com/example/ai/PanduAiRepository.kt"
         sample = {"path": path, "source": "590: test", "first_line": 590, "last_line": 590, "total_lines": 600}
-        listing = (path + "\0../secret.kt\0.github/workflows/build-apk.yml\0").encode()
+        workflow = ".github/workflows/build-apk.yml"
+        script = "ci/v113-expanded-runtime.sh"
+        listing = (path + "\0../secret.kt\0" + workflow + "\0" + script + "\0.env\0").encode()
         with patch.object(m.subprocess, "check_output", return_value=listing), patch.object(m, "review_source_excerpt", return_value=sample):
             result = m.repository_review_context()
-        self.assertEqual(result["indexed_paths"], [path])
-        self.assertEqual(result["indexed_file_count"], 1)
+        self.assertEqual(result["indexed_paths"], sorted([path, workflow, script]))
+        self.assertEqual(result["indexed_file_count"], 3)
+        self.assertFalse(m.checked_paths([workflow], m.AUTOMATIC_FEATURE_PATHS))
+        self.assertFalse(m.checked_paths([script], m.AUTOMATIC_FEATURE_PATHS))
         self.assertLessEqual(len(result["excerpts"]), 5)
         self.assertFalse(m.checked_paths([path]))
 
@@ -347,6 +351,14 @@ class RecoveryPolicyTest(unittest.TestCase):
             entry = ("100644 blob " + "a"*40 + "\t" + allowed + "\0").encode()
             with patch.object(m.subprocess, "check_output", side_effect=[entry, b"source line\n"]):
                 self.assertEqual(m.review_source_excerpt(allowed)["path"], allowed)
+        script = "ci/v113-expanded-runtime.sh"
+        entry = ("100755 blob " + "a"*40 + "\t" + script + "\0").encode()
+        with patch.object(m.subprocess, "check_output", side_effect=[entry, b"#!/bin/sh\n"]):
+            self.assertEqual(m.review_source_excerpt(script)["path"], script)
+        symlink = ("120000 blob " + "a"*40 + "\t" + script + "\0").encode()
+        with patch.object(m.subprocess, "check_output", return_value=symlink):
+            with self.assertRaises(ValueError):
+                m.review_source_excerpt(script)
         for invalid in ("../secret.kt", ".github/secrets.yml", ".env", "local.properties", path + ":0", path + ":1:2"):
             with self.assertRaises(ValueError):
                 m.review_source_excerpt(invalid)

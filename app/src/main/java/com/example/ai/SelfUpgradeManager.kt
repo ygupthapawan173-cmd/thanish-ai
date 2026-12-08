@@ -241,7 +241,7 @@ object SelfUpgradeManager {
             val row = rows.optJSONObject(n) ?: return@mapNotNull null
             val path = row.optString("path")
             val blob = row.optString("sha")
-            if (row.optString("type") == "blob" && row.optString("mode") == "100644" &&
+            if (row.optString("type") == "blob" && row.optString("mode") in setOf("100644", "100755") &&
                 allowedSourcePath(path) && shaPattern.matches(blob) && row.optLong("size", -1L) in 1L..262_144L)
                 SourceFile(path, blob) else null
         }

@@ -220,7 +220,7 @@ def review_source_excerpt(spec):
         raise ValueError("Expected tracked source path, optionally followed by :line")
     path, anchor = match[1], int(match[2] or 1)
     entry = subprocess.check_output(["git", "ls-tree", "-z", "HEAD", "--", path]).decode("utf-8")
-    if not entry or not entry.startswith("100644 blob ") or entry.split("\t", 1)[-1] != path + "\0":
+    if not entry or not entry.startswith(("100644 blob ", "100755 blob ")) or entry.split("\t", 1)[-1] != path + "\0":
         raise ValueError("Review source must be an existing tracked regular source file")
     data = subprocess.check_output(["git", "show", "HEAD:" + path])
     if len(data) > 262144:
