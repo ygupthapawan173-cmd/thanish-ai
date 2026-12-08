@@ -283,6 +283,18 @@ class JarvisEndToEndDeviceVerificationTest {
         assertEquals("unverified", AgentExecutionPolicy.resultStatus("scroll_screen", "Scroll cancelled."))
     }
 
+    @Test fun signingAndSplitInspectionUseExplicitUnlockedRoutes() {
+        action("installed app signing certificate of youtube", "get_app_signing_certificate", "youtube")
+        action("installed app splits of whatsapp", "get_app_splits", "whatsapp")
+        assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("installed app signing certificate of youtube"))
+        assertNull(DirectDeviceCommand.lockedHardwareAction("installed app splits of whatsapp"))
+        assertNull(DirectDeviceCommand.parsePlan("installed app splits of whatsapp and delete files"))
+        assertEquals("whatsapp", LocalCommandRouter.arguments(requireNotNull(DirectDeviceCommand.parse("installed app splits of whatsapp"))).getString("app_name"))
+        assertEquals("verified", AgentExecutionPolicy.resultStatus("get_app_signing_certificate", "Installed app signing certificate fingerprints verified: YouTube; SHA-256 abc."))
+        assertEquals("unverified", AgentExecutionPolicy.resultStatus("get_app_signing_certificate", "Installed app signing certificate unavailable."))
+        assertEquals("verified", AgentExecutionPolicy.resultStatus("get_app_splits", "Installed app split metadata verified: YouTube; base APK plus 2 splits."))
+    }
+
     @Test fun installedAppMetadataRequiresExactExplicitRequests() {
         action("installed app package of youtube", "get_app_package", "youtube")
         action("installed app permissions of whatsapp", "get_app_permissions", "whatsapp")

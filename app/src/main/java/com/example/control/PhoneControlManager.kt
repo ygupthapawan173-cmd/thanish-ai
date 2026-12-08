@@ -306,7 +306,7 @@ class PhoneControlManager(private val context: Context) {
 
     /** On-demand package metadata, never private data or permission mutations. */
     internal suspend fun inspectAppMetadata(appName: String, kind: String): String = withContext(Dispatchers.IO) {
-        if (appName.length !in 1..80 || kind !in setOf("package", "permissions", "install"))
+        if (appName.length !in 1..80 || kind !in setOf("package", "permissions", "install", "certificate", "splits"))
             return@withContext "Invalid app inspection request."
         fun ownerVisible(): Boolean = AgentHudBus.isAppInForeground.value &&
             runCatching { context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked == false }.getOrDefault(false)
@@ -335,6 +335,36 @@ class PhoneControlManager(private val context: Context) {
                         }
                         "Installed app permission flags verified: $label; $granted of ${names.size} declared permissions granted. AppOps and effective access not measured."
                     }
+                }
+                "certificate" -> {
+                    @Suppress("DEPRECATION")
+                    val signatures = if (android.os.Build.VERSION.SDK_INT >= 28) {
+                        pm.getPackageInfo(app.packageId, PackageManager.GET_SIGNING_CERTIFICATES)
+                            .signingInfo?.apkContentsSigners
+                    } else pm.getPackageInfo(app.packageId, PackageManager.GET_SIGNATURES).signatures
+                    if (signatures.isNullOrEmpty() || signatures.size > 8)
+                        "Installed app signing certificate unavailable."
+                    else {
+                        val fingerprints = signatures.map { signature ->
+                            java.security.MessageDigest.getInstance("SHA-256")
+                                .digest(signature.toByteArray()).joinToString("") { byte ->
+                                    String.format(Locale.ROOT, "%02x", byte.toInt() and 0xff)
+                                }
+                        }.distinct().sorted()
+                        "Installed app signing certificate fingerprints verified: $label; SHA-256 " +
+                            fingerprints.joinToString(", ") +
+                            ". Android package metadata only; publisher trust or APK integrity not independently verified."
+                    }
+                }
+                "splits" -> {
+                    val names = pm.getPackageInfo(app.packageId, 0).splitNames.orEmpty()
+                    val visible = names.take(32).map { name ->
+                        name.filter { it.isLetterOrDigit() || it in "._-" }.take(80).ifBlank { "unavailable" }
+                    }
+                    "Installed app split metadata verified: $label; base APK plus ${names.size} splits. " +
+                        (if (visible.isEmpty()) "No split names reported." else visible.joinToString(", ") + ".") +
+                        (if (names.size > visible.size) " Additional split names omitted." else "") +
+                        " File contents and integrity not inspected."
                 }
                 else -> {
                     val info = pm.getPackageInfo(app.packageId, 0)

@@ -215,7 +215,7 @@ internal object DirectDeviceCommand {
         "browser_search", "youtube_search", "youtube_play", "youtube_fullscreen", "go_background", "navigate_device",
         "scroll_screen", "open_app_instance", "youtube_subscribe", "youtube_first_result", "youtube_like",
         "youtube_skip_ad", "youtube_open_channel", "inspect_screen", "press_key", "open_app_info", "get_app_version",
-        "get_app_package", "get_app_permissions", "get_app_install_details")
+        "get_app_package", "get_app_permissions", "get_app_install_details", "get_app_signing_certificate", "get_app_splits")
     val ordinaryTools = liveHardwareTools + liveForegroundTools
 
     /** No app launch, screen access, private data, communications or model-proposed tool calls. */
@@ -677,7 +677,9 @@ internal object DirectDeviceCommand {
             ?: Regex("^$appInfoTarget యాప్ పర్మిషన్లు చెప్పు$").matchEntire(core)
         val installation = Regex("^installed app details of $appInfoTarget$").matchEntire(core)
             ?: Regex("^$appInfoTarget యాప్ వివరాలు చెప్పు$").matchEntire(core)
-        val inspection = info ?: version ?: packageName ?: permissions ?: installation
+        val certificate = Regex("^installed app signing certificate of $appInfoTarget$").matchEntire(core)
+        val splits = Regex("^installed app splits of $appInfoTarget$").matchEntire(core)
+        val inspection = info ?: version ?: packageName ?: permissions ?: installation ?: certificate ?: splits
         if (inspection != null) {
             val target = inspection.groupValues[1].trim()
             if (Regex("""\b(and|then|or|not|after|before|if|delete|send|pay)\b""").containsMatchIn(target) ||
@@ -687,6 +689,8 @@ internal object DirectDeviceCommand {
                 version != null -> "get_app_version"
                 packageName != null -> "get_app_package"
                 permissions != null -> "get_app_permissions"
+                certificate != null -> "get_app_signing_certificate"
+                splits != null -> "get_app_splits"
                 else -> "get_app_install_details"
             }
             return Action(tool, SmartActionPolicy.canonicalAppLabel(target))
