@@ -719,6 +719,59 @@ class PhoneControlManager(private val context: Context) {
         return if (verified) "Media $action verified." else requested
     }
 
+    /** Native ring/alarm volume only; never disable alarms, change DND policy or ringer mode. */
+    internal fun setSecondaryVolume(stream: String, percent: Int): String {
+        if (stream !in setOf("ring", "alarm") || percent !in 1..100) return "Invalid audio level."
+        return try {
+            val am = context.getSystemService(AudioManager::class.java) ?: return "Volume error: audio service unavailable."
+            val type = if (stream == "ring") AudioManager.STREAM_RING else AudioManager.STREAM_ALARM
+            if (am.isVolumeFixed) return "Audio level unavailable: fixed volume device."
+            if (stream == "ring" && am.ringerMode != AudioManager.RINGER_MODE_NORMAL)
+                return "Ring volume unavailable while silent or vibrate mode is active."
+            val max = am.getStreamMaxVolume(type)
+            val min = if (android.os.Build.VERSION.SDK_INT >= 28) am.getStreamMinVolume(type).coerceAtLeast(1) else 1
+            if (max < min) return "Audio level unavailable."
+            val target = kotlin.math.round(percent * max / 100.0).toInt().coerceIn(min, max)
+            am.setStreamVolume(type, target, 0)
+            val observed = am.getStreamVolume(type)
+            if (observed != target || (stream == "ring" && am.ringerMode != AudioManager.RINGER_MODE_NORMAL))
+                "Audio level request not verified."
+            else "Audio level verified: $stream ${(observed.toLong() * 100 / max).toInt()}%."
+        } catch (e: Exception) {
+            "Volume error: Android restricted the requested audio level."
+        }
+    }
+
+    internal fun audioLevels(): String {
+        val am = runCatching { context.getSystemService(AudioManager::class.java) }.getOrNull()
+            ?: return "Audio levels unavailable."
+        fun level(stream: Int): Int? = runCatching {
+            val max = am.getStreamMaxVolume(stream)
+            val current = am.getStreamVolume(stream)
+            if (max > 0 && current in 0..max) (current.toLong() * 100 / max).toInt() else null
+        }.getOrNull()
+        val media = level(AudioManager.STREAM_MUSIC)
+        val ring = level(AudioManager.STREAM_RING)
+        val alarm = level(AudioManager.STREAM_ALARM)
+        val prefix = if (media != null && ring != null && alarm != null) "Audio levels verified:" else "Audio levels partially available:"
+        return "$prefix media ${media?.let { "$it%" } ?: "unknown"}, ring ${ring?.let { "$it%" } ?: "unknown"}, alarm ${alarm?.let { "$it%" } ?: "unknown"}."
+    }
+
+    /** No track title or private metadata; read only an unambiguous visible media session. */
+    internal fun playbackStatus(): String {
+        val controller = readableMediaSessions().singleOrNull()
+            ?: return "Playback status unavailable or multiple media sessions active."
+        val state = runCatching { controller.playbackState?.state }.getOrNull()
+        val description = when (state) {
+            android.media.session.PlaybackState.STATE_PLAYING -> "playing"
+            android.media.session.PlaybackState.STATE_PAUSED -> "paused"
+            android.media.session.PlaybackState.STATE_STOPPED -> "stopped"
+            android.media.session.PlaybackState.STATE_BUFFERING -> "buffering"
+            else -> return "Playback status unavailable."
+        }
+        return "Playback status verified: $description."
+    }
+
     /** ELITE CAM set_volume(action=increase|decrease|set, percentage). */
     fun setVolumeAction(action: String, percentage: Int?): String = when (action.lowercase(Locale.ROOT)) {
         "set" -> if (percentage != null && percentage in 0..100) setMediaVolume(percentage)

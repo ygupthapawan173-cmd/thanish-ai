@@ -109,6 +109,10 @@ object AgentExecutionPolicy {
             "whatsapp_delete" -> "pending_confirmation"
             "toggle_flashlight" -> if (m in setOf("flashlight turned on.", "flashlight turned off.")) "verified" else "unverified"
             "set_media_volume", "adjust_media_volume", "set_volume_action" -> if (m.startsWith("media volume set to ")) "verified" else "unverified"
+            "set_ring_volume" -> if (Regex("audio level verified: ring (?:100|[0-9]{1,2})%[.]").matches(m)) "verified" else "unverified"
+            "set_alarm_volume" -> if (Regex("audio level verified: alarm (?:100|[0-9]{1,2})%[.]").matches(m)) "verified" else "unverified"
+            "get_audio_levels" -> if (m.startsWith("audio levels verified: ")) "verified" else "unverified"
+            "get_playback_status" -> if (m in setOf("playback status verified: playing.", "playback status verified: paused.", "playback status verified: stopped.", "playback status verified: buffering.")) "verified" else "unverified"
             "set_brightness", "adjust_brightness", "set_brightness_action" -> if (m.startsWith("screen brightness set to ")) "verified" else "unverified"
             "whatsapp_draft" -> when {
                 m.startsWith("whatsapp draft requested") -> "dispatched_unverified"

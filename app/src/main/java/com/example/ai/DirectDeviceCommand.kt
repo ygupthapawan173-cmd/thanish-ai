@@ -207,7 +207,8 @@ internal object DirectDeviceCommand {
     data class Action(val tool: String, val argument: Any? = null)
     val liveHardwareTools = setOf("toggle_flashlight", "set_media_volume", "adjust_media_volume", "get_battery_status",
         "set_brightness", "adjust_brightness", "media_control", "set_volume_action", "set_brightness_action",
-        "set_auto_rotation", "set_adaptive_brightness", "set_screen_timeout", "set_torch_strength", "get_torch_status")
+        "set_auto_rotation", "set_adaptive_brightness", "set_screen_timeout", "set_torch_strength", "get_torch_status",
+        "set_ring_volume", "set_alarm_volume", "get_audio_levels", "get_playback_status")
     val liveForegroundTools = setOf("open_app", "set_alarm", "set_timer", "open_system_settings", "open_website",
         "browser_search", "youtube_search", "youtube_play", "youtube_fullscreen", "go_background", "navigate_device",
         "scroll_screen", "open_app_instance", "youtube_subscribe", "youtube_first_result", "youtube_like",
@@ -626,6 +627,17 @@ internal object DirectDeviceCommand {
             .replace(Regex("^(?:(?:can|could|would) you |please |just )+"), "")
             .removeSuffix(" please").trim()
         if (!SmartActionPolicy.permits(core)) return null
+        // Separate explicit ring/alarm requests from ordinary media volume.
+        if (core in setOf("audio levels", "volume levels", "వాల్యూమ్ స్థాయిలు చెప్పు"))
+            return Action("get_audio_levels")
+        if (core in setOf("playback status", "media playback status", "మీడియా స్టేటస్ చెప్పు"))
+            return Action("get_playback_status")
+        val streamVolume = Regex("""^(?:set )?(ring|alarm) volume (?:to )?(\d{1,3})\s*(?:%|percent)$""").matchEntire(core)
+            ?: Regex("""^(రింగ్|అలారం) వాల్యూమ్ (\d{1,3})\s*శాతం (?:పెట్టు|చేయి|చెయ్)$""").matchEntire(core)
+        if (streamVolume != null) {
+            val value = streamVolume.groupValues[2].toIntOrNull()?.takeIf { it in 1..100 } ?: return null
+            return Action(if (streamVolume.groupValues[1] in setOf("ring", "రింగ్")) "set_ring_volume" else "set_alarm_volume", value)
+        }
         // Inspect only an explicitly named installed application. No fuzzy match or mutation.
         val appInfoTarget = """([\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} ._-]{0,79})"""
         val info = Regex("^open app info for $appInfoTarget$").matchEntire(core)

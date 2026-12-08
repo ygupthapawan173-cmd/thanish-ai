@@ -143,6 +143,24 @@ class JarvisEndToEndDeviceVerificationTest {
         action("వైఫై సెట్టింగ్స్ ఓపెన్ చెయ్", "open_system_settings", "wifi")
         action("bluetooth settings open chey", "open_system_settings", "bluetooth")
     }
+    @Test fun sectionFourAudioControlsAreExplicitAndVerified() {
+        action("set ring volume to 50%", "set_ring_volume", 50)
+        action("set alarm volume to 80%", "set_alarm_volume", 80)
+        action("అలారం వాల్యూమ్ ౫౦ శాతం పెట్టు", "set_alarm_volume", 50)
+        action("audio levels", "get_audio_levels", null)
+        action("playback status", "get_playback_status", null)
+        assertNull(DirectDeviceCommand.parsePlan("set alarm volume to 0%"))
+        assertNull(DirectDeviceCommand.parsePlan("set ring volume to 101%"))
+        assertNull(DirectDeviceCommand.parsePlan("don't set ring volume to 50%"))
+        assertNull(DirectDeviceCommand.lockedHardwareAction("set alarm volume to 80%"))
+        assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("playback status"))
+        assertEquals(50, LocalCommandRouter.arguments(requireNotNull(DirectDeviceCommand.parse("set ring volume to 50%"))).getInt("percent"))
+        assertEquals("verified", AgentExecutionPolicy.resultStatus("set_ring_volume", "Audio level verified: ring 50%."))
+        assertEquals("unverified", AgentExecutionPolicy.resultStatus("set_alarm_volume", "Audio level verified: ring 50%."))
+        assertEquals("unverified", AgentExecutionPolicy.resultStatus("get_playback_status", "Playback status unavailable."))
+        assertEquals("verified", AgentExecutionPolicy.resultStatus("get_playback_status", "Playback status verified: paused."))
+    }
+
     @Test fun sectionThreeNavigationKeepsLockAndOutcomeBoundaries() {
         action("open quick settings", "navigate_device", "quick_settings")
         action("toggle split screen", "navigate_device", "split_screen")

@@ -399,6 +399,12 @@ class DeviceActionExecutor(
                     args.optString("action"),
                     if (args.has("percentage")) args.optInt("percentage") else null)
                 "media_control" -> phoneControl.mediaCommandVerified(args.optString("action"))
+                "set_ring_volume" -> (args.opt("percent") as? Int)?.let { phoneControl.setSecondaryVolume("ring", it) }
+                    ?: "Invalid audio level."
+                "set_alarm_volume" -> (args.opt("percent") as? Int)?.let { phoneControl.setSecondaryVolume("alarm", it) }
+                    ?: "Invalid audio level."
+                "get_audio_levels" -> phoneControl.audioLevels()
+                "get_playback_status" -> phoneControl.playbackStatus()
                 "open_website" -> phoneControl.openWebsites(args.optJSONArray("urls"))
                 "browser_search" -> phoneControl.openBrowserSearch(args.optString("query"))
                 "youtube_search" -> phoneControl.openYouTubeSearch(args.optString("query"))
