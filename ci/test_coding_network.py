@@ -519,6 +519,68 @@ class NetworkRoutingTest(unittest.TestCase):
                              ["INDEPENDENT_CHECK_FAILED", "HTTP_ERROR", "LIVE_OK"])
             self.assertEqual(attempts[1]["http_status"], 429)
 
+    def test_generate_nvidia_timeout_falls_back_to_distinct_free_model(self):
+        first, second = "nvidia/first", "nvidia/second"
+        with mock.patch.dict(os.environ, {
+            "EVO_FREE_MODEL_ALLOWLIST": f"nvidia_nim:{first},nvidia_nim:{second}"
+        }):
+            for failure in (TimeoutError(), urllib.error.URLError(TimeoutError())):
+                with self.subTest(failure=type(failure).__name__):
+                    transport = FakeTransport(posts=[failure, chat_ok("correct", model=second)])
+                    net = CodingNetwork(transport=transport, providers=[NIM], clock=lambda: self.now)
+                    net.register_model(NIM, first)
+                    net.register_model(NIM, second)
+                    net.register_model(NIM, "unknown-paid")
+                    attempts = []
+                    result = net.generate("system", "task", attempt_log=attempts)
+                    self.assertEqual(result.model_used, second)
+                    self.assertEqual([a["status"] for a in attempts], ["TRANSPORT_ERROR", "LIVE_OK"])
+                    self.assertEqual([a["model"] for a in attempts], [first, second])
+                    self.assertEqual(transport.post_timeouts, [120, 120])
+
+    def test_generate_nvidia_rate_limit_after_timeout_stops_provider(self):
+        models = ["nvidia/first", "nvidia/second", "nvidia/third"]
+        with mock.patch.dict(os.environ, {
+            "EVO_FREE_MODEL_ALLOWLIST": ",".join("nvidia_nim:" + model for model in models)
+        }):
+            transport = FakeTransport(posts=[TimeoutError(), http_error(429, retry_after=60)])
+            net = CodingNetwork(transport=transport, providers=[NIM], clock=lambda: self.now)
+            for model in models:
+                net.register_model(NIM, model)
+            with self.assertRaises(CodingBlocked):
+                net.generate("system", "task")
+            self.assertEqual(len(transport.post_calls), 2)
+            self.assertFalse(net.quota.can_spend(NIM, self.now))
+
+    def test_live_validation_allows_one_corrective_retry_but_requires_real_pass(self):
+        model = "coding-glm-5.3-free"
+        with mock.patch.dict(os.environ, {
+            "AIHUBMIX_API_KEY": "test-aihubmix",
+            "EVO_FREE_MODEL_ALLOWLIST": "aihubmix:" + model,
+        }):
+            for answer in ("correct", "wrong again"):
+                transport = FakeTransport(posts=[chat_ok("wrong"), chat_ok(answer, model=model)])
+                net = CodingNetwork(transport=transport, providers=[AIHUBMIX], clock=lambda: self.now)
+                net.register_model(AIHUBMIX, model)
+                attempts = []
+                def generate():
+                    return net.generate("system", "task", response_validator=lambda text: text == "correct",
+                                        attempt_log=attempts, validation_retry=True)
+                if answer == "correct":
+                    self.assertEqual(generate().text, answer)
+                else:
+                    with self.assertRaises(CodingBlocked):
+                        generate()
+                self.assertEqual(len(transport.post_calls), 2)
+                self.assertTrue(attempts[1]["corrective_retry"])
+                self.assertIn("independent validation", transport.post_calls[1][2]["messages"][0]["content"])
+
+    def test_discovery_rate_limit_applies_provider_cooldown(self):
+        transport = FakeTransport(gets=[http_error(429)])
+        net = CodingNetwork(transport=transport, providers=[KILO], clock=lambda: self.now)
+        net.discover_missing_models()
+        self.assertFalse(net.quota.can_spend(KILO, self.now + 3599))
+
     def test_routing_gate_does_not_accept_cached_or_unverified_text(self):
         transport = FakeTransport(posts=[chat_ok("unverified"), chat_ok("wrong"), chat_ok("wrong")])
         net = self.network(transport)

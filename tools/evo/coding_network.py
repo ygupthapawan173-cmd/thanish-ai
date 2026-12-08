@@ -29,6 +29,8 @@ UTC_DAY = "%Y-%m-%d"
 # Bound live diagnostics even when a gateway advertises a large catalogue.
 PROBE_MAX_MODELS = 6
 PROBE_OUTPUT_TOKENS = 1024
+LIVE_ROUTING_MAX_MODELS = 3
+NVIDIA_MAX_TIMED_OUT_MODELS = 3
 
 
 class CodingBlocked(RuntimeError):
@@ -644,7 +646,16 @@ class CodingNetwork:
             self._discovery_after[provider.slug] = now + 300.0
             try:
                 self.discover_models(provider)
-            except (CodingBlocked, CodingDisabled, OSError, ValueError, TypeError):
+            except CodingBlocked as exc:
+                cause = exc.__cause__
+                if isinstance(cause, urllib.error.HTTPError):
+                    if cause.code in (401, 403, 429) or cause.code >= 500:
+                        self._record_http_failure(provider, cause.code,
+                            cause.headers.get("Retry-After", "") if cause.headers else "")
+                    elif cause.code == 402:
+                        self.quota.observe_retry_after(provider, 86_400, self.clock())
+                continue
+            except (CodingDisabled, OSError, ValueError, TypeError):
                 # Failed or empty discovery is not permission to guess a free model.
                 continue
 
@@ -657,6 +668,7 @@ class CodingNetwork:
         *,
         response_validator: Optional[Callable[[str], bool]] = None,
         attempt_log: Optional[List[Dict[str, object]]] = None,
+        validation_retry: bool = False,
     ) -> CodingResponse:
         if not system_instruction.strip() and not user_prompt.strip():
             raise ValueError("empty coding request")
@@ -672,16 +684,28 @@ class CodingNetwork:
             errors: List[str] = []
             self.discover_missing_models()
             now = self.clock()
+            correction_used = False
             for provider, models in self.candidates(now):
-                for model in models:
+                eligible_models = models[:LIVE_ROUTING_MAX_MODELS] if validation_retry else models
+                work = [(model, False) for model in eligible_models]
+                timed_out_models = 0
+                for index, (model, corrective) in enumerate(work):
                     attempt_now = self.clock()
                     if not self.health.available(provider, attempt_now) or not self.quota.can_spend(provider, attempt_now):
                         break
-                    attempt: Dict[str, object] = {"provider": provider.slug, "status": "ATTEMPTED"}
+                    attempt: Dict[str, object] = {"provider": provider.slug, "model": model,
+                                                  "status": "ATTEMPTED"}
+                    if corrective:
+                        attempt["corrective_retry"] = True
                     if attempt_log is not None:
                         attempt_log.append(attempt)
                     try:
-                        response = self._call(provider, model, system_instruction, user_prompt, temperature, max_output_tokens)
+                        prompt = system_instruction
+                        if corrective:
+                            prompt += ("\nThe previous answer did not pass independent validation. "
+                                       "Recheck every requirement and return a complete final answer in the exact requested format, "
+                                       "without explanations or extra fields.")
+                        response = self._call(provider, model, prompt, user_prompt, temperature, max_output_tokens)
                     except urllib.error.HTTPError as exc:
                         attempt.update(status="HTTP_ERROR", http_status=exc.code)
                         errors.append(f"{provider.slug}:{exc.code}")
@@ -706,6 +730,13 @@ class CodingNetwork:
                         errors.append(f"{provider.slug}:{type(exc).__name__}")
                         # A timed-out request may still consume server-side quota.
                         self.quota.spend(provider, self.clock())
+                        is_timeout = isinstance(exc, TimeoutError) or (
+                            isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, TimeoutError))
+                        if provider.slug == "nvidia_nim" and is_timeout:
+                            timed_out_models += 1
+                            if timed_out_models < NVIDIA_MAX_TIMED_OUT_MODELS and index + 1 < len(work):
+                                self.health.record_model_defect(provider, "model inference timeout")
+                                continue
                         self.health.record_failure(provider, self.clock(), None, type(exc).__name__)
                         break
                     except (ValueError, KeyError, TypeError) as exc:
@@ -721,6 +752,11 @@ class CodingNetwork:
                         attempt.update(status="INDEPENDENT_CHECK_FAILED")
                         errors.append(f"{provider.slug}:independent-check")
                         self.health.record_model_defect(provider, "independent coding cases failed")
+                        if validation_retry and not correction_used and not corrective:
+                            # One additional validation attempt across the entire routing call.
+                            # The same independent validator must still pass; no cached answer.
+                            correction_used = True
+                            work.append((model, True))
                         continue
                     attempt.update(status="LIVE_OK")
                     self.health.record_success(provider, response.latency_ms)
@@ -982,7 +1018,8 @@ def main() -> None:
         try:
             response = network.generate(system, task, temperature=0.0,
                                         max_output_tokens=PROBE_OUTPUT_TOKENS,
-                                        response_validator=validator, attempt_log=attempts)
+                                        response_validator=validator, attempt_log=attempts,
+                                        validation_retry=True)
         except (CodingBlocked, CodingDisabled):
             print(json.dumps({"network_status": "BLOCKED", "live": False,
                               "coding_cases_verified": False, "attempts": attempts}, indent=2))
