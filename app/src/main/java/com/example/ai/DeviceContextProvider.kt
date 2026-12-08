@@ -34,6 +34,15 @@ object DeviceContextProvider {
         val query = PhoneHealthQuery.parse(raw) ?: return null
         val te = MasterAiBrain.detectResponseLanguage(raw, configuredLanguage) == "te-IN"
         if (query == PhoneHealthQuery.EMERGENCY_INFO) return PhoneHealthAdvice.emergencyInfo(te)
+        if (query == PhoneHealthQuery.NETWORK_ADMIN) {
+            if (!privateReadAllowed || !maintenanceReadAllowed(context))
+                return if (te) "నెట్‌వర్క్ రిపోర్ట్ కోసం ఫోన్ అన్‌లాక్ చేసి JARVIS తెరవండి."
+                else "Unlock and open JARVIS for the network administration report."
+            val reading = captureNetworkAdmin(context)
+            if (!maintenanceReadAllowed(context))
+                return if (te) "నెట్‌వర్క్ రిపోర్ట్ అందుబాటులో లేదు." else "Network administration report unavailable."
+            return PhoneHealthAdvice.networkAdminReport(reading, te)
+        }
         if (query == PhoneHealthQuery.WORKSPACE) {
             if (!privateReadAllowed || !maintenanceReadAllowed(context))
                 return if (te) "వర్క్‌స్పేస్ రిపోర్ట్ కోసం ఫోన్ అన్‌లాక్ చేసి JARVIS తెరవండి."
@@ -71,6 +80,35 @@ object DeviceContextProvider {
             context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked == false &&
                 context.getSystemService(android.os.PowerManager::class.java)?.isInteractive == true
         }.getOrDefault(false)
+
+    /** Local Android connectivity evidence, no packets intercepted or active probes. */
+    private fun captureNetworkAdmin(context: Context): NetworkAdminReading {
+        val cm = runCatching { context.getSystemService(ConnectivityManager::class.java) }.getOrNull()
+        val active = runCatching { cm?.activeNetwork }.getOrNull()
+        val caps = runCatching { active?.let { cm?.getNetworkCapabilities(it) } }.getOrNull()
+        val properties = runCatching { active?.let { cm?.getLinkProperties(it) } }.getOrNull()
+        val uid = android.os.Process.myUid()
+        return NetworkAdminReading(
+            transport = runCatching { readNetwork(context) }.getOrDefault("Unknown"),
+            validated = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+            vpn = caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
+            metered = runCatching { if (active != null) cm?.isActiveNetworkMetered else null }.getOrNull(),
+            dataSaver = runCatching {
+                when (cm?.restrictBackgroundStatus) {
+                    ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED -> "Restricted"
+                    ConnectivityManager.RESTRICT_BACKGROUND_STATUS_WHITELISTED -> "Exempt"
+                    ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED -> "Disabled"
+                    else -> null
+                }
+            }.getOrNull(),
+            privateDns = if (android.os.Build.VERSION.SDK_INT >= 28)
+                runCatching { properties?.isPrivateDnsActive }.getOrNull() else null,
+            downlinkKbps = caps?.linkDownstreamBandwidthKbps?.takeIf { it > 0 },
+            uplinkKbps = caps?.linkUpstreamBandwidthKbps?.takeIf { it > 0 },
+            receivedBytes = runCatching { android.net.TrafficStats.getUidRxBytes(uid) }.getOrNull()?.takeIf { it >= 0L },
+            transmittedBytes = runCatching { android.net.TrafficStats.getUidTxBytes(uid) }.getOrNull()?.takeIf { it >= 0L }
+        )
+    }
 
     /** Report only displays and input devices exposed by Android to this process. */
     private fun captureWorkspace(context: Context): WorkspaceReading {
@@ -332,10 +370,11 @@ object DeviceContextProvider {
 
 /** Exact read-only commands, never a trigger for phone actions or persistent tracking. */
 internal enum class PhoneHealthQuery {
-    HEALTH, HEAT, NETWORK, BATTERY_SAVING, USAGE, PROCESS_USAGE, PRIORITY_NOTIFICATIONS, CHARGING, EMERGENCY_INFO, HARDWARE, STORAGE, DIAGNOSTICS, MAINTENANCE, WORKSPACE;
+    HEALTH, HEAT, NETWORK, BATTERY_SAVING, USAGE, PROCESS_USAGE, PRIORITY_NOTIFICATIONS, CHARGING, EMERGENCY_INFO, HARDWARE, STORAGE, DIAGNOSTICS, MAINTENANCE, WORKSPACE, NETWORK_ADMIN;
 
     companion object {
         private val phrases = mapOf(
+            NETWORK_ADMIN to setOf("network administration report", "network diagnostics", "jarvis network usage", "private dns status", "vpn status", "నెట్‌వర్క్ డయాగ్నస్టిక్స్", "జార్విస్ డేటా యూసేజ్"),
             WORKSPACE to setOf("workspace status", "display workspace status", "hardware shortcut status", "వర్క్‌స్పేస్ స్టేటస్", "హార్డ్‌వేర్ షార్ట్‌కట్ స్టేటస్"),
             MAINTENANCE to setOf("maintenance report", "jarvis maintenance report", "jarvis error summary", "మెయింటెనెన్స్ రిపోర్ట్", "జార్విస్ ఎర్రర్ సమరీ"),
             STORAGE to setOf("storage status", "storage report", "internal storage status", "స్టోరేజ్ స్టేటస్", "స్టోరేజ్ ఎంత ఉంది"),
@@ -385,6 +424,19 @@ data class PhoneHealthReading(
     val diagnostics: DiagnosticReading? = null
 )
 
+data class NetworkAdminReading(
+    val transport: String = "Unknown",
+    val validated: Boolean? = null,
+    val vpn: Boolean? = null,
+    val metered: Boolean? = null,
+    val dataSaver: String? = null,
+    val privateDns: Boolean? = null,
+    val downlinkKbps: Int? = null,
+    val uplinkKbps: Int? = null,
+    val receivedBytes: Long? = null,
+    val transmittedBytes: Long? = null
+)
+
 data class WorkspaceReading(
     val visibleDisplays: Int? = null,
     val secondaryDisplays: Int? = null,
@@ -429,6 +481,32 @@ data class HardwareStatusReading(
 
 /** Pure formatter; unknown readings are not zero, 100%, or fabricated health scores. */
 internal object PhoneHealthAdvice {
+    internal fun networkAdminReport(n: NetworkAdminReading, te: Boolean): String {
+        fun label(en: String, telugu: String) = if (te) telugu else en
+        val unknown = label("Unknown", "తెలియదు")
+        fun flag(value: Boolean?) = when (value) {
+            true -> label("Yes", "అవును")
+            false -> label("No", "కాదు")
+            null -> unknown
+        }
+        fun bandwidth(value: Int?) = value?.takeIf { it > 0 }?.let { "$it kbps" } ?: unknown
+        fun bytes(value: Long?) = value?.takeIf { it >= 0L }?.let {
+            String.format(Locale.ROOT, "%.2f MiB", it / 1048576.0)
+        } ?: unknown
+        return label("Active network", "యాక్టివ్ నెట్‌వర్క్") + ": " + n.transport + ". " +
+            label("Internet validated by Android", "Android ఇంటర్నెట్ నిర్ధారణ") + ": " + flag(n.validated) + ". " +
+            label("Active network VPN transport", "యాక్టివ్ నెట్‌వర్క్ VPN") + ": " + flag(n.vpn) + ". " +
+            label("Metered network", "మీటర్డ్ నెట్‌వర్క్") + ": " + flag(n.metered) + ". " +
+            label("JARVIS background data restriction", "జార్విస్ బ్యాక్‌గ్రౌండ్ డేటా పరిమితి") + ": " + (n.dataSaver ?: unknown) + ". " +
+            label("Private DNS active", "ప్రైవేట్ DNS యాక్టివ్") + ": " + flag(n.privateDns) + ". " +
+            label("Android link estimates (not measured speed)", "Android లింక్ అంచనాలు (స్పీడ్ టెస్ట్ కాదు)") + ": " +
+            bandwidth(n.downlinkKbps) + " down, " + bandwidth(n.uplinkKbps) + " up. " +
+            label("JARVIS UID traffic since boot", "బూట్ నుంచి జార్విస్ UID ట్రాఫిక్") + ": " +
+            bytes(n.receivedBytes) + " received, " + bytes(n.transmittedBytes) + " sent. " +
+            label("No firewall, DNS or VPN settings changed; other apps' traffic not inspected.",
+                "ఫైర్‌వాల్, DNS లేదా VPN సెట్టింగ్స్ మార్చలేదు. ఇతర యాప్స్ ట్రాఫిక్ చూడలేదు.")
+    }
+
     internal fun workspaceReport(w: WorkspaceReading, te: Boolean): String {
         fun label(en: String, telugu: String) = if (te) telugu else en
         val unknown = label("Unknown", "తెలియదు")
@@ -505,6 +583,7 @@ internal object PhoneHealthAdvice {
             else -> label("Android reports a validated network; speed is not measured.", "Android validated network చూపిస్తోంది; speed కొలవలేదు.")
         }
         return when (query) {
+            PhoneHealthQuery.NETWORK_ADMIN -> networkAdminReport(NetworkAdminReading(), te)
             PhoneHealthQuery.WORKSPACE -> workspaceReport(WorkspaceReading(), te)
             PhoneHealthQuery.MAINTENANCE -> maintenanceReport(MaintenanceReading(), te)
             PhoneHealthQuery.STORAGE -> {

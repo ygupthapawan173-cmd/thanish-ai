@@ -737,6 +737,25 @@ class V110MasterIntelligenceTest {
             WebResearchClient.marketExcerptScore("gold price today", "Gold market news"))
     }
 
+    @Test fun networkAdministrationReportUsesOnlyLocalBoundedEvidence() {
+        val q = com.example.ai.PhoneHealthQuery.Companion
+        assertEquals(com.example.ai.PhoneHealthQuery.NETWORK_ADMIN, q.parse("network diagnostics"))
+        assertEquals(com.example.ai.PhoneHealthQuery.NETWORK_ADMIN, q.parse("Hey Friday, private dns status"))
+        assertEquals(com.example.ai.PhoneHealthQuery.NETWORK_ADMIN, q.parse("jarvis network usage"))
+        assertNull(q.parse("network diagnostics and disable vpn"))
+        assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("network diagnostics"))
+        val report = com.example.ai.PhoneHealthAdvice.networkAdminReport(com.example.ai.NetworkAdminReading(
+            transport = "Wi-Fi", validated = true, vpn = false, privateDns = true,
+            downlinkKbps = 10000, receivedBytes = 1048576L), false)
+        assertTrue(report.contains("Internet validated by Android: Yes"))
+        assertTrue(report.contains("Private DNS active: Yes"))
+        assertTrue(report.contains("Active network VPN transport: No"))
+        assertTrue(report.contains("10000 kbps down, Unknown up"))
+        assertTrue(report.contains("1.00 MiB received, Unknown sent"))
+        assertTrue(report.contains("not measured speed"))
+        assertTrue(report.contains("other apps' traffic not inspected"))
+    }
+
     @Test fun workspaceReportDoesNotClaimIndependentDisplayControl() {
         val q = com.example.ai.PhoneHealthQuery.Companion
         assertEquals(com.example.ai.PhoneHealthQuery.WORKSPACE, q.parse("workspace status"))
