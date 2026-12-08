@@ -460,8 +460,10 @@ class DeviceActionExecutor(
                     if (args.has("x")) args.optInt("x") else null,
                     if (args.has("y")) args.optInt("y") else null)
                     ?: "Accessibility Automation Service is OFF."
-                "press_key" -> PanduAccessibilityService.instance?.performDeviceNavigation(args.optString("key", "back"))
-                    ?: "Accessibility Automation Service is OFF."
+                "press_key" -> withContext(Dispatchers.Main) {
+                    PanduAccessibilityService.instance?.performDeviceNavigation(args.optString("key"))
+                        ?: "Accessibility Automation Service is OFF."
+                }
                 "task_completed" -> {
                     val summary = args.optString("summary").trim()
                     if (summary.isBlank() || summary.length > 500) "Invalid completion summary."
@@ -485,8 +487,10 @@ class DeviceActionExecutor(
                     args.optString("direction", "down"),
                     args.optString("distance", "small"))
                     ?: "Accessibility Automation Service is OFF."
-                "navigate_device" -> PanduAccessibilityService.instance?.performDeviceNavigation(args.optString("action", "back"))
-                    ?: "Accessibility Automation Service is OFF."
+                "navigate_device" -> withContext(Dispatchers.Main) {
+                    PanduAccessibilityService.instance?.performDeviceNavigation(args.optString("action"))
+                        ?: "Accessibility Automation Service is OFF."
+                }
                 "capture_screen_vision" -> {
                     val svc = PanduAccessibilityService.instance
                     if (svc == null) {

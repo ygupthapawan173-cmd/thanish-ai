@@ -225,11 +225,14 @@ class PanduAccessibilityService : AccessibilityService() {
     suspend fun scrollScreen(direction: String, distance: String = "small"): String = withContext(Dispatchers.Main) {
         val dir = direction.lowercase(java.util.Locale.ROOT)
         val size = distance.lowercase(java.util.Locale.ROOT)
-        if (!available() || dir !in setOf("up", "down", "left", "right")) {
-            return@withContext "Scroll unavailable or invalid direction."
+        if (!available() || dir !in setOf("up", "down", "left", "right") ||
+            size !in setOf("small", "medium", "large")) {
+            return@withContext "Scroll unavailable or invalid direction or distance."
         }
         val m = resources.displayMetrics
-        val delta = (if (size == "small") 0.18f else if (size == "large") 0.45f else 0.28f) * m.heightPixels
+        if (m.widthPixels <= 0 || m.heightPixels <= 0) return@withContext "Scroll unavailable: invalid display."
+        val fraction = when (size) { "small" -> 0.18f; "large" -> 0.45f; else -> 0.28f }
+        val delta = fraction * m.heightPixels
         val duration = if (size == "small") 600L else if (size == "large") 400L else 550L
         val startX: Float
         val startY: Float
@@ -238,19 +241,19 @@ class PanduAccessibilityService : AccessibilityService() {
         when (dir) {
             "up" -> {
                 startX = m.widthPixels * 0.5f; startY = m.heightPixels * 0.42f
-                endX = startX; endY = startY + delta
+                endX = startX; endY = (startY + delta).coerceAtMost(m.heightPixels * 0.95f)
             }
             "down" -> {
                 startX = m.widthPixels * 0.5f; startY = m.heightPixels * 0.58f
-                endX = startX; endY = startY - delta
+                endX = startX; endY = (startY - delta).coerceAtLeast(m.heightPixels * 0.05f)
             }
             "left" -> {
-                startX = m.widthPixels * 0.75f; startY = m.heightPixels * 0.5f
-                endX = m.widthPixels * 0.25f; endY = startY
+                startX = m.widthPixels * (0.5f + fraction / 2); startY = m.heightPixels * 0.5f
+                endX = m.widthPixels * (0.5f - fraction / 2); endY = startY
             }
             else -> {
-                startX = m.widthPixels * 0.25f; startY = m.heightPixels * 0.5f
-                endX = m.widthPixels * 0.75f; endY = startY
+                startX = m.widthPixels * (0.5f - fraction / 2); startY = m.heightPixels * 0.5f
+                endX = m.widthPixels * (0.5f + fraction / 2); endY = startY
             }
         }
         AgentHudBus.emitEvent(HudVisualEvent.SwipeTrail(startX, startY, endX, endY))
@@ -748,9 +751,14 @@ class PanduAccessibilityService : AccessibilityService() {
             "home" -> GLOBAL_ACTION_HOME
             "recents" -> GLOBAL_ACTION_RECENTS
             "notifications" -> GLOBAL_ACTION_NOTIFICATIONS
+            "quick_settings" -> GLOBAL_ACTION_QUICK_SETTINGS
+            "split_screen" -> GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN
             else -> return "Unknown action: $action"
         }
-        return if (runCatching { performGlobalAction(code) }.getOrDefault(false)) "Performed $action." else "Failed $action."
+        if (Build.VERSION.SDK_INT >= 30 && runCatching { systemActions.none { it.id == code } }.getOrDefault(true))
+            return "Navigation unavailable on this device."
+        return if (runCatching { performGlobalAction(code) }.getOrDefault(false))
+            "Navigation requested: $action; resulting screen not verified." else "Failed $action."
     }
 
     suspend fun captureScreenBase64Jpeg(): String? = withContext(Dispatchers.Main) {

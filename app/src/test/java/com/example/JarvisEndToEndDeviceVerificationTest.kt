@@ -143,6 +143,23 @@ class JarvisEndToEndDeviceVerificationTest {
         action("వైఫై సెట్టింగ్స్ ఓపెన్ చెయ్", "open_system_settings", "wifi")
         action("bluetooth settings open chey", "open_system_settings", "bluetooth")
     }
+    @Test fun sectionThreeNavigationKeepsLockAndOutcomeBoundaries() {
+        action("open quick settings", "navigate_device", "quick_settings")
+        action("toggle split screen", "navigate_device", "split_screen")
+        action("క్విక్ సెట్టింగ్స్ తెరువు", "navigate_device", "quick_settings")
+        action("scroll left full page", "scroll_screen", "left:large")
+        assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("open quick settings"))
+        assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("scroll left full page"))
+        assertNull(DirectDeviceCommand.lockedHardwareAction("open quick settings"))
+        assertNull(DirectDeviceCommand.lockedHardwareAction("toggle split screen"))
+        assertNull(DirectDeviceCommand.parsePlan("don't open quick settings"))
+        assertEquals("quick_settings", LocalCommandRouter.arguments(requireNotNull(DirectDeviceCommand.parse("open quick settings"))).getString("action"))
+        assertEquals("dispatched_unverified", AgentExecutionPolicy.resultStatus("navigate_device", "Navigation requested: quick_settings; resulting screen not verified."))
+        assertEquals("unverified", AgentExecutionPolicy.resultStatus("navigate_device", "Navigation unavailable on this device."))
+        assertEquals("failed", AgentExecutionPolicy.resultStatus("navigate_device", "Failed quick_settings."))
+        assertEquals("unverified", AgentExecutionPolicy.resultStatus("scroll_screen", "Scroll cancelled."))
+    }
+
     @Test fun appInspectionUsesExplicitExactInstalledTargets() {
         action("open app info for youtube", "open_app_info", "youtube")
         action("installed app version of whatsapp", "get_app_version", "whatsapp")

@@ -381,7 +381,9 @@ internal object DirectDeviceCommand {
             "go home","home screen","press home","home ki vellu","home screen ki vellu","home chey","హోమ్‌కి వెళ్ళు","హోమ్ కి వెళ్ళు","హోమ్ కి వెళ్లు","హోమ్ చేయి" -> "home"
             "go back","press back","back","back ki vellu","back chey","back cheyyi","వెనక్కి వెళ్ళు","వెనక్కి వెళ్లు","బ్యాక్ చేయి" -> "back"
             "open recent apps","recent apps","recents","press recents","రీసెంట్ యాప్స్ తెరువు" -> "recents"
-            "open notifications","show notifications" -> "notifications"
+            "open notifications","show notifications","నోటిఫికేషన్స్ తెరువు","నోటిఫికేషన్స్ ఓపెన్ చేయి" -> "notifications"
+            "open quick settings","show quick settings","quick settings","క్విక్ సెట్టింగ్స్ తెరువు","క్విక్ సెట్టింగ్స్ ఓపెన్ చేయి" -> "quick_settings"
+            "toggle split screen","టాగుల్ స్ప్లిట్ స్క్రీన్","స్ప్లిట్ స్క్రీన్ టాగుల్ చేయి" -> "split_screen"
             else -> null
         }
         if (nav != null) return Action("navigate_device",nav)

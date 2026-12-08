@@ -132,7 +132,9 @@ object AgentExecutionPolicy {
             "media_control" -> if (m in setOf("media play verified.", "media pause verified.",
                 "media stop verified.", "media next verified.", "media previous verified."))
                 "verified" else "dispatched_unverified"
-            "click_ui_element", "press_key", "youtube_accessibility_action" -> "dispatched_unverified"
+            "navigate_device", "press_key" -> if (m.startsWith("navigation requested: ")) "dispatched_unverified" else "unverified"
+            "scroll_screen" -> if (m.startsWith("scrolled ")) "dispatched_unverified" else "unverified"
+            "click_ui_element", "youtube_accessibility_action" -> "dispatched_unverified"
             "dial_contact", "make_phone_call" -> if (m.startsWith("calling ")) "dispatched_unverified" else "pending_confirmation"
             "reply_notification" -> when {
                 m.startsWith("sent reply to ") -> "dispatched_unverified"
