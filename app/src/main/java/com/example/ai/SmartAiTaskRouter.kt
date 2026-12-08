@@ -138,7 +138,8 @@ object SmartAiTaskRouter {
     internal fun isPublicVoiceLookup(raw: String): Boolean {
         if (!safeAutomaticVoiceSearch(raw) || isCasualConversation(raw)) return false
         val q = raw.trim().replace(searchWakePrefix, "").trim()
-        if (DirectDeviceCommand.parsePlan(q) != null || OfflineUnitConverter.answer(q) != null) return false
+        if (DirectDeviceCommand.parsePlan(q) != null || OfflineUnitConverter.answer(q) != null ||
+            JarvisCapabilityManifest.isDeviceRegistryRequest(q)) return false
         if (explicitPublicSearchQuery(q) != null) return true
         val publicFact = Regex("""(?i)\b(?:what|who|when|where|why|how many|how much|which|explain|tell me about|look up|search|check|price|prices|rate|rates|news|weather|score|latest|current|today|live|now|temperature|forecast|real[- ]time|entha|emiti|enti|evaru|eppudu|epudu|ekkada|enduku)\b|(?:ఎంత|ఏమిటి|ఏంటి|ఎవరు|ఎప్పుడు|ఎక్కడ|ఎందుకు|గురించి|వివరించు|చెక్|సెర్చ్|వెతుకు|వెతికి|ధర|రేటు|రేట్|ప్రైస్|వార్తలు|న్యూస్|వాతావరణం|వెదర్|స్కోర్|తాజా|ఈరోజు|ఈ రోజు|ఇప్పుడు|లైవ్|ఉష్ణోగ్రత)""")
         return publicFact.containsMatchIn(q)
@@ -200,6 +201,7 @@ object SmartAiTaskRouter {
     /** Confirmed local phone commands and engineering requests take precedence over Live model replies. */
     internal fun requiresPriorityLocalRoute(raw: String): Boolean =
         isEngineeringCommand(raw) || JarvisCapabilityManifest.isEngineeringCapabilityQuestion(raw) ||
+            JarvisCapabilityManifest.isDeviceRegistryRequest(raw) ||
             PhoneHealthQuery.parse(raw) != null || SelfUpgradeManager.isSourceReviewRequest(raw) || DirectDeviceCommand.parsePlan(raw)?.let { plan ->
             plan.isNotEmpty() && plan.all { it.tool in DirectDeviceCommand.liveHardwareTools ||
                 it.tool in setOf("open_app", "open_app_instance", "youtube_play", "youtube_search",

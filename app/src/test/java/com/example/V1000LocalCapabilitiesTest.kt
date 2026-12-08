@@ -4,6 +4,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class V1000LocalCapabilitiesTest {
+    @Test fun deviceRegistryReflectsCanonicalRoutesAndDoesNotGrantAccess() {
+        val routes = JarvisCapabilityManifest.deviceRoutes()
+        assertEquals(DirectDeviceCommand.explicitAllowedTools, routes.map { it.tool }.toSet())
+        assertEquals(routes.size, routes.map { it.tool }.distinct().size)
+        assertEquals(setOf("toggle_flashlight", "set_media_volume", "adjust_media_volume"),
+            routes.filter { it.lockedOptIn }.map { it.tool }.toSet())
+        assertEquals(JarvisCapabilityManifest.DeviceRouteGroup.COMMUNICATION,
+            routes.single { it.tool == "send_sms" }.group)
+        assertEquals(JarvisCapabilityManifest.DeviceRouteGroup.ROUTINE,
+            routes.single { it.tool == "run_routine" }.group)
+        assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("device capability registry"))
+        assertFalse(SmartAiTaskRouter.isPublicVoiceLookup("device access layers"))
+        val answer = SmartAiTaskRouter.localUtilityAnswer("device access layers", "en-IN", false, false)
+        assertNotNull(answer)
+        assertTrue(answer!!.contains("not integrated"))
+        assertTrue(answer.contains("not a permission check"))
+        assertNull(DirectDeviceCommand.parsePlan("device capability registry"))
+        assertFalse(JarvisCapabilityManifest.isDeviceRegistryRequest("device access layers and call Ravi"))
+        assertFalse(JarvisCapabilityManifest.isDeviceRegistryRequest("don't list device access layers"))
+    }
+
     @Test fun inventoryReportsReadinessHonestlyAndRecognizesRequests() {
         val manifest = JarvisCapabilityManifest
         assertEquals(10, manifest.modules.size)

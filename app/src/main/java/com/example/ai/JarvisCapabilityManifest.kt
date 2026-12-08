@@ -24,6 +24,45 @@ internal object JarvisCapabilityManifest {
         module("Utilities", "స్థానిక సాధనాలు", "Capability inventory|Arithmetic|Unit conversions|Expense export", "Alarms|Scheduled routines|Notification handling|Bounded offline reference Q&A|Bounded manual voice macros|On-demand local app usage report", "Dynamic verified extension registry")
     )
     private val questions = setOf("what features do you have", "what are your features", "list your capabilities", "what can you do", "list your features", "నీలో ఏమేమి ఫీచర్లు ఉన్నాయి", "నువ్వు ఏమేమి చేయగలవు", "నీ ఫీచర్లు చెప్పు", "నీ సామర్థ్యాలు చెప్పు", "neelo ememi features unnayi", "nuvvu ememi cheyagalavu", "nee features cheppu")
+    /** Derived from the canonical executor allowlists, not a separate feature counter. */
+    internal enum class DeviceRouteGroup { HARDWARE, FOREGROUND, COMMUNICATION, ROUTINE, SCREEN }
+    internal data class DeviceRouteCapability(val tool: String, val group: DeviceRouteGroup, val lockedOptIn: Boolean)
+    internal fun deviceRoutes(): List<DeviceRouteCapability> =
+        DirectDeviceCommand.explicitAllowedTools.sorted().map { tool ->
+            val group = when (tool) {
+                "run_routine" -> DeviceRouteGroup.ROUTINE
+                in DirectDeviceCommand.explicitCommunicationTools, "whatsapp_delete", "reply_notification" -> DeviceRouteGroup.COMMUNICATION
+                in DirectDeviceCommand.liveHardwareTools -> DeviceRouteGroup.HARDWARE
+                in DirectDeviceCommand.foregroundScreenTools -> DeviceRouteGroup.SCREEN
+                else -> DeviceRouteGroup.FOREGROUND
+            }
+            DeviceRouteCapability(tool, group, tool in setOf("toggle_flashlight", "set_media_volume", "adjust_media_volume"))
+        }
+
+    private val registryQuestions = setOf("device capability registry", "device access layers",
+        "device control capabilities", "ఫోన్ నియంత్రణ సామర్థ్యాలు", "డివైస్ యాక్సెస్ లేయర్లు")
+    internal fun isDeviceRegistryRequest(raw: String): Boolean {
+        if (raw.length !in 3..200) return false
+        val q = com.example.voice.HandsFreeWakePolicy.commandAfterWake(raw)
+            .lowercase(Locale.ROOT).trim().trimEnd('.', '?', '!').trim()
+            .replace(Regex("^(?:jarvis|friday|జార్విస్|ఫ్రైడే)[,:\\s]+"), "")
+            .replace(Regex("\\s+"), " ")
+        return q in registryQuestions
+    }
+
+    internal fun deviceRegistryAnswer(raw: String, locale: String): String? {
+        if (!isDeviceRegistryRequest(raw)) return null
+        val routes = deviceRoutes()
+        val counts = routes.groupingBy { it.group }.eachCount()
+        val summary = DeviceRouteGroup.entries.joinToString(", ") { group ->
+            group.name.lowercase(Locale.ROOT) + ": " + (counts[group] ?: 0)
+        }
+        val locked = routes.filter { it.lockedOptIn }.size
+        return if (locale.startsWith("te"))
+            "స్థానిక command registry: ${routes.size} route identifiers ($summary). Lock screenలో owner opt-in ఉంటే మాత్రమే $locked పరిమిత torch/media volume routes. Native Android, Accessibility, system intents ఉపయోగిస్తాను. Shizuku, ADB, Device Owner, root backends ఇంకా అందుబాటులో లేవు. ఇది source policy మాత్రమే; permissions లేదా device execution పరీక్ష కాదు."
+        else "Local command registry: ${routes.size} route identifiers ($summary). $locked limited torch/media-volume routes are eligible for owner-opted-in lock-screen use. Native Android, accessibility and system intents are supported paths. Shizuku, ADB, Device Owner and root backends are not integrated. This is source policy, not a permission check or device execution test."
+    }
+
     private fun engineeringQuestion(raw: String): Boolean {
         if (raw.length !in 3..240 || !SmartActionPolicy.permits(raw)) return false
         val q = com.example.voice.HandsFreeWakePolicy.commandAfterWake(raw)

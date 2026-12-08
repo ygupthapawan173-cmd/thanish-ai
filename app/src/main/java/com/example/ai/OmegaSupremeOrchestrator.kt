@@ -56,6 +56,9 @@ internal object OmegaSupremeOrchestrator {
 
     /** Local utilities are deterministic. Never race network requests or dispatch device actions here. */
     fun localAnswer(q: String, locale: String, webEnabled: Boolean, geminiEnabled: Boolean): String? {
+        JarvisCapabilityManifest.deviceRegistryAnswer(q, locale)?.let {
+            publish(Pillar.SENSORY, "Local device route registry"); return it
+        }
         JarvisCapabilityManifest.answer(q, locale, webEnabled, geminiEnabled)?.let {
             publish(Pillar.OMNI_WEB, "Local capability inventory"); return it
         }
