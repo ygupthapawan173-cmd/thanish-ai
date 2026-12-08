@@ -617,18 +617,18 @@ class PanduAiRepository(
             } else if (reviewSource != null) {
                 codingDispatch.submit(token,
                     "Read-only AI source analysis: identify evidenced defects, cite file and line, suggest minimal corrections and regression tests. Do not modify source. Answer in " + (if (te) "Telugu" else "English") + ".",
-                    reviewSource)
+                    reviewSource, queueIfBusy = true, authorized = stillAuthorized)
             } else if (com.example.autonomous.AutonomousEvolutionEngine.isBareRepairRequest(command)) {
                 evolutionEngine.triggerSelfHealingIfNeeded(token, authorized = stillAuthorized)
             } else evolutionEngine.executeFeatureUpgrade(token, command, authorized = stillAuthorized)
             CodingRequestPolicy.SelfCodingAction.STATUS -> {
                 if (stillAuthorized()) evolutionEngine.reconnect(token)
-                codingDispatch.refresh(token)
+                codingDispatch.refresh(token).map { it + "\n" + com.example.autonomous.CodingDispatchBridge.queueSummary() }
             }
             CodingRequestPolicy.SelfCodingAction.CANCEL -> codingDispatch.cancel(token)
             null -> if (command.trimEnd().endsWith('?')) codingDispatch.submit(token,
                 "Provide a code explanation and suggested tests. Request: " + command,
-                com.example.autonomous.CodingDispatchPolicy.CODE_DRAFT)
+                com.example.autonomous.CodingDispatchPolicy.CODE_DRAFT, queueIfBusy = true, authorized = stillAuthorized)
             else evolutionEngine.executeFeatureUpgrade(token, command, authorized = stillAuthorized)
         }
         return result.fold(onSuccess = { it }, onFailure = { error ->

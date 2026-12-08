@@ -72,7 +72,8 @@ class AutonomousEvolutionEngine(
                 }
                 val task = CodingDispatchPolicy.FEATURE_EXECUTE_PREFIX + evidence
                 val result = dispatch(actionToken, task, true, authorized)
-                if (result.isSuccess && !history.edit().putString("last_dispatched_issue", fingerprint).commit()) {
+                if (result.isSuccess && !CodingDispatchBridge.isLocallyQueued(result.getOrThrow()) &&
+                    !history.edit().putString("last_dispatched_issue", fingerprint).commit()) {
                     _liveState.value = "Repair submitted; local deduplication record could not be saved. Check CI before retrying."
                 }
                 result
@@ -90,7 +91,7 @@ class AutonomousEvolutionEngine(
         if (SecureSelfUpdater.evolutionProposalInputs(task, source) == null) return failure("Diagnostic request rejected by source policy.")
         _liveState.value = "Submitting read-only diagnosis..."
         val result = try {
-            bridge.submit(cleanToken, task, source)
+            bridge.submit(cleanToken, task, source, queueIfBusy = true, authorized = authorized)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -98,6 +99,10 @@ class AutonomousEvolutionEngine(
         }
         if (result.isFailure) {
             _liveState.value = "Diagnosis not confirmed. Check Evolution CI."
+            return result
+        }
+        if (CodingDispatchBridge.isLocallyQueued(result.getOrThrow())) {
+            _liveState.value = result.getOrThrow()
             return result
         }
         val receipt = bridge.storedReceipt()
@@ -146,7 +151,7 @@ class AutonomousEvolutionEngine(
         // Nonempty review_source means read-only under the existing bridge contract.
         val result = try {
             if (!authorized()) return failure("Coding authorization changed; no task dispatched.")
-            bridge.submit(cleanToken, task, "")
+            bridge.submit(cleanToken, task, "", queueIfBusy = true, authorized = authorized)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -154,6 +159,10 @@ class AutonomousEvolutionEngine(
         }
         if (result.isFailure) {
             _liveState.value = "Dispatch unsuccessful or unconfirmed. Check Evolution CI before retrying."
+            return result
+        }
+        if (CodingDispatchBridge.isLocallyQueued(result.getOrThrow())) {
+            _liveState.value = result.getOrThrow()
             return result
         }
         val receipt = bridge.storedReceipt()
@@ -336,10 +345,21 @@ class EvolutionSyncWorker(context: Context, params: WorkerParameters) : Coroutin
     }
 }
 
+/** One FIFO entry per worker. WorkManager persists scheduling metadata only. */
+class EvolutionQueueWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result = when (CodingDispatchBridge(applicationContext).drainPending()) {
+        CodingDispatchBridge.QueueDrain.WAIT -> Result.retry()
+        CodingDispatchBridge.QueueDrain.SENT, CodingDispatchBridge.QueueDrain.STOP -> Result.success()
+    }
+}
+
 /** Existing security contract: session-only token, never persisted to disk or worker data. */
 object EvolutionSessionVault {
     @Volatile private var activeToken: String? = null
     internal fun set(token: String) { activeToken = token }
     internal fun token(): String? = activeToken
-    fun clear() { activeToken = null }
+    fun clear() {
+        activeToken = null
+        CodingDispatchBridge.clearPending()
+    }
 }

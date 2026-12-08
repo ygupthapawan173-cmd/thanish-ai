@@ -1532,7 +1532,9 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             evolutionEngine.executeFeatureUpgrade(actionToken, task.trim(), authorized = {
                 actionExecutor.foregroundActionAllowed() && preferences.settings.value.evolutionActionsToken == actionToken
             })
-        } else codingBridge.submit(actionToken, task, source)
+        } else codingBridge.submit(actionToken, task, source, queueIfBusy = true, authorized = {
+            actionExecutor.foregroundActionAllowed() && preferences.settings.value.evolutionActionsToken == actionToken
+        })
 
     suspend fun requestEvolutionProposal(actionToken: String, task: String, source: String): String =
         requestEvolutionProposalResult(actionToken, task, source).getOrElse {
@@ -1553,8 +1555,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     fun trackedCodingTaskSummary(): String = codingBridge.storedReceipt()?.let { receipt ->
         "#${receipt.runId} · ${receipt.phase.name.lowercase()} · " +
             (if (receipt.readOnly) "read-only review" else "repair / feature request") +
-            " · " + receipt.branch
-    } ?: "No tracked cloud coding task."
+            " · " + receipt.branch + " · " + com.example.autonomous.CodingDispatchBridge.queueSummary()
+    } ?: ("No tracked cloud coding task. " + com.example.autonomous.CodingDispatchBridge.queueSummary())
 
     suspend fun requestBuildDiagnosis(actionToken: String, runId: String): String =
         updater.requestBuildDiagnosis(actionToken, runId)

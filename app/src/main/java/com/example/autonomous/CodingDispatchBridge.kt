@@ -1,6 +1,12 @@
 package com.example.autonomous
 
 import android.content.Context
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
 import com.example.ai.awaitParsed
 import com.example.ai.boundedJsonText
 import com.example.data.OmegaPreferences
@@ -56,9 +62,11 @@ class CodingDispatchBridge(
     }
 
     /** Submits one bounded coding/review task and records the exact run for reconnection. */
-    suspend fun submit(actionToken: String, task: String, source: String): Result<String> =
+    suspend fun submit(actionToken: String, task: String, source: String,
+        queueIfBusy: Boolean = false, authorized: () -> Boolean = { true }): Result<String> =
         withContext(Dispatchers.IO) {
           submissionMutex.withLock {
+            if (!authorized()) return@withLock Result.failure(IllegalStateException("Coding authorization changed; no task dispatched."))
             val token = actionToken.trim()
             if (!OmegaSettings.validEvolutionToken(token)) {
                 return@withLock Result.failure(IllegalArgumentException(INVALID_TOKEN))
@@ -67,16 +75,101 @@ class CodingDispatchBridge(
             if (reason != null) return@withLock Result.failure(IllegalArgumentException(reason))
             val inputs = SecureSelfUpdater.evolutionProposalInputs(task, source)
                 ?: return@withLock Result.failure(IllegalArgumentException(TASK_REJECTED))
+            if (synchronized(queueLock) { queuePaused })
+                return@withLock Result.failure(IllegalStateException("Queue paused after an unconfirmed dispatch. Inspect Evolution CI and cancel the pending queue before retrying."))
+            if (pendingCount() > 0) {
+                if (!queueIfBusy || !authorized()) return@withLock Result.failure(IllegalStateException("Authorized tasks are already queued; wait for the queue or cancel it."))
+                return@withLock enqueuePending(token, task, source)
+            }
             val existing = storedReceipt()
-            if (existing != null && CodingDispatchPolicy.cancelAllowed(existing.phase)) {
+            if (existing != null && CodingDispatchPolicy.requiresCompletionCheck(existing.phase)) {
                 val previous = snapshot(token, existing.runId)
-                    ?: return@withLock Result.failure(IllegalStateException("Previous task status unavailable; refresh before submitting another."))
-                if (previous.status != "completed")
-                    return@withLock Result.failure(IllegalStateException("A coding task is still active. Refresh or cancel it first."))
+                if (previous == null || previous.status != "completed") {
+                    if (queueIfBusy && authorized()) return@withLock enqueuePending(token, task, source)
+                    return@withLock Result.failure(IllegalStateException("Previous coding task has not been confirmed complete; refresh its status."))
+                }
                 persist(existing, CodingDispatchPolicy.phaseOf(previous, existing.readOnly))
             }
-            val readOnly = source.trim().isNotEmpty()
+            if (!authorized()) return@withLock Result.failure(IllegalStateException("Coding authorization changed; no task dispatched."))
+            dispatchLocked(token, task, source, inputs)
+          }
+        }
+
+    /** Only explicit requests in the current owner session may join this bounded FIFO.
+     * The queue payload is memory-only; WorkManager receives no command or credential. */
+    private fun enqueuePending(token: String, task: String, source: String): Result<String> {
+        val pending = PendingTask(task, source, CodingDispatchPolicy.sha256(token))
+        synchronized(queueLock) {
+            if (queuePaused) return Result.failure(IllegalStateException("Queue paused after an unconfirmed dispatch. Inspect Evolution CI and cancel the pending queue before retrying."))
+            if (pendingTasks.any { it.tokenDigest != pending.tokenDigest })
+                return Result.failure(IllegalStateException("Pending tasks belong to a different owner session. Cancel them before submitting."))
+            val existing = pendingTasks.indexOf(pending)
+            if (existing >= 0) return Result.success("Queued locally: existing request at position ${existing + 1}. Not yet submitted to GitHub.")
+            if (pendingTasks.size >= MAX_PENDING) return Result.failure(IllegalStateException("Coding queue is full ($MAX_PENDING pending tasks)."))
+            pendingTasks.add(pending)
+        }
+        EvolutionSessionVault.set(token)
+        return try {
+            val work = OneTimeWorkRequestBuilder<EvolutionQueueWorker>()
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .setBackoffCriteria(BackoffPolicy.LINEAR, 15, TimeUnit.SECONDS)
+                .build()
+            WorkManager.getInstance(appContext).enqueueUniqueWork(QUEUE_WORK, ExistingWorkPolicy.APPEND_OR_REPLACE, work)
+                .result.get(10, TimeUnit.SECONDS)
+            Result.success("Queued locally: ${pendingCount()} pending request(s). Waits for the previous GitHub run to complete; not yet submitted to GitHub.")
+        } catch (_: Exception) {
+            synchronized(queueLock) { pendingTasks.remove(pending) }
+            Result.failure(IllegalStateException("Local queue scheduling could not be confirmed; the new request was removed."))
+        }
+    }
+
+    internal suspend fun drainPending(): QueueDrain = withContext(Dispatchers.IO) {
+        submissionMutex.withLock {
+            val pending = synchronized(queueLock) { if (queuePaused) null else pendingTasks.firstOrNull() }
+                ?: return@withLock QueueDrain.STOP
+            val token = EvolutionSessionVault.token().orEmpty()
+            val preferences = OmegaPreferences(appContext)
+            fun sessionValid() = OmegaSettings.validEvolutionToken(token) &&
+                EvolutionSessionVault.token() == token &&
+                preferences.settings.value.evolutionActionsToken.trim() == token &&
+                CodingDispatchPolicy.sha256(token) == pending.tokenDigest
+            if (!sessionValid()) {
+                clearPending()
+                return@withLock QueueDrain.STOP
+            }
+            val existing = storedReceipt()
+            if (existing != null && CodingDispatchPolicy.requiresCompletionCheck(existing.phase)) {
+                val previous = snapshot(token, existing.runId) ?: return@withLock QueueDrain.WAIT
+                if (previous.status != "completed") return@withLock QueueDrain.WAIT
+                persist(existing, CodingDispatchPolicy.phaseOf(previous, existing.readOnly))
+            }
+            val inputs = SecureSelfUpdater.evolutionProposalInputs(pending.task, pending.source)
+            if (inputs == null || !sessionValid()) {
+                clearPending()
+                return@withLock QueueDrain.STOP
+            }
+            val removed = synchronized(queueLock) {
+                if (pendingTasks.firstOrNull() == pending && !queuePaused) {
+                    pendingTasks.removeAt(0)
+                    true
+                } else false
+            }
+            if (!removed || !sessionValid()) return@withLock QueueDrain.STOP
+            // Never retry an ambiguous POST automatically: the server may already have accepted it.
+            synchronized(queueLock) { queuePaused = true }
+            val result = dispatchLocked(token, pending.task, pending.source, inputs)
+            if (result.isFailure) return@withLock QueueDrain.STOP
+            synchronized(queueLock) { queuePaused = false }
             runCatching {
+                AutonomousEvolutionEngine(appContext, preferences).scheduleBackgroundTracking(autoStageRelease = pending.source.isBlank())
+            }
+            QueueDrain.SENT
+        }
+    }
+
+    private suspend fun dispatchLocked(token: String, task: String, source: String, inputs: JSONObject): Result<String> {
+            val readOnly = source.trim().isNotEmpty()
+            return runCatching {
                 val body = JSONObject()
                     .put("ref", CodingDispatchPolicy.BRANCH)
                     .put("return_run_details", true)
@@ -118,8 +211,7 @@ class CodingDispatchBridge(
                     "Coding task #$runId submitted on ${CodingDispatchPolicy.BRANCH}. $detail Tracking is active. Queue acceptance is not implementation or installation."
                 }
             }.onFailure { if (it is CancellationException) throw it }
-          }
-        }
+    }
 
     /** Refreshes the tracked run (or an explicit run ID) and persists the verified phase. */
     suspend fun refresh(actionToken: String, runId: Long? = null): Result<String> =
@@ -153,8 +245,11 @@ class CodingDispatchBridge(
         if (!OmegaSettings.validEvolutionToken(token)) {
             return@withContext Result.failure(IllegalArgumentException(INVALID_TOKEN))
         }
+        submissionMutex.withLock {
+        val removed = clearPending()
         val receipt = storedReceipt()
-            ?: return@withContext Result.failure(IllegalStateException("No tracked coding task to cancel."))
+            ?: return@withLock if (removed > 0) Result.success("Cancelled $removed locally queued request(s).")
+                else Result.failure(IllegalStateException("No tracked coding task to cancel."))
         runCatching {
             val snapshot = snapshot(token, receipt.runId)
                 ?: throw IllegalStateException("Run #${receipt.runId} is not readable; cancellation not sent.")
@@ -172,7 +267,7 @@ class CodingDispatchBridge(
                 when (response.code) {
                     202 -> {
                         // GitHub accepted cancellation; keep receipt until final status is confirmed.
-                        "Cancellation requested for run #${receipt.runId}. " +
+                        "Cancelled $removed locally queued request(s). Cancellation requested for run #${receipt.runId}. " +
                             "Refresh to confirm GitHub's final state; no code is applied on this device."
                     }
                     403, 404, 409 -> throw IllegalStateException(
@@ -181,7 +276,12 @@ class CodingDispatchBridge(
                     else -> throw IllegalStateException("Cancellation outcome unknown (HTTP ${response.code}). Refresh status.")
                 }
             }
-        }.onFailure { if (it is CancellationException) throw it }
+        }.onFailure { if (it is CancellationException) throw it }.let { result ->
+            if (removed > 0 && result.isFailure) Result.failure(IllegalStateException(
+                "Cancelled $removed locally queued request(s). " + (result.exceptionOrNull()?.message ?: "Cloud cancellation was not confirmed.")))
+            else result
+        }
+        }
     }
 
     private suspend fun snapshot(token: String, runId: Long): CodingRunSnapshot? {
@@ -261,8 +361,29 @@ class CodingDispatchBridge(
         else -> "GitHub returned HTTP $code; no task submitted."
     }
 
+    internal enum class QueueDrain { WAIT, SENT, STOP }
+
+    private data class PendingTask(val task: String, val source: String, val tokenDigest: String)
+
     companion object {
         private val submissionMutex = Mutex()
+        private val queueLock = Any()
+        private val pendingTasks = mutableListOf<PendingTask>()
+        private var queuePaused = false
+        private const val MAX_PENDING = 8
+        private const val QUEUE_WORK = "jarvis_evolution_pending_queue"
+
+        internal fun pendingCount(): Int = synchronized(queueLock) { pendingTasks.size }
+        internal fun clearPending(): Int = synchronized(queueLock) {
+            val count = pendingTasks.size
+            pendingTasks.clear()
+            queuePaused = false
+            count
+        }
+        internal fun queueSummary(): String = synchronized(queueLock) {
+            "${pendingTasks.size} pending local task(s)" + if (queuePaused) " · paused; inspect Evolution CI before retrying" else ""
+        }
+        internal fun isLocallyQueued(reply: String): Boolean = reply.startsWith("Queued locally:")
         private const val STORE = "coding_dispatch_v1"
         private const val KEY_RECEIPT = "receipt"
         private const val JSON = "application/json"

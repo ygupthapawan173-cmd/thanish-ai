@@ -164,6 +164,10 @@ object CodingDispatchPolicy {
         CodingRunPhase.SUBMITTED, CodingRunPhase.QUEUED, CodingRunPhase.RUNNING
     )
 
+    /** UNKNOWN or VERIFYING is not proof that a previous run has finished. */
+    internal fun requiresCompletionCheck(phase: CodingRunPhase): Boolean =
+        phase !in setOf(CodingRunPhase.VERIFIED, CodingRunPhase.FAILED, CodingRunPhase.CANCELLED)
+
     /** Backoff for reconnecting status polling; never tight-loops the API. */
     fun pollDelayMs(attempt: Int): Long {
         val step = attempt.coerceIn(1, 12)

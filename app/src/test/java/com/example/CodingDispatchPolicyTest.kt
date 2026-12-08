@@ -42,6 +42,15 @@ class CodingDispatchPolicyTest {
         assertNull(policy.selfCodingAction("నీ కోడ్ ఫిక్స్ చేయకు"))
     }
 
+    @Test fun onlyTerminalPhasesPermitNextQueuedCodingTaskWithoutRefresh() {
+        CodingRunPhase.entries.forEach { phase ->
+            assertEquals(phase !in setOf(CodingRunPhase.VERIFIED, CodingRunPhase.FAILED, CodingRunPhase.CANCELLED),
+                CodingDispatchPolicy.requiresCompletionCheck(phase))
+        }
+        assertTrue(com.example.autonomous.CodingDispatchBridge.isLocallyQueued("Queued locally: 1 pending"))
+        assertFalse(com.example.autonomous.CodingDispatchBridge.isLocallyQueued("Coding task #123 submitted"))
+    }
+
     private fun snapshot(
         status: String = "completed",
         conclusion: String = "success",
