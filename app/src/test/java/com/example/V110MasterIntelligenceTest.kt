@@ -763,10 +763,12 @@ class V110MasterIntelligenceTest {
         assertNull(q.parse("workspace status and launch apps"))
         assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("workspace status"))
         val report = com.example.ai.PhoneHealthAdvice.workspaceReport(com.example.ai.WorkspaceReading(
-            visibleDisplays = 2, secondaryDisplays = 1, keyboards = 1, keyFilterConfigured = true), false)
+            visibleDisplays = 2, secondaryDisplays = 1, keyboards = 1, keyFilterConfigured = true,
+            deliveredAbortPresses = 3L), false)
         assertTrue(report.contains("Secondary displays: 1"))
         assertTrue(report.contains("Non-virtual game controllers: Unknown"))
         assertTrue(report.contains("delivery not verified"))
+        assertTrue(report.contains("Delivered volume-down abort presses in this process: 3"))
         assertTrue(report.contains("No independent virtual workspace was created"))
     }
 

@@ -807,7 +807,7 @@ class PanduAccessibilityService : AccessibilityService() {
         // One abort per physical press; do not consume or remap the owner's volume key.
         if (event?.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && event.action == KeyEvent.ACTION_DOWN &&
             event.repeatCount == 0) {
-            AgentHudBus.triggerAbort()
+            AgentHudBus.triggerHardwareAbort()
         }
         return super.onKeyEvent(event)
     }

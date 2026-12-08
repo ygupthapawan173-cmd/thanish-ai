@@ -845,6 +845,15 @@ private fun PrivacySecuritySection(uiState: PanduUiState, viewModel: PanduViewMo
         Text("API keys & tokens • On-device encrypted", color = OmegaColors.EmeraldLive, fontSize = 12.sp)
         Text("Diagnostic redaction • Always on", color = OmegaColors.IceWhite, fontSize = 12.sp)
         Text("Persistent assistant memory • Not enabled", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        val hardwareAborts by com.example.control.AgentHudBus.hardwareAbortCount.collectAsState()
+        Text("Hardware abort presses delivered this process: $hardwareAborts", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        OutlinedButton(onClick = {
+            if (com.example.control.AgentHudBus.isAppInForeground.value &&
+                runCatching { context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked == false }.getOrDefault(false)) {
+                com.example.control.AgentHudBus.triggerAbort()
+                status = "Stop requested for active assistant actions; completed actions are not undone."
+            }
+        }, modifier = Modifier.fillMaxWidth()) { Text("STOP ACTIVE ASSISTANT ACTIONS") }
         Button(enabled = !busy, onClick = {
             busy = true
             viewModel.clearSessionContext()

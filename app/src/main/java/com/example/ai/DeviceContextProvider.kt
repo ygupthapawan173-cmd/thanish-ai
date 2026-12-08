@@ -135,7 +135,8 @@ object DeviceContextProvider {
                     (info.flags and android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS) != 0 &&
                         (info.capabilities and android.accessibilityservice.AccessibilityServiceInfo.CAPABILITY_CAN_REQUEST_FILTER_KEY_EVENTS) != 0
                 }
-            }.getOrNull()
+            }.getOrNull(),
+            deliveredAbortPresses = com.example.control.AgentHudBus.hardwareAbortCount.value
         )
     }
 
@@ -444,7 +445,8 @@ data class WorkspaceReading(
     val secondaryDisplays: Int? = null,
     val keyboards: Int? = null,
     val gameControllers: Int? = null,
-    val keyFilterConfigured: Boolean? = null
+    val keyFilterConfigured: Boolean? = null,
+    val deliveredAbortPresses: Long? = null
 )
 
 data class MaintenanceReading(
@@ -523,6 +525,8 @@ internal object PhoneHealthAdvice {
             label("Non-virtual alphabetic keyboards", "ఫిజికల్ కీబోర్డులు") + ": " + count(w.keyboards) + ". " +
             label("Non-virtual game controllers", "గేమ్ కంట్రోలర్లు") + ": " + count(w.gameControllers) + ". " +
             label("Accessibility key filter", "యాక్సెసిబిలిటీ కీ ఫిల్టర్") + ": $key. " +
+            label("Delivered volume-down abort presses in this process", "ఈ ప్రాసెస్‌లో అందిన వాల్యూమ్ డౌన్ అబార్ట్ ప్రెస్‌లు") + ": " +
+            (w.deliveredAbortPresses?.takeIf { it >= 0L }?.toString() ?: unknown) + ". " +
             label("Volume-down abort requires actual key delivery. No independent virtual workspace was created.",
                 "వాల్యూమ్ డౌన్ ఆపడానికి కీ ఈవెంట్ రావాలి. స్వతంత్ర వర్చువల్ వర్క్‌స్పేస్ సృష్టించలేదు.")
     }

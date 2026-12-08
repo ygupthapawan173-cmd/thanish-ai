@@ -65,6 +65,15 @@ object AgentHudBus {
     // A generation fence remains observable even when the best-effort event is dropped.
     private val abortGeneration = java.util.concurrent.atomic.AtomicLong(0L)
     internal fun currentAbortGeneration(): Long = abortGeneration.get()
+    private val _hardwareAbortCount = MutableStateFlow(0L)
+    internal val hardwareAbortCount: StateFlow<Long> = _hardwareAbortCount.asStateFlow()
+
+    /** Record only actual delivered abort presses; never retain unrelated key events. */
+    @Synchronized internal fun triggerHardwareAbort() {
+        _hardwareAbortCount.value = (_hardwareAbortCount.value + 1L).coerceAtLeast(0L)
+        triggerAbort()
+    }
+
     fun triggerAbort() {
         abortGeneration.incrementAndGet()
         _abortSignal.tryEmit(Unit)
