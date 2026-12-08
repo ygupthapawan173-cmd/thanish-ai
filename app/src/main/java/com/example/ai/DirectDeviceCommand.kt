@@ -213,7 +213,8 @@ internal object DirectDeviceCommand {
     val liveForegroundTools = setOf("open_app", "set_alarm", "set_timer", "open_system_settings", "open_website",
         "browser_search", "youtube_search", "youtube_play", "youtube_fullscreen", "go_background", "navigate_device",
         "scroll_screen", "open_app_instance", "youtube_subscribe", "youtube_first_result", "youtube_like",
-        "youtube_skip_ad", "youtube_open_channel", "inspect_screen", "press_key", "open_app_info", "get_app_version")
+        "youtube_skip_ad", "youtube_open_channel", "inspect_screen", "press_key", "open_app_info", "get_app_version",
+        "get_app_package", "get_app_permissions", "get_app_install_details")
     val ordinaryTools = liveHardwareTools + liveForegroundTools
 
     /** No app launch, screen access, private data, communications or model-proposed tool calls. */
@@ -653,12 +654,25 @@ internal object DirectDeviceCommand {
             ?: Regex("^$appInfoTarget యాప్ ఇన్ఫో ఓపెన్ చేయి$").matchEntire(core)
         val version = Regex("^installed app version of $appInfoTarget$").matchEntire(core)
             ?: Regex("^$appInfoTarget యాప్ వెర్షన్ చెప్పు$").matchEntire(core)
-        val inspection = info ?: version
+        val packageName = Regex("^installed app package of $appInfoTarget$").matchEntire(core)
+            ?: Regex("^$appInfoTarget యాప్ ప్యాకేజ్ చెప్పు$").matchEntire(core)
+        val permissions = Regex("^installed app permissions of $appInfoTarget$").matchEntire(core)
+            ?: Regex("^$appInfoTarget యాప్ పర్మిషన్లు చెప్పు$").matchEntire(core)
+        val installation = Regex("^installed app details of $appInfoTarget$").matchEntire(core)
+            ?: Regex("^$appInfoTarget యాప్ వివరాలు చెప్పు$").matchEntire(core)
+        val inspection = info ?: version ?: packageName ?: permissions ?: installation
         if (inspection != null) {
             val target = inspection.groupValues[1].trim()
             if (Regex("""\b(and|then|or|not|after|before|if|delete|send|pay)\b""").containsMatchIn(target) ||
                 listOf("తర్వాత", "తరువాత", "మరియు").any { it in target }) return null
-            return Action(if (info != null) "open_app_info" else "get_app_version", SmartActionPolicy.canonicalAppLabel(target))
+            val tool = when {
+                info != null -> "open_app_info"
+                version != null -> "get_app_version"
+                packageName != null -> "get_app_package"
+                permissions != null -> "get_app_permissions"
+                else -> "get_app_install_details"
+            }
+            return Action(tool, SmartActionPolicy.canonicalAppLabel(target))
         }
         // Exact torch requests; no change to the locked-hardware allowlist.
         if (core in setOf("torch status", "flashlight status", "టార్చ్ స్టేటస్", "టార్చ్ స్టేటస్ చెప్పు"))

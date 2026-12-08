@@ -234,6 +234,20 @@ class JarvisEndToEndDeviceVerificationTest {
         assertEquals("unverified", AgentExecutionPolicy.resultStatus("scroll_screen", "Scroll cancelled."))
     }
 
+    @Test fun installedAppMetadataRequiresExactExplicitRequests() {
+        action("installed app package of youtube", "get_app_package", "youtube")
+        action("installed app permissions of whatsapp", "get_app_permissions", "whatsapp")
+        action("installed app details of youtube", "get_app_install_details", "youtube")
+        action("యూట్యూబ్ యాప్ ప్యాకేజ్ చెప్పు", "get_app_package", "youtube")
+        assertNull(DirectDeviceCommand.lockedHardwareAction("installed app permissions of whatsapp"))
+        assertNull(DirectDeviceCommand.parsePlan("don't inspect installed app permissions of whatsapp"))
+        assertNull(DirectDeviceCommand.parsePlan("installed app details of youtube and delete files"))
+        assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("installed app permissions of whatsapp"))
+        assertEquals("whatsapp", LocalCommandRouter.arguments(requireNotNull(DirectDeviceCommand.parse("installed app permissions of whatsapp"))).getString("app_name"))
+        assertEquals("verified", AgentExecutionPolicy.resultStatus("get_app_package", "Installed package verified: YouTube; com.google.android.youtube."))
+        assertEquals("unverified", AgentExecutionPolicy.resultStatus("get_app_permissions", "Installed app permission status unavailable."))
+    }
+
     @Test fun appInspectionUsesExplicitExactInstalledTargets() {
         action("open app info for youtube", "open_app_info", "youtube")
         action("installed app version of whatsapp", "get_app_version", "whatsapp")

@@ -103,6 +103,9 @@ object AgentExecutionPolicy {
         return when (effective) {
             "open_app" -> if (m.startsWith("app foreground verified: ")) "verified" else "dispatched_unverified"
             "get_app_version" -> if (m.startsWith("installed app version verified: ")) "verified" else "unverified"
+            "get_app_package" -> if (m.startsWith("installed package verified: ")) "verified" else "unverified"
+            "get_app_permissions" -> if (m.startsWith("installed app permission flags verified: ")) "verified" else "unverified"
+            "get_app_install_details" -> if (m.startsWith("installed app details verified: ")) "verified" else "unverified"
             "open_app_info" -> if (m.startsWith("app info requested for ")) "dispatched_unverified" else "unverified"
             "youtube_subscribe" -> if (m.startsWith("already subscribed")) "verified" else "dispatched_unverified"
             "youtube_play" -> if (m == "youtube requested video playback verified.") "verified" else "dispatched_unverified"

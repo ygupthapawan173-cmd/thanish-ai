@@ -304,6 +304,51 @@ class PhoneControlManager(private val context: Context) {
         }
     }
 
+    /** On-demand package metadata, never private data or permission mutations. */
+    internal suspend fun inspectAppMetadata(appName: String, kind: String): String = withContext(Dispatchers.IO) {
+        if (appName.length !in 1..80 || kind !in setOf("package", "permissions", "install"))
+            return@withContext "Invalid app inspection request."
+        fun ownerVisible(): Boolean = AgentHudBus.isAppInForeground.value &&
+            runCatching { context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked == false }.getOrDefault(false)
+        if (!ownerVisible()) return@withContext "Open and unlock JARVIS for app metadata."
+        val matches = SmartActionPolicy.exactAppMatches(appName, getInstalledLauncherApps())
+        if (matches.isEmpty()) return@withContext "No installed app matched the exact name."
+        if (matches.size != 1) return@withContext "Multiple apps matched; specify one app."
+        val app = matches.single()
+        val label = app.label.filterNot { it.isISOControl() }.take(80)
+        try {
+            val pm = context.packageManager
+            val result = when (kind) {
+                "package" -> {
+                    val info = pm.getPackageInfo(app.packageId, 0)
+                    "Installed package verified: $label; ${info.packageName}."
+                }
+                "permissions" -> {
+                    val info = pm.getPackageInfo(app.packageId, PackageManager.GET_PERMISSIONS)
+                    val names = info.requestedPermissions.orEmpty()
+                    val flags = info.requestedPermissionsFlags
+                    if (names.isNotEmpty() && (flags == null || flags.size != names.size))
+                        "Installed app permission status unavailable."
+                    else {
+                        val granted = names.indices.count { i ->
+                            ((flags?.get(i) ?: 0) and android.content.pm.PackageInfo.REQUESTED_PERMISSION_GRANTED) != 0
+                        }
+                        "Installed app permission flags verified: $label; $granted of ${names.size} declared permissions granted. AppOps and effective access not measured."
+                    }
+                }
+                else -> {
+                    val info = pm.getPackageInfo(app.packageId, 0)
+                    val installed = if (info.firstInstallTime > 0L) java.time.Instant.ofEpochMilli(info.firstInstallTime).toString() else "unknown"
+                    val updated = if (info.lastUpdateTime > 0L) java.time.Instant.ofEpochMilli(info.lastUpdateTime).toString() else "unknown"
+                    "Installed app details verified: $label; first install $installed; last update $updated; split APK count ${info.splitNames?.size ?: 0}."
+                }
+            }
+            kotlin.coroutines.coroutineContext.ensureActive()
+            if (ownerVisible()) result else "Device locked or JARVIS hidden; app inspection blocked."
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { "App metadata error: unavailable." }
+    }
+
     /** Verify a launch against the actual active accessibility window when consented. */
     suspend fun openAppVerified(appName: String): String = withContext(Dispatchers.Main) {
         val canonical = SmartActionPolicy.canonicalAppLabel(appName).let { if (it == "cam") "camera" else it }
