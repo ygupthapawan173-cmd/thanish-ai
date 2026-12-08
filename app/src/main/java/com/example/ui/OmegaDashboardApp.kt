@@ -104,6 +104,9 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
     val reduced = LocalReducedRendering.current
+    val persona = uiState.settings.activePersona
+    val personaAccent = if (persona == com.example.cognitive.AssistantPersonaMode.FRIDAY)
+        OmegaColors.FridayGold else OmegaColors.SapphireCyan
     val tabState = rememberSaveableStateHolder()
     val haptic = LocalHapticFeedback.current
     val foregroundLive by viewModel.foregroundLiveState.collectAsState()
@@ -172,6 +175,16 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                     modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp, bottom = 4.dp),
                     color = OmegaColors.MutedSlate, fontSize = 11.sp, letterSpacing = 1.2.sp
                 )
+                Text(
+                    text = "${persona.displayName} • ${uiState.settings.assistantSelection.name} MODE",
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(personaAccent.copy(alpha = 0.10f))
+                        .border(1.dp, personaAccent.copy(alpha = 0.40f), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                    color = personaAccent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
             } else if (uiState.currentTab != JarvisTab.SETTINGS && uiState.currentTab != JarvisTab.AI_BRAIN) {
             // Compact Top Identity Header
             Row(
@@ -181,7 +194,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(painterResource(R.drawable.mic_ic_jarvis_helmet), contentDescription = null, tint = OmegaColors.NeonCyan, modifier = Modifier.size(36.dp))
+                Icon(painterResource(R.drawable.mic_ic_jarvis_helmet), contentDescription = null, tint = personaAccent, modifier = Modifier.size(36.dp))
                 Spacer(Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -193,7 +206,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                     )
                     Text(
                         text = "${uiState.settings.assistantSelection.name} MODE • V1000",
-                        color = OmegaColors.NeonCyan,
+                        color = personaAccent,
                         fontSize = 11.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -285,8 +298,8 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                 val pillOffset by animateDpAsState(cellWidth * selectedIndex,
                     animationSpec = tween(if (reduced) 0 else 240, easing = FastOutSlowInEasing), label = "Dock selection")
                 Box(Modifier.fillMaxSize().clip(RoundedCornerShape(36.dp))
-                    .background(Brush.linearGradient(listOf(Color(0x80121D22), Color(0x4D080A0D))))
-                    .border(1.2.dp, Color(0x4D5B8CFF), RoundedCornerShape(36.dp)))
+                    .background(Brush.linearGradient(listOf(Color(0xE0112338), Color(0xF0000000))))
+                    .border(1.2.dp, personaAccent.copy(alpha = 0.30f), RoundedCornerShape(36.dp)))
                 Canvas(Modifier.fillMaxWidth().height(24.dp).offset(y = (-12).dp)) {
                     val mid = size.width / 2f
                     val shoulder = 36.dp.toPx()
@@ -299,13 +312,13 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                         cubicTo(mid + shoulder, crest, mid + shoulder, baseline, mid + shoulder * 1.45f, baseline)
                         lineTo(size.width - 12.dp.toPx(), baseline)
                     }
-                    drawPath(path, OmegaColors.NeonBlue.copy(alpha = 0.22f), style = Stroke(4.5.dp.toPx()))
-                    drawPath(path, OmegaColors.NeonBlue.copy(alpha = 0.85f), style = Stroke(1.6.dp.toPx()))
+                    if (!reduced) drawPath(path, personaAccent.copy(alpha = 0.18f), style = Stroke(4.5.dp.toPx()))
+                    drawPath(path, personaAccent.copy(alpha = 0.85f), style = Stroke(1.6.dp.toPx()))
                 }
                 Box(Modifier.offset(x = pillOffset).width(cellWidth).height(58.dp)
                     .padding(horizontal = 4.dp, vertical = 3.dp).clip(RoundedCornerShape(24.dp))
-                    .background(Brush.linearGradient(listOf(Color(0x661B262B), Color(0x1A080A0D))))
-                    .border(1.2.dp, Color(0x4D5B8CFF), RoundedCornerShape(24.dp)))
+                    .background(Brush.linearGradient(listOf(personaAccent.copy(alpha = 0.18f), Color(0x66000000))))
+                    .border(1.2.dp, personaAccent.copy(alpha = 0.36f), RoundedCornerShape(24.dp)))
                 Row(Modifier.fillMaxWidth().padding(vertical = 3.dp).selectableGroup(),
                     horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                     listOf("Home", "Chat", "Mic", "Dashboard", "Settings").forEachIndexed { index, label ->
@@ -313,8 +326,8 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                                 Box(Modifier.offset(y = (-8).dp).size(56.dp).clip(RoundedCornerShape(28.dp))
                                     .background(Brush.linearGradient(if (micActive)
-                                        listOf(OmegaColors.NeonCyan, OmegaColors.NeonBlue)
-                                        else listOf(OmegaColors.NeonBlue, OmegaColors.VioletAccent)))
+                                        listOf(personaAccent, personaAccent.copy(alpha = 0.72f))
+                                        else listOf(personaAccent.copy(alpha = 0.85f), OmegaColors.SurfaceNavy)))
                                     .border(1.2.dp, OmegaColors.IceWhite.copy(alpha = 0.55f), RoundedCornerShape(28.dp))
                                     .combinedClickable(onClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -348,7 +361,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                                 if (index == 3) {
                                     Icon(Icons.Rounded.Dashboard, contentDescription = null,
-                                        tint = if (selected) OmegaColors.NeonCyan else OmegaColors.MutedSlate.copy(alpha = 0.75f),
+                                        tint = if (selected) personaAccent else OmegaColors.MutedSlate,
                                         modifier = Modifier.size(22.dp).graphicsLayer { scaleX = scale; scaleY = scale })
                                 } else {
                                     val icon = when (index) {
@@ -357,11 +370,11 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                                         else -> R.drawable.mic_ic_nav_settings
                                     }
                                     Icon(painterResource(icon), contentDescription = null,
-                                        tint = if (selected) OmegaColors.NeonCyan else OmegaColors.MutedSlate.copy(alpha = 0.75f),
+                                        tint = if (selected) personaAccent else OmegaColors.MutedSlate,
                                         modifier = Modifier.size(22.dp).graphicsLayer { scaleX = scale; scaleY = scale })
                                 }
                                 Spacer(Modifier.height(3.dp))
-                                Text(label, color = if (selected) OmegaColors.IceWhite else OmegaColors.MutedSlate.copy(alpha = 0.75f),
+                                Text(label, color = if (selected) OmegaColors.IceWhite else OmegaColors.MutedSlate,
                                     fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
                             }

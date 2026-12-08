@@ -38,9 +38,11 @@ import androidx.compose.ui.unit.dp
 
 /** V111 Liquid Sapphire palette. Frosted gradient surfaces, no expensive live blur. */
 object OmegaColors {
-    val DeepNavy = Color(0xFF080A0D)
-    val SurfaceNavy = Color(0xFF11191E)
-    val ElevatedNavy = Color(0xFF1B262B)
+    val DeepNavy = Color(0xFF000000)
+    val SurfaceNavy = Color(0xFF080F1C)
+    val ElevatedNavy = Color(0xFF112338)
+    val SapphireCyan = Color(0xFF00C8FF)
+    val FridayGold = Color(0xFFFFB454)
     val BorderBlue = Color(0xFF00E5FF)
 
     val NeonBlue = Color(0xFF00E5FF)
@@ -55,7 +57,7 @@ object OmegaColors {
 }
 
 private val LocalCosmicGlass = staticCompositionLocalOf { false }
-private val cosmicBackdrop = Brush.verticalGradient(listOf(Color(0xFF080A0D), Color(0xFF0B1115), Color(0xFF080A0D)))
+private val cosmicBackdrop = Brush.verticalGradient(listOf(Color.Black, Color(0xFF080F1C), Color.Black))
 private val cosmicBorder = Brush.linearGradient(listOf(Color(0x887ACDFF), Color(0x335B8CFF), Color(0x664275DE)))
 private val cosmicCard = Brush.linearGradient(listOf(Color(0xE0122025), Color(0xF0081115), Color(0xF0080A0D)))
 private val cosmicSelectedCard = Brush.linearGradient(listOf(Color(0xF0163038), Color(0xF00B2025), Color(0xF0080A0D)))
@@ -132,14 +134,16 @@ fun OmegaNavyBackdrop(
     cosmic: Boolean = false,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val reduced = com.example.ui.components.LocalReducedRendering.current
+    val backdrop = if (cosmic && !reduced) cosmicBackdrop else remember {
+        Brush.verticalGradient(listOf(Color.Black, Color.Black))
+    }
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                if (cosmic) cosmicBackdrop else Brush.verticalGradient(listOf(Color.Black, Color(0xFF080A0D), Color.Black))
-            )
+            .background(backdrop)
             .drawBehind {
-                if (cosmic && size.width > 0f && size.height > 0f) {
+                if (cosmic && !reduced && size.width > 0f && size.height > 0f) {
                     val cyanCenter = Offset(size.width * 0.12f, size.height * 0.16f)
                     val goldCenter = Offset(size.width * 0.90f, size.height * 0.83f)
                     drawRect(Brush.radialGradient(listOf(OmegaColors.NeonCyan.copy(alpha = 0.13f), Color.Transparent), cyanCenter, size.width * 0.85f))
