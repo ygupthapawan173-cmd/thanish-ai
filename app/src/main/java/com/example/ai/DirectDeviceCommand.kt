@@ -208,7 +208,8 @@ internal object DirectDeviceCommand {
     val liveHardwareTools = setOf("toggle_flashlight", "set_media_volume", "adjust_media_volume", "get_battery_status",
         "set_brightness", "adjust_brightness", "media_control", "set_volume_action", "set_brightness_action",
         "set_auto_rotation", "set_adaptive_brightness", "set_screen_timeout", "set_torch_strength", "get_torch_status",
-        "set_ring_volume", "set_alarm_volume", "get_audio_levels", "get_playback_status", "seek_media", "get_media_queue", "get_audio_output")
+        "set_ring_volume", "set_alarm_volume", "get_audio_levels", "get_playback_status", "seek_media", "get_media_queue", "get_audio_output",
+        "set_fixed_rotation", "vibrate_once", "get_vibrator_status")
     val liveForegroundTools = setOf("open_app", "set_alarm", "set_timer", "open_system_settings", "open_website",
         "browser_search", "youtube_search", "youtube_play", "youtube_fullscreen", "go_background", "navigate_device",
         "scroll_screen", "open_app_instance", "youtube_subscribe", "youtube_first_result", "youtube_like",
@@ -667,6 +668,18 @@ internal object DirectDeviceCommand {
         if (strength != null) return Action("set_torch_strength", strength.groupValues[1].toInt())
         if (core in setOf("torch brightness 100%", "flashlight brightness 100%", "set torch brightness to 100%", "టార్చ్ బ్రైట్నెస్ 100 శాతం పెట్టు"))
             return Action("set_torch_strength", 100)
+        // Bounded explicit hardware requests. No lock-screen expansion.
+        if (core in setOf("vibrator status", "vibration hardware status", "వైబ్రేషన్ స్టేటస్"))
+            return Action("get_vibrator_status")
+        val vibration = Regex("""^vibrate (?:for )?(100|200|300|500|1000) (?:ms|milliseconds?)$""").matchEntire(core)
+            ?: Regex("""^ఫోన్ (100|200|300|500|1000) మిల్లీసెకన్లు వైబ్రేట్ చేయి$""").matchEntire(core)
+        if (vibration != null) return Action("vibrate_once", vibration.groupValues[1].toInt())
+        when (core) {
+            "set screen rotation to portrait", "screen rotation portrait", "స్క్రీన్ పోర్ట్రెయిట్ మోడ్ పెట్టు" ->
+                return Action("set_fixed_rotation", "portrait")
+            "set screen rotation to landscape", "screen rotation landscape", "స్క్రీన్ ల్యాండ్‌స్కేప్ మోడ్ పెట్టు".replace("\u200C", "") ->
+                return Action("set_fixed_rotation", "landscape")
+        }
         // Exact display requests only; the locked-hardware allowlist is unchanged.
         when (core) {
             "auto rotate on", "auto rotation on", "enable auto rotation", "turn on auto rotate",

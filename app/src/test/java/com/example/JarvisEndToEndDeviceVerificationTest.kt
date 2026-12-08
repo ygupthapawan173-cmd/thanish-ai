@@ -51,6 +51,21 @@ class JarvisEndToEndDeviceVerificationTest {
         assertEquals("unverified", AgentExecutionPolicy.resultStatus("set_torch_strength", "Torch brightness request not verified."))
     }
 
+    @Test fun additionalNativeHardwareRoutesStayBounded() {
+        action("set screen rotation to portrait", "set_fixed_rotation", "portrait")
+        action("set screen rotation to landscape", "set_fixed_rotation", "landscape")
+        action("vibrate for 300 milliseconds", "vibrate_once", 300)
+        action("vibrator status", "get_vibrator_status", null)
+        assertNull(DirectDeviceCommand.parsePlan("vibrate for 9999 milliseconds"))
+        assertNull(DirectDeviceCommand.parsePlan("don't vibrate for 300 milliseconds"))
+        assertNull(DirectDeviceCommand.lockedHardwareAction("vibrate for 300 milliseconds"))
+        assertNull(DirectDeviceCommand.lockedHardwareAction("set screen rotation to landscape"))
+        assertEquals(300, LocalCommandRouter.arguments(requireNotNull(DirectDeviceCommand.parse("vibrate for 300 milliseconds"))).getInt("milliseconds"))
+        assertEquals("dispatched_unverified", AgentExecutionPolicy.resultStatus("vibrate_once", "Vibration requested: 300 ms; physical output not verified."))
+        assertEquals("dispatched_unverified", AgentExecutionPolicy.resultStatus("set_fixed_rotation", "Fixed rotation preference verified: portrait; actual screen orientation not verified."))
+        assertEquals("verified", AgentExecutionPolicy.resultStatus("get_vibrator_status", "Vibration hardware verified: available."))
+    }
+
     @Test fun nativeDisplayControlsUseExactUnlockedLocalCommands() {
         action("auto rotate on", "set_auto_rotation", true)
         action("auto rotation off", "set_auto_rotation", false)

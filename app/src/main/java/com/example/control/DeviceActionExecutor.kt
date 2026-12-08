@@ -395,6 +395,10 @@ class DeviceActionExecutor(
                     ?: "Invalid adaptive brightness argument."
                 "set_screen_timeout" -> (args.opt("seconds") as? Int)?.let { phoneControl.setScreenTimeout(it) }
                     ?: "Invalid screen timeout argument."
+                "set_fixed_rotation" -> phoneControl.setFixedRotation(args.optString("orientation"))
+                "vibrate_once" -> (args.opt("milliseconds") as? Int)?.let { phoneControl.vibrateOnce(it) }
+                    ?: "Invalid vibration duration."
+                "get_vibrator_status" -> phoneControl.vibratorStatus()
                 "set_brightness_action" -> phoneControl.setBrightnessAction(
                     args.optString("action"),
                     if (args.has("percentage")) args.optInt("percentage") else null)

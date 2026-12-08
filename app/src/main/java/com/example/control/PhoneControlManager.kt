@@ -637,6 +637,52 @@ class PhoneControlManager(private val context: Context) {
             "Screen timeout set to $seconds seconds; setting verified.")
     }
 
+    internal fun setFixedRotation(orientation: String): String {
+        val rotation = when (orientation) {
+            "portrait" -> android.view.Surface.ROTATION_0
+            "landscape" -> android.view.Surface.ROTATION_90
+            else -> return "Invalid fixed rotation."
+        }
+        return try {
+            if (Settings.System.getInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, -1) != 0)
+                "Turn off auto rotation first; no setting changed."
+            else writeVerifiedDisplaySetting(Settings.System.USER_ROTATION, rotation,
+                "Fixed rotation preference verified: $orientation; actual screen orientation not verified.")
+        } catch (_: Exception) {
+            "Display setting error: unavailable."
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun defaultVibrator(): android.os.Vibrator? =
+        if (android.os.Build.VERSION.SDK_INT >= 31)
+            context.getSystemService(android.os.VibratorManager::class.java)?.defaultVibrator
+        else context.getSystemService(android.os.Vibrator::class.java)
+
+    internal fun vibratorStatus(): String = try {
+        when (defaultVibrator()?.hasVibrator()) {
+            true -> "Vibration hardware verified: available."
+            false -> "Vibration hardware verified: absent."
+            null -> "Vibration hardware status unavailable."
+        }
+    } catch (_: Exception) { "Vibration hardware status unavailable." }
+
+    @Suppress("DEPRECATION")
+    internal fun vibrateOnce(milliseconds: Int): String {
+        if (milliseconds !in setOf(100, 200, 300, 500, 1000)) return "Invalid vibration duration."
+        if (!AgentHudBus.isAppInForeground.value ||
+            context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked != false)
+            return "Open and unlock JARVIS for vibration."
+        return try {
+            val vibrator = defaultVibrator() ?: return "Vibration hardware unavailable."
+            if (!vibrator.hasVibrator()) return "Vibration hardware unavailable."
+            if (android.os.Build.VERSION.SDK_INT >= 26)
+                vibrator.vibrate(android.os.VibrationEffect.createOneShot(milliseconds.toLong(), android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+            else vibrator.vibrate(milliseconds.toLong())
+            "Vibration requested: $milliseconds ms; physical output not verified."
+        } catch (_: Exception) { "Vibration error: unavailable." }
+    }
+
     fun adjustBrightness(direction: String): String {
         if (direction !in setOf("up","down")) return "Invalid brightness direction."
         if (!Settings.System.canWrite(context)) {
