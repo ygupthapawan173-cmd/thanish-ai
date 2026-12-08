@@ -34,6 +34,15 @@ object DeviceContextProvider {
         val query = PhoneHealthQuery.parse(raw) ?: return null
         val te = MasterAiBrain.detectResponseLanguage(raw, configuredLanguage) == "te-IN"
         if (query == PhoneHealthQuery.EMERGENCY_INFO) return PhoneHealthAdvice.emergencyInfo(te)
+        if (query == PhoneHealthQuery.MAINTENANCE) {
+            if (!privateReadAllowed || !maintenanceReadAllowed(context))
+                return if (te) "మెయింటెనెన్స్ రిపోర్ట్ కోసం ఫోన్ అన్‌లాక్ చేసి JARVIS తెరవండి."
+                else "Unlock and open JARVIS for the maintenance report."
+            val snapshot = captureMaintenance(context)
+            if (!maintenanceReadAllowed(context))
+                return if (te) "మెయింటెనెన్స్ రిపోర్ట్ అందుబాటులో లేదు." else "Maintenance report unavailable."
+            return PhoneHealthAdvice.maintenanceReport(snapshot, te)
+        }
         if (query == PhoneHealthQuery.PRIORITY_NOTIFICATIONS) {
             if (!privateReadAllowed) return if (te) "నోటిఫికేషన్ సమరీ కోసం ఫోన్ అన్‌లాక్ చేసి JARVIS తెరవండి." else "Unlock and open JARVIS for the notification summary."
             return com.example.control.NotificationInbox.prioritySummary(te)
@@ -46,6 +55,29 @@ object DeviceContextProvider {
         }
         return PhoneHealthAdvice.render(query, captureHealth(context, includeHardware = query == PhoneHealthQuery.HARDWARE,
             includeDiagnostics = query == PhoneHealthQuery.DIAGNOSTICS || query == PhoneHealthQuery.STORAGE), te)
+    }
+
+    private fun maintenanceReadAllowed(context: Context): Boolean =
+        com.example.control.AgentHudBus.isAppInForeground.value && runCatching {
+            context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked == false &&
+                context.getSystemService(android.os.PowerManager::class.java)?.isInteractive == true
+        }.getOrDefault(false)
+
+    /** Aggregate local evidence only; never return exception text, file contents or credentials. */
+    private fun captureMaintenance(context: Context): MaintenanceReading {
+        val recovery = com.example.security.CrashRecoveryHandler
+        val attempts = recovery.attempts.value
+        return MaintenanceReading(
+            recordedFailures = attempts.size,
+            recentHttpFailures = attempts.count { (it.httpStatus ?: 0) in 400..599 },
+            lastDiagnosticPresent = recovery.lastException.value != null,
+            writeSettingsGranted = runCatching { android.provider.Settings.System.canWrite(context) }.getOrNull(),
+            usageAccessGranted = usageAccessGranted(context),
+            accessibilityConnected = com.example.control.PanduAccessibilityService.instance != null,
+            batteryExempt = runCatching {
+                context.getSystemService(android.os.PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName)
+            }.getOrNull()
+        )
     }
 
     /** Special Android access; the owner must grant it in system settings. No polling. */
@@ -264,10 +296,11 @@ object DeviceContextProvider {
 
 /** Exact read-only commands, never a trigger for phone actions or persistent tracking. */
 internal enum class PhoneHealthQuery {
-    HEALTH, HEAT, NETWORK, BATTERY_SAVING, USAGE, PROCESS_USAGE, PRIORITY_NOTIFICATIONS, CHARGING, EMERGENCY_INFO, HARDWARE, STORAGE, DIAGNOSTICS;
+    HEALTH, HEAT, NETWORK, BATTERY_SAVING, USAGE, PROCESS_USAGE, PRIORITY_NOTIFICATIONS, CHARGING, EMERGENCY_INFO, HARDWARE, STORAGE, DIAGNOSTICS, MAINTENANCE;
 
     companion object {
         private val phrases = mapOf(
+            MAINTENANCE to setOf("maintenance report", "jarvis maintenance report", "jarvis error summary", "మెయింటెనెన్స్ రిపోర్ట్", "జార్విస్ ఎర్రర్ సమరీ"),
             STORAGE to setOf("storage status", "storage report", "internal storage status", "స్టోరేజ్ స్టేటస్", "స్టోరేజ్ ఎంత ఉంది"),
             DIAGNOSTICS to setOf("jarvis diagnostics", "device diagnostics", "system diagnostics", "జార్విస్ డయాగ్నస్టిక్స్", "సిస్టమ్ డయాగ్నస్టిక్స్"),
             HARDWARE to setOf("hardware status", "phone hardware status", "sensor status", "display status", "ఫోన్ హార్డ్‌వేర్ స్టేటస్", "సెన్సార్ స్టేటస్", "డిస్ప్లే స్టేటస్"),
@@ -315,6 +348,16 @@ data class PhoneHealthReading(
     val diagnostics: DiagnosticReading? = null
 )
 
+data class MaintenanceReading(
+    val recordedFailures: Int? = null,
+    val recentHttpFailures: Int? = null,
+    val lastDiagnosticPresent: Boolean? = null,
+    val writeSettingsGranted: Boolean? = null,
+    val usageAccessGranted: Boolean? = null,
+    val accessibilityConnected: Boolean? = null,
+    val batteryExempt: Boolean? = null
+)
+
 data class DiagnosticReading(
     val elapsedCpuMs: Long? = null,
     val processPssKb: Int? = null,
@@ -341,6 +384,26 @@ data class HardwareStatusReading(
 
 /** Pure formatter; unknown readings are not zero, 100%, or fabricated health scores. */
 internal object PhoneHealthAdvice {
+    internal fun maintenanceReport(m: MaintenanceReading, te: Boolean): String {
+        fun label(en: String, telugu: String) = if (te) telugu else en
+        val unknown = label("Unknown", "తెలియదు")
+        fun flag(value: Boolean?) = when (value) {
+            true -> label("Yes", "అవును")
+            false -> label("No", "కాదు")
+            null -> unknown
+        }
+        fun count(value: Int?) = value?.takeIf { it in 0..64 }?.toString() ?: unknown
+        return label("Retained in-memory failure records", "మెమరీలో ఉన్న ఎర్రర్ రికార్డులు") + ": " + count(m.recordedFailures) + ". " +
+            label("HTTP 4xx/5xx records in that window", "ఆ రికార్డుల్లో HTTP ఎర్రర్లు") + ": " + count(m.recentHttpFailures) + ". " +
+            label("Latest diagnostic record present", "చివరి డయాగ్నస్టిక్ రికార్డు ఉంది") + ": " + flag(m.lastDiagnosticPresent) + ". " +
+            label("Modify system settings access", "సిస్టమ్ సెట్టింగ్స్ మార్చే అనుమతి") + ": " + flag(m.writeSettingsGranted) + ". " +
+            label("Usage Access", "యూసేజ్ అనుమతి") + ": " + flag(m.usageAccessGranted) + ". " +
+            label("Accessibility service instance present", "యాక్సెసిబిలిటీ సర్వీస్ ఇన్‌స్టాన్స్ ఉంది") + ": " + flag(m.accessibilityConnected) + ". " +
+            label("Battery optimization exemption", "బ్యాటరీ ఆప్టిమైజేషన్ మినహాయింపు") + ": " + flag(m.batteryExempt) + ". " +
+            label("These are bounded local records, not a lifetime crash count or proof of service health. No settings changed.",
+                "ఇవి పరిమిత స్థానిక రికార్డులు మాత్రమే. మొత్తం క్రాష్ లెక్క లేదా సర్వీస్ హెల్త్ నిర్ధారణ కాదు. సెట్టింగ్స్ మార్చలేదు.")
+    }
+
     internal fun usageReport(rows: List<Pair<String, Long>>, te: Boolean): String {
         val valid = rows.filter { it.first.isNotBlank() && it.second in 1L..86_400_000L }
             .sortedByDescending { it.second }.take(5)
@@ -379,6 +442,7 @@ internal object PhoneHealthAdvice {
             else -> label("Android reports a validated network; speed is not measured.", "Android validated network చూపిస్తోంది; speed కొలవలేదు.")
         }
         return when (query) {
+            PhoneHealthQuery.MAINTENANCE -> maintenanceReport(MaintenanceReading(), te)
             PhoneHealthQuery.STORAGE -> {
                 val total = h.storageTotalMb?.takeIf { it > 0L }
                 val free = h.storageAvailableMb?.takeIf { it >= 0L && (total == null || it <= total) }

@@ -737,6 +737,24 @@ class V110MasterIntelligenceTest {
             WebResearchClient.marketExcerptScore("gold price today", "Gold market news"))
     }
 
+    @Test fun maintenanceSummaryUsesBoundedEvidenceWithoutExposingLogs() {
+        val q = com.example.ai.PhoneHealthQuery.Companion
+        assertEquals(com.example.ai.PhoneHealthQuery.MAINTENANCE, q.parse("maintenance report"))
+        assertEquals(com.example.ai.PhoneHealthQuery.MAINTENANCE, q.parse("Hey Friday, jarvis error summary"))
+        assertEquals(com.example.ai.PhoneHealthQuery.MAINTENANCE, q.parse("మెయింటెనెన్స్ రిపోర్ట్"))
+        assertNull(q.parse("maintenance report and delete files"))
+        assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("maintenance report"))
+        val report = com.example.ai.PhoneHealthAdvice.maintenanceReport(com.example.ai.MaintenanceReading(
+            recordedFailures = 4, recentHttpFailures = 2, writeSettingsGranted = false,
+            accessibilityConnected = true), false)
+        assertTrue(report.contains("Retained in-memory failure records: 4"))
+        assertTrue(report.contains("HTTP 4xx/5xx records in that window: 2"))
+        assertTrue(report.contains("Modify system settings access: No"))
+        assertTrue(report.contains("Usage Access: Unknown"))
+        assertTrue(report.contains("not a lifetime crash count"))
+        assertTrue(report.contains("No settings changed"))
+    }
+
     @Test fun sectionFiveStorageAndDiagnosticReportsAreLocalAndTruthful() {
         val q = com.example.ai.PhoneHealthQuery.Companion
         val advice = com.example.ai.PhoneHealthAdvice
