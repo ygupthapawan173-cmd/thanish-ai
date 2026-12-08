@@ -405,6 +405,10 @@ class DeviceActionExecutor(
                     ?: "Invalid audio level."
                 "get_audio_levels" -> phoneControl.audioLevels()
                 "get_playback_status" -> phoneControl.playbackStatus()
+                "seek_media" -> (args.opt("seconds") as? Int)?.let { phoneControl.seekMedia(it) }
+                    ?: "Invalid media position."
+                "get_media_queue" -> phoneControl.mediaQueueStatus()
+                "get_audio_output" -> phoneControl.audioOutputStatus()
                 "open_website" -> phoneControl.openWebsites(args.optJSONArray("urls"))
                 "browser_search" -> phoneControl.openBrowserSearch(args.optString("query"))
                 "youtube_search" -> phoneControl.openYouTubeSearch(args.optString("query"))

@@ -112,6 +112,9 @@ object AgentExecutionPolicy {
             "set_ring_volume" -> if (Regex("audio level verified: ring (?:100|[0-9]{1,2})%[.]").matches(m)) "verified" else "unverified"
             "set_alarm_volume" -> if (Regex("audio level verified: alarm (?:100|[0-9]{1,2})%[.]").matches(m)) "verified" else "unverified"
             "get_audio_levels" -> if (m.startsWith("audio levels verified: ")) "verified" else "unverified"
+            "seek_media" -> if (Regex("media seek verified: [0-9]{1,5} seconds[.]").matches(m)) "verified" else "unverified"
+            "get_media_queue" -> if (Regex("media queue verified: [0-9]+ items[.]").matches(m)) "verified" else "unverified"
+            "get_audio_output" -> "unverified"
             "get_playback_status" -> if (m in setOf("playback status verified: playing.", "playback status verified: paused.", "playback status verified: stopped.", "playback status verified: buffering.")) "verified" else "unverified"
             "set_brightness", "adjust_brightness", "set_brightness_action" -> if (m.startsWith("screen brightness set to ")) "verified" else "unverified"
             "whatsapp_draft" -> when {

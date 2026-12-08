@@ -208,7 +208,7 @@ internal object DirectDeviceCommand {
     val liveHardwareTools = setOf("toggle_flashlight", "set_media_volume", "adjust_media_volume", "get_battery_status",
         "set_brightness", "adjust_brightness", "media_control", "set_volume_action", "set_brightness_action",
         "set_auto_rotation", "set_adaptive_brightness", "set_screen_timeout", "set_torch_strength", "get_torch_status",
-        "set_ring_volume", "set_alarm_volume", "get_audio_levels", "get_playback_status")
+        "set_ring_volume", "set_alarm_volume", "get_audio_levels", "get_playback_status", "seek_media", "get_media_queue", "get_audio_output")
     val liveForegroundTools = setOf("open_app", "set_alarm", "set_timer", "open_system_settings", "open_website",
         "browser_search", "youtube_search", "youtube_play", "youtube_fullscreen", "go_background", "navigate_device",
         "scroll_screen", "open_app_instance", "youtube_subscribe", "youtube_first_result", "youtube_like",
@@ -627,6 +627,14 @@ internal object DirectDeviceCommand {
             .replace(Regex("^(?:(?:can|could|would) you |please |just )+"), "")
             .removeSuffix(" please").trim()
         if (!SmartActionPolicy.permits(core)) return null
+        // Bounded media-session operations, no inferred track selection or private metadata.
+        if (core in setOf("media queue status", "playback queue status", "మీడియా క్యూ స్టేటస్"))
+            return Action("get_media_queue")
+        if (core in setOf("audio output status", "media output status", "ఆడియో అవుట్‌పుట్ స్టేటస్".replace("\u200C", "").replace("\u200D", "")))
+            return Action("get_audio_output")
+        val seek = Regex("""^seek media to (\d{1,5}) seconds?$""").matchEntire(core)
+            ?: Regex("""^మీడియా (\d{1,5}) సెకన్లకు జరుపు$""").matchEntire(core)
+        if (seek != null) return seek.groupValues[1].toIntOrNull()?.takeIf { it in 0..86400 }?.let { Action("seek_media", it) }
         // Separate explicit ring/alarm requests from ordinary media volume.
         if (core in setOf("audio levels", "volume levels", "వాల్యూమ్ స్థాయిలు చెప్పు"))
             return Action("get_audio_levels")

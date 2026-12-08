@@ -772,6 +772,82 @@ class PhoneControlManager(private val context: Context) {
         return "Playback status verified: $description."
     }
 
+    /** Read queue count only, never track titles or metadata from unrelated apps. */
+    internal fun mediaQueueStatus(): String {
+        val controller = readableMediaSessions().singleOrNull()
+            ?: return "Media queue unavailable or multiple sessions active."
+        val count = runCatching { controller.queue?.size }.getOrNull()
+            ?: return "Media queue unavailable."
+        return "Media queue verified: $count items."
+    }
+
+    /** Connected output devices are not proof of the current active route. */
+    internal fun audioOutputStatus(): String = try {
+        val manager = context.getSystemService(AudioManager::class.java)
+        if (manager == null) "Audio output unavailable."
+        else {
+            val devices = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            val types = devices.mapNotNull { device ->
+                when (device.type) {
+                    android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "speaker"
+                    android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "earpiece"
+                    android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                    android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET -> "wired headset"
+                    android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                    android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "Bluetooth"
+                    android.media.AudioDeviceInfo.TYPE_USB_DEVICE,
+                    android.media.AudioDeviceInfo.TYPE_USB_HEADSET -> "USB audio"
+                    else -> null
+                }
+            }.distinct()
+            if (types.isEmpty()) "Audio output unavailable."
+            else "Available audio outputs: ${types.joinToString()}; active route not verified."
+        }
+    } catch (e: Exception) { "Audio output unavailable." }
+
+    /** A single explicit absolute seek on a unique session that advertises seek support. */
+    internal suspend fun seekMedia(seconds: Int): String {
+        if (seconds !in 0..86400) return "Invalid media position."
+        val controller = readableMediaSessions().singleOrNull()
+            ?: return "Media seek unavailable or multiple sessions active."
+        val before = runCatching { controller.playbackState }.getOrNull() ?: return "Media seek unavailable."
+        val duration = runCatching { controller.metadata?.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION) }.getOrNull()
+            ?: return "Media duration unavailable."
+        val target = seconds * 1000L
+        if (duration <= 0L || target > duration) return "Invalid media position for this track."
+        if ((before.actions and android.media.session.PlaybackState.ACTION_SEEK_TO) == 0L)
+            return "Media seek unsupported by this session."
+        val token = controller.sessionToken
+        val trackId = runCatching { controller.metadata?.getString(android.media.MediaMetadata.METADATA_KEY_MEDIA_ID) }.getOrNull()
+        return try {
+            kotlin.coroutines.coroutineContext.ensureActive()
+            if (context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked != false)
+                return "Device locked; action blocked."
+            val current = readableMediaSessions().singleOrNull()
+                ?: return "Media session changed; seek not dispatched."
+            if (current.sessionToken != token) return "Media session changed; seek not dispatched."
+            current.transportControls.seekTo(target)
+            val requested = "Media seek requested; position not verified."
+            // Without a stable media ID, a new track cannot be distinguished reliably.
+            if (trackId.isNullOrBlank()) return requested
+            val verified = withTimeoutOrNull(1200L) {
+                repeat(12) {
+                    val observed = readableMediaSessions().singleOrNull()?.takeIf { it.sessionToken == token }
+                    val id = observed?.metadata?.getString(android.media.MediaMetadata.METADATA_KEY_MEDIA_ID)
+                    val state = observed?.playbackState
+                    if (id != trackId) return@withTimeoutOrNull false
+                    if (state != null && state.lastPositionUpdateTime > before.lastPositionUpdateTime &&
+                        state.position >= 0L && kotlin.math.abs(state.position - target) <= 1000L)
+                        return@withTimeoutOrNull true
+                    kotlinx.coroutines.delay(100L)
+                }
+                false
+            } == true
+            if (verified) "Media seek verified: $seconds seconds." else requested
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { "Media seek error: unavailable." }
+    }
+
     /** ELITE CAM set_volume(action=increase|decrease|set, percentage). */
     fun setVolumeAction(action: String, percentage: Int?): String = when (action.lowercase(Locale.ROOT)) {
         "set" -> if (percentage != null && percentage in 0..100) setMediaVolume(percentage)

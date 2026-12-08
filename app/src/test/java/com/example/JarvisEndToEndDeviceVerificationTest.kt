@@ -143,6 +143,22 @@ class JarvisEndToEndDeviceVerificationTest {
         action("వైఫై సెట్టింగ్స్ ఓపెన్ చెయ్", "open_system_settings", "wifi")
         action("bluetooth settings open chey", "open_system_settings", "bluetooth")
     }
+    @Test fun sectionFourMediaSessionActionsRemainBounded() {
+        action("seek media to 60 seconds", "seek_media", 60)
+        action("మీడియా ౩౦ సెకన్లకు జరుపు", "seek_media", 30)
+        action("media queue status", "get_media_queue", null)
+        action("audio output status", "get_audio_output", null)
+        assertNull(DirectDeviceCommand.parsePlan("seek media to 99999 seconds"))
+        assertNull(DirectDeviceCommand.parsePlan("don't seek media to 60 seconds"))
+        assertNull(DirectDeviceCommand.lockedHardwareAction("seek media to 60 seconds"))
+        assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("seek media to 60 seconds"))
+        assertEquals(60, LocalCommandRouter.arguments(requireNotNull(DirectDeviceCommand.parse("seek media to 60 seconds"))).getInt("seconds"))
+        assertEquals("verified", AgentExecutionPolicy.resultStatus("seek_media", "Media seek verified: 60 seconds."))
+        assertEquals("unverified", AgentExecutionPolicy.resultStatus("seek_media", "Media seek requested; position not verified."))
+        assertEquals("verified", AgentExecutionPolicy.resultStatus("get_media_queue", "Media queue verified: 3 items."))
+        assertEquals("unverified", AgentExecutionPolicy.resultStatus("get_audio_output", "Available audio outputs: speaker; active route not verified."))
+    }
+
     @Test fun sectionFourAudioControlsAreExplicitAndVerified() {
         action("set ring volume to 50%", "set_ring_volume", 50)
         action("set alarm volume to 80%", "set_alarm_volume", 80)
