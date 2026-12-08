@@ -149,8 +149,17 @@ class CodingProviderNetworkTest {
         assertTrue(com.example.ai.SelfUpgradeManager.isSourceReviewRequest("read your own source code"))
         assertTrue(com.example.ai.SelfUpgradeManager.isSourceReviewRequest("Read your source code."))
         assertTrue(com.example.ai.SelfUpgradeManager.isDiagnosticReview("Detect bugs in your code."))
-        assertNull(CodingRequestPolicy.selfCodingAction("Detect bugs in your code."))
-        assertFalse(com.example.ai.SelfUpgradeManager.isSourceReviewRequest("Do not detect bugs in your code."))
+        // Bug detection now dispatches only an explicit read-only source review.
+        val detection = "Detect bugs in your code."
+        assertEquals(CodingRequestPolicy.SelfCodingAction.SUBMIT, CodingRequestPolicy.selfCodingAction(detection))
+        assertEquals(com.example.autonomous.CodingDispatchPolicy.REPOSITORY_OVERVIEW,
+            CodingRequestPolicy.sourceAnalysisTarget(detection))
+        assertNull(CodingRequestPolicy.featureProposalRequest(detection))
+        assertFalse(CodingRequestPolicy.codeDraftAllowed(detection))
+        val negatedDetection = "Do not detect bugs in your code."
+        assertFalse(com.example.ai.SelfUpgradeManager.isSourceReviewRequest(negatedDetection))
+        assertNull(CodingRequestPolicy.sourceAnalysisTarget(negatedDetection))
+        assertNull(CodingRequestPolicy.selfCodingAction(negatedDetection))
         assertNull(CodingRequestPolicy.selfCodingAction("నీ కోడ్ ని నువ్వే చూసుకో"))
         assertFalse(com.example.ai.SelfUpgradeManager.isSourceReviewRequest("నీ కోడ్ చదవద్దు"))
         assertEquals(CodingRequestPolicy.SelfCodingAction.SUBMIT, CodingRequestPolicy.selfCodingAction("AI review your code"))
