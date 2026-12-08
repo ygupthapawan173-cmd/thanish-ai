@@ -358,7 +358,7 @@ fun DashboardTabScreen(uiState: PanduUiState, viewModel: PanduViewModel, onOpenC
             }
         }
         item { DeviceQuickControls(uiState, viewModel, onOpenCamera) }
-        item { DeviceHealthCard(uiState, viewModel::refreshSystemMetrics) }
+        item { DeviceHealthCard(uiState, viewModel::refreshSystemMetrics, viewModel::openUsageAccessSettings) }
         item { PerformanceAnalyticsCard(core, uiState.telemetry) }
         item { CoreDirectoryRow("Evolution progress", codingPhaseText(receipt)) { viewModel.openSettingsPage(6) } }
         item { CoreDirectoryRow("Coding provider status", "Local credential checks • runner status separate") { viewModel.openSettingsPage(0) } }
@@ -391,7 +391,7 @@ internal fun measuredLatencyLabel(sample: com.example.ai.MeasuredLatencyDistribu
 }
 
 @Composable
-private fun DeviceHealthCard(uiState: PanduUiState, onRefresh: () -> Unit) {
+private fun DeviceHealthCard(uiState: PanduUiState, onRefresh: () -> Unit, onUsageAccess: () -> Unit) {
     val h = uiState.phoneHealth
     val unknown = "Unknown"
     val battery = h?.batteryPercent?.let { "$it%" } ?: unknown
@@ -415,6 +415,8 @@ private fun DeviceHealthCard(uiState: PanduUiState, onRefresh: () -> Unit) {
             (h?.batteryTemperatureC ?: 0.0) >= 45.0) OmegaColors.AmberWarn else OmegaColors.IceWhite, fontSize = 12.sp)
         Text("Network: " + (h?.network ?: unknown), color = OmegaColors.IceWhite, fontSize = 12.sp)
         Text("Last local sample: $time · battery capacity health not measured", color = OmegaColors.MutedSlate, fontSize = 10.sp)
+        Text("App usage access: " + if (uiState.usageAccessGranted) "Granted — say app usage report" else "Optional · not granted", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+        androidx.compose.material3.TextButton(onClick = onUsageAccess) { Text("Manage Usage Access") }
     }
 }
 

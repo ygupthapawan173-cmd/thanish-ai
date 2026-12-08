@@ -149,6 +149,7 @@ data class PanduUiState(
     val accessibilityConnected: Boolean = false,
     val notificationAccessGranted: Boolean = false,
     val notificationListenerConnected: Boolean = false,
+    val usageAccessGranted: Boolean = false,
     val unreadNotifCount: Int = 0,
     val pendingNotifReply: PendingNotificationReply? = null,
     val routines: List<VoiceRoutine> = emptyList(),
@@ -1270,11 +1271,24 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Device Control, Notifications, Vision, Scheduled Automation ----
     fun launchAppByName(name: String) {
-        _uiState.update { it.copy(statusBanner = actionExecutor.phoneControl.openAppByName(name)) }
+        if (!manualControlAllowed()) return
+        viewModelScope.launch(engineHandler) {
+            if (!manualControlAllowed()) return@launch
+            val result = actionExecutor.phoneControl.openAppVerified(name)
+            _uiState.update { it.copy(statusBanner = result) }
+        }
+    }
+
+    private fun manualControlAllowed(): Boolean {
+        val allowed = AgentHudBus.isAppInForeground.value && actionExecutor.foregroundActionAllowed()
+        if (!allowed) _uiState.update { it.copy(statusBanner = "Unlock and open JARVIS for this action.") }
+        return allowed
     }
 
     fun toggleFlashlight(enable: Boolean) {
+        if (!manualControlAllowed()) return
         viewModelScope.launch(engineHandler) {
+            if (!manualControlAllowed()) return@launch
             val msg = actionExecutor.phoneControl.setFlashlightVerified(enable)
             val verified = com.example.ai.AgentExecutionPolicy.resultStatus("toggle_flashlight", msg) == "verified"
             _uiState.update { it.copy(flashlightOn = if (verified) enable else it.flashlightOn, statusBanner = msg) }
@@ -1282,19 +1296,23 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setMediaVolume(percent: Int) {
+        if (!manualControlAllowed()) return
         val msg = actionExecutor.phoneControl.setMediaVolume(percent)
         _uiState.update { it.copy(mediaVolumePercent = actionExecutor.phoneControl.getMediaVolumePercent(), statusBanner = msg) }
     }
 
     fun dialContact(target: String) {
+        if (!manualControlAllowed()) return
         _uiState.update { it.copy(statusBanner = actionExecutor.phoneControl.dialForConfirmation(target)) }
     }
 
     fun openSmsDraft(target: String, message: String) {
+        if (!manualControlAllowed()) return
         _uiState.update { it.copy(statusBanner = actionExecutor.phoneControl.sendSmsDraft(target, message)) }
     }
 
     fun openSystemSettingsSection(section: String) {
+        if (!manualControlAllowed()) return
         actionExecutor.phoneControl.openSystemSetting(section)
     }
 
@@ -1341,6 +1359,13 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         @Suppress("DEPRECATION")
         val request = runCatching { activity.startActivityForResult(roles.createRequestRoleIntent(android.app.role.RoleManager.ROLE_CALL_SCREENING), 1943) }
         request.onFailure { _uiState.update { it.copy(statusBanner = "Open Android default apps to select call screening.") } }
+    }
+
+    fun openUsageAccessSettings() {
+        if (!manualControlAllowed()) return
+        runCatching {
+            appContext.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure { _uiState.update { it.copy(statusBanner = "Usage Access settings unavailable on this device.") } }
     }
 
     fun openNotificationListenerSettings() {
@@ -1824,6 +1849,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                 internetValidated = validated,
                 networkLabel = netType,
                 notificationAccessGranted = notifListenerEnabled,
+                usageAccessGranted = com.example.ai.DeviceContextProvider.usageAccessGranted(appContext),
                 routines = routines,
                 auditLogs = logs,
                 batteryOptIgnored = pm?.isIgnoringBatteryOptimizations(appContext.packageName) == true,

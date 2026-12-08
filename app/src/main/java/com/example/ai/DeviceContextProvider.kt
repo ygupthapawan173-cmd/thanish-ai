@@ -38,7 +38,61 @@ object DeviceContextProvider {
             if (!privateReadAllowed) return if (te) "నోటిఫికేషన్ సమరీ కోసం ఫోన్ అన్‌లాక్ చేసి JARVIS తెరవండి." else "Unlock and open JARVIS for the notification summary."
             return com.example.control.NotificationInbox.prioritySummary(te)
         }
+        if (query == PhoneHealthQuery.USAGE) {
+            if (!privateReadAllowed || !usageReadAllowed(context))
+                return if (te) "యాప్ యూసేజ్ కోసం ఫోన్ అన్‌లాక్ చేసి JARVIS తెరిచి Usage Access అనుమతించండి."
+                else "Unlock and open JARVIS and enable Usage Access for the local app-usage report."
+            return readUsageReport(context, te)
+        }
         return PhoneHealthAdvice.render(query, captureHealth(context), te)
+    }
+
+    /** Special Android access; the owner must grant it in system settings. No polling. */
+    internal fun usageAccessGranted(context: Context): Boolean = runCatching {
+        val ops = context.getSystemService(android.app.AppOpsManager::class.java) ?: return@runCatching false
+        @Suppress("DEPRECATION")
+        val mode = ops.checkOpNoThrow(android.app.AppOpsManager.OPSTR_GET_USAGE_STATS,
+            android.os.Process.myUid(), context.packageName)
+        mode == android.app.AppOpsManager.MODE_ALLOWED
+    }.getOrDefault(false)
+
+    private fun usageReadAllowed(context: Context): Boolean =
+        usageAccessGranted(context) && com.example.control.AgentHudBus.isAppInForeground.value &&
+            runCatching { context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked == false &&
+                context.getSystemService(android.os.PowerManager::class.java)?.isInteractive == true }.getOrDefault(false)
+
+    /** Query on explicit request only. Do not persist or upload package names or usage records. */
+    private fun readUsageReport(context: Context, te: Boolean): String {
+        val unavailable = if (te) "Android యాప్ యూసేజ్ వివరాలు అందుబాటులో లేవు." else "Android app-usage data unavailable."
+        if (!usageReadAllowed(context)) return unavailable
+        val now = System.currentTimeMillis()
+        val start = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault())
+            .toLocalDate().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        if (now <= start) return unavailable
+        val rows = runCatching {
+            val service = context.getSystemService(android.app.usage.UsageStatsManager::class.java)
+                ?: return@runCatching emptyList<android.app.usage.UsageStats>()
+            service.queryUsageStats(android.app.usage.UsageStatsManager.INTERVAL_DAILY, start, now).orEmpty()
+        }.getOrDefault(emptyList())
+        if (!usageReadAllowed(context)) return unavailable
+        // Daily buckets may extend beyond the requested time range. Do not describe as exact screen time.
+        val eligible = rows.asSequence().filter { it.packageName.isNotBlank() &&
+            it.firstTimeStamp >= start && it.firstTimeStamp <= now &&
+            it.lastTimeStamp in it.firstTimeStamp..now &&
+            it.totalTimeInForeground in 1L..(now - start) }
+            .groupBy { it.packageName }.values.mapNotNull { group -> group.maxByOrNull { it.lastTimeStamp } }
+        val top = eligible.sortedByDescending { it.totalTimeInForeground }.take(5).mapNotNull { row ->
+            if (!usageReadAllowed(context)) return unavailable
+            val pm = context.packageManager
+            val name = runCatching {
+                if (pm.getLaunchIntentForPackage(row.packageName) == null) null
+                else pm.getApplicationLabel(pm.getApplicationInfo(row.packageName, 0)).toString()
+                    .filterNot { it.isISOControl() }.take(60).takeIf { it.isNotBlank() }
+            }.getOrNull() ?: return@mapNotNull null
+            name to row.totalTimeInForeground
+        }
+        if (!usageReadAllowed(context) || top.isEmpty()) return unavailable
+        return PhoneHealthAdvice.usageReport(top, te)
     }
 
     internal fun captureHealth(context: Context): PhoneHealthReading {
@@ -144,7 +198,7 @@ object DeviceContextProvider {
 
 /** Exact read-only commands, never a trigger for phone actions or persistent tracking. */
 internal enum class PhoneHealthQuery {
-    HEALTH, HEAT, NETWORK, BATTERY_SAVING, USAGE, PRIORITY_NOTIFICATIONS, CHARGING, EMERGENCY_INFO;
+    HEALTH, HEAT, NETWORK, BATTERY_SAVING, USAGE, PROCESS_USAGE, PRIORITY_NOTIFICATIONS, CHARGING, EMERGENCY_INFO;
 
     companion object {
         private val phrases = mapOf(
@@ -152,7 +206,8 @@ internal enum class PhoneHealthQuery {
             HEAT to setOf("phone temperature", "phone overheating", "is my phone overheating", "check phone temperature", "ఫోన్ వేడిగా ఉందా", "ఫోన్ టెంపరేచర్ చెప్పు"),
             NETWORK to setOf("network health", "network advisory", "check internet connection", "network status", "నెట్‌వర్క్ స్టేటస్", "ఇంటర్నెట్ కనెక్షన్ చెక్ చేయి"),
             BATTERY_SAVING to setOf("battery optimization", "battery saving advice", "how to save battery", "battery optimization advice", "బ్యాటరీ ఎలా ఆదా చేయాలి", "బ్యాటరీ సేవింగ్ టిప్స్"),
-            USAGE to setOf("app usage", "app usage report", "jarvis usage", "jarvis process usage", "యాప్ యూసేజ్", "జార్విస్ యూసేజ్"),
+            USAGE to setOf("app usage", "app usage report", "today app usage", "యాప్ యూసేజ్", "యాప్ యూసేజ్ చెప్పు"),
+            PROCESS_USAGE to setOf("jarvis usage", "jarvis process usage", "జార్విస్ యూసేజ్"),
             PRIORITY_NOTIFICATIONS to setOf("notification priority", "priority notifications", "important notifications count", "ముఖ్యమైన నోటిఫికేషన్లు", "నోటిఫికేషన్ ప్రాధాన్యత"),
             CHARGING to setOf("charging advice", "charging assistant", "check charging health", "charging status", "ఛార్జింగ్ స్టేటస్", "ఛార్జింగ్ సలహా"),
             EMERGENCY_INFO to setOf("offline emergency info", "emergency numbers india", "india emergency number", "emergency information india", "అత్యవసర సమాచారం", "భారతదేశ అత్యవసర నంబర్")
@@ -187,6 +242,18 @@ data class PhoneHealthReading(
 
 /** Pure formatter; unknown readings are not zero, 100%, or fabricated health scores. */
 internal object PhoneHealthAdvice {
+    internal fun usageReport(rows: List<Pair<String, Long>>, te: Boolean): String {
+        val valid = rows.filter { it.first.isNotBlank() && it.second in 1L..86_400_000L }
+            .sortedByDescending { it.second }.take(5)
+        if (valid.isEmpty()) return if (te) "యూసేజ్ వివరాలు అందుబాటులో లేవు." else "Usage data unavailable."
+        val title = if (te) "నేటి Android foreground app usage అంచనా (screen time కాదు):" else "Today's Android foreground app usage estimates (not exact screen time):"
+        return title + "\n" + valid.joinToString("\n") { (name, ms) ->
+            val clean = name.filterNot { it.isISOControl() }.take(60)
+            val duration = if (ms < 60_000) (if (te) "ఒక నిమిషం కంటే తక్కువ" else "under 1 minute")
+                else (ms / 60_000L).toString() + if (te) " నిమిషాలు" else " min"
+            "$clean: $duration"
+        }
+    }
     fun emergencyInfo(te: Boolean): String = if (te)
         "భారతదేశంలో అత్యవసర సహాయం కోసం 112కు ఫోన్ చేయండి. ప్రమాదం ఉంటే సురక్షిత ప్రదేశానికి వెళ్లి మీ స్థానం సహాయకులకు చెప్పండి. ఇది offline సమాచారం మాత్రమే; కాల్ ప్రారంభించలేదు."
     else "In India, call 112 for emergency assistance. Move to safety if possible and tell responders your location. This is offline information only; no call was placed."
@@ -227,7 +294,7 @@ internal object PhoneHealthAdvice {
                 label("Reduce screen brightness and unnecessary background activity; review Android Battery settings. Keep JARVIS microphone service enabled if you need wake commands. No settings changed.", "Screen brightness, అనవసర background activity తగ్గించండి; Android Battery settings చూడండి. Wake commands కావాలంటే JARVIS microphone service కొనసాగించండి. సెట్టింగ్స్ మార్చలేదు.")
             PhoneHealthQuery.CHARGING -> "$pct ($charge). " + label("Battery temperature", "బ్యాటరీ ఉష్ణోగ్రత") + ": $temp. $heat " +
                 label("Use a compatible charger and avoid covering the phone. Battery capacity health and time to full are not measured.", "సరిపోయే charger వాడండి; ఫోన్‌ను కప్పవద్దు. Battery capacity health, పూర్తి ఛార్జింగ్ సమయం కొలవలేదు.")
-            PhoneHealthQuery.USAGE -> label("JARVIS process uptime", "JARVIS process uptime") + ": " +
+            PhoneHealthQuery.USAGE, PhoneHealthQuery.PROCESS_USAGE -> label("JARVIS process uptime", "JARVIS process uptime") + ": " +
                 (h.jarvisProcessMinutes?.let { "$it " + label("minutes", "నిమిషాలు") } ?: unknown) + ". " +
                 label("This is process lifetime, not screen time. Other apps' usage is unavailable without Android Usage Access.", "ఇది process నడిచిన సమయం; screen time కాదు. ఇతర apps usage కోసం Android Usage Access అవసరం.")
             PhoneHealthQuery.EMERGENCY_INFO -> emergencyInfo(te)

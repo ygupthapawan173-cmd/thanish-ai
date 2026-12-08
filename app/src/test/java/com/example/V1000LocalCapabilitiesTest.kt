@@ -9,11 +9,11 @@ class V1000LocalCapabilitiesTest {
         assertEquals(10, manifest.modules.size)
         assertEquals(JarvisCapabilityManifest.Status.IMPLEMENTED, manifest.modules.flatMap { it.capabilities }.single { it.name == "Offline QR/barcode decoding" }.status)
         assertFalse(manifest.modules.flatMap { it.capabilities }.any { it.name.contains("Sarvam", ignoreCase = true) })
-        assertEquals(listOf(12, 12, 11, 11, 10, 11, 13, 11, 14, 10), manifest.modules.map { it.capabilities.size })
+        assertEquals(listOf(12, 12, 11, 11, 10, 11, 13, 11, 14, 11), manifest.modules.map { it.capabilities.size })
         val all = manifest.modules.flatMap { it.capabilities }
-        assertEquals(115, all.size)
+        assertEquals(116, all.size)
         assertEquals(38, all.count { it.status == JarvisCapabilityManifest.Status.IMPLEMENTED })
-        assertEquals(67, all.count { it.status == JarvisCapabilityManifest.Status.CONDITIONAL })
+        assertEquals(68, all.count { it.status == JarvisCapabilityManifest.Status.CONDITIONAL })
         assertEquals(JarvisCapabilityManifest.Status.CONDITIONAL,
             all.single { it.name == "Public source index and read-only voice review" }.status)
         listOf("Owner-authorized feature execution queue", "Bounded core-module repair", "Local daily Telugu reports").forEach { name ->
