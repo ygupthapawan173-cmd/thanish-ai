@@ -417,13 +417,63 @@ class DeviceActionExecutor(
                     ?: "Invalid audio level."
                 "get_audio_levels" -> phoneControl.audioLevels()
                 "get_ringer_status" -> phoneControl.ringerStatus()
+                "set_ringer_mode" -> phoneControl.setRingerModeVerified(args.optString("mode"))
                 "get_dnd_status" -> phoneControl.dndStatus()
+                "set_dnd_mode" -> (args.opt("enabled") as? Boolean)?.let { phoneControl.setDoNotDisturbVerified(it) }
+                    ?: "Invalid Do Not Disturb argument."
                 "get_communication_audio" -> phoneControl.communicationAudioStatus()
+                "set_call_audio_route" -> phoneControl.setCommunicationAudioRoute(args.optString("route"))
                 "get_playback_status" -> phoneControl.playbackStatus()
                 "seek_media" -> (args.opt("seconds") as? Int)?.let { phoneControl.seekMedia(it) }
                     ?: "Invalid media position."
                 "get_media_queue" -> phoneControl.mediaQueueStatus()
+                "skip_media_queue" -> phoneControl.skipToMediaQueueIndex(args.optInt("index", -1))
                 "get_audio_output" -> phoneControl.audioOutputStatus()
+                "managed_device_action" -> if (forceConfirmation) "Managed device actions require a direct owner command."
+                    else phoneControl.executeManagedDeviceAction(args.optString("operation"))
+                "get_backend_status" -> phoneControl.backendStatus(args.optString("kind"))
+                "request_bluetooth_enable" -> phoneControl.requestBluetoothEnable()
+                "screen_wake_on" -> phoneControl.pulseScreenWake()
+                "measure_network_latency" -> phoneControl.measureNetworkLatency()
+                "rollback_last_setting" -> phoneControl.rollbackLastSystemSetting()
+                "inspect_app_intents" -> phoneControl.inspectAppIntentsAndIntegrity(args.optString("app_name"))
+                "verify_app_integrity" -> phoneControl.inspectAppIntentsAndIntegrity(
+                    args.optString("app_name"), args.optString("sha256")
+                )
+                "long_press_screen" -> {
+                    val x = args.opt("x_norm") as? Int
+                    val y = args.opt("y_norm") as? Int
+                    if (x == null || y == null || x !in 0..1000 || y !in 0..1000) "Invalid long press coordinates."
+                    else PanduAccessibilityService.instance?.longPressNormalizedCoordinates(x, y, args.optString("label"))
+                        ?: "Accessibility Automation Service is OFF."
+                }
+                "pinch_zoom_screen" -> (args.opt("enabled") as? Boolean)?.let {
+                    PanduAccessibilityService.instance?.pinchZoomNormalized(it) ?: "Accessibility Automation Service is OFF."
+                } ?: "Invalid zoom direction."
+                "inspect_multi_window" -> PanduAccessibilityService.instance?.inspectMultiWindowSummary()
+                    ?: "Accessibility Automation Service is OFF."
+                "edit_focused_text" -> PanduAccessibilityService.instance?.editFocusedText(
+                    args.optString("operation"), args.optString("argument")
+                ) ?: "Accessibility Automation Service is OFF."
+                "workflow_control" -> when (args.optString("command")) {
+                    "pause" -> {
+                        com.example.ai.AutomationWorkflowCompiler.pauseExecution()
+                        "Workflow pause requested; current step may finish."
+                    }
+                    "resume" -> {
+                        com.example.ai.AutomationWorkflowCompiler.resumeExecution()
+                        "Workflow resume requested."
+                    }
+                    "takeover" -> {
+                        com.example.ai.AutomationWorkflowCompiler.triggerHumanTakeover("Voice command takeover")
+                        AgentHudBus.triggerAbort()
+                        "Human takeover requested; remaining steps cancelled."
+                    }
+                    else -> {
+                        val s = com.example.ai.AutomationWorkflowCompiler.currentState()
+                        "Workflow status: phase=${s.phase.name}, steps=${s.completedSteps}/${s.totalSteps}."
+                    }
+                }
                 "open_website" -> phoneControl.openWebsites(args.optJSONArray("urls"))
                 "browser_search" -> phoneControl.openBrowserSearch(args.optString("query"))
                 "youtube_search" -> phoneControl.openYouTubeSearch(args.optString("query"))
@@ -450,6 +500,11 @@ class DeviceActionExecutor(
                 "get_battery_status" -> phoneControl.getBatterySummary()
                 "get_display_status" -> phoneControl.getDisplayStatus()
                 "get_radio_status" -> phoneControl.getRadioStatus()
+                "get_sensor_sample" -> phoneControl.getSensorSample(args.optString("kind"))
+                "get_usb_host_status" -> phoneControl.getUsbHostStatus()
+                "get_oem_restriction_status" -> phoneControl.getOemRestrictionStatus()
+                "get_doze_status", "get_app_standby_status", "get_thermal_status", "get_network_metering_status",
+                "get_notification_readiness" -> phoneControl.getSystemDiagnosticStatus(name)
                 "set_alarm" -> if (args.optBoolean("tomorrow", false)) {
                     if (explicitClockRequest) phoneControl.setTomorrowAlarm(args.optInt("hour_24", -1), args.optInt("minute", -1), args.optString("label"))
                     else "Could not schedule a date-specific alarm without an explicit local request."
@@ -585,20 +640,34 @@ class DeviceActionExecutor(
             tool to args
         }
         val results = mutableListOf<String>()
-        for ((tool, args) in validated) {
-            coroutineContext.ensureActive()
-            if (!authorized()) return "Routine paused: authorization expired."
-            val unchanged = withContext(Dispatchers.IO) { database.findRoutineByNameOrTrigger(query) == routine }
-            if (!unchanged || !authorized()) return "Routine changed or authorization expired; request it again."
-            if (tool.isNotBlank() && tool != "run_routine") {
-                val out = executeToolInternal(tool, args, onActionLog = onActionLog, forceConfirmation = true)
-                results.add(out.responseJson.optString("result"))
-                if (!AgentExecutionPolicy.routineMayContinue(out.responseJson.optString("status"))) {
-                    return "Automation paused at an unsuccessful or unconfirmed step: " + results.joinToString(" | ")
+        val workflow = com.example.ai.AutomationWorkflowCompiler
+        if (!workflow.beginRoutine(routine.name, validated.size)) return "Another saved routine is active."
+        val generation = AgentHudBus.currentAbortGeneration()
+        var successful = false
+        fun active(): Boolean = authorized() && !workflow.routineTakenOver() &&
+            generation == AgentHudBus.currentAbortGeneration()
+        try {
+            for ((index, step) in validated.withIndex()) {
+                val (tool, args) = step
+                coroutineContext.ensureActive()
+                while (workflow.routinePaused() && active()) delay(150)
+                if (!active()) return "Routine stopped: owner cancellation or authorization expired."
+                val unchanged = withContext(Dispatchers.IO) { database.findRoutineByNameOrTrigger(query) == routine }
+                if (!unchanged || !active()) return "Routine changed or authorization expired; request it again."
+                if (tool.isNotBlank() && tool != "run_routine") {
+                    val out = executeToolInternal(tool, args, onActionLog = onActionLog, forceConfirmation = true)
+                    results.add(out.responseJson.optString("result"))
+                    val verified = AgentExecutionPolicy.routineMayContinue(out.responseJson.optString("status"))
+                    workflow.recordRoutineStep(index + 1, verified)
+                    if (!verified) return "Automation paused at an unsuccessful or unconfirmed step: " + results.joinToString(" | ")
+                    if (!active()) return "Routine stopped after step ${index + 1}; completed actions were not undone."
+                    delay(320)
                 }
-                delay(320)
             }
+            successful = true
+            return "Automation '${routine.name}' completed: ${results.joinToString(" | ")}"
+        } finally {
+            workflow.finishRoutine(successful)
         }
-        return "Automation '${routine.name}' completed: ${results.joinToString(" | ")}"
     }
 }

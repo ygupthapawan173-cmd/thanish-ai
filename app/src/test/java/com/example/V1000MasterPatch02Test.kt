@@ -1,0 +1,173 @@
+package com.example
+
+import com.example.ai.AgentExecutionPolicy
+import com.example.ai.AutomationWorkflowCompiler
+import com.example.ai.DirectDeviceCommand
+import org.junit.Assert.*
+import org.junit.Test
+
+class V1000MasterPatch02Test {
+
+    @Test
+    fun compilerBuildsAcyclicWorkflowAndCheckpoints() {
+        AutomationWorkflowCompiler.clearTakeover()
+        val wf = requireNotNull(
+            AutomationWorkflowCompiler.compile(
+                skillName = "Night Safe Mode",
+                rawSteps = "torch off; volume 20; brightness 25",
+                precondition = AutomationWorkflowCompiler.Precondition(
+                    minBatteryPercent = 15,
+                    requireValidatedNetwork = false,
+                    requireUnlockedDevice = true
+                )
+            )
+        )
+        assertEquals(3, wf.nodes.size)
+        assertTrue(wf.offlineCapable)
+        assertTrue(AutomationWorkflowCompiler.isAcyclic(wf.nodes))
+
+        assertNull(AutomationWorkflowCompiler.evaluatePreconditions(wf.precondition, 50, true, true))
+        assertNotNull(AutomationWorkflowCompiler.evaluatePreconditions(wf.precondition, 10, true, true))
+        assertNotNull(AutomationWorkflowCompiler.evaluatePreconditions(wf.precondition, 50, true, false))
+
+        val cp = AutomationWorkflowCompiler.checkpoint(wf, 2, "Volume set")
+        assertTrue(cp.contains("\"completed\":2"))
+        assertEquals(AutomationWorkflowCompiler.ExecutionPhase.RUNNING, AutomationWorkflowCompiler.currentState().phase)
+
+        AutomationWorkflowCompiler.pauseExecution()
+        assertEquals(AutomationWorkflowCompiler.ExecutionPhase.PAUSED, AutomationWorkflowCompiler.currentState().phase)
+
+        AutomationWorkflowCompiler.resumeExecution()
+        assertEquals(AutomationWorkflowCompiler.ExecutionPhase.RUNNING, AutomationWorkflowCompiler.currentState().phase)
+
+        AutomationWorkflowCompiler.triggerHumanTakeover("Owner override")
+        assertEquals(AutomationWorkflowCompiler.ExecutionPhase.TAKEN_OVER, AutomationWorkflowCompiler.currentState().phase)
+    }
+
+    @Test
+    fun compilerRejectsCyclicDagAndSensitiveCommands() {
+        assertNull(AutomationWorkflowCompiler.compile("Bad Macro", "torch off; call Ravi"))
+        val cyclic = listOf(
+            AutomationWorkflowCompiler.CompiledNode("a", DirectDeviceCommand.Action("toggle_flashlight", false), listOf("b")),
+            AutomationWorkflowCompiler.CompiledNode("b", DirectDeviceCommand.Action("set_media_volume", 20), listOf("a"))
+        )
+        assertFalse(AutomationWorkflowCompiler.isAcyclic(cyclic))
+    }
+
+    @Test
+    fun hardwareShortcutPolicyPreventsMicrophoneAndCallConflicts() {
+        val p = AutomationWorkflowCompiler.HardwareShortcutPolicy
+        fun check(
+            available: Boolean = true,
+            foreground: Boolean = true,
+            mainMicBusy: Boolean = false,
+            micLeaseBusy: Boolean = false,
+            ttsBusy: Boolean = false,
+            echoBlocked: Boolean = false,
+            bgLive: Boolean = false,
+            lockContinuity: Boolean = false,
+            headset: Boolean = false,
+            audioNormal: Boolean = true,
+            musicActive: Boolean = false,
+            lastMs: Long = 0L,
+            nowMs: Long = 10_000L
+        ): Boolean = p.canTriggerShortcut(
+            available, foreground, mainMicBusy, micLeaseBusy, ttsBusy, echoBlocked,
+            bgLive, lockContinuity, headset, audioNormal, musicActive, lastMs, nowMs
+        )
+
+        assertTrue(check())
+        assertTrue(check(headset = true, audioNormal = true, musicActive = false))
+        assertFalse(check(available = false))
+        assertFalse(check(foreground = false))
+        assertFalse(check(mainMicBusy = true))
+        assertFalse(check(micLeaseBusy = true))
+        assertFalse(check(ttsBusy = true))
+        assertFalse(check(echoBlocked = true))
+        assertFalse(check(bgLive = true))
+        assertFalse(check(lockContinuity = true))
+        assertFalse(check(headset = true, audioNormal = false))
+        assertFalse(check(headset = true, musicActive = true))
+        assertFalse(check(lastMs = 8_000L, nowMs = 10_000L))
+        assertTrue(check(lastMs = 7_500L, nowMs = 10_000L))
+    }
+
+    @Test
+    fun textEditorTransformsAndCommandsWorkDeterministically() {
+        assertEquals("hello", AutomationWorkflowCompiler.transformText("delete_last_word", "hello world"))
+        assertEquals("Hello World", AutomationWorkflowCompiler.transformText("title_case", "hello world"))
+        assertEquals("• First\n• Second", AutomationWorkflowCompiler.transformText("bullet_list", "First\nSecond"))
+        assertEquals("Hello JARVIS", AutomationWorkflowCompiler.transformText("replace", "Hello World", "World -> JARVIS"))
+        assertEquals("One. Two.", AutomationWorkflowCompiler.transformText("summarize_local", "One. Two. Three."))
+        assertEquals("", AutomationWorkflowCompiler.transformText("clear", "anything"))
+        assertNull(AutomationWorkflowCompiler.transformText("unknown_op", "text"))
+
+        val edit = requireNotNull(DirectDeviceCommand.parsePlan("replace text foo with bar")).single()
+        assertEquals("edit_focused_text", edit.tool)
+        assertEquals("replace" to "foo->bar", edit.argument)
+        assertEquals("verified", AgentExecutionPolicy.resultStatus("edit_focused_text", "Text updated and verified."))
+
+        val pause = requireNotNull(DirectDeviceCommand.parsePlan("pause workflow")).single()
+        assertEquals("workflow_control", pause.tool)
+        assertEquals("pause", pause.argument)
+        assertEquals("verified", AgentExecutionPolicy.resultStatus("workflow_control", "Workflow execution paused."))
+    }
+
+    @Test
+    fun resourceConcurrencyAndPermissionDiagnosisAreBounded() {
+        assertEquals(1, AutomationWorkflowCompiler.maxParallelTasks(thermalStatus = 3, lowMemory = false, powerSaveMode = false))
+        assertEquals(1, AutomationWorkflowCompiler.maxParallelTasks(thermalStatus = 0, lowMemory = true, powerSaveMode = false))
+        assertEquals(2, AutomationWorkflowCompiler.maxParallelTasks(thermalStatus = 0, lowMemory = false, powerSaveMode = true))
+        assertEquals(4, AutomationWorkflowCompiler.maxParallelTasks(thermalStatus = 0, lowMemory = false, powerSaveMode = false))
+        assertNotNull(AutomationWorkflowCompiler.diagnosePermissionGap("set_dnd_mode", true, true, true, false))
+        assertNull(AutomationWorkflowCompiler.diagnosePermissionGap("set_dnd_mode", true, true, true, true))
+    }
+
+    @Test
+    fun rollbackSnapshotRoundTripsOnce() {
+        AutomationWorkflowCompiler.recordRollbackSnapshot(
+            AutomationWorkflowCompiler.RollbackSnapshot(previousTorchOn = true, previousVolumePercent = 60, previousBrightnessPercent = 80)
+        )
+        val snap = requireNotNull(AutomationWorkflowCompiler.consumeRollbackSnapshot())
+        assertEquals(true, snap.previousTorchOn)
+        assertEquals(60, snap.previousVolumePercent)
+        assertEquals(80, snap.previousBrightnessPercent)
+        assertNull(AutomationWorkflowCompiler.consumeRollbackSnapshot())
+    }
+
+    @Test
+    fun savedRoutineLifecycleTracksRealProgressAndRejectsParallelSession() {
+        val compiler = AutomationWorkflowCompiler
+        assertTrue(compiler.beginRoutine("test", 2))
+        try {
+            assertFalse(compiler.beginRoutine("overlap", 1))
+            compiler.pauseExecution()
+            assertTrue(compiler.routinePaused())
+            compiler.resumeExecution()
+            assertFalse(compiler.routinePaused())
+            compiler.recordRoutineStep(1, true)
+            compiler.recordRoutineStep(2, false)
+            assertEquals(1, compiler.currentState().completedSteps)
+            compiler.triggerHumanTakeover("test")
+            assertTrue(compiler.routineTakenOver())
+        } finally {
+            compiler.finishRoutine(false)
+        }
+        assertEquals(AutomationWorkflowCompiler.ExecutionPhase.TAKEN_OVER, compiler.currentState().phase)
+        assertTrue(compiler.beginRoutine("next", 1))
+        compiler.finishRoutine(true)
+        assertEquals(AutomationWorkflowCompiler.ExecutionPhase.COMPLETED, compiler.currentState().phase)
+    }
+
+    @Test
+    fun masterFeatureMatrixCoversAll280IdsWithoutOverlap() {
+        val m = AutomationWorkflowCompiler.MasterFeatureMatrix
+        assertEquals(68, m.existingBaselineIds.size)
+        assertEquals(61, m.restrictedIds.size)
+        assertEquals(66, m.patch01Ids.size)
+        assertEquals(85, m.patch02Ids.size)
+        val all = m.existingBaselineIds + m.restrictedIds + m.patch01Ids + m.patch02Ids
+        assertEquals(280, all.size)
+        assertEquals((1..280).toSet(), all)
+    }
+}

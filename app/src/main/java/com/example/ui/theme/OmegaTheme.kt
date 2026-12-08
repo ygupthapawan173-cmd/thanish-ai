@@ -56,6 +56,9 @@ object OmegaColors {
     val CrimsonErr = Color(0xFFFF738D)
 }
 
+/** ID 274: Adaptive UI density composition local for compact vs expanded Bento layouts. */
+val LocalUiDensityCompact = staticCompositionLocalOf { false }
+
 private val LocalCosmicGlass = staticCompositionLocalOf { false }
 private val cosmicBackdrop = Brush.verticalGradient(listOf(Color.Black, Color(0xFF080F1C), Color.Black))
 private val cosmicBorder = Brush.linearGradient(listOf(Color(0x887ACDFF), Color(0x335B8CFF), Color(0x664275DE)))
@@ -153,6 +156,15 @@ fun OmegaNavyBackdrop(
     ) {
         content()
     }
+}
+
+/** IDs 258-260: Elastic glass card interaction respecting LocalReducedRendering. */
+fun Modifier.elasticGlassCard(
+    cornerRadius: Dp = 18.dp,
+    highlighted: Boolean = false,
+    onClick: () -> Unit
+): Modifier = composed {
+    omegaGlassCard(cornerRadius = cornerRadius, highlighted = highlighted).cosmicClickable(onClick)
 }
 
 fun Modifier.omegaGlassCard(

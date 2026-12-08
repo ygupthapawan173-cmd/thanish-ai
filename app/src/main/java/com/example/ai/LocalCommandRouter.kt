@@ -127,7 +127,28 @@ class LocalCommandRouter(
         fun arguments(action: DirectDeviceCommand.Action): JSONObject = JSONObject().apply {
             when (action.tool) {
                 "toggle_flashlight", "set_auto_rotation", "set_adaptive_brightness" -> put("enabled", action.argument as Boolean)
-                "get_display_status", "get_radio_status" -> Unit
+                "get_display_status", "get_radio_status", "get_oem_restriction_status",
+                "get_doze_status", "get_app_standby_status", "get_thermal_status", "get_network_metering_status",
+                "get_notification_readiness", "get_usb_host_status", "screen_wake_on",
+                "measure_network_latency", "inspect_multi_window", "rollback_last_setting", "request_bluetooth_enable" -> Unit
+                "managed_device_action" -> put("operation", action.argument as String)
+                "get_backend_status" -> put("kind", action.argument as String)
+                "set_dnd_mode", "pinch_zoom_screen" -> put("enabled", action.argument as Boolean)
+                "set_ringer_mode" -> put("mode", action.argument as String)
+                "set_call_audio_route" -> put("route", action.argument as String)
+                "skip_media_queue" -> put("index", action.argument as Int)
+                "long_press_screen" -> (action.argument as? Pair<*, *>)?.let {
+                    put("x_norm", it.first as Int); put("y_norm", it.second as Int)
+                }
+                "edit_focused_text" -> (action.argument as? Pair<*, *>)?.let {
+                    put("operation", it.first as String); put("argument", it.second as String)
+                }
+                "workflow_control" -> put("command", action.argument as String)
+                "inspect_app_intents" -> put("app_name", action.argument as String)
+                "verify_app_integrity" -> (action.argument as? Pair<*, *>)?.let {
+                    put("app_name", it.first as String); put("sha256", it.second as String)
+                }
+                "get_sensor_sample" -> put("kind", action.argument as String)
                 "set_screen_timeout", "seek_media" -> put("seconds", action.argument as Int)
                 "vibrate_once" -> put("milliseconds", action.argument as Int)
                 "set_fixed_rotation" -> put("orientation", action.argument as String)

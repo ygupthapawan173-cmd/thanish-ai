@@ -138,6 +138,131 @@ class PanduAccessibilityService : AccessibilityService() {
         return if (ok) "Tapped ($xNorm, $yNorm)." else "Tap cancelled or blocked."
     }
 
+    /** ID 044: Bounded Accessibility long-press gesture at normalized coordinates. */
+    suspend fun longPressNormalizedCoordinates(xNorm: Int, yNorm: Int, label: String): String =
+        withContext(Dispatchers.Main) {
+            val m = resources.displayMetrics
+            if (!available() || m.widthPixels <= 0 || m.heightPixels <= 0) {
+                return@withContext "Accessibility unavailable or device locked."
+            }
+            val px = (xNorm.coerceIn(0, 1000) / 1000f) * m.widthPixels
+            val py = (yNorm.coerceIn(0, 1000) / 1000f) * m.heightPixels
+            val ok = withTimeoutOrNull(3_000L) {
+                suspendCancellableCoroutine<Boolean> { cont ->
+                    runCatching {
+                        val path = Path().apply { moveTo(px, py) }
+                        val gesture = GestureDescription.Builder()
+                            .addStroke(GestureDescription.StrokeDescription(path, 0L, 650L))
+                            .build()
+                        val dispatched = dispatchGesture(gesture, object : GestureResultCallback() {
+                            override fun onCompleted(gestureDescription: GestureDescription?) {
+                                if (cont.isActive) cont.resume(true)
+                            }
+                            override fun onCancelled(gestureDescription: GestureDescription?) {
+                                if (cont.isActive) cont.resume(false)
+                            }
+                        }, null)
+                        if (!dispatched && cont.isActive) cont.resume(false)
+                    }.onFailure { if (cont.isActive) cont.resume(false) }
+                }
+            } == true
+            if (ok) "Long-pressed ${label.ifBlank { "($xNorm, $yNorm)" }}; UI outcome not verified."
+            else "Long press cancelled or blocked."
+        }
+
+    /** ID 046: Dual-finger pinch-in / pinch-out gesture via Accessibility GestureDescription. */
+    suspend fun pinchZoomNormalized(zoomIn: Boolean): String = withContext(Dispatchers.Main) {
+        val m = resources.displayMetrics
+        if (!available() || m.widthPixels <= 0 || m.heightPixels <= 0) {
+            return@withContext "Accessibility unavailable or device locked."
+        }
+        val cx = m.widthPixels * 0.5f
+        val cy = m.heightPixels * 0.5f
+        val inner = minOf(m.widthPixels, m.heightPixels) * 0.08f
+        val outer = minOf(m.widthPixels, m.heightPixels) * 0.30f
+        val (s1, e1) = if (zoomIn) (cx - inner) to (cx - outer) else (cx - outer) to (cx - inner)
+        val (s2, e2) = if (zoomIn) (cx + inner) to (cx + outer) else (cx + outer) to (cx + inner)
+        val ok = withTimeoutOrNull(3_000L) {
+            suspendCancellableCoroutine<Boolean> { cont ->
+                runCatching {
+                    val p1 = Path().apply { moveTo(s1, cy); lineTo(e1, cy) }
+                    val p2 = Path().apply { moveTo(s2, cy); lineTo(e2, cy) }
+                    val gesture = GestureDescription.Builder()
+                        .addStroke(GestureDescription.StrokeDescription(p1, 0L, 380L))
+                        .addStroke(GestureDescription.StrokeDescription(p2, 0L, 380L))
+                        .build()
+                    val dispatched = dispatchGesture(gesture, object : GestureResultCallback() {
+                        override fun onCompleted(gestureDescription: GestureDescription?) {
+                            if (cont.isActive) cont.resume(true)
+                        }
+                        override fun onCancelled(gestureDescription: GestureDescription?) {
+                            if (cont.isActive) cont.resume(false)
+                        }
+                    }, null)
+                    if (!dispatched && cont.isActive) cont.resume(false)
+                }.onFailure { if (cont.isActive) cont.resume(false) }
+            }
+        } == true
+        if (ok) "Pinch ${if (zoomIn) "zoom in" else "zoom out"} dispatched; zoom level not verified."
+        else "Pinch gesture cancelled or blocked."
+    }
+
+    /** ID 048: Inspect active multi-window panes visible to Accessibility. */
+    suspend fun inspectMultiWindowSummary(): String = withContext(Dispatchers.Main) {
+        if (!available()) return@withContext "Accessibility unavailable or device locked."
+        val activeWindows = runCatching { windows.orEmpty() }.getOrDefault(emptyList())
+        val apps = activeWindows.mapNotNull { w ->
+            runCatching { w.root?.packageName?.toString() }.getOrNull()?.takeIf { it.isNotBlank() }
+        }.distinct()
+        "Multi-window inspection observed: ${activeWindows.size} windows, active packages=${apps.joinToString().ifBlank { "none" }}."
+    }
+
+    /** IDs 164-169: Bounded voice text editing, cursor positioning, find/replace, and formatting on focused non-password input. */
+    suspend fun editFocusedText(operation: String, argument: String = ""): String = withContext(Dispatchers.Main) {
+        if (!available()) return@withContext "Accessibility unavailable or device locked."
+        val root = rootInActiveWindow ?: return@withContext "No active window found."
+        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?: return@withContext "No focused editable text field found."
+        if (focused.isPassword || !focused.isEditable || !focused.isEnabled || !focused.isVisibleToUser) {
+            return@withContext "Protected or non-editable field."
+        }
+        val hint = if (Build.VERSION.SDK_INT >= 26) focused.hintText?.toString().orEmpty() else ""
+        val desc = focused.contentDescription?.toString().orEmpty()
+        val protectedLabel = Regex("""(?i)\b(?:password|passcode|pin|otp|cvv|card|upi|verification|security code|payment|amount|bank|account|transfer|beneficiary|recipient)\b|పాస్‌వర్డ్|ఓటీపీ|పిన్|డబ్బు|చెల్లింపు""")
+        val targetPackage = root.packageName?.toString() ?: return@withContext "No active app."
+        if (protectedLabel.containsMatchIn("$hint $desc") || !available() || rootInActiveWindow?.packageName?.toString() != targetPackage)
+            return@withContext "Protected field or active app changed."
+        val current = focused.text?.toString().orEmpty()
+        if (com.example.security.DiagnosticRedaction.clean(current) != current)
+            return@withContext "Protected text; edit manually."
+        if (operation == "cursor_start" || operation == "cursor_end" || operation == "select_all") {
+            val start = if (operation == "cursor_end") current.length else 0
+            val end = if (operation == "cursor_start") 0 else current.length
+            val selArgs = Bundle().apply {
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, start)
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, end)
+            }
+            return@withContext if (focused.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selArgs) &&
+                focused.refresh() && focused.textSelectionStart == start && focused.textSelectionEnd == end) {
+                "Selection updated ($operation)."
+            } else {
+                "Unable to update cursor selection."
+            }
+        }
+        val updated = com.example.ai.AutomationWorkflowCompiler.transformText(operation, current, argument)
+            ?: return@withContext "Unsupported text edit or invalid argument."
+        if (updated.length > 4000 || com.example.security.DiagnosticRedaction.clean(updated) != updated ||
+            !available() || rootInActiveWindow?.packageName?.toString() != targetPackage)
+            return@withContext "Text edit blocked by safety policy."
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, updated)
+        }
+        if (!focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) "Unable to update text."
+        else if (focused.refresh() && focused.text?.toString() == updated &&
+            rootInActiveWindow?.packageName?.toString() == targetPackage) "Text updated and verified."
+        else "Text updated; readback unverified."
+    }
+
     suspend fun typeTextIntoFocusedField(text: String): String = withContext(Dispatchers.Main) {
         if (!available()) return@withContext "Accessibility unavailable or device locked."
         if (text.length > 4000) return@withContext "Invalid text length."
@@ -753,6 +878,7 @@ class PanduAccessibilityService : AccessibilityService() {
             "notifications" -> GLOBAL_ACTION_NOTIFICATIONS
             "quick_settings" -> GLOBAL_ACTION_QUICK_SETTINGS
             "split_screen" -> GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN
+            "lock_screen" -> if (Build.VERSION.SDK_INT >= 28) GLOBAL_ACTION_LOCK_SCREEN else return "Lock screen requires Android 9+."
             else -> return "Unknown action: $action"
         }
         if (Build.VERSION.SDK_INT >= 30 && runCatching { systemActions.none { it.id == code } }.getOrDefault(true))
@@ -807,7 +933,38 @@ class PanduAccessibilityService : AccessibilityService() {
         // One abort per physical press; do not consume or remap the owner's volume key.
         if (event?.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && event.action == KeyEvent.ACTION_DOWN &&
             event.repeatCount == 0) {
+            com.example.ai.AutomationWorkflowCompiler.triggerHumanTakeover("Volume-down abort")
             AgentHudBus.triggerHardwareAbort()
+        }
+        // IDs 136-140: Zero-conflict foreground hardware shortcut observer.
+        // Never steals MicLease, collides with active TTS/Live/lock-continuity, or hijacks calls/media.
+        if (event != null && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            val isCtrlShiftJ = event.keyCode == KeyEvent.KEYCODE_J && event.isCtrlPressed && event.isShiftPressed
+            val isHeadsetHook = event.keyCode == KeyEvent.KEYCODE_HEADSETHOOK
+            val isControllerStart = event.keyCode == KeyEvent.KEYCODE_BUTTON_START
+            if (isCtrlShiftJ || isHeadsetHook || isControllerStart) {
+                val nowMs = android.os.SystemClock.elapsedRealtime()
+                val audio = runCatching { getSystemService(android.media.AudioManager::class.java) }.getOrNull()
+                val canTrigger = com.example.ai.AutomationWorkflowCompiler.HardwareShortcutPolicy.canTriggerShortcut(
+                    serviceAvailable = available(),
+                    appInForeground = AgentHudBus.isAppInForeground.value,
+                    mainMicBusy = AgentHudBus.isMainMicBusy.value,
+                    micLeaseBusy = com.example.voice.VoiceMic.lease.isBusy(),
+                    ttsBusy = AgentHudBus.isTtsBusy.value,
+                    wakeAcousticBlocked = AgentHudBus.wakeAcousticBlocked(),
+                    backgroundLiveActive = com.example.omega.OnlineBackgroundVoiceService.serviceLiveState.value != null,
+                    lockContinuityArmed = com.example.voice.VoiceLockContinuity.isArmed(),
+                    isHeadsetButton = isHeadsetHook,
+                    audioModeNormal = audio?.mode == android.media.AudioManager.MODE_NORMAL,
+                    musicActive = audio?.isMusicActive == true,
+                    lastTriggeredMs = com.example.ai.AutomationWorkflowCompiler.lastShortcutTimestampMs(),
+                    nowMs = nowMs
+                )
+                if (canTrigger) {
+                    com.example.ai.AutomationWorkflowCompiler.markShortcutTriggered(nowMs)
+                    AgentHudBus.emitWakeTrigger("", nowMs)
+                }
+            }
         }
         return super.onKeyEvent(event)
     }

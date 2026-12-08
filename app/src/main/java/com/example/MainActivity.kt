@@ -231,7 +231,8 @@ class MainActivity : ComponentActivity() {
 
         private val runtimePermissionAllowlist = setOf(
             android.Manifest.permission.CAMERA, android.Manifest.permission.CALL_PHONE,
-            android.Manifest.permission.READ_CONTACTS, android.Manifest.permission.SEND_SMS
+            android.Manifest.permission.READ_CONTACTS, android.Manifest.permission.SEND_SMS,
+            android.Manifest.permission.BLUETOOTH_CONNECT
         )
 
         /** Compatibility for non-suspending torch callers: request only, never replay an action. */

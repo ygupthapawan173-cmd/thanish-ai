@@ -805,6 +805,27 @@ class V110MasterIntelligenceTest {
         assertTrue(report.contains("No settings changed"))
     }
 
+    @Test fun flatZipPolicyRejectsTraversalAndOversize() {
+        val policy = com.example.ui.SelectedDocumentPolicy
+        fun zip(name: String, bytes: ByteArray): ByteArray {
+            val output = java.io.ByteArrayOutputStream()
+            java.util.zip.ZipOutputStream(output).use { z ->
+                z.putNextEntry(java.util.zip.ZipEntry(name))
+                z.write(bytes)
+                z.closeEntry()
+            }
+            return output.toByteArray()
+        }
+        val data = "hello".toByteArray()
+        val result = policy.readFlatZip(zip("report.txt", data)).single()
+        assertEquals("report.txt", result.first)
+        assertArrayEquals(data, result.second)
+        assertTrue(runCatching { policy.readFlatZip(zip("../bad.txt", data)) }.isFailure)
+        assertTrue(runCatching { policy.readFlatZip(zip("nested/bad.txt", data)) }.isFailure)
+        assertTrue(runCatching { policy.readFlatZip(zip("large.txt", ByteArray(policy.FILE_LIMIT + 1))) }.isFailure)
+        assertTrue(runCatching { policy.readFlatZip(byteArrayOf(1, 2, 3)) }.isFailure)
+    }
+
     @Test fun selectedDocumentWorkspacePolicyIsBounded() {
         val p = com.example.ui.SelectedDocumentPolicy
         assertEquals("report.pdf", p.safeName("report.pdf"))

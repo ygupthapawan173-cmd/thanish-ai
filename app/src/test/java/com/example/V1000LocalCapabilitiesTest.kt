@@ -4,6 +4,146 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class V1000LocalCapabilitiesTest {
+    @Test fun managedDeviceRoutesRequireExplicitCommands() {
+        val cases = mapOf("managed wifi on" to "wifi_on", "managed wifi off" to "wifi_off",
+            "managed bluetooth on" to "bluetooth_on", "managed bluetooth off" to "bluetooth_off",
+            "managed private dns automatic" to "dns_auto", "managed suspend app org.example.demo" to "suspend:org.example.demo",
+            "managed resume app org.example.demo" to "resume:org.example.demo")
+        for ((phrase, operation) in cases) {
+            val action = requireNotNull(DirectDeviceCommand.parsePlan(phrase)).single()
+            assertEquals("managed_device_action", action.tool)
+            assertEquals(operation, action.argument)
+            assertEquals(operation, com.example.ai.LocalCommandRouter.arguments(action).optString("operation"))
+            assertNull(DirectDeviceCommand.lockedHardwareAction(phrase))
+        }
+        assertNull(DirectDeviceCommand.parsePlan("do not managed wifi on"))
+        assertEquals("unverified", AgentExecutionPolicy.resultStatus("managed_device_action", "Device Owner provisioning required; no change made."))
+    }
+    @Test fun authorizedBackendDiagnosticsAreExplicitAndNotLockScreenCommands() {
+        for ((phrase, kind) in mapOf("bluetooth status" to "bluetooth", "vpn status" to "network",
+            "private dns status" to "network", "appops diagnostics" to "appops", "jarvis data usage" to "traffic")) {
+            val action = requireNotNull(DirectDeviceCommand.parsePlan(phrase)).single()
+            assertEquals("get_backend_status", action.tool)
+            assertEquals(kind, action.argument)
+            assertNull(DirectDeviceCommand.lockedHardwareAction(phrase))
+        }
+        assertEquals("request_bluetooth_enable", DirectDeviceCommand.parsePlan("turn on bluetooth")?.single()?.tool)
+        assertNull(DirectDeviceCommand.parsePlan("do not enable bluetooth"))
+        assertNull(DirectDeviceCommand.lockedHardwareAction("turn on bluetooth"))
+        assertEquals("unverified", AgentExecutionPolicy.resultStatus("set_dnd_mode", "JARVIS DND rule requested; global DND state not verified."))
+    }
+    @Test fun patch01SystemAudioLockAndDiagnosticsRoutesAreBounded() {
+        val ringer = requireNotNull(DirectDeviceCommand.parsePlan("set ringer vibrate")).single()
+        assertEquals("set_ringer_mode", ringer.tool)
+        assertEquals("vibrate", ringer.argument)
+        assertEquals("verified", AgentExecutionPolicy.resultStatus("set_ringer_mode", "Ringer mode set to vibrate; verified."))
+
+        val dndShort = requireNotNull(DirectDeviceCommand.parsePlan("enable dnd")).single()
+        assertEquals("set_dnd_mode", dndShort.tool)
+        assertEquals(true, dndShort.argument)
+        val dndFullOn = requireNotNull(DirectDeviceCommand.parsePlan("enable do not disturb")).single()
+        assertEquals("set_dnd_mode", dndFullOn.tool)
+        assertEquals(true, dndFullOn.argument)
+        val dndFullOff = requireNotNull(DirectDeviceCommand.parsePlan("disable do not disturb")).single()
+        assertEquals("set_dnd_mode", dndFullOff.tool)
+        assertEquals(false, dndFullOff.argument)
+        assertNull(DirectDeviceCommand.parsePlan("do not enable dnd"))
+        assertEquals("verified", AgentExecutionPolicy.resultStatus("set_dnd_mode", "Do Not Disturb enabled; verified."))
+
+        val speaker = requireNotNull(DirectDeviceCommand.parsePlan("speakerphone on")).single()
+        assertEquals("set_call_audio_route", speaker.tool)
+        assertEquals("speaker", speaker.argument)
+
+        val queue = requireNotNull(DirectDeviceCommand.parsePlan("play queue item 2")).single()
+        assertEquals("skip_media_queue", queue.tool)
+        assertEquals(1, queue.argument)
+
+        val latency = requireNotNull(DirectDeviceCommand.parsePlan("measure network latency")).single()
+        assertEquals("measure_network_latency", latency.tool)
+        assertEquals("verified", AgentExecutionPolicy.resultStatus("measure_network_latency", "Network latency observed: DNS=12ms (2 records), HTTPS HEAD=48ms (HTTP 204)."))
+
+        val lock = requireNotNull(DirectDeviceCommand.parsePlan("lock screen")).single()
+        assertEquals("navigate_device", lock.tool)
+        assertEquals("lock_screen", lock.argument)
+
+        val pinch = requireNotNull(DirectDeviceCommand.parsePlan("zoom in")).single()
+        assertEquals("pinch_zoom_screen", pinch.tool)
+        assertEquals(true, pinch.argument)
+
+        val longPress = requireNotNull(DirectDeviceCommand.parsePlan("long press 500 500")).single()
+        assertEquals("long_press_screen", longPress.tool)
+        assertEquals(500 to 500, longPress.argument)
+
+        val intents = requireNotNull(DirectDeviceCommand.parsePlan("installed app intents of Chrome")).single()
+        assertEquals("inspect_app_intents", intents.tool)
+
+        val rollback = requireNotNull(DirectDeviceCommand.parsePlan("rollback last setting")).single()
+        assertEquals("rollback_last_setting", rollback.tool)
+
+        assertNull(DirectDeviceCommand.lockedHardwareAction("lock screen"))
+        assertNull(DirectDeviceCommand.lockedHardwareAction("enable dnd"))
+        assertNull(DirectDeviceCommand.lockedHardwareAction("enable do not disturb"))
+
+        val gateway = com.example.control.SystemBackendGateway
+        assertEquals(
+            com.example.control.SystemBackendGateway.ExecutionBackend.NATIVE_DIRECT,
+            gateway.resolveBackend("display_setting", canWriteSettings = true, accessibilityConnected = false, notificationPolicyGranted = false).primary
+        )
+        assertEquals(
+            com.example.control.SystemBackendGateway.ExecutionBackend.SYSTEM_SETTINGS_HANDOFF,
+            gateway.resolveBackend("display_setting", canWriteSettings = false, accessibilityConnected = false, notificationPolicyGranted = false).primary
+        )
+        gateway.recordPreviousSetting("media_volume", 7, 1000L)
+        assertEquals(7, gateway.consumeLastReversibleSetting()?.previousIntValue)
+        assertNull(gateway.consumeLastReversibleSetting())
+    }
+
+    @Test fun sensorSamplesAndUsbUseExplicitRoutes() {
+        val cases = mapOf("accelerometer reading" to "accelerometer", "gyroscope reading" to "gyroscope",
+            "proximity sensor reading" to "proximity", "ambient light reading" to "light")
+        for ((command, kind) in cases) {
+            val action = requireNotNull(DirectDeviceCommand.parsePlan(command)).single()
+            assertEquals("get_sensor_sample", action.tool)
+            assertEquals(kind, action.argument)
+            assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute(command))
+            assertNull(DirectDeviceCommand.lockedHardwareAction(command))
+            assertNull(DirectDeviceCommand.parsePlan("do not $command"))
+        }
+        assertEquals("get_usb_host_status", requireNotNull(DirectDeviceCommand.parsePlan("usb host status")).single().tool)
+        assertEquals("unverified", AgentExecutionPolicy.resultStatus("get_sensor_sample", "Sensor sample unavailable."))
+    }
+
+    @Test fun systemDiagnosticsUseExplicitReadOnlyRoutes() {
+        val cases = mapOf(
+            "doze status" to "get_doze_status",
+            "app standby bucket" to "get_app_standby_status",
+            "thermal throttling status" to "get_thermal_status",
+            "network metering status" to "get_network_metering_status",
+            "jarvis notification readiness" to "get_notification_readiness"
+        )
+        for ((command, tool) in cases) {
+            val action = requireNotNull(DirectDeviceCommand.parsePlan(command)).single()
+            assertEquals(tool, action.tool)
+            assertNull(action.argument)
+            assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute(command))
+            assertNull(DirectDeviceCommand.lockedHardwareAction(command))
+            assertNull(DirectDeviceCommand.parsePlan("do not $command"))
+            assertEquals("unverified", AgentExecutionPolicy.resultStatus(tool, "System diagnostic unavailable."))
+            assertEquals("verified", AgentExecutionPolicy.resultStatus(tool, "System diagnostic observed: example. No settings changed."))
+        }
+    }
+
+    @Test fun oemRestrictionDiagnosticsRemainReadOnlyAndUnverified() {
+        for (command in listOf("oem restriction status", "background restriction status", "battery optimization status")) {
+            val action = requireNotNull(DirectDeviceCommand.parsePlan(command)).single()
+            assertEquals("get_oem_restriction_status", action.tool)
+            assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute(command))
+            assertNull(DirectDeviceCommand.lockedHardwareAction(command))
+        }
+        assertEquals("unverified", AgentExecutionPolicy.resultStatus("get_oem_restriction_status", "OEM restriction status unavailable."))
+        assertEquals("unverified", AgentExecutionPolicy.resultStatus("get_oem_restriction_status", "Android restriction signals observed: manufacturer vivo; No settings changed."))
+    }
+
     @Test fun deviceRegistryReflectsCanonicalRoutesAndDoesNotGrantAccess() {
         val routes = JarvisCapabilityManifest.deviceRoutes()
         assertEquals(DirectDeviceCommand.explicitAllowedTools, routes.map { it.tool }.toSet())

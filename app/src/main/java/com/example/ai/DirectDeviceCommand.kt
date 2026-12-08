@@ -210,12 +210,17 @@ internal object DirectDeviceCommand {
         "set_auto_rotation", "set_adaptive_brightness", "set_screen_timeout", "set_torch_strength", "get_torch_status",
         "set_ring_volume", "set_alarm_volume", "get_audio_levels", "get_playback_status", "seek_media", "get_media_queue", "get_audio_output",
         "set_fixed_rotation", "vibrate_once", "get_vibrator_status",
-        "get_ringer_status", "get_dnd_status", "get_communication_audio", "get_display_status", "get_radio_status")
+        "get_ringer_status", "get_dnd_status", "get_communication_audio", "get_display_status", "get_radio_status", "get_oem_restriction_status",
+        "get_doze_status", "get_app_standby_status", "get_thermal_status", "get_network_metering_status", "get_notification_readiness",
+        "get_sensor_sample", "get_usb_host_status", "screen_wake_on", "set_ringer_mode", "set_dnd_mode",
+        "skip_media_queue", "measure_network_latency", "rollback_last_setting")
     val liveForegroundTools = setOf("open_app", "set_alarm", "set_timer", "open_system_settings", "open_website",
         "browser_search", "youtube_search", "youtube_play", "youtube_fullscreen", "go_background", "navigate_device",
         "scroll_screen", "open_app_instance", "youtube_subscribe", "youtube_first_result", "youtube_like",
         "youtube_skip_ad", "youtube_open_channel", "inspect_screen", "press_key", "open_app_info", "get_app_version",
-        "get_app_package", "get_app_permissions", "get_app_install_details", "get_app_signing_certificate", "get_app_splits")
+        "get_app_package", "get_app_permissions", "get_app_install_details", "get_app_signing_certificate", "get_app_splits",
+        "inspect_app_intents", "verify_app_integrity", "inspect_multi_window", "set_call_audio_route",
+        "get_backend_status", "request_bluetooth_enable", "managed_device_action")
     val ordinaryTools = liveHardwareTools + liveForegroundTools
 
     /** No app launch, screen access, private data, communications or model-proposed tool calls. */
@@ -230,7 +235,9 @@ internal object DirectDeviceCommand {
     }
     val explicitCommunicationTools = setOf("dial_contact", "send_sms", "whatsapp_draft", "whatsapp_call")
     val sensitiveTools = explicitCommunicationTools + setOf("whatsapp_delete", "reply_notification", "run_routine")
-    val foregroundScreenTools = setOf("click_ui_element", "type_text", "task_completed", "youtube_accessibility_action", "app_management", "open_app_deep_link", "get_app_components")
+    val foregroundScreenTools = setOf("click_ui_element", "type_text", "task_completed", "youtube_accessibility_action",
+        "app_management", "open_app_deep_link", "get_app_components", "long_press_screen", "pinch_zoom_screen",
+        "edit_focused_text", "workflow_control")
     val explicitAllowedTools = ordinaryTools + sensitiveTools + foregroundScreenTools
     data class Sms(val target: String, val message: String)
     data class Alarm(val hour24: Int, val minute: Int, val tomorrow: Boolean = false)
@@ -647,6 +654,8 @@ internal object DirectDeviceCommand {
         // Accept only these whole normalized commands; the general negation guard stays intact.
         when (core) {
             "do not disturb status" -> return Action("get_dnd_status")
+            "enable do not disturb", "turn on do not disturb" -> return Action("set_dnd_mode", true)
+            "disable do not disturb", "turn off do not disturb" -> return Action("set_dnd_mode", false)
             "open do not disturb access settings", "launch do not disturb access settings",
             "open dnd access settings", "launch dnd access settings" ->
                 return Action("open_system_settings", "do not disturb access")
@@ -660,9 +669,75 @@ internal object DirectDeviceCommand {
         val seek = Regex("""^seek media to (\d{1,5}) seconds?$""").matchEntire(core)
             ?: Regex("""^మీడియా (\d{1,5}) సెకన్లకు జరుపు$""").matchEntire(core)
         if (seek != null) return seek.groupValues[1].toIntOrNull()?.takeIf { it in 0..86400 }?.let { Action("seek_media", it) }
-        // Local audio policy observations; do not change DND, calls, or routes.
+        // Local audio policy observations and authorized explicit controls.
         if (core in setOf("ringer mode status", "ringer status", "రింగ్ మోడ్ స్టేటస్"))
             return Action("get_ringer_status")
+        if (core in setOf("wake screen", "turn screen on", "screen on", "స్క్రీన్ ఆన్ చేయి"))
+            return Action("screen_wake_on")
+        if (core in setOf("lock screen", "lock device", "instant lock", "స్క్రీన్ లాక్ చేయి"))
+            return Action("navigate_device", "lock_screen")
+        if (core in setOf("network latency", "measure network latency", "dns latency", "నెట్‌వర్క్ లేటెన్సీ".replace("\u200C", "")))
+            return Action("measure_network_latency")
+        if (core in setOf("multi window status", "inspect windows", "మల్టీ విండో స్టేటస్"))
+            return Action("inspect_multi_window")
+        if (core in setOf("rollback last setting", "undo last setting", "చివరి సెట్టింగ్ వెనక్కి మార్చు"))
+            return Action("rollback_last_setting")
+        if (core in setOf("pinch in", "zoom out", "జూమ్ అవుట్")) return Action("pinch_zoom_screen", false)
+        if (core in setOf("pinch out", "zoom in", "జూమ్ ఇన్")) return Action("pinch_zoom_screen", true)
+        when (core) {
+            "cursor start", "move cursor to start" -> return Action("edit_focused_text", "cursor_start" to "")
+            "cursor end", "move cursor to end" -> return Action("edit_focused_text", "cursor_end" to "")
+            "select all text" -> return Action("edit_focused_text", "select_all" to "")
+            "delete last word" -> return Action("edit_focused_text", "delete_last_word" to "")
+            "clear text field" -> return Action("edit_focused_text", "clear" to "")
+            "format title case" -> return Action("edit_focused_text", "title_case" to "")
+            "format bullet list" -> return Action("edit_focused_text", "bullet_list" to "")
+            "summarize text field" -> return Action("edit_focused_text", "summarize_local" to "")
+            "pause workflow" -> return Action("workflow_control", "pause")
+            "resume workflow" -> return Action("workflow_control", "resume")
+            "cancel workflow", "human takeover" -> return Action("workflow_control", "takeover")
+            "workflow status" -> return Action("workflow_control", "status")
+        }
+        val findReplace = Regex("""^replace text (.{1,120}) with (.{1,120})$""", RegexOption.IGNORE_CASE).matchEntire(original)
+        if (findReplace != null) {
+            return Action("edit_focused_text", "replace" to "${findReplace.groupValues[1].trim()}->${findReplace.groupValues[2].trim()}")
+        }
+        val longPressCoords = Regex("""^long press (\d{1,4}) (\d{1,4})$""").matchEntire(core)
+        if (longPressCoords != null) {
+            val x = longPressCoords.groupValues[1].toIntOrNull()
+            val y = longPressCoords.groupValues[2].toIntOrNull()
+            if (x != null && y != null && x in 0..1000 && y in 0..1000) return Action("long_press_screen", x to y)
+        }
+        when (core) {
+            "set ringer normal", "ringer mode normal", "ring mode normal" -> return Action("set_ringer_mode", "normal")
+            "set ringer vibrate", "ringer mode vibrate", "vibrate mode" -> return Action("set_ringer_mode", "vibrate")
+            "set ringer silent", "ringer mode silent", "silent mode" -> return Action("set_ringer_mode", "silent")
+            "enable dnd", "turn on dnd" -> return Action("set_dnd_mode", true)
+            "disable dnd", "turn off dnd" -> return Action("set_dnd_mode", false)
+            "speakerphone on", "call audio speaker" -> return Action("set_call_audio_route", "speaker")
+            "speakerphone off", "call audio earpiece" -> return Action("set_call_audio_route", "earpiece")
+            "call audio bluetooth" -> return Action("set_call_audio_route", "bluetooth")
+            "mute call mic", "mute call microphone" -> return Action("set_call_audio_route", "mute")
+            "unmute call mic", "unmute call microphone" -> return Action("set_call_audio_route", "unmute")
+        }
+        when (core) {
+            "managed device status", "device owner status" -> return Action("get_backend_status", "device_owner")
+            "managed wifi on" -> return Action("managed_device_action", "wifi_on")
+            "managed wifi off" -> return Action("managed_device_action", "wifi_off")
+            "managed bluetooth on" -> return Action("managed_device_action", "bluetooth_on")
+            "managed bluetooth off" -> return Action("managed_device_action", "bluetooth_off")
+            "managed private dns automatic" -> return Action("managed_device_action", "dns_auto")
+            "bluetooth status", "paired bluetooth count", "బ్లూటూత్ స్టేటస్" -> return Action("get_backend_status", "bluetooth")
+            "vpn status", "private dns status", "వీపీఎన్ స్టేటస్" -> return Action("get_backend_status", "network")
+            "jarvis appops status", "appops diagnostics" -> return Action("get_backend_status", "appops")
+            "jarvis network usage", "jarvis data usage" -> return Action("get_backend_status", "traffic")
+            "request bluetooth enable", "turn on bluetooth", "enable bluetooth", "bluetooth on", "బ్లూటూత్ ఆన్ చేయి" -> return Action("request_bluetooth_enable")
+        }
+        val managedPackage = Regex("""^managed (suspend|resume) app ([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z0-9_]*)+)$""").matchEntire(original)
+        if (managedPackage != null) return Action("managed_device_action",
+            managedPackage.groupValues[1] + ":" + managedPackage.groupValues[2])
+        val queueSkip = Regex("""^play queue item ([1-9][0-9]?)$""").matchEntire(core)
+        if (queueSkip != null) return Action("skip_media_queue", queueSkip.groupValues[1].toInt() - 1)
         if (core in setOf("dnd status", "డీఎన్డీ స్టేటస్"))
             return Action("get_dnd_status")
         if (core in setOf("communication audio status", "call audio route status", "కాల్ ఆడియో స్టేటస్"))
@@ -707,7 +782,14 @@ internal object DirectDeviceCommand {
             ?: Regex("^$appInfoTarget యాప్ వివరాలు చెప్పు$").matchEntire(core)
         val certificate = Regex("^installed app signing certificate of $appInfoTarget$").matchEntire(core)
         val splits = Regex("^installed app splits of $appInfoTarget$").matchEntire(core)
-        val inspection = info ?: version ?: packageName ?: permissions ?: installation ?: certificate ?: splits ?: components
+        val integrity = Regex("^verify installed app integrity of $appInfoTarget sha256 ([0-9a-f]{64})$").matchEntire(core)
+        if (integrity != null) {
+            val target = integrity.groupValues[1].trim()
+            if (target.length in 1..80 && SmartActionPolicy.permits(target))
+                return Action("verify_app_integrity", SmartActionPolicy.canonicalAppLabel(target) to integrity.groupValues[2])
+        }
+        val intents = Regex("^installed app intents of $appInfoTarget$").matchEntire(core)
+        val inspection = info ?: version ?: packageName ?: permissions ?: installation ?: certificate ?: splits ?: components ?: intents
         if (inspection != null) {
             val target = inspection.groupValues[1].trim()
             if (Regex("""\b(and|then|or|not|after|before|if|delete|send|pay)\b""").containsMatchIn(target) ||
@@ -720,6 +802,7 @@ internal object DirectDeviceCommand {
                 certificate != null -> "get_app_signing_certificate"
                 splits != null -> "get_app_splits"
                 components != null -> "get_app_components"
+                intents != null -> "inspect_app_intents"
                 else -> "get_app_install_details"
             }
             return Action(tool, SmartActionPolicy.canonicalAppLabel(target))
@@ -747,6 +830,19 @@ internal object DirectDeviceCommand {
         // Radio controls that require OS privileges are handed to native Settings.
         // Do not claim that opening a page actually changes a radio or connects a device.
         when (core) {
+            "oem restriction status", "oem restriction detection", "background restriction status",
+            "battery optimization status", "బ్యాక్గ్రౌండ్ పరిమితులు", "బ్యాటరీ ఆప్టిమైజేషన్ స్టేటస్" ->
+                return Action("get_oem_restriction_status")
+            "accelerometer reading", "accelerometer sample", "యాక్సిలరోమీటర్ రీడింగ్" -> return Action("get_sensor_sample", "accelerometer")
+            "gyroscope reading", "gyroscope sample", "జైరోస్కోప్ రీడింగ్" -> return Action("get_sensor_sample", "gyroscope")
+            "proximity sensor reading", "ప్రాక్సిమిటీ సెన్సార్ రీడింగ్" -> return Action("get_sensor_sample", "proximity")
+            "ambient light reading", "లైట్ సెన్సార్ రీడింగ్" -> return Action("get_sensor_sample", "light")
+            "usb host status", "usb devices status", "యూఎస్బీ స్టేటస్" -> return Action("get_usb_host_status")
+            "doze status", "device idle mode status", "డోజ్ స్టేటస్" -> return Action("get_doze_status")
+            "app standby bucket", "app standby status", "యాప్ స్టాండ్బై స్టేటస్" -> return Action("get_app_standby_status")
+            "thermal throttling status", "thermal status", "థర్మల్ స్టేటస్" -> return Action("get_thermal_status")
+            "network metering status", "metered network status", "మీటర్డ్ నెట్వర్క్ స్టేటస్" -> return Action("get_network_metering_status")
+            "jarvis notification readiness", "jarvis notification permission status", "జార్విస్ నోటిఫికేషన్ స్టేటస్" -> return Action("get_notification_readiness")
             "wifi status", "wi-fi status", "airplane mode status", "radio status",
             "mobile data status", "వైఫై స్టేటస్", "ఎయిర్‌ప్లేన్ మోడ్ స్టేటస్".replace("\u200C", "") ->
                 return Action("get_radio_status")

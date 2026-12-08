@@ -55,7 +55,8 @@ class PhoneControlManager(private val context: Context) {
 
     internal suspend fun ensureRuntimePermission(permission: String): Boolean {
         if (permission !in setOf(Manifest.permission.CAMERA, Manifest.permission.CALL_PHONE,
-                Manifest.permission.READ_CONTACTS, Manifest.permission.SEND_SMS)) return false
+                Manifest.permission.READ_CONTACTS, Manifest.permission.SEND_SMS,
+                Manifest.permission.BLUETOOTH_CONNECT)) return false
         if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) return true
         return com.example.MainActivity.requestRuntimePermissionAwait(permission) &&
             ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
@@ -235,6 +236,7 @@ class PhoneControlManager(private val context: Context) {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val clamped = percent.coerceIn(0, 100)
         val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        SystemBackendGateway.recordPreviousSetting("media_volume", am.getStreamVolume(AudioManager.STREAM_MUSIC))
         val target = kotlin.math.round(clamped * maxVol / 100.0).toInt().coerceIn(0,maxVol)
         am.setStreamVolume(AudioManager.STREAM_MUSIC, target, if (showSystemUi) AudioManager.FLAG_SHOW_UI or AudioManager.FLAG_PLAY_SOUND else 0)
         if (maxVol <= 0 || am.getStreamVolume(AudioManager.STREAM_MUSIC) != target) "Volume request not verified."
@@ -743,6 +745,10 @@ class PhoneControlManager(private val context: Context) {
         }
         return try {
             val resolver = context.contentResolver
+            val prior = Settings.System.getInt(resolver, key, Int.MIN_VALUE)
+            if (prior != Int.MIN_VALUE) {
+                SystemBackendGateway.recordPreviousSetting(key, prior)
+            }
             if (Settings.System.putInt(resolver, key, value) &&
                 Settings.System.getInt(resolver, key, Int.MIN_VALUE) == value) success
             else "Display setting request not verified."
@@ -750,6 +756,356 @@ class PhoneControlManager(private val context: Context) {
             "Display setting error: unavailable."
         }
     }
+
+    /** ID 003: Bounded screen wake pulse; releases wake lock immediately in finally. */
+    @Suppress("DEPRECATION")
+    internal fun pulseScreenWake(): String {
+        return try {
+            val power = context.getSystemService(android.os.PowerManager::class.java)
+                ?: return "Power service unavailable."
+            if (power.isInteractive) return "Screen is already interactive."
+            val lock = power.newWakeLock(
+                android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                "jarvis:screen_wake_pulse"
+            )
+            try {
+                lock.acquire(3_000L)
+            } finally {
+                if (lock.isHeld) lock.release()
+            }
+            "Screen wake requested; interactive state=${power.isInteractive}."
+        } catch (_: Exception) {
+            "Screen wake unavailable."
+        }
+    }
+
+    /** ID 069: Verified ringer mode switching (normal / vibrate / silent). */
+    internal fun setRingerModeVerified(modeName: String): String {
+        return try {
+            val am = context.getSystemService(AudioManager::class.java)
+                ?: return "Audio service unavailable."
+            val nm = context.getSystemService(android.app.NotificationManager::class.java)
+            val target = when (modeName.lowercase(Locale.ROOT)) {
+                "normal" -> AudioManager.RINGER_MODE_NORMAL
+                "vibrate" -> AudioManager.RINGER_MODE_VIBRATE
+                "silent" -> AudioManager.RINGER_MODE_SILENT
+                else -> return "Invalid ringer mode."
+            }
+            if (target == AudioManager.RINGER_MODE_SILENT &&
+                android.os.Build.VERSION.SDK_INT >= 23 && nm?.isNotificationPolicyAccessGranted != true) {
+                if (AgentHudBus.isAppInForeground.value) {
+                    startNative(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                }
+                return "Do Not Disturb policy access required for silent mode."
+            }
+            am.ringerMode = target
+            if (am.ringerMode == target) "Ringer mode set to ${modeName.lowercase(Locale.ROOT)}; verified."
+            else "Ringer mode change not verified."
+        } catch (_: Exception) {
+            "Ringer mode restricted by system policy."
+        }
+    }
+
+    /** ID 070: Verified Do Not Disturb interruption filter control when authorized. */
+    internal fun setDoNotDisturbVerified(enabled: Boolean): String {
+        return try {
+            val nm = context.getSystemService(android.app.NotificationManager::class.java)
+                ?: return "Notification service unavailable."
+            val backend = SystemBackendGateway.resolveBackend("dnd_policy",
+                Settings.System.canWrite(context), PanduAccessibilityService.isConnected.value, nm.isNotificationPolicyAccessGranted)
+            if (backend.primary != SystemBackendGateway.ExecutionBackend.NATIVE_DIRECT) {
+                val opened = AgentHudBus.isAppInForeground.value && startNative(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                return if (opened) "Do Not Disturb policy access not granted; opened access settings."
+                    else "Do Not Disturb policy access not granted; enable it in Settings."
+            }
+            val filter = if (enabled) android.app.NotificationManager.INTERRUPTION_FILTER_PRIORITY
+            else android.app.NotificationManager.INTERRUPTION_FILTER_ALL
+            nm.setInterruptionFilter(filter)
+            if (android.os.Build.VERSION.SDK_INT >= 35 && context.applicationInfo.targetSdkVersion >= 35)
+                return "JARVIS DND rule requested; global DND state not verified."
+            if (nm.currentInterruptionFilter == filter) {
+                if (enabled) "Do Not Disturb enabled; verified." else "Do Not Disturb disabled; verified."
+            } else {
+                "Do Not Disturb state not verified."
+            }
+        } catch (_: Exception) {
+            "Do Not Disturb control unavailable."
+        }
+    }
+
+    /** IDs 054, 055, 056, 072: Authorized communication audio routing and call mic mute toggle. */
+    internal fun setCommunicationAudioRoute(route: String): String {
+        return try {
+            val am = context.getSystemService(AudioManager::class.java)
+                ?: return "Audio service unavailable."
+            if (am.mode != AudioManager.MODE_IN_CALL && am.mode != AudioManager.MODE_IN_COMMUNICATION)
+                return "Call audio control requires an active call."
+            if (AgentHudBus.isMainMicBusy.value || com.example.voice.VoiceMic.lease.isBusy() || AgentHudBus.isTtsBusy.value)
+                return "Call audio control blocked while assistant audio is active."
+            // AudioManager microphone mute is global, not a Telecom call-specific mute.
+            if (route.lowercase(Locale.ROOT) in setOf("mute", "unmute"))
+                return "Call-specific microphone mute requires an authorized dialer backend."
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                val wantedType = when (route.lowercase(Locale.ROOT)) {
+                    "speaker" -> android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                    "earpiece" -> android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+                    "bluetooth" -> android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                    else -> return "Invalid audio route."
+                }
+                val device = am.availableCommunicationDevices.firstOrNull { it.type == wantedType }
+                    ?: return "Requested communication audio device ($route) not connected."
+                if (am.setCommunicationDevice(device) && am.communicationDevice?.type == wantedType) {
+                    "Communication audio routed to $route; verified."
+                } else {
+                    "Communication audio route requested ($route); active route not verified."
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                when (route.lowercase(Locale.ROOT)) {
+                    "speaker" -> {
+                        am.isSpeakerphoneOn = true
+                        "Speakerphone enabled; legacy route."
+                    }
+                    "earpiece" -> {
+                        am.isSpeakerphoneOn = false
+                        "Earpiece selected; legacy route."
+                    }
+                    else -> "Bluetooth call routing requires Android 12+."
+                }
+            }
+        } catch (_: Exception) {
+            "Communication audio routing unavailable."
+        }
+    }
+
+    /** Read only this app's AppOps/traffic, or owner-authorized public network state. */
+    @Suppress("DEPRECATION")
+    internal fun backendStatus(kind: String): String {
+        return try {
+            when (kind) {
+                "device_owner" -> {
+                    val dpm = context.getSystemService(android.app.admin.DevicePolicyManager::class.java)
+                        ?: return "Device policy service unavailable."
+                    val admin = android.content.ComponentName(context, JarvisManagedDeviceAdminReceiver::class.java)
+                    "Backend status observed: device owner=${dpm.isDeviceOwnerApp(context.packageName)}; receiver active=${dpm.isAdminActive(admin)}."
+                }
+                "bluetooth" -> {
+                    val adapter = context.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter
+                        ?: return "Bluetooth adapter unavailable."
+                    if (android.os.Build.VERSION.SDK_INT >= 31 &&
+                        context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED)
+                        return "Bluetooth status requires Nearby devices permission."
+                    "Backend status observed: Bluetooth enabled=${adapter.isEnabled}; paired devices=${adapter.bondedDevices.size}."
+                }
+                "network" -> {
+                    val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
+                        ?: return "Network service unavailable."
+                    val network = cm.activeNetwork ?: return "No active network."
+                    val caps = cm.getNetworkCapabilities(network) ?: return "Network capabilities unavailable."
+                    val vpn = caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)
+                    val dns = if (android.os.Build.VERSION.SDK_INT >= 28)
+                        cm.getLinkProperties(network)?.isPrivateDnsActive?.toString() ?: "unknown" else "unsupported"
+                    "Backend status observed: active transport VPN=$vpn; private DNS active=$dns."
+                }
+                "appops" -> {
+                    val ops = context.getSystemService(android.app.AppOpsManager::class.java)
+                        ?: return "AppOps unavailable."
+                    val uid = android.os.Process.myUid()
+                    val pkg = context.packageName
+                    val names = listOf(android.app.AppOpsManager.OPSTR_RECORD_AUDIO,
+                        android.app.AppOpsManager.OPSTR_CAMERA, android.app.AppOpsManager.OPSTR_GET_USAGE_STATS)
+                    val modes = names.joinToString("; ") { op -> "$op=${ops.checkOpNoThrow(op, uid, pkg)}" }
+                    "Backend status observed: own UID AppOps modes ($modes). Modes are not runtime permission grants."
+                }
+                "traffic" -> {
+                    val uid = android.os.Process.myUid()
+                    val rx = android.net.TrafficStats.getUidRxBytes(uid)
+                    val tx = android.net.TrafficStats.getUidTxBytes(uid)
+                    if (rx < 0 || tx < 0) return "Own UID traffic counters unavailable."
+                    "Backend status observed: JARVIS UID received $rx bytes; transmitted $tx bytes since boot."
+                }
+                else -> "Unknown backend diagnostic."
+            }
+        } catch (_: Exception) { "Backend diagnostic unavailable or permission denied." }
+    }
+
+    /** Only an explicitly provisioned Device Owner can execute these managed-device operations. */
+    @Suppress("DEPRECATION")
+    internal suspend fun executeManagedDeviceAction(operation: String): String {
+        val km = context.getSystemService(android.app.KeyguardManager::class.java)
+            ?: return "Device lock state unavailable."
+        fun authorized() = AgentHudBus.isAppInForeground.value && !km.isDeviceLocked
+        if (!authorized()) return "Open unlocked JARVIS for managed-device operations."
+        val dpm = context.getSystemService(android.app.admin.DevicePolicyManager::class.java)
+            ?: return "Device policy service unavailable."
+        val admin = android.content.ComponentName(context, JarvisManagedDeviceAdminReceiver::class.java)
+        fun owner() = dpm.isDeviceOwnerApp(context.packageName) && dpm.isAdminActive(admin)
+        if (!owner()) return "Device Owner provisioning required; no change made."
+        if (operation.startsWith("bluetooth_") && android.os.Build.VERSION.SDK_INT >= 31 &&
+            !ensureRuntimePermission(android.Manifest.permission.BLUETOOTH_CONNECT))
+            return "Nearby devices permission not granted."
+        if (!authorized() || !owner()) return "Managed action authorization expired."
+        return try {
+            when (operation) {
+                "wifi_on", "wifi_off" -> {
+                    val target = operation == "wifi_on"
+                    val wifi = context.applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
+                        ?: return "Wi-Fi service unavailable."
+                    if (wifi.isWifiEnabled != target && !wifi.setWifiEnabled(target))
+                        return "Managed Wi-Fi request rejected."
+                    repeat(20) {
+                        if (!authorized() || !owner()) return "Managed Wi-Fi readback interrupted; outcome unknown."
+                        val state = wifi.wifiState
+                        if (state == if (target) android.net.wifi.WifiManager.WIFI_STATE_ENABLED else android.net.wifi.WifiManager.WIFI_STATE_DISABLED)
+                            return "Managed action observed: Wi-Fi enabled=$target; verified."
+                        kotlinx.coroutines.delay(150L)
+                    }
+                    "Managed Wi-Fi request dispatched; final state not verified."
+                }
+                "bluetooth_on", "bluetooth_off" -> {
+                    if (AgentHudBus.isMainMicBusy.value || com.example.voice.VoiceMic.lease.isBusy() || AgentHudBus.isTtsBusy.value)
+                        return "Voice audio busy; repeat after the voice session ends."
+                    val audio = context.getSystemService(AudioManager::class.java)
+                        ?: return "Audio service unavailable."
+                    if (audio.mode != AudioManager.MODE_NORMAL || audio.isMusicActive)
+                        return "Call or media active; Bluetooth change blocked."
+                    val adapter = context.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter
+                        ?: return "Bluetooth adapter unavailable."
+                    val target = operation == "bluetooth_on"
+                    if (adapter.isEnabled != target && !(if (target) adapter.enable() else adapter.disable()))
+                        return "Managed Bluetooth request rejected."
+                    repeat(20) {
+                        if (!authorized() || !owner()) return "Managed Bluetooth readback interrupted; outcome unknown."
+                        if (adapter.state == if (target) android.bluetooth.BluetoothAdapter.STATE_ON else android.bluetooth.BluetoothAdapter.STATE_OFF)
+                            return "Managed action observed: Bluetooth enabled=$target; verified."
+                        kotlinx.coroutines.delay(150L)
+                    }
+                    "Managed Bluetooth request dispatched; final state not verified."
+                }
+                "dns_auto" -> {
+                    if (android.os.Build.VERSION.SDK_INT < 29) return "Managed Private DNS requires Android 10+."
+                    withContext(Dispatchers.IO) {
+                        if (!authorized() || !owner()) return@withContext "Managed action authorization expired."
+                        val result = dpm.setGlobalPrivateDnsModeOpportunistic(admin)
+                        if (result == android.app.admin.DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR &&
+                            dpm.getGlobalPrivateDnsMode(admin) == android.app.admin.DevicePolicyManager.PRIVATE_DNS_MODE_OPPORTUNISTIC)
+                            "Managed action observed: Private DNS automatic mode; verified."
+                        else "Private DNS mode change not verified."
+                    }
+                }
+                else -> {
+                    val parts = operation.split(':', limit = 2)
+                    if (parts.size != 2 || parts[0] !in setOf("suspend", "resume")) return "Invalid managed operation."
+                    val pkg = parts[1]
+                    if (!Regex("""[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z0-9_]*)+""").matches(pkg) || pkg == context.packageName)
+                        return "Invalid or protected package."
+                    val pm = context.packageManager
+                    val info = pm.getApplicationInfo(pkg, 0)
+                    if (info.flags and (android.content.pm.ApplicationInfo.FLAG_SYSTEM or android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0 ||
+                        pm.getLaunchIntentForPackage(pkg) == null) return "Only non-system launchable apps are eligible."
+                    if (dpm.activeAdmins.orEmpty().any { it.packageName == pkg }) return "Device administrator package protected."
+                    val suspendApp = parts[0] == "suspend"
+                    if (!authorized() || !owner()) return "Managed action authorization expired."
+                    val failed = dpm.setPackagesSuspended(admin, arrayOf(pkg), suspendApp)
+                    if (failed.isEmpty() && dpm.isPackageSuspended(admin, pkg) == suspendApp)
+                        "Managed action observed: $pkg suspended=$suspendApp; verified."
+                    else "Managed app suspension change not verified."
+                }
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { "Managed device action unavailable or restricted." }
+    }
+
+    /** Android's own consent dialog; never silently enable or disable Bluetooth. */
+    internal suspend fun requestBluetoothEnable(): String {
+        if (!AgentHudBus.isAppInForeground.value) return "Open JARVIS before requesting Bluetooth."
+        val km = context.getSystemService(android.app.KeyguardManager::class.java)
+            ?: return "Device lock state unavailable."
+        if (km.isDeviceLocked) return "Unlock the device before requesting Bluetooth."
+        if (android.os.Build.VERSION.SDK_INT >= 31 &&
+            !ensureRuntimePermission(android.Manifest.permission.BLUETOOTH_CONNECT))
+            return "Nearby devices permission not granted."
+        return withContext(Dispatchers.Main) {
+            if (!AgentHudBus.isAppInForeground.value || km.isDeviceLocked)
+                return@withContext "Bluetooth request authorization expired."
+            try {
+                val adapter = context.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter
+                    ?: return@withContext "Bluetooth adapter unavailable."
+                if (adapter.isEnabled) return@withContext "Bluetooth already enabled."
+                if (startNative(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE)))
+                    "Bluetooth enable consent requested; state not verified."
+                else "Bluetooth consent dialog unavailable."
+            } catch (_: Exception) { "Bluetooth enable request unavailable." }
+        }
+    }
+
+    /** IDs 024, 102, 148: Bounded DNS resolution and HTTPS HEAD latency probe on Dispatchers.IO. */
+    internal suspend fun measureNetworkLatency(): String = withContext(Dispatchers.IO) {
+        try {
+            val dnsStart = android.os.SystemClock.elapsedRealtime()
+            val addresses = java.net.InetAddress.getAllByName("www.google.com")
+            val dnsMs = (android.os.SystemClock.elapsedRealtime() - dnsStart).coerceAtLeast(0L)
+            val httpStart = android.os.SystemClock.elapsedRealtime()
+            val conn = (java.net.URL("https://www.google.com/generate_204").openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "HEAD"
+                connectTimeout = 3_000
+                readTimeout = 3_000
+                instanceFollowRedirects = false
+            }
+            val code = try { conn.responseCode } finally { conn.disconnect() }
+            val rttMs = (android.os.SystemClock.elapsedRealtime() - httpStart).coerceAtLeast(0L)
+            "Network latency observed: DNS=${dnsMs}ms (${addresses.size} records), HTTPS HEAD=${rttMs}ms (HTTP $code)."
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            "Network latency probe unavailable or offline."
+        }
+    }
+
+    /** IDs 114, 115, 155, 157: Installed app intent discovery, shared libraries, and certificate integrity check. */
+    internal suspend fun inspectAppIntentsAndIntegrity(
+        appQuery: String,
+        expectedDigest: String? = null
+    ): String = withContext(Dispatchers.IO) {
+        if (appQuery.length !in 1..80) return@withContext "Invalid app name."
+        val matches = SmartActionPolicy.exactAppMatches(appQuery, getInstalledLauncherApps())
+        if (matches.isEmpty()) return@withContext "No installed app matched '$appQuery'."
+        if (matches.size != 1) return@withContext "Multiple apps matched; specify one app."
+        val pkg = matches.single().packageId
+        val pm = context.packageManager
+        val viewIntent = Intent(Intent.ACTION_VIEW).setPackage(pkg)
+        val handlers = runCatching { pm.queryIntentActivities(viewIntent, 0).size }.getOrDefault(0)
+        val appInfo = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull()
+        val sharedLibs = appInfo?.sharedLibraryFiles?.size ?: 0
+        @Suppress("DEPRECATION")
+        val info = runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES)
+            } else {
+                pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES)
+            }
+        }.getOrNull() ?: return@withContext "Package metadata unavailable for $pkg."
+        @Suppress("DEPRECATION")
+        val certs = if (android.os.Build.VERSION.SDK_INT >= 28) {
+            info.signingInfo?.apkContentsSigners.orEmpty()
+        } else {
+            info.signatures.orEmpty()
+        }
+        val digest = certs.firstOrNull()?.toByteArray()?.let { bytes ->
+            java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+                .joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 255) }
+        }.orEmpty()
+        if (!expectedDigest.isNullOrBlank()) {
+            val matched = digest.isNotBlank() && digest.equals(expectedDigest.trim(), ignoreCase = true)
+            if (matched) "Installed app integrity verified for $pkg: SHA-256 signer matches expected digest."
+            else "Installed app integrity mismatch for $pkg: signer digest differs."
+        } else {
+            "App intent & integrity summary for $pkg: exported VIEW handlers=$handlers; shared libraries=$sharedLibs; signer SHA-256=${digest.take(16)}…."
+        }
+    }
+
+    /** ID 120: Roll back last captured modifiable system setting. */
+    internal fun rollbackLastSystemSetting(): String = SystemBackendGateway.rollbackLastSetting(context)
 
     /** Read public radio state only. Active transport is not a mobile-data toggle reading. */
     internal fun getRadioStatus(): String = try {
@@ -778,6 +1134,116 @@ class PhoneControlManager(private val context: Context) {
         if (wifiState == "unknown" && airplaneState == "unknown" && caps == null) "Radio status unavailable."
         else "Radio status observed: Wi-Fi $wifiState; airplane mode $airplaneState; active transport $transport; Android validated $validated. Mobile-data toggle and Bluetooth state not inspected. No settings changed."
     } catch (_: Exception) { "Radio status unavailable." }
+
+    /** One explicit foreground-authorized sample; never register a persistent listener. */
+    internal suspend fun getSensorSample(kind: String): String = withContext(Dispatchers.Main) {
+        val type = when (kind) {
+            "accelerometer" -> android.hardware.Sensor.TYPE_ACCELEROMETER
+            "gyroscope" -> android.hardware.Sensor.TYPE_GYROSCOPE
+            "proximity" -> android.hardware.Sensor.TYPE_PROXIMITY
+            "light" -> android.hardware.Sensor.TYPE_LIGHT
+            else -> return@withContext "Sensor sample unavailable."
+        }
+        val manager = context.getSystemService(android.hardware.SensorManager::class.java)
+            ?: return@withContext "Sensor sample unavailable."
+        val sensor = manager.getDefaultSensor(type) ?: return@withContext "Sensor sample unavailable."
+        val samples = Channel<FloatArray>(1)
+        val listener = object : android.hardware.SensorEventListener {
+            override fun onAccuracyChanged(sensor: android.hardware.Sensor?, accuracy: Int) = Unit
+            override fun onSensorChanged(event: android.hardware.SensorEvent) {
+                if (event.sensor.type == type) samples.trySend(event.values.copyOf())
+            }
+        }
+        try {
+            if (!manager.registerListener(listener, sensor, android.hardware.SensorManager.SENSOR_DELAY_NORMAL))
+                return@withContext "Sensor sample unavailable."
+            val values = withTimeoutOrNull(1800L) { samples.receive() }
+                ?: return@withContext "Sensor sample unavailable."
+            val axes = if (kind == "accelerometer" || kind == "gyroscope") 3 else 1
+            if (values.size < axes || values.take(axes).any { !it.isFinite() })
+                return@withContext "Sensor sample unavailable."
+            val units = when (kind) { "accelerometer" -> "m/s²"; "gyroscope" -> "rad/s"; "proximity" -> "cm"; else -> "lux" }
+            val reading = values.take(axes).joinToString(", ") { String.format(Locale.ROOT, "%.2f", it) }
+            "Sensor sample observed: $kind=$reading $units. One sample, no persistent monitoring."
+        } finally {
+            manager.unregisterListener(listener)
+            samples.close()
+        }
+    }
+
+    internal fun getUsbHostStatus(): String = try {
+        val manager = context.getSystemService(android.hardware.usb.UsbManager::class.java)
+        if (manager == null) "USB host status unavailable."
+        else "USB host devices observed: ${manager.deviceList.size}. Host-mode devices only; USB data or charging connection to a PC not established."
+    } catch (_: Exception) { "USB host status unavailable." }
+
+    internal fun getOemRestrictionStatus(): String = try {
+        val power = context.getSystemService(android.os.PowerManager::class.java)
+        val activity = context.getSystemService(android.app.ActivityManager::class.java)
+        val background = if (android.os.Build.VERSION.SDK_INT >= 28) {
+            activity?.isBackgroundRestricted?.toString() ?: "unknown"
+        } else "unavailable on this Android version"
+        val exempt = power?.isIgnoringBatteryOptimizations(context.packageName)?.toString() ?: "unknown"
+        val saver = power?.isPowerSaveMode?.toString() ?: "unknown"
+        if (power == null && activity == null) "OEM restriction status unavailable."
+        else "Android restriction signals observed: manufacturer ${android.os.Build.MANUFACTURER}; " +
+            "background restricted $background; battery optimization exempt $exempt; battery saver $saver. " +
+            "Vendor-specific auto-start and task-killing policies cannot be verified by these public APIs. No settings changed."
+    } catch (_: Exception) { "OEM restriction status unavailable." }
+
+    internal fun getSystemDiagnosticStatus(kind: String): String = try {
+        val value: String? = when (kind) {
+            "get_doze_status" -> context.getSystemService(android.os.PowerManager::class.java)
+                ?.let { "device idle mode=${it.isDeviceIdleMode}; power save mode=${it.isPowerSaveMode}" }
+            "get_app_standby_status" -> if (android.os.Build.VERSION.SDK_INT >= 28) {
+                context.getSystemService(android.app.usage.UsageStatsManager::class.java)?.let { manager ->
+                    val bucket = manager.appStandbyBucket
+                    val label = when (bucket) {
+                        5 -> "exempted"
+                        10 -> "active"
+                        20 -> "working set"
+                        30 -> "frequent"
+                        40 -> "rare"
+                        45 -> "restricted"
+                        else -> "other"
+                    }
+                    "own app standby bucket=$bucket ($label)"
+                }
+            } else null
+            "get_thermal_status" -> if (android.os.Build.VERSION.SDK_INT >= 29) {
+                context.getSystemService(android.os.PowerManager::class.java)?.let { manager ->
+                    val status = manager.currentThermalStatus
+                    val label = when (status) {
+                        0 -> "none"
+                        1 -> "light"
+                        2 -> "moderate"
+                        3 -> "severe"
+                        4 -> "critical"
+                        5 -> "emergency"
+                        6 -> "shutdown"
+                        else -> "unknown level"
+                    }
+                    "Android thermal severity=$status ($label); not a temperature reading"
+                }
+            } else null
+            "get_network_metering_status" -> context.getSystemService(android.net.ConnectivityManager::class.java)
+                ?.let { manager ->
+                    if (manager.activeNetwork == null) null else "active network metered=${manager.isActiveNetworkMetered}"
+                }
+            "get_notification_readiness" -> context.getSystemService(android.app.NotificationManager::class.java)
+                ?.let { manager ->
+                    val enabled = manager.areNotificationsEnabled()
+                    val channels = if (android.os.Build.VERSION.SDK_INT >= 26) {
+                        val all = manager.notificationChannels
+                        "; configured channels=${all.size}; blocked channels=${all.count { it.importance == android.app.NotificationManager.IMPORTANCE_NONE }}"
+                    } else ""
+                    "own app notifications enabled=$enabled$channels; delivery not tested"
+                }
+            else -> null
+        }
+        if (value == null) "System diagnostic unavailable."
+        else "System diagnostic observed: $value. No settings changed."
+    } catch (_: Exception) { "System diagnostic unavailable." }
 
     /** Observe public display and power state without writing protected settings. */
     internal fun getDisplayStatus(): String = try {
@@ -1046,6 +1512,22 @@ class PhoneControlManager(private val context: Context) {
         val count = runCatching { controller.queue?.size }.getOrNull()
             ?: return "Media queue unavailable."
         return "Media queue verified: $count items."
+    }
+
+    /** ID 071: Navigate active MediaSession queue item by 0-based index when advertised. */
+    internal fun skipToMediaQueueIndex(index: Int): String {
+        if (index < 0) return "Invalid queue index."
+        val controller = readableMediaSessions().singleOrNull()
+            ?: return "Media queue unavailable or multiple sessions active."
+        val queue = runCatching { controller.queue }.getOrNull()
+            ?: return "Media queue unavailable."
+        val item = queue.getOrNull(index) ?: return "Queue item ${index + 1} out of range (${queue.size} items)."
+        val actions = runCatching { controller.playbackState?.actions ?: 0L }.getOrDefault(0L)
+        if ((actions and android.media.session.PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM) == 0L) {
+            return "Queue item selection unsupported by this player."
+        }
+        controller.transportControls.skipToQueueItem(item.queueId)
+        return "Media queue item ${index + 1} requested; playback not verified."
     }
 
     /** Connected output devices are not proof of the current active route. */

@@ -299,6 +299,26 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                     }
                 }
             }
+            // IDs 215, 261-266: Contextual Action Toolbar & Palette Shortcut on Dashboard / Control
+            if (uiState.currentTab == JarvisTab.DASHBOARD || uiState.currentTab == JarvisTab.CONTROL) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TextButton(onClick = { viewModel.navigateTo(JarvisTab.CONTROL) }, modifier = Modifier.weight(1f)) {
+                        Text("Controls", color = personaAccent, fontSize = 11.sp)
+                    }
+                    TextButton(onClick = { viewModel.captureScreenVisionAndAsk() }, modifier = Modifier.weight(1f)) {
+                        Text("Vision", color = personaAccent, fontSize = 11.sp)
+                    }
+                    TextButton(onClick = { paletteOpen = true }, modifier = Modifier.weight(1f)) {
+                        Text("Palette", color = personaAccent, fontSize = 11.sp)
+                    }
+                    TextButton(onClick = { viewModel.openSettingsPage(6) }, modifier = Modifier.weight(1f)) {
+                        Text("Evolution", color = personaAccent, fontSize = 11.sp)
+                    }
+                }
+            }
 
             // Original five-position ELITE dock. Centre is an action, not a dummy screen.
             val selectedIndex = SettingsSearchPolicy.dockIndex(uiState.currentTab, uiState.settingsCategoryPage)

@@ -375,6 +375,7 @@ fun DashboardTabScreen(uiState: PanduUiState, viewModel: PanduViewModel, onOpenC
         item { DeviceQuickControls(uiState, viewModel, onOpenCamera) }
         item { DeviceHealthCard(uiState, viewModel::refreshSystemMetrics, viewModel::openUsageAccessSettings) }
         if (!compact) {
+            item { CommandCenterBentoCard(core, uiState, viewModel) }
             item { PerformanceAnalyticsCard(core, uiState.telemetry) }
             item { RenderPolicyPanel() }
         }
@@ -383,6 +384,158 @@ fun DashboardTabScreen(uiState: PanduUiState, viewModel: PanduViewModel, onOpenC
         item { CoreDirectoryRow("Engine diagnostics", "Measured health & logs") { viewModel.openSettingsPage(11) } }
         item { CoreDirectoryRow("Model status", "Free models & quota") { viewModel.openSettingsPage(2) } }
         item { Spacer(Modifier.height(12.dp)) }
+    }
+}
+
+/** IDs 191-200, 219-232, 240, 242, 245-257, 267-274, 278: Real-Time Command Center, Seven-Layer Access Visualizer, Reorderable Bento Tiles & Telemetry Graph. */
+@Composable
+private fun CommandCenterBentoCard(
+    core: com.example.ai.MasterCoreSnapshot,
+    uiState: PanduUiState,
+    viewModel: PanduViewModel
+) {
+    val context = LocalContext.current
+    var commandState by remember { mutableStateOf(com.example.ai.AutomationWorkflowCompiler.currentState()) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        while (true) {
+            commandState = com.example.ai.AutomationWorkflowCompiler.currentState()
+            kotlinx.coroutines.delay(500)
+        }
+    }
+    var expandedCard by rememberSaveable { mutableStateOf(true) }
+    var tileOrder by rememberSaveable { mutableStateOf(listOf("ACCESS", "TELEMETRY", "EXECUTION")) }
+    val routes = remember { com.example.ai.JarvisCapabilityManifest.deviceRoutes() }
+    val accessibilityConnected by com.example.control.PanduAccessibilityService.isConnected.collectAsState()
+    val layers = remember(uiState.usageAccessGranted, accessibilityConnected) {
+        listOf(
+            "L1 Native Hardware" to true,
+            "L2 App Intents" to true,
+            "L3 SAF Documents" to true,
+            "L4 Accessibility" to accessibilityConnected,
+            "L5 Notifications" to NotificationInbox.listenerConnected,
+            "L6 Usage Stats" to uiState.usageAccessGranted,
+            "L7 Privileged Root/ADB" to false
+        )
+    }
+    val matrix = com.example.ai.AutomationWorkflowCompiler.MasterFeatureMatrix
+    Column(
+        Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("EXECUTION COMMAND CENTER", color = OmegaColors.NeonCyan, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            androidx.compose.material3.TextButton(onClick = { expandedCard = !expandedCard }) {
+                Text(if (expandedCard) "Compact" else "Expand", fontSize = 11.sp)
+            }
+        }
+        Text(
+            "280-ID allocation (not acceptance): ${matrix.existingBaselineIds.size} baseline candidates · ${matrix.patch01Ids.size} batch 1 · ${matrix.patch02Ids.size} batch 2 · ${matrix.restrictedIds.size} restricted (${routes.size} routes)",
+            color = OmegaColors.IceWhite,
+            fontSize = 11.sp
+        )
+        // Dynamic Task Status Island & Dual Brain Activity Monitor (IDs 226, 227, 273)
+        Text(
+            "Brain: ${uiState.settings.activePersona.displayName} · Mode: ${uiState.settings.intelligenceMode.label} · Session: ${commandState.phase.name} (${commandState.completedSteps}/${commandState.totalSteps})",
+            color = OmegaColors.MutedSlate,
+            fontSize = 11.sp
+        )
+        if (expandedCard) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(
+                    onClick = { tileOrder = tileOrder.drop(1) + tileOrder.first() },
+                    modifier = Modifier.weight(1f)
+                ) { Text("Reorder Bento Tiles", fontSize = 11.sp) }
+            }
+            tileOrder.forEach { tile ->
+                when (tile) {
+                    "ACCESS" -> {
+                        // Seven-Layer Access Visualizer & Live Permission Indicators (IDs 228, 240, 270)
+                        layers.chunked(2).forEach { pair ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                pair.forEach { (label, active) ->
+                                    Text(
+                                        text = (if (active) "● " else "○ ") + label,
+                                        color = if (active) OmegaColors.EmeraldLive else OmegaColors.MutedSlate,
+                                        fontSize = 10.sp,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                    "TELEMETRY" -> {
+                        // Live Telemetry Sparkline & Shader Scale Policy (IDs 268, 278)
+                        val particleScale = com.example.ui.components.LocalParticleScale.current
+                        Text("GPU Particle Scale: ${(particleScale * 100).toInt()}% · Thermal-aware budget active", color = OmegaColors.MutedSlate, fontSize = 10.sp)
+                        androidx.compose.foundation.Canvas(
+                            modifier = Modifier.fillMaxWidth().height(34.dp).clip(RoundedCornerShape(8.dp)).background(OmegaColors.DeepNavy)
+                        ) {
+                            val points = listOfNotNull(
+                                core.ackScheduleLatency.p50Ms?.coerceIn(1L, 200L)?.div(200f),
+                                core.ackScheduleLatency.p95Ms?.coerceIn(1L, 200L)?.div(200f),
+                                core.firstTextLatency.p50Ms?.coerceIn(1L, 1500L)?.div(1500f),
+                                core.firstTextLatency.p95Ms?.coerceIn(1L, 1500L)?.div(1500f)
+                            )
+                            val stepX = size.width / (points.size - 1).coerceAtLeast(1)
+                            for (i in 0 until points.lastIndex) {
+                                val x1 = i * stepX
+                                val y1 = size.height * (1f - points[i] * 0.8f) - 2f
+                                val x2 = (i + 1) * stepX
+                                val y2 = size.height * (1f - points[i + 1] * 0.8f) - 2f
+                                drawLine(OmegaColors.NeonCyan, androidx.compose.ui.geometry.Offset(x1, y1), androidx.compose.ui.geometry.Offset(x2, y2), 3f)
+                            }
+                        }
+                    }
+                    "EXECUTION" -> {
+                        // Active Execution Monitor Controls: Pause / Resume / Human Takeover (IDs 129, 192-195)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    com.example.ai.AutomationWorkflowCompiler.pauseExecution()
+                                    commandState = com.example.ai.AutomationWorkflowCompiler.currentState()
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Pause", fontSize = 11.sp) }
+                            OutlinedButton(
+                                onClick = {
+                                    com.example.ai.AutomationWorkflowCompiler.resumeExecution()
+                                    commandState = com.example.ai.AutomationWorkflowCompiler.currentState()
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Resume", fontSize = 11.sp) }
+                            OutlinedButton(
+                                onClick = {
+                                    com.example.ai.AutomationWorkflowCompiler.triggerHumanTakeover("UI Takeover button")
+                                    viewModel.stopAllActivity()
+                                    commandState = com.example.ai.AutomationWorkflowCompiler.currentState()
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Takeover", fontSize = 11.sp) }
+                        }
+                        // Network & App Management Quick Launchers (IDs 230, 231)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("App Manager", fontSize = 11.sp) }
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(Intent(android.provider.Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Net Admin", fontSize = 11.sp) }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

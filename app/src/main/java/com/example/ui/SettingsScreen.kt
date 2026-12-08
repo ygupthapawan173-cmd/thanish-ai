@@ -1228,6 +1228,33 @@ internal object SelectedDocumentPolicy {
     internal fun hash(bytes: ByteArray): String = java.security.MessageDigest.getInstance("SHA-256")
         .digest(bytes).joinToString("") { "%02x".format(java.util.Locale.ROOT, it.toInt() and 255) }
 
+    /** Bounded flat ZIP input. Never interpret archive names as file paths. */
+    internal fun readFlatZip(raw: ByteArray): List<Pair<String, ByteArray>> {
+        require(raw.size <= ARCHIVE_LIMIT + 65536)
+        val result = mutableListOf<Pair<String, ByteArray>>()
+        var total = 0
+        java.util.zip.ZipInputStream(raw.inputStream()).use { zip ->
+            val buffer = ByteArray(8192)
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                require(result.size < 8 && !entry.isDirectory && safeName(entry.name) == entry.name)
+                require(result.none { it.first == entry.name })
+                val bytes = java.io.ByteArrayOutputStream()
+                while (true) {
+                    val count = zip.read(buffer)
+                    if (count < 0) break
+                    require(count > 0 && count <= FILE_LIMIT - bytes.size() && count <= ARCHIVE_LIMIT - total)
+                    bytes.write(buffer, 0, count)
+                    total += count
+                }
+                zip.closeEntry()
+                result.add(entry.name to bytes.toByteArray())
+            }
+        }
+        require(result.isNotEmpty())
+        return result
+    }
+
     // Restore only non-secret, non-voice policy fields. Never import credentials or relax paid-model policy.
     internal data class Restore(val quality: com.example.data.RenderQuality, val mode: com.example.data.IntelligenceMode)
     internal fun parseRestore(raw: String): Restore? = runCatching {
@@ -1304,6 +1331,13 @@ private fun SelectedDocumentWorkspace(viewModel: PanduViewModel) {
     var large by remember { mutableStateOf(false) }
     var duplicates by remember { mutableStateOf(false) }
     var archiveSources by remember { mutableStateOf<List<android.net.Uri>>(emptyList()) }
+    var zipSource by remember { mutableStateOf<android.net.Uri?>(null) }
+    var zipDigest by remember { mutableStateOf("") }
+    var zipNames by remember { mutableStateOf<List<String>>(emptyList()) }
+    var zipEntry by remember { mutableStateOf<String?>(null) }
+    var moveAfterVerifiedCopy by remember { mutableStateOf<android.net.Uri?>(null) }
+    var deleteArmed by remember { mutableStateOf<android.net.Uri?>(null) }
+    var sortBySizeDesc by remember { mutableStateOf(false) }
     var restore by remember { mutableStateOf<SelectedDocumentPolicy.Restore?>(null) }
     fun task(block: suspend () -> String) {
         if (busy) return
@@ -1367,11 +1401,13 @@ private fun SelectedDocumentWorkspace(viewModel: PanduViewModel) {
         val source = selected
         if (source != null && target != null) task {
             require(source != target)
-            withContext(Dispatchers.IO) {
+            val verified = withContext(Dispatchers.IO) {
                 val data = readSelectedDocument(context, source, SelectedDocumentPolicy.FILE_LIMIT)
                 writeSelectedDocument(context, target, data)
+                data.contentEquals(readSelectedDocument(context, target, SelectedDocumentPolicy.FILE_LIMIT))
             }
-            "Copy written to chosen destination; original unchanged. Readback not verified."
+            if (verified) "Copy verified byte for byte; original unchanged."
+            else "Copy written but readback differs; original unchanged."
         }
     }
     val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { target ->
@@ -1411,6 +1447,52 @@ private fun SelectedDocumentWorkspace(viewModel: PanduViewModel) {
             "ZIP backup written for ${sources.size} selected documents; readback not verified."
         }
     }
+    val compareDocuments = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.size == 2 && uris.distinct().size == 2) task {
+            val identical = withContext(Dispatchers.IO) {
+                val first = readSelectedDocument(context, uris[0], SelectedDocumentPolicy.FILE_LIMIT)
+                val second = readSelectedDocument(context, uris[1], SelectedDocumentPolicy.FILE_LIMIT)
+                first.contentEquals(second)
+            }
+            if (identical) "Selected files have identical contents (byte-for-byte)."
+            else "Selected files have different contents."
+        } else if (uris.isNotEmpty()) status = "Select exactly two different documents."
+    }
+    val openZip = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        zipSource = null
+        zipDigest = ""
+        zipNames = emptyList()
+        zipEntry = null
+        if (uri != null) task {
+            val preview = withContext(Dispatchers.IO) {
+                val raw = readSelectedDocument(context, uri, SelectedDocumentPolicy.ARCHIVE_LIMIT + 65536)
+                SelectedDocumentPolicy.hash(raw) to SelectedDocumentPolicy.readFlatZip(raw).map { it.first }
+            }
+            check(backupOwnerVisible(context))
+            zipSource = uri
+            zipDigest = preview.first
+            zipNames = preview.second
+            "ZIP preview: ${zipNames.size} files. Choose a file to extract."
+        }
+    }
+    val extractZip = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { target ->
+        val source = zipSource
+        val expected = zipDigest
+        val name = zipEntry
+        zipEntry = null
+        if (target != null && source != null && name != null) task {
+            require(source != target)
+            val verified = withContext(Dispatchers.IO) {
+                val raw = readSelectedDocument(context, source, SelectedDocumentPolicy.ARCHIVE_LIMIT + 65536)
+                require(SelectedDocumentPolicy.hash(raw) == expected) { "Archive changed since preview" }
+                val bytes = SelectedDocumentPolicy.readFlatZip(raw).single { it.first == name }.second
+                writeSelectedDocument(context, target, bytes)
+                bytes.contentEquals(readSelectedDocument(context, target, SelectedDocumentPolicy.FILE_LIMIT))
+            }
+            if (verified) "Extracted selected file; byte-for-byte readback verified."
+            else "Extraction written but readback differs."
+        }
+    }
     val importConfig = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         restore = null
         if (uri != null) task {
@@ -1421,6 +1503,60 @@ private fun SelectedDocumentWorkspace(viewModel: PanduViewModel) {
             restore = parsed
             if (parsed == null) "Invalid or unsupported configuration." else
                 "Preview: rendering ${parsed.quality.label}, intelligence ${parsed.mode.name}. Voice and security settings unchanged."
+        }
+    }
+    val moveDocument = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { target ->
+        val source = moveAfterVerifiedCopy
+        moveAfterVerifiedCopy = null
+        if (source != null && target != null && source == selected && backupOwnerVisible(context)) {
+            task {
+                require(source != target)
+                val outcome = withContext(Dispatchers.IO) {
+                    val data = readSelectedDocument(context, source, SelectedDocumentPolicy.FILE_LIMIT)
+                    writeSelectedDocument(context, target, data)
+                    val ok = data.contentEquals(readSelectedDocument(context, target, SelectedDocumentPolicy.FILE_LIMIT))
+                    val removed = if (ok && backupOwnerVisible(context)) runCatching {
+                        android.provider.DocumentsContract.deleteDocument(context.contentResolver, source)
+                    }.getOrDefault(false) else false
+                    ok to removed
+                }
+                if (outcome.first && outcome.second) {
+                    selected = null
+                    "Moved document; byte-for-byte copy verified and source removed."
+                } else if (outcome.first) {
+                    "Destination copy verified, but provider did not delete original."
+                } else {
+                    "Destination readback differed; original preserved."
+                }
+            }
+        }
+    }
+    val inspectApk = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) task {
+            withContext(Dispatchers.IO) {
+                val bytes = readSelectedDocument(context, uri, SelectedDocumentPolicy.ARCHIVE_LIMIT)
+                val temp = java.io.File.createTempFile("jarvis-apk-inspect-", ".apk", context.cacheDir)
+                try {
+                    temp.writeBytes(bytes)
+                    @Suppress("DEPRECATION")
+                    val pkgInfo = context.packageManager.getPackageArchiveInfo(temp.absolutePath, 0)
+                    if (pkgInfo == null) "Selected file is not a valid Android APK."
+                    else "APK archive inspected: package=${pkgInfo.packageName}; version=${pkgInfo.versionName ?: "?"}; sha256=${SelectedDocumentPolicy.hash(bytes).take(16)}…."
+                } finally {
+                    temp.delete()
+                }
+            }
+        }
+    }
+    val exportPolicySnapshot = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { target ->
+        if (target != null) task {
+            val payload = com.example.control.SystemBackendGateway.buildPolicySnapshotJson(context).toByteArray(Charsets.UTF_8)
+            val verified = withContext(Dispatchers.IO) {
+                writeSelectedDocument(context, target, payload)
+                payload.contentEquals(readSelectedDocument(context, target, 16384))
+            }
+            if (verified) "Policy & permission snapshot exported (non-secret); readback verified."
+            else "Policy snapshot written; readback not verified."
         }
     }
     Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1467,9 +1603,11 @@ private fun SelectedDocumentWorkspace(viewModel: PanduViewModel) {
                 label = { Text("Search names") }, modifier = Modifier.fillMaxWidth())
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FilterChip(selected = large, onClick = { large = !large }, label = { Text("≥1 MiB") })
-                FilterChip(selected = duplicates, onClick = { duplicates = !duplicates }, label = { Text("Duplicate candidates") })
+                FilterChip(selected = duplicates, onClick = { duplicates = !duplicates }, label = { Text("Duplicates") })
+                FilterChip(selected = sortBySizeDesc, onClick = { sortBySizeDesc = !sortBySizeDesc }, label = { Text("Largest") })
             }
-            val matches = SelectedDocumentPolicy.matches(entries, query, large, duplicates)
+            val rawMatches = SelectedDocumentPolicy.matches(entries, query, large, duplicates)
+            val matches = if (sortBySizeDesc) rawMatches.sortedByDescending { it.size ?: -1L } else rawMatches
             Text("${matches.size} matching entries; duplicates use name and size, not content.", fontSize = 11.sp, color = OmegaColors.MutedSlate)
             matches.take(20).forEach { entry ->
                 Text(entry.name + if (entry.directory) " · folder" else " · " + (entry.size?.toString() ?: "?") + " bytes",
@@ -1479,6 +1617,14 @@ private fun SelectedDocumentWorkspace(viewModel: PanduViewModel) {
         }
         OutlinedButton(enabled = !busy, onClick = { chooseArchive.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) { Text("SELECT ZIP BACKUP FILES") }
         OutlinedButton(enabled = !busy && archiveSources.isNotEmpty(), onClick = { saveArchive.launch("jarvis-selected-backup.zip") }, modifier = Modifier.fillMaxWidth()) { Text("SAVE SELECTED FILES AS ZIP (${archiveSources.size})") }
+        OutlinedButton(enabled = !busy, onClick = { compareDocuments.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) { Text("COMPARE TWO FILE CONTENTS") }
+        OutlinedButton(enabled = !busy, onClick = { openZip.launch(arrayOf("application/zip", "application/octet-stream")) }, modifier = Modifier.fillMaxWidth()) { Text("PREVIEW ZIP FOR EXTRACTION") }
+        zipNames.forEach { name ->
+            OutlinedButton(enabled = !busy && zipSource != null, onClick = {
+                zipEntry = name
+                extractZip.launch(name)
+            }, modifier = Modifier.fillMaxWidth()) { Text("EXTRACT: $name", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
         OutlinedButton(enabled = !busy, onClick = { importConfig.launch(arrayOf("application/json", "text/plain")) }, modifier = Modifier.fillMaxWidth()) { Text("PREVIEW CONFIGURATION RESTORE") }
         if (restore != null) OutlinedButton(enabled = !busy, onClick = {
             val config = restore
@@ -1488,6 +1634,36 @@ private fun SelectedDocumentWorkspace(viewModel: PanduViewModel) {
                 status = "Rendering and intelligence preferences applied. Voice, credentials and security unchanged."
             }
         }, modifier = Modifier.fillMaxWidth()) { Text("APPLY PREVIEWED PREFERENCES") }
+        if (selected != null) {
+            OutlinedButton(enabled = !busy, onClick = {
+                moveAfterVerifiedCopy = selected
+                moveDocument.launch(selectedName)
+            }, modifier = Modifier.fillMaxWidth()) { Text("MOVE SELECTED DOCUMENT (VERIFIED)") }
+            if (deleteArmed != selected) {
+                OutlinedButton(enabled = !busy, onClick = { deleteArmed = selected }, modifier = Modifier.fillMaxWidth()) {
+                    Text("ARM DELETE FOR SELECTED DOCUMENT")
+                }
+            } else {
+                OutlinedButton(enabled = !busy, onClick = {
+                    val source = deleteArmed?.takeIf { it == selected }
+                    deleteArmed = null
+                    if (source != null) task {
+                        val deleted = withContext(Dispatchers.IO) {
+                            check(backupOwnerVisible(context))
+                            runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, source) }.getOrDefault(false)
+                        }
+                        if (deleted) { selected = null; "Selected document deleted via provider." }
+                        else "Provider declined deletion or document lacks delete flag."
+                    }
+                }, modifier = Modifier.fillMaxWidth()) { Text("CONFIRM DELETE SELECTED DOCUMENT") }
+            }
+        }
+        OutlinedButton(enabled = !busy, onClick = { inspectApk.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, modifier = Modifier.fillMaxWidth()) {
+            Text("INSPECT SELECTED APK ARCHIVE")
+        }
+        OutlinedButton(enabled = !busy, onClick = { exportPolicySnapshot.launch("jarvis-policy-snapshot.json") }, modifier = Modifier.fillMaxWidth()) {
+            Text("EXPORT POLICY & PERMISSION SNAPSHOT")
+        }
         if (busy) Text("Working locally…", fontSize = 11.sp, color = OmegaColors.NeonCyan)
         if (status.isNotBlank()) Text(status, fontSize = 11.sp, color = OmegaColors.MutedSlate)
     }
