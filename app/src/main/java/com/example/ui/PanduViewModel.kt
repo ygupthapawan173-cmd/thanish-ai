@@ -352,9 +352,13 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch(engineHandler) {
+            var observedEvolutionToken = preferences.settings.value.evolutionActionsToken
             preferences.settings.collect { s ->
                 val previous = _uiState.value.settings
-                if (previous.evolutionActionsToken != s.evolutionActionsToken) com.example.autonomous.EvolutionSessionVault.clear()
+                if (observedEvolutionToken != s.evolutionActionsToken) {
+                    com.example.autonomous.EvolutionSessionVault.clear(appContext)
+                    observedEvolutionToken = s.evolutionActionsToken
+                }
                 val prepared = preparedAutoVoice
                 val ownAutoChange = prepared != null && s.assistantSelection == com.example.cognitive.AssistantSelection.AUTO &&
                     prepared == (s.activePersona to s.geminiTtsVoice)
@@ -1543,10 +1547,15 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Reconnects to the tracked cloud run after a restart and reports GitHub's actual state. */
     suspend fun refreshCodingTask(actionToken: String): String {
-        if (actionExecutor.foregroundActionAllowed() && preferences.settings.value.evolutionActionsToken == actionToken) {
-            evolutionEngine.reconnect(actionToken)
+        val authorized = {
+            actionExecutor.foregroundActionAllowed() && preferences.settings.value.evolutionActionsToken == actionToken
         }
-        return codingBridge.refresh(actionToken).getOrElse { it.message ?: "Tracked coding task not readable." }
+        val resumed = if (authorized()) {
+            evolutionEngine.reconnect(actionToken)
+            codingBridge.resumePending(actionToken, authorized)
+        } else "Queue not resumed."
+        return codingBridge.refresh(actionToken).getOrElse { it.message ?: "Tracked coding task not readable." } +
+            "\n" + resumed + "\n" + codingBridge.queueSummary()
     }
 
     suspend fun cancelCodingTask(actionToken: String): String =
@@ -1555,8 +1564,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     fun trackedCodingTaskSummary(): String = codingBridge.storedReceipt()?.let { receipt ->
         "#${receipt.runId} · ${receipt.phase.name.lowercase()} · " +
             (if (receipt.readOnly) "read-only review" else "repair / feature request") +
-            " · " + receipt.branch + " · " + com.example.autonomous.CodingDispatchBridge.queueSummary()
-    } ?: ("No tracked cloud coding task. " + com.example.autonomous.CodingDispatchBridge.queueSummary())
+            " · " + receipt.branch + " · " + codingBridge.queueSummary()
+    } ?: ("No tracked cloud coding task. " + codingBridge.queueSummary())
 
     suspend fun requestBuildDiagnosis(actionToken: String, runId: String): String =
         updater.requestBuildDiagnosis(actionToken, runId)

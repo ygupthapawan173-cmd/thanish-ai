@@ -1,6 +1,7 @@
 package com.example.autonomous
 
 import org.json.JSONObject
+import org.json.JSONArray
 import java.security.MessageDigest
 
 /** Lifecycle of one owner-authorized cloud coding task. */
@@ -49,6 +50,38 @@ data class CodingRunReceipt(
                     phase = phase
                 )
             }.getOrNull()
+        }
+    }
+}
+
+/** Plain serialization is internal only; the bridge always encrypts it before disk writes. */
+internal data class CodingPendingTask(val task: String, val source: String, val tokenDigest: String)
+
+internal data class CodingPendingQueue(val tasks: List<CodingPendingTask> = emptyList(), val paused: Boolean = false) {
+    fun encode(): JSONObject = JSONObject().put("version", 1).put("paused", paused)
+        .put("tasks", JSONArray().apply {
+            tasks.forEach { task -> put(JSONObject().put("task", task.task)
+                .put("source", task.source).put("owner_digest", task.tokenDigest)) }
+        })
+
+    companion object {
+        const val MAX_PENDING = 8
+
+        fun decode(raw: String): CodingPendingQueue {
+            val json = JSONObject(raw)
+            require(json.getInt("version") == 1)
+            val entries = json.getJSONArray("tasks")
+            require(entries.length() <= MAX_PENDING)
+            val tasks = (0 until entries.length()).map { i ->
+                val entry = entries.getJSONObject(i)
+                val task = CodingPendingTask(entry.getString("task"), entry.getString("source"), entry.getString("owner_digest"))
+                require(task.tokenDigest.matches(Regex("[a-f0-9]{64}")))
+                require(CodingDispatchPolicy.validateTask(task.task, task.source) == null)
+                task
+            }
+            require(tasks.distinct().size == tasks.size)
+            require(tasks.map { it.tokenDigest }.distinct().size <= 1)
+            return CodingPendingQueue(tasks, json.getBoolean("paused"))
         }
     }
 }

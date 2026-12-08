@@ -51,6 +51,25 @@ class CodingDispatchPolicyTest {
         assertFalse(com.example.autonomous.CodingDispatchBridge.isLocallyQueued("Coding task #123 submitted"))
     }
 
+    @Test fun pendingQueueRoundTripPreservesFifoAndAmbiguousDispatchMarker() {
+        val tokenDigest = CodingDispatchPolicy.sha256("test-owner-token")
+        val first = com.example.autonomous.CodingPendingTask("Add feature", "", tokenDigest)
+        val second = com.example.autonomous.CodingPendingTask("Review source", "repository-overview", tokenDigest)
+        val queue = com.example.autonomous.CodingPendingQueue(listOf(first, second), paused = true)
+        val encoded = queue.encode().toString()
+        assertFalse(encoded.contains("test-owner-token"))
+        assertEquals(queue, com.example.autonomous.CodingPendingQueue.decode(encoded))
+        assertEquals(listOf(first, second), com.example.autonomous.CodingPendingQueue.decode(encoded).tasks)
+        assertTrue(com.example.autonomous.CodingPendingQueue.decode(encoded).paused)
+        for (invalid in listOf(
+            queue.copy(tasks = List(9) { first }),
+            queue.copy(tasks = listOf(first, first)),
+            queue.copy(tasks = listOf(first, second.copy(tokenDigest = "b".repeat(64)))),
+            queue.copy(tasks = listOf(first.copy(task = ""))))) {
+            assertTrue(runCatching { com.example.autonomous.CodingPendingQueue.decode(invalid.encode().toString()) }.isFailure)
+        }
+    }
+
     private fun snapshot(
         status: String = "completed",
         conclusion: String = "success",

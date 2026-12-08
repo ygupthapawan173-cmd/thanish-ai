@@ -1,6 +1,10 @@
 package com.example.autonomous
 
 import android.content.Context
+import android.util.AtomicFile
+import com.example.security.KeystoreCryptoManager
+import java.io.File
+import java.io.FileNotFoundException
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
@@ -28,8 +32,8 @@ import java.util.concurrent.TimeUnit
  *
  * Submission uses the same bounded workflow inputs as the reviewed Evolution
  * pipeline. The APK never contains or persists a repository write credential:
- * the owner supplies an Actions token per session, and only the non-secret run
- * receipt is stored so status can be refreshed after a restart (reconnection).
+ * the owner supplies an Actions token per session. Run receipts and encrypted,
+ * token-bound pending requests support explicit reconnection after a restart.
  *
  * Cancellation, status and verification are read back from GitHub. A verified
  * run means GitHub reports successful compile/unit-test jobs and the expected
@@ -75,9 +79,11 @@ class CodingDispatchBridge(
             if (reason != null) return@withLock Result.failure(IllegalArgumentException(reason))
             val inputs = SecureSelfUpdater.evolutionProposalInputs(task, source)
                 ?: return@withLock Result.failure(IllegalArgumentException(TASK_REJECTED))
-            if (synchronized(queueLock) { queuePaused })
+            val queued = try { synchronized(queueLock) { readQueueLocked() } }
+                catch (_: Exception) { return@withLock queueUnavailable() }
+            if (queued.paused)
                 return@withLock Result.failure(IllegalStateException("Queue paused after an unconfirmed dispatch. Inspect Evolution CI and cancel the pending queue before retrying."))
-            if (pendingCount() > 0) {
+            if (queued.tasks.isNotEmpty()) {
                 if (!queueIfBusy || !authorized()) return@withLock Result.failure(IllegalStateException("Authorized tasks are already queued; wait for the queue or cancel it."))
                 return@withLock enqueuePending(token, task, source)
             }
@@ -95,48 +101,126 @@ class CodingDispatchBridge(
           }
         }
 
-    /** Only explicit requests in the current owner session may join this bounded FIFO.
-     * The queue payload is memory-only; WorkManager receives no command or credential. */
-    private fun enqueuePending(token: String, task: String, source: String): Result<String> {
-        val pending = PendingTask(task, source, CodingDispatchPolicy.sha256(token))
-        synchronized(queueLock) {
-            if (queuePaused) return Result.failure(IllegalStateException("Queue paused after an unconfirmed dispatch. Inspect Evolution CI and cancel the pending queue before retrying."))
-            if (pendingTasks.any { it.tokenDigest != pending.tokenDigest })
-                return Result.failure(IllegalStateException("Pending tasks belong to a different owner session. Cancel them before submitting."))
-            val existing = pendingTasks.indexOf(pending)
-            if (existing >= 0) return Result.success("Queued locally: existing request at position ${existing + 1}. Not yet submitted to GitHub.")
-            if (pendingTasks.size >= MAX_PENDING) return Result.failure(IllegalStateException("Coding queue is full ($MAX_PENDING pending tasks)."))
-            pendingTasks.add(pending)
+    /** Queue commands are encrypted with the existing Android Keystore key.
+     * A restarted process cannot dispatch them before explicit owner reconnection. */
+    private fun queueFile() = AtomicFile(File(appContext.noBackupFilesDir, "evolution_pending_queue.enc"))
+
+    private fun readQueueLocked(): CodingPendingQueue {
+        val file = queueFile()
+        val encrypted = try {
+            file.openRead().use { input ->
+                require(input.channel.size() in 1L..1_500_000L)
+                input.readBytes().toString(Charsets.UTF_8)
+            }
+        } catch (missing: FileNotFoundException) {
+            if (file.baseFile.exists()) throw missing
+            return CodingPendingQueue()
         }
-        EvolutionSessionVault.set(token)
-        return try {
-            val work = OneTimeWorkRequestBuilder<EvolutionQueueWorker>()
-                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-                .setBackoffCriteria(BackoffPolicy.LINEAR, 15, TimeUnit.SECONDS)
-                .build()
-            WorkManager.getInstance(appContext).enqueueUniqueWork(QUEUE_WORK, ExistingWorkPolicy.APPEND_OR_REPLACE, work)
-                .result.get(10, TimeUnit.SECONDS)
-            Result.success("Queued locally: ${pendingCount()} pending request(s). Waits for the previous GitHub run to complete; not yet submitted to GitHub.")
-        } catch (_: Exception) {
-            synchronized(queueLock) { pendingTasks.remove(pending) }
-            Result.failure(IllegalStateException("Local queue scheduling could not be confirmed; the new request was removed."))
+        return CodingPendingQueue.decode(KeystoreCryptoManager.decryptStrict(encrypted))
+    }
+
+    private fun writeQueueLocked(queue: CodingPendingQueue) {
+        val file = queueFile()
+        if (queue.tasks.isEmpty() && !queue.paused) {
+            file.delete()
+            check(!file.baseFile.exists())
+            return
+        }
+        val encrypted = KeystoreCryptoManager.encrypt(queue.encode().toString())
+        require(encrypted.startsWith("ENC1:"))
+        val output = file.startWrite()
+        try {
+            output.write(encrypted.toByteArray(Charsets.UTF_8))
+            file.finishWrite(output)
+        } catch (e: Exception) {
+            file.failWrite(output)
+            throw e
         }
     }
 
+    private fun queueUnavailable(): Result<String> = Result.failure(IllegalStateException(
+        "Encrypted coding queue unavailable. Open Evolution Hub and cancel the pending queue before retrying."))
+
+    private fun scheduleQueue() {
+        val work = OneTimeWorkRequestBuilder<EvolutionQueueWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setBackoffCriteria(BackoffPolicy.LINEAR, 15, TimeUnit.SECONDS)
+            .build()
+        WorkManager.getInstance(appContext).enqueueUniqueWork(QUEUE_WORK, ExistingWorkPolicy.APPEND_OR_REPLACE, work)
+            .result.get(10, TimeUnit.SECONDS)
+    }
+
+    private fun enqueuePending(token: String, task: String, source: String): Result<String> {
+        val pending = CodingPendingTask(task, source, CodingDispatchPolicy.sha256(token))
+        val count = try {
+            synchronized(queueLock) {
+                val current = readQueueLocked()
+                if (current.paused) return Result.failure(IllegalStateException("Queue paused; inspect Evolution CI before retrying."))
+                if (current.tasks.any { it.tokenDigest != pending.tokenDigest })
+                    return Result.failure(IllegalStateException("Pending tasks belong to a different owner session. Cancel them before submitting."))
+                val duplicate = pending in current.tasks
+                if (!duplicate && current.tasks.size >= CodingPendingQueue.MAX_PENDING)
+                    return Result.failure(IllegalStateException("Coding queue is full (${CodingPendingQueue.MAX_PENDING} pending tasks)."))
+                val updated = if (duplicate) current else current.copy(tasks = current.tasks + pending)
+                if (!duplicate) writeQueueLocked(updated)
+                queueSessionDigest = pending.tokenDigest
+                EvolutionSessionVault.set(token)
+                updated.tasks.size
+            }
+        } catch (_: Exception) {
+            return queueUnavailable()
+        }
+        return try {
+            scheduleQueue()
+            Result.success("Queued locally: $count pending request(s). Saved encrypted; waits for the previous GitHub run to complete.")
+        } catch (_: Exception) {
+            // The encrypted entry is retained; explicit status/reconnect can resume.
+            Result.success("Queued locally: $count saved request(s). Scheduling not confirmed; open Evolution status to resume.")
+        }
+    }
+
+    /** Explicit, already-authorized status request may reactivate the saved queue. */
+    internal suspend fun resumePending(actionToken: String, authorized: () -> Boolean): String =
+        withContext(Dispatchers.IO) {
+            submissionMutex.withLock {
+                val token = actionToken.trim()
+                if (!authorized() || !OmegaSettings.validEvolutionToken(token)) return@withLock "Queue not resumed."
+                val count = try {
+                    synchronized(queueLock) {
+                        val queue = readQueueLocked()
+                        if (queue.paused) return@withLock "Queue paused; inspect Evolution CI before cancelling or resubmitting."
+                        if (queue.tasks.isEmpty()) return@withLock "No pending local tasks."
+                        val digest = CodingDispatchPolicy.sha256(token)
+                        if (queue.tasks.any { it.tokenDigest != digest } || !authorized())
+                            return@withLock "Saved queue belongs to another owner session."
+                        queueSessionDigest = digest
+                        EvolutionSessionVault.set(token)
+                        queue.tasks.size
+                    }
+                } catch (_: Exception) { return@withLock "Encrypted queue unavailable; cancel it before resubmitting." }
+                try {
+                    scheduleQueue()
+                    "$count saved pending task(s) resumed."
+                } catch (_: Exception) { "$count saved task(s); scheduling unconfirmed." }
+            }
+        }
+
     internal suspend fun drainPending(): QueueDrain = withContext(Dispatchers.IO) {
         submissionMutex.withLock {
-            val pending = synchronized(queueLock) { if (queuePaused) null else pendingTasks.firstOrNull() }
+            val current = try { synchronized(queueLock) { readQueueLocked() } }
+                catch (_: Exception) { return@withLock QueueDrain.STOP }
+            val pending = current.tasks.firstOrNull()?.takeUnless { current.paused }
                 ?: return@withLock QueueDrain.STOP
             val token = EvolutionSessionVault.token().orEmpty()
             val preferences = OmegaPreferences(appContext)
             fun sessionValid() = OmegaSettings.validEvolutionToken(token) &&
                 EvolutionSessionVault.token() == token &&
                 preferences.settings.value.evolutionActionsToken.trim() == token &&
-                CodingDispatchPolicy.sha256(token) == pending.tokenDigest
-            if (!sessionValid()) {
-                clearPending()
-                return@withLock QueueDrain.STOP
-            }
+                CodingDispatchPolicy.sha256(token) == pending.tokenDigest &&
+                synchronized(queueLock) { queueSessionDigest == pending.tokenDigest }
+            // After process death, keep encrypted commands but do not execute them
+            // until an explicit owner-authorized reconnect reactivates the session.
+            if (!sessionValid()) return@withLock QueueDrain.STOP
             val existing = storedReceipt()
             if (existing != null && CodingDispatchPolicy.requiresCompletionCheck(existing.phase)) {
                 val previous = snapshot(token, existing.runId) ?: return@withLock QueueDrain.WAIT
@@ -144,27 +228,52 @@ class CodingDispatchBridge(
                 persist(existing, CodingDispatchPolicy.phaseOf(previous, existing.readOnly))
             }
             val inputs = SecureSelfUpdater.evolutionProposalInputs(pending.task, pending.source)
-            if (inputs == null || !sessionValid()) {
-                clearPending()
-                return@withLock QueueDrain.STOP
-            }
-            val removed = synchronized(queueLock) {
-                if (pendingTasks.firstOrNull() == pending && !queuePaused) {
-                    pendingTasks.removeAt(0)
-                    true
-                } else false
-            }
-            if (!removed || !sessionValid()) return@withLock QueueDrain.STOP
-            // Never retry an ambiguous POST automatically: the server may already have accepted it.
-            synchronized(queueLock) { queuePaused = true }
+                ?: return@withLock QueueDrain.STOP
+            if (!sessionValid()) return@withLock QueueDrain.STOP
+            val reserved = current.copy(tasks = current.tasks.drop(1), paused = true)
+            try {
+                synchronized(queueLock) {
+                    if (readQueueLocked() != current || !sessionValid()) return@withLock QueueDrain.STOP
+                    // Persist a durable ambiguity marker BEFORE the POST. A crash or
+                    // missing run ID must never silently replay this operation.
+                    writeQueueLocked(reserved)
+                }
+            } catch (_: Exception) { return@withLock QueueDrain.STOP }
+            if (!sessionValid()) return@withLock QueueDrain.STOP
             val result = dispatchLocked(token, pending.task, pending.source, inputs)
             if (result.isFailure) return@withLock QueueDrain.STOP
-            synchronized(queueLock) { queuePaused = false }
+            try {
+                synchronized(queueLock) {
+                    if (readQueueLocked() == reserved && sessionValid()) {
+                        writeQueueLocked(reserved.copy(paused = false))
+                    }
+                }
+            } catch (_: Exception) { return@withLock QueueDrain.STOP }
             runCatching {
                 AutonomousEvolutionEngine(appContext, preferences).scheduleBackgroundTracking(autoStageRelease = pending.source.isBlank())
             }
             QueueDrain.SENT
         }
+    }
+
+    internal fun clearPending(): Int = synchronized(queueLock) {
+        queueSessionDigest = null
+        val count = runCatching { readQueueLocked().tasks.size }.getOrDefault(0)
+        val file = queueFile()
+        file.delete()
+        check(!file.baseFile.exists()) { "Encrypted pending queue could not be removed." }
+        count
+    }
+
+    internal fun queueSummary(): String = synchronized(queueLock) {
+        try {
+            val queue = readQueueLocked()
+            "${queue.tasks.size} saved pending task(s)" + when {
+                queue.paused -> " · paused; inspect Evolution CI before retrying"
+                queue.tasks.isNotEmpty() && queueSessionDigest == null -> " · open Evolution status to resume"
+                else -> ""
+            }
+        } catch (_: Exception) { "Encrypted queue unavailable; cancel before retrying." }
     }
 
     private suspend fun dispatchLocked(token: String, task: String, source: String, inputs: JSONObject): Result<String> {
@@ -246,7 +355,8 @@ class CodingDispatchBridge(
             return@withContext Result.failure(IllegalArgumentException(INVALID_TOKEN))
         }
         submissionMutex.withLock {
-        val removed = clearPending()
+        val removed = try { clearPending() }
+            catch (_: Exception) { return@withLock queueUnavailable() }
         val receipt = storedReceipt()
             ?: return@withLock if (removed > 0) Result.success("Cancelled $removed locally queued request(s).")
                 else Result.failure(IllegalStateException("No tracked coding task to cancel."))
@@ -363,26 +473,11 @@ class CodingDispatchBridge(
 
     internal enum class QueueDrain { WAIT, SENT, STOP }
 
-    private data class PendingTask(val task: String, val source: String, val tokenDigest: String)
-
     companion object {
         private val submissionMutex = Mutex()
         private val queueLock = Any()
-        private val pendingTasks = mutableListOf<PendingTask>()
-        private var queuePaused = false
-        private const val MAX_PENDING = 8
+        private var queueSessionDigest: String? = null
         private const val QUEUE_WORK = "jarvis_evolution_pending_queue"
-
-        internal fun pendingCount(): Int = synchronized(queueLock) { pendingTasks.size }
-        internal fun clearPending(): Int = synchronized(queueLock) {
-            val count = pendingTasks.size
-            pendingTasks.clear()
-            queuePaused = false
-            count
-        }
-        internal fun queueSummary(): String = synchronized(queueLock) {
-            "${pendingTasks.size} pending local task(s)" + if (queuePaused) " · paused; inspect Evolution CI before retrying" else ""
-        }
         internal fun isLocallyQueued(reply: String): Boolean = reply.startsWith("Queued locally:")
         private const val STORE = "coding_dispatch_v1"
         private const val KEY_RECEIPT = "receipt"

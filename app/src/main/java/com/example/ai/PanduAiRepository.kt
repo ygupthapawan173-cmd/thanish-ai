@@ -622,8 +622,13 @@ class PanduAiRepository(
                 evolutionEngine.triggerSelfHealingIfNeeded(token, authorized = stillAuthorized)
             } else evolutionEngine.executeFeatureUpgrade(token, command, authorized = stillAuthorized)
             CodingRequestPolicy.SelfCodingAction.STATUS -> {
-                if (stillAuthorized()) evolutionEngine.reconnect(token)
-                codingDispatch.refresh(token).map { it + "\n" + com.example.autonomous.CodingDispatchBridge.queueSummary() }
+                val resumed = if (stillAuthorized()) {
+                    evolutionEngine.reconnect(token)
+                    codingDispatch.resumePending(token, stillAuthorized)
+                } else "Queue not resumed."
+                val status = codingDispatch.refresh(token)
+                Result.success(status.getOrElse { it.message ?: "Status unavailable." } + "\n" +
+                    resumed + "\n" + codingDispatch.queueSummary())
             }
             CodingRequestPolicy.SelfCodingAction.CANCEL -> codingDispatch.cancel(token)
             null -> if (command.trimEnd().endsWith('?')) codingDispatch.submit(token,

@@ -345,11 +345,11 @@ class EvolutionSyncWorker(context: Context, params: WorkerParameters) : Coroutin
     }
 }
 
-/** One FIFO entry per worker. WorkManager persists scheduling metadata only. */
+/** One FIFO entry at a time. WorkManager persists scheduling metadata only. */
 class EvolutionQueueWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = when (CodingDispatchBridge(applicationContext).drainPending()) {
-        CodingDispatchBridge.QueueDrain.WAIT -> Result.retry()
-        CodingDispatchBridge.QueueDrain.SENT, CodingDispatchBridge.QueueDrain.STOP -> Result.success()
+        CodingDispatchBridge.QueueDrain.WAIT, CodingDispatchBridge.QueueDrain.SENT -> Result.retry()
+        CodingDispatchBridge.QueueDrain.STOP -> Result.success()
     }
 }
 
@@ -358,8 +358,8 @@ object EvolutionSessionVault {
     @Volatile private var activeToken: String? = null
     internal fun set(token: String) { activeToken = token }
     internal fun token(): String? = activeToken
-    fun clear() {
+    fun clear(context: Context) {
         activeToken = null
-        CodingDispatchBridge.clearPending()
+        runCatching { CodingDispatchBridge(context).clearPending() }
     }
 }
