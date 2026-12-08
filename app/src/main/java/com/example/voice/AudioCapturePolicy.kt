@@ -58,6 +58,36 @@ internal object AudioCapturePolicy {
     fun ownerWakeAllowed(filterEnabled: Boolean, verified: Boolean) = !filterEnabled || verified
 }
 
+/** Per-command acoustic evidence only. Does not alter PCM, wake thresholds or microphone ownership. */
+internal class CommandSpeechActivity {
+    private var floor = 35.0
+    private var previous = 0.0
+    private var quietEvidence = 0
+
+    fun observe(rms: Double, mean: Double): Boolean {
+        if (!rms.isFinite() || !mean.isFinite() || rms !in 0.0..32768.0 || kotlin.math.abs(mean) > rms + 0.001) {
+            quietEvidence = 0
+            previous = 0.0
+            return false
+        }
+        val level = kotlin.math.sqrt((rms * rms - mean * mean).coerceAtLeast(0.0))
+        val normalSpeech = level > maxOf(90.0, floor * 1.65)
+        val quietCandidate = level > maxOf(45.0, floor * 1.35)
+        val changing = kotlin.math.abs(level - previous) >= maxOf(8.0, floor * 0.15)
+        quietEvidence = when {
+            !quietCandidate -> 0
+            changing -> (quietEvidence + 1).coerceAtMost(3)
+            else -> (quietEvidence - 1).coerceAtLeast(0)
+        }
+        previous = level
+        val speech = normalSpeech || (quietCandidate && quietEvidence >= 2)
+        if (!speech) {
+            floor = (floor * 0.95 + level * 0.05).coerceIn(20.0, 600.0)
+        }
+        return speech
+    }
+}
+
 /** Capture-thread-only FIFO. Bounded memory, chronological frames, no disk or retained audio. */
 internal class PreconnectPcmBuffer(private val maxBytes: Int) {
     private val frames = ArrayDeque<ByteArray>()

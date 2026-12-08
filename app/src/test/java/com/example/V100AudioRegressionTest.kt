@@ -14,4 +14,23 @@ class V100AudioRegressionTest {
  for (enabled in listOf(false,true)) for (verified in listOf(false,true)) t(P.ownerWakeAllowed(enabled,verified)==(!enabled||verified))
  println("$n/$n audio policy checks passed (not feature count)")
 }
+
+ @org.junit.Test fun commandSpeechActivityHandlesQuietModulationAndDcNoise() {
+    val quiet = com.example.voice.CommandSpeechActivity()
+    repeat(20) { check(!quiet.observe(20.0, 0.0)) }
+    check(listOf(55.0, 78.0, 56.0, 82.0, 57.0, 80.0).count { quiet.observe(it, 0.0) } >= 3)
+    repeat(20) { check(!quiet.observe(0.0, 0.0)) }
+    val hum = com.example.voice.CommandSpeechActivity()
+    repeat(50) { check(!hum.observe(60.0, 0.0)) }
+    val dc = com.example.voice.CommandSpeechActivity()
+    repeat(10) { check(!dc.observe(1000.0, 1000.0)) }
+    val normal = com.example.voice.CommandSpeechActivity()
+    check(normal.observe(160.0, 0.0))
+    check(!normal.observe(Double.NaN, 0.0))
+    check(!normal.observe(100.0, Double.POSITIVE_INFINITY))
+    check(!normal.observe(10.0, 20.0))
+    check(!normal.observe(-1.0, 0.0))
+    check(!normal.observe(32769.0, 0.0))
+ }
+
 }

@@ -247,6 +247,16 @@ internal class CloudTranscribeClient(
         onFinal(text)
     }
 
+    // If enabling a supported session effect fails, release its handle immediately.
+    private fun <T : android.media.audiofx.AudioEffect> enabledEffect(create: () -> T?): T? {
+        val effect = runCatching { create() }.getOrNull() ?: return null
+        if (runCatching { effect.setEnabled(true) == android.media.audiofx.AudioEffect.SUCCESS && effect.enabled }.getOrDefault(false)) {
+            return effect
+        }
+        runCatching { effect.release() }
+        return null
+    }
+
     @SuppressLint("MissingPermission")
     private suspend fun recordAudio(ws: WebSocket) {
         try {
@@ -258,9 +268,9 @@ internal class CloudTranscribeClient(
                 val r = AudioRecord(source, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 32_768))
                 record = r
                 check(r.state == AudioRecord.STATE_INITIALIZED)
-                ns = runCatching { if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(r.audioSessionId)?.apply { enabled = true } else null }.getOrNull()
-                aec = runCatching { if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(r.audioSessionId)?.apply { enabled = true } else null }.getOrNull()
-                agc = runCatching { if (AutomaticGainControl.isAvailable()) AutomaticGainControl.create(r.audioSessionId)?.apply { enabled = true } else null }.getOrNull()
+                ns = enabledEffect { if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(r.audioSessionId) else null }
+                aec = enabledEffect { if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(r.audioSessionId) else null }
+                agc = enabledEffect { if (AutomaticGainControl.isAvailable()) AutomaticGainControl.create(r.audioSessionId) else null }
                 r.startRecording()
                 check(r.recordingState == AudioRecord.RECORDSTATE_RECORDING)
                 lastFrameAt = SystemClock.elapsedRealtime()
@@ -274,6 +284,7 @@ internal class CloudTranscribeClient(
             var voiced = 0
             var empty = 0
             var floor = 60.0
+            val commandActivity = CommandSpeechActivity()
             var peakRms = 0.0
             var silencedSince = 0L
             var lastSilenceCheck = 0L
@@ -295,9 +306,11 @@ internal class CloudTranscribeClient(
                 empty = 0
                 if (n > pcm.size || n % 2 != 0) error("Invalid PCM frame")
                 var sum = 0.0
+                var signedSum = 0.0
                 for (i in 0 until n step 2) {
                     val v = ((pcm[i + 1].toInt() shl 8) or (pcm[i].toInt() and 255)).toShort().toDouble()
                     sum += v * v
+                    signedSum += v
                 }
                 val rms = sqrt(sum / (n / 2.0))
                 val now = SystemClock.elapsedRealtime()
@@ -311,8 +324,14 @@ internal class CloudTranscribeClient(
                         if (now - silencedSince >= 1_500L) error("Android microphone capture silenced")
                     } else silencedSince = 0L
                 }
-                val speech = AudioCapturePolicy.speechEnergy(rms, floor)
-                if (speech) { voiced = (voiced + 1).coerceAtMost(100); lastSpeech = now } else floor = AudioCapturePolicy.nextNoiseFloor(rms, floor)
+                // Continuous online wake retains its existing energy policy. Command capture
+                // uses DC-corrected activity evidence, without filtering transmitted PCM.
+                val speech = if (continuousWake) AudioCapturePolicy.speechEnergy(rms, floor)
+                    else commandActivity.observe(rms, signedSum / (n / 2.0))
+                if (speech) {
+                    voiced = (voiced + 1).coerceAtMost(100)
+                    lastSpeech = now
+                } else if (continuousWake) floor = AudioCapturePolicy.nextNoiseFloor(rms, floor)
                 if (continuousWake) {
                     // Only monitor speech activity here. No hidden UI waveform or per-frame state churn.
                     consecutiveSpeechFrames = if (speech) (consecutiveSpeechFrames + 1).coerceAtMost(10) else 0
