@@ -819,6 +819,22 @@ class PanduAiRepository(
             return@withContext Result.failure(IOException("Image is invalid or exceeds the JPEG size limit. Attach a new photo."))
         val s = settingsProvider()
         val started = System.currentTimeMillis()
+        if (!attachedImageBase64.isNullOrBlank() &&
+            com.example.control.VisionEncodingPolicy.task(userMessage) == com.example.control.VisionEncodingPolicy.Task.CODE &&
+            !SmartAiTaskRouter.isEngineeringCommand(userMessage) && !explicitEvolutionTrigger(userMessage)) {
+            lastBrainPlan = null
+            lastRouteResult = null
+            val decoded = com.example.control.VisionHelper.decodeAttachedCode(attachedImageBase64)
+            coroutineContext.ensureActive()
+            val te = MasterAiBrain.detectResponseLanguage(userMessage, s.languageTag) == "te-IN"
+            val elapsed = (System.currentTimeMillis() - started).coerceAtLeast(0L)
+            if (decoded != null) MasterIntelligenceCore.recordSuccess(EngineId.VISION, elapsed, "Local barcode decoded")
+            return@withContext Result.success(AgentReplyResult(
+                replyText = com.example.control.VisionHelper.codeReply(decoded, te),
+                usedModel = "local-barcode", providerUsed = "ZXing offline decoder",
+                intelligenceMode = IntelligenceMode.FAST, latencyMs = elapsed,
+                nativeWebReply = true, offlineSpeechOnly = true))
+        }
         if (attachedImageBase64.isNullOrBlank()) {
             JarvisCapabilityManifest.engineeringAnswer(userMessage,
                 MasterAiBrain.detectResponseLanguage(userMessage, s.languageTag))?.let {

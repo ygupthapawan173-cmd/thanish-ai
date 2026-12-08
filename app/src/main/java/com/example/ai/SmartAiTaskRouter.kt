@@ -200,13 +200,13 @@ object SmartAiTaskRouter {
     /** Confirmed local phone commands and engineering requests take precedence over Live model replies. */
     internal fun requiresPriorityLocalRoute(raw: String): Boolean =
         isEngineeringCommand(raw) || JarvisCapabilityManifest.isEngineeringCapabilityQuestion(raw) ||
-            SelfUpgradeManager.isSourceReviewRequest(raw) || DirectDeviceCommand.parsePlan(raw)?.let { plan ->
+            PhoneHealthQuery.parse(raw) != null || SelfUpgradeManager.isSourceReviewRequest(raw) || DirectDeviceCommand.parsePlan(raw)?.let { plan ->
             plan.isNotEmpty() && plan.all { it.tool in setOf("toggle_flashlight", "open_app") }
         } == true
 
     /** Restrict speculative/streamed voice requests to ordinary questions, not phone actions. */
     internal fun isFastVoiceQuestion(question: String, plan: BrainTaskPlan): Boolean {
-        if (isEngineeringCommand(question) || JarvisCapabilityManifest.engineeringAnswer(question, "en-IN") != null) return false
+        if (requiresPriorityLocalRoute(question) || JarvisCapabilityManifest.engineeringAnswer(question, "en-IN") != null) return false
         if (plan.requiresWebSearch || plan.extractedUrl != null || plan.releaseAction != null ||
             plan.intelligenceMode == IntelligenceMode.DEEP) return false
         val q = question.trim().replace(Regex("""\s+"""), " ")

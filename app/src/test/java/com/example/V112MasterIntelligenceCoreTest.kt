@@ -411,4 +411,35 @@ class V112MasterIntelligenceCoreTest {
         assertEquals(0L, initial.healthObservedAtMs)
     }
 
+    @Test fun finalIntegrationRoutesLocalHealthAndDecodesRealBarcodes() {
+        val router = com.example.ai.SmartAiTaskRouter
+        assertTrue(router.requiresPriorityLocalRoute("check phone health"))
+        assertTrue(router.requiresPriorityLocalRoute("priority notifications"))
+        assertTrue(router.requiresPriorityLocalRoute("ఫోన్ హెల్త్"))
+        assertFalse(router.requiresPriorityLocalRoute("do not check phone health"))
+        assertTrue(router.requiresPriorityLocalRoute("self upgrade"))
+        assertTrue(router.requiresPriorityLocalRoute("Add feature: battery health report"))
+        val decoder = com.example.control.VisionHelper
+        val qr = com.google.zxing.qrcode.QRCodeWriter().encode("JARVIS-local-test",
+            com.google.zxing.BarcodeFormat.QR_CODE, 192, 192)
+        val pixels = IntArray(qr.width * qr.height) { i ->
+            if (qr.get(i % qr.width, i / qr.width)) 0xff000000.toInt() else -1
+        }
+        val result = requireNotNull(decoder.decodeCodePixels(qr.width, qr.height, pixels))
+        assertEquals("QR_CODE", result.format)
+        assertEquals("JARVIS-local-test", result.text)
+        val bar = com.google.zxing.oned.Code128Writer().encode("JARVIS123",
+            com.google.zxing.BarcodeFormat.CODE_128, 320, 100)
+        val barPixels = IntArray(bar.width * bar.height) { i ->
+            if (bar.get(i % bar.width, i / bar.width)) 0xff000000.toInt() else -1
+        }
+        assertEquals("JARVIS123", requireNotNull(decoder.decodeCodePixels(bar.width, bar.height, barPixels)).text)
+        org.junit.Assert.assertNull(decoder.decodeCodePixels(2049, 1, IntArray(2049)))
+        org.junit.Assert.assertNull(decoder.decodeCodePixels(10, 10, IntArray(1)))
+        org.junit.Assert.assertNull(decoder.decodeCodePixels(64, 64, IntArray(4096) { -1 }))
+        assertTrue(decoder.codeReply(result, false).contains("No link opened"))
+        val wifi = com.example.control.VisionHelper.DecodedCode("QR_CODE", "WIFI:T:WPA;S:test;P:private123;;")
+        assertFalse(decoder.codeReply(wifi, false).contains("private123"))
+    }
+
 }

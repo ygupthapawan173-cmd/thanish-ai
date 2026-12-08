@@ -812,16 +812,11 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         val s = preferences.settings.value
-        val imgBitmap = if (voiceTurn && com.example.ai.DirectDeviceCommand.parsePlan(text) != null) null
+        // Explicit voice commands must not inherit an unrelated pending image.
+        val imgBitmap = if (voiceTurn && overrideBitmap == null &&
+            (com.example.ai.DirectDeviceCommand.parsePlan(text) != null ||
+                com.example.ai.SmartAiTaskRouter.requiresPriorityLocalRoute(text))) null
             else overrideBitmap ?: _uiState.value.visionBitmap
-        val imgBase64 = imgBitmap?.let { bitmap ->
-            runCatching { VisionHelper.bitmapToBase64Jpeg(bitmap,
-                highDetailText = com.example.control.VisionEncodingPolicy.needsTextDetail(text)) }.getOrNull()
-        }
-        if (imgBitmap != null && imgBase64 == null) {
-            _uiState.update { it.copy(statusBanner = "Image encoding failed — attach a smaller or clearer photo") }
-            return
-        }
 
         activeQueryJob?.cancel()
         ttsController.stop()
@@ -851,6 +846,20 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             try {
+                val imgBase64 = try {
+                    imgBitmap?.let { bitmap ->
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                            VisionHelper.bitmapToBase64Jpeg(bitmap,
+                                highDetailText = com.example.control.VisionEncodingPolicy.needsTextDetail(text))
+                        }
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) {
+                    _uiState.update { it.copy(isThinking = false, aiActivityState = AiActivityState.STANDBY,
+                        statusBanner = "Image encoding failed — attach a smaller or clearer photo") }
+                    return@launch
+                }
+                coroutineContext.ensureActive()
                 val res = repository.sendInteractiveMessage(
                     userMessage = text,
                     attachedImageBase64 = imgBase64,
