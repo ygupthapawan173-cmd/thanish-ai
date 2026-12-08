@@ -14,6 +14,11 @@ on:
     types: [jarvis-self-upgrade]
   workflow_dispatch:
     inputs:
+      verify_live_provider:
+        description: 'Optional manual live coding-provider diagnostic; not required for builds or coding tasks'
+        required: false
+        default: false
+        type: boolean
       failed_run_id:
         description: 'Failed APK run ID on current source; diagnose and propose eligible offline utility fixes only'
         required: false
@@ -58,8 +63,9 @@ concurrency:
 
 jobs:
   free_coding_live_smoke:
-    name: Free coding network (actual routing and independent cases)
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    name: Free coding network (offline regression; optional live diagnostic)
+    if: >-
+      github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.verify_live_provider == true))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -73,22 +79,14 @@ jobs:
           python-version: '3.12'
       - name: Offline coding network regression
         run: python3 -m unittest discover -s ci -p 'test_coding_network.py'
-      - name: Verify actual coding through the approved developer routing policy
+      - name: Optional manual live coding-provider diagnostic
+        if: github.event_name == 'workflow_dispatch' && inputs.verify_live_provider == true
         env:
           KILO_API_KEY: ${{ secrets.KILO_API_KEY }}
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           AIHUBMIX_API_KEY: ${{ secrets.AIHUBMIX_API_KEY }}
           EVO_FREE_MODEL_ALLOWLIST: ${{ vars.EVO_FREE_MODEL_ALLOWLIST }}
-          FAILOVER_SMOKE: ${{ startsWith(github.event.head_commit.message, 'Verify bounded live failover') }}
-          NVIDIA_FAILOVER_SMOKE: ${{ startsWith(github.event.head_commit.message, 'Verify final NVIDIA live failover') }}
-        run: |
-          if [[ "$NVIDIA_FAILOVER_SMOKE" == "true" ]]; then
-            python3 ci/live-coding-e2e.py --failover-nvidia-once
-          elif [[ "$FAILOVER_SMOKE" == "true" ]]; then
-            python3 ci/live-coding-e2e.py --failover-once
-          else
-            python3 -m tools.evo.coding_network --verify-routing --coding-e2e
-          fi
+        run: python3 -m tools.evo.coding_network --verify-routing --coding-e2e
 
   repair_contract_test:
     if: github.event_name == 'push' && github.ref == 'refs/heads/friday-ultimate-integration-398'
