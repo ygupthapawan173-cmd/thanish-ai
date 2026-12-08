@@ -737,6 +737,28 @@ class V110MasterIntelligenceTest {
             WebResearchClient.marketExcerptScore("gold price today", "Gold market news"))
     }
 
+    @Test fun sectionFiveStorageAndDiagnosticReportsAreLocalAndTruthful() {
+        val q = com.example.ai.PhoneHealthQuery.Companion
+        val advice = com.example.ai.PhoneHealthAdvice
+        assertEquals(com.example.ai.PhoneHealthQuery.STORAGE, q.parse("storage report"))
+        assertEquals(com.example.ai.PhoneHealthQuery.DIAGNOSTICS, q.parse("Hey Friday, system diagnostics"))
+        assertEquals(com.example.ai.PhoneHealthQuery.STORAGE, q.parse("స్టోరేజ్ స్టేటస్"))
+        assertNull(q.parse("storage report and delete files"))
+        assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("system diagnostics"))
+        val reading = com.example.ai.PhoneHealthReading(storageAvailableMb = 1024L, storageTotalMb = 4096L,
+            diagnostics = com.example.ai.DiagnosticReading(elapsedCpuMs = 12000L, processPssKb = 2048, micPermission = true))
+        val storage = advice.render(com.example.ai.PhoneHealthQuery.STORAGE, reading, false)
+        assertTrue(storage.contains("Available 1.00 GiB"))
+        assertTrue(storage.contains("Used or reserved 3.00 GiB"))
+        assertTrue(storage.contains("No files scanned or deleted"))
+        val diag = advice.render(com.example.ai.PhoneHealthQuery.DIAGNOSTICS, reading, false)
+        assertTrue(diag.contains("12 s"))
+        assertTrue(diag.contains("2.0 MiB"))
+        assertTrue(diag.contains("Microphone permission: Yes"))
+        assertTrue(diag.contains("Camera permission: Unknown"))
+        assertTrue(advice.render(com.example.ai.PhoneHealthQuery.STORAGE, com.example.ai.PhoneHealthReading(), false).contains("Unknown"))
+    }
+
     @Test fun localPhoneHealthCommandsAreExactAndNeverInventReadings() {
         val q = com.example.ai.PhoneHealthQuery.Companion
         val advice = com.example.ai.PhoneHealthAdvice

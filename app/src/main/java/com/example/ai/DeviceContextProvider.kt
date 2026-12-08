@@ -44,7 +44,8 @@ object DeviceContextProvider {
                 else "Unlock and open JARVIS and enable Usage Access for the local app-usage report."
             return readUsageReport(context, te)
         }
-        return PhoneHealthAdvice.render(query, captureHealth(context, includeHardware = query == PhoneHealthQuery.HARDWARE), te)
+        return PhoneHealthAdvice.render(query, captureHealth(context, includeHardware = query == PhoneHealthQuery.HARDWARE,
+            includeDiagnostics = query == PhoneHealthQuery.DIAGNOSTICS || query == PhoneHealthQuery.STORAGE), te)
     }
 
     /** Special Android access; the owner must grant it in system settings. No polling. */
@@ -136,7 +137,29 @@ object DeviceContextProvider {
         )
     }
 
-    internal fun captureHealth(context: Context, includeHardware: Boolean = false): PhoneHealthReading {
+    /** On-demand aggregate readings only. No private file enumeration, deletion or permission escalation. */
+    private fun captureDiagnostics(context: Context): DiagnosticReading {
+        val power = runCatching { context.getSystemService(android.os.PowerManager::class.java) }.getOrNull()
+        val processCpu = runCatching { android.os.Process.getElapsedCpuTime() }.getOrNull()?.takeIf { it >= 0L }
+        val memory = runCatching { android.os.Debug.MemoryInfo().also { android.os.Debug.getMemoryInfo(it) } }.getOrNull()
+        return DiagnosticReading(
+            elapsedCpuMs = processCpu,
+            processPssKb = memory?.totalPss?.takeIf { it > 0 },
+            uptimeMs = android.os.SystemClock.elapsedRealtime().takeIf { it >= 0L },
+            batteryExempt = runCatching { power?.isIgnoringBatteryOptimizations(context.packageName) }.getOrNull(),
+            backgroundRestricted = if (android.os.Build.VERSION.SDK_INT >= 28) runCatching {
+                context.getSystemService(android.app.ActivityManager::class.java)?.isBackgroundRestricted
+            }.getOrNull() else null,
+            micPermission = runCatching {
+                context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            }.getOrNull(),
+            cameraPermission = runCatching {
+                context.checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            }.getOrNull()
+        )
+    }
+
+    internal fun captureHealth(context: Context, includeHardware: Boolean = false, includeDiagnostics: Boolean = false): PhoneHealthReading {
         val battery = runCatching { context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }.getOrNull()
         val bm = context.getSystemService(BatteryManager::class.java)
         val pct = runCatching { bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 } }.getOrNull()
@@ -175,7 +198,8 @@ object DeviceContextProvider {
             storageAvailableMb = storage?.availableBytes?.takeIf { it >= 0L }?.div(mb),
             storageTotalMb = storage?.totalBytes?.takeIf { it > 0L }?.div(mb),
             network = network, metered = metered, jarvisProcessMinutes = processMinutes,
-            hardware = if (includeHardware) captureHardware(context, battery) else null
+            hardware = if (includeHardware) captureHardware(context, battery) else null,
+            diagnostics = if (includeDiagnostics) captureDiagnostics(context) else null
         )
     }
 
@@ -240,10 +264,12 @@ object DeviceContextProvider {
 
 /** Exact read-only commands, never a trigger for phone actions or persistent tracking. */
 internal enum class PhoneHealthQuery {
-    HEALTH, HEAT, NETWORK, BATTERY_SAVING, USAGE, PROCESS_USAGE, PRIORITY_NOTIFICATIONS, CHARGING, EMERGENCY_INFO, HARDWARE;
+    HEALTH, HEAT, NETWORK, BATTERY_SAVING, USAGE, PROCESS_USAGE, PRIORITY_NOTIFICATIONS, CHARGING, EMERGENCY_INFO, HARDWARE, STORAGE, DIAGNOSTICS;
 
     companion object {
         private val phrases = mapOf(
+            STORAGE to setOf("storage status", "storage report", "internal storage status", "స్టోరేజ్ స్టేటస్", "స్టోరేజ్ ఎంత ఉంది"),
+            DIAGNOSTICS to setOf("jarvis diagnostics", "device diagnostics", "system diagnostics", "జార్విస్ డయాగ్నస్టిక్స్", "సిస్టమ్ డయాగ్నస్టిక్స్"),
             HARDWARE to setOf("hardware status", "phone hardware status", "sensor status", "display status", "ఫోన్ హార్డ్‌వేర్ స్టేటస్", "సెన్సార్ స్టేటస్", "డిస్ప్లే స్టేటస్"),
             HEALTH to setOf("phone health", "device health", "check phone health", "check device health", "phone health report", "battery health monitor", "ఫోన్ హెల్త్", "ఫోన్ హెల్త్ చెక్ చేయి", "ఫోన్ పరిస్థితి చెప్పు", "ram and storage"),
             HEAT to setOf("phone temperature", "phone overheating", "is my phone overheating", "check phone temperature", "ఫోన్ వేడిగా ఉందా", "ఫోన్ టెంపరేచర్ చెప్పు"),
@@ -285,7 +311,18 @@ data class PhoneHealthReading(
     val network: String = "Unknown",
     val metered: Boolean? = null,
     val jarvisProcessMinutes: Long? = null,
-    val hardware: HardwareStatusReading? = null
+    val hardware: HardwareStatusReading? = null,
+    val diagnostics: DiagnosticReading? = null
+)
+
+data class DiagnosticReading(
+    val elapsedCpuMs: Long? = null,
+    val processPssKb: Int? = null,
+    val uptimeMs: Long? = null,
+    val batteryExempt: Boolean? = null,
+    val backgroundRestricted: Boolean? = null,
+    val micPermission: Boolean? = null,
+    val cameraPermission: Boolean? = null
 )
 
 data class HardwareStatusReading(
@@ -342,6 +379,31 @@ internal object PhoneHealthAdvice {
             else -> label("Android reports a validated network; speed is not measured.", "Android validated network చూపిస్తోంది; speed కొలవలేదు.")
         }
         return when (query) {
+            PhoneHealthQuery.STORAGE -> {
+                val total = h.storageTotalMb?.takeIf { it > 0L }
+                val free = h.storageAvailableMb?.takeIf { it >= 0L && (total == null || it <= total) }
+                val used = if (total != null && free != null) total - free else null
+                fun size(value: Long?) = value?.let { String.format(Locale.ROOT, "%.2f GiB", it / 1024.0) } ?: unknown
+                label("Internal storage volume", "ఇంటర్నల్ స్టోరేజ్") + ": " +
+                    label("Available", "అందుబాటులో") + " " + size(free) + ", " +
+                    label("Used or reserved", "వాడినది లేదా రిజర్వ్") + " " + size(used) + ", " +
+                    label("Total", "మొత్తం") + " " + size(total) + ". " +
+                    label("Volume totals, not individual file sizes. No files scanned or deleted.", "ఇవి స్టోరేజ్ మొత్తం లెక్కలు; వ్యక్తిగత ఫైల్స్ కాదు. ఫైల్స్ స్కాన్ లేదా తొలగించలేదు.")
+            }
+            PhoneHealthQuery.DIAGNOSTICS -> {
+                val d = h.diagnostics ?: DiagnosticReading()
+                label("Device elapsed time since boot", "ఫోన్ బూట్ నుంచి సమయం") + ": " +
+                    (d.uptimeMs?.let { "${it / 60000L} min" } ?: unknown) + ". " +
+                    label("JARVIS cumulative CPU time", "జార్విస్ మొత్తం CPU సమయం") + ": " +
+                    (d.elapsedCpuMs?.let { "${it / 1000L} s" } ?: unknown) + ". " +
+                    label("JARVIS process PSS", "జార్విస్ ప్రాసెస్ PSS") + ": " +
+                    (d.processPssKb?.let { String.format(Locale.ROOT, "%.1f MiB", it / 1024.0) } ?: unknown) + ". " +
+                    label("Battery optimization exemption", "బ్యాటరీ ఆప్టిమైజేషన్ మినహాయింపు") + ": " + yesNo(d.batteryExempt) + ". " +
+                    label("Background restricted", "బ్యాక్‌గ్రౌండ్ పరిమితి") + ": " + yesNo(d.backgroundRestricted) + ". " +
+                    label("Microphone permission", "మైక్ అనుమతి") + ": " + yesNo(d.micPermission) + ". " +
+                    label("Camera permission", "కెమెరా అనుమతి") + ": " + yesNo(d.cameraPermission) + ". " +
+                    label("Permissions do not prove active capture or service health.", "అనుమతులు ఉన్నంత మాత్రాన మైక్ లేదా సర్వీస్ పనిచేస్తున్నట్లు నిర్ధారణ కాదు.")
+            }
             PhoneHealthQuery.HARDWARE -> {
                 val hw = h.hardware ?: HardwareStatusReading()
                 val resolution = if (hw.displayWidth != null && hw.displayHeight != null)
