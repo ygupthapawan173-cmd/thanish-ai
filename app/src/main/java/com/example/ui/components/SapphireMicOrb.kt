@@ -37,6 +37,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.ai.AiActivityState
@@ -84,7 +87,14 @@ fun SapphireMicOrb(
     val isActive = listeningState != AiActivityState.STANDBY
     var rendererFailed by remember { androidx.compose.runtime.mutableStateOf(false) }
     val currentClick by rememberUpdatedState(onOrbClick)
-    if (!rendererFailed) {
+    // The locked wake surface keeps its existing renderer and click behavior.
+    val gpuEligible = useNativeLiquidShader(android.os.Build.VERSION.SDK_INT,
+        LocalView.current.isHardwareAccelerated, reduced, pureOrb)
+    val gpuRenderer = remember(gpuEligible) {
+        if (gpuEligible && android.os.Build.VERSION.SDK_INT >= 33)
+            runCatching { LiquidMetalShader() }.getOrNull() else null
+    }
+    if (gpuRenderer == null && !rendererFailed && (!reduced || pureOrb)) {
         OriginalEliteOrb(
             modifier = modifier.size(orbSize),
             state = when (listeningState.label.lowercase()) { "listening" -> "listening"; "thinking" -> "thinking"; "searching" -> "searching"; "speaking" -> "speaking"; else -> "idle" },
@@ -98,7 +108,7 @@ fun SapphireMicOrb(
         return
     }
 
-    // Keep a single native geometric renderer when WebGL is unavailable.
+    // One native canvas: GPU liquid surface where supported, geometry otherwise.
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragY by remember { mutableFloatStateOf(0f) }
 
@@ -144,8 +154,87 @@ fun SapphireMicOrb(
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val center = Offset(size.width * 0.5f, size.height * 0.5f)
-            drawPrecisionReactor(center, size.minDimension * 0.47f, amplitude,
+            val rendered = if (gpuRenderer != null && android.os.Build.VERSION.SDK_INT >= 33) {
+                var drawn = false
+                drawIntoCanvas { canvas ->
+                    drawn = gpuRenderer.draw(canvas.nativeCanvas, size.width, size.height,
+                        amplitude, timeSeconds + dragY, dragX, listeningState)
+                }
+                drawn
+            } else false
+            if (!rendered) drawPrecisionReactor(center, size.minDimension * 0.47f, amplitude,
                 timeSeconds + dragY, dragX, listeningState)
+        }
+    }
+}
+
+internal fun useNativeLiquidShader(sdk: Int, hardwareAccelerated: Boolean, reduced: Boolean, pureOrb: Boolean): Boolean =
+    sdk >= 33 && hardwareAccelerated && !reduced && !pureOrb
+
+/** Local AGSL procedural surface. No camera, network, or microphone access. */
+@androidx.annotation.RequiresApi(33)
+private class LiquidMetalShader {
+    private val shader = android.graphics.RuntimeShader("""
+        uniform float2 resolution;
+        uniform float phase;
+        uniform float energy;
+        uniform float tilt;
+        uniform float3 accent;
+        half4 main(float2 fragCoord) {
+            float scale = max(1.0, min(resolution.x, resolution.y));
+            float2 p = (fragCoord - resolution * 0.5) / scale;
+            float r = length(p);
+            float a = atan(p.y, p.x);
+            float wave = sin(a * 5.0 + phase * 0.8) * 0.010
+                + sin(a * 11.0 - phase * 1.4) * (0.003 + energy * 0.014);
+            float radius = 0.325 + wave + energy * 0.016;
+            float2 q = p / radius;
+            float z = sqrt(max(0.0, 1.0 - dot(q, q)));
+            float3 normal = normalize(float3(q, max(z, 0.001)));
+            float3 light = normalize(float3(-0.45 + sin(tilt) * 0.20, -0.55, 0.85));
+            float diffuse = max(0.0, dot(normal, light));
+            float specular = pow(max(0.0, dot(reflect(-light, normal), float3(0.0, 0.0, 1.0))), 26.0);
+            float fresnel = pow(1.0 - clamp(z, 0.0, 1.0), 2.5);
+            float bands = 0.5 + 0.5 * sin(18.0 * q.y + 7.0 * sin(q.x * 3.5 + phase * 0.4)
+                + 5.0 * z + phase);
+            float crystal = pow(bands, 6.0) * 0.32;
+            float3 metal = accent * (0.12 + diffuse * 0.48 + fresnel * 0.62 + crystal)
+                + float3(0.82, 0.94, 1.0) * (specular * 0.82 + crystal * 0.25);
+            float body = 1.0 - smoothstep(radius - 0.003, radius + 0.003, r);
+            float halo = exp(-abs(r - radius) * 26.0) * (0.15 + energy * 0.24);
+            float ringRadius = 0.415 + energy * 0.012;
+            float ring = exp(-abs(r - ringRadius) * 310.0);
+            float pulse = 0.35 + 0.65 * pow(0.5 + 0.5 * cos(a * 3.0 - phase), 3.0);
+            float ticks = pow(0.5 + 0.5 * cos(a * 48.0), 12.0)
+                * exp(-abs(r - 0.452) * 170.0);
+            float3 rgb = metal * body + accent * (halo + ring * pulse * 0.52 + ticks * 0.22);
+            return half4(half3(clamp(rgb, 0.0, 1.0)), 1.0);
+        }
+    """.trimIndent())
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        this.shader = this@LiquidMetalShader.shader
+    }
+    private var failed = false
+
+    fun draw(canvas: android.graphics.Canvas, width: Float, height: Float, amplitude: Float,
+             time: Float, tilt: Float, state: AiActivityState): Boolean {
+        if (failed || !canvas.isHardwareAccelerated || width <= 0f || height <= 0f) return false
+        return runCatching {
+            val accent = when (state) {
+                AiActivityState.THINKING, AiActivityState.SEARCHING -> floatArrayOf(1f, 0.67f, 0.28f)
+                AiActivityState.SPEAKING -> floatArrayOf(0.14f, 0.90f, 0.70f)
+                else -> floatArrayOf(0.15f, 0.76f, 1f)
+            }
+            shader.setFloatUniform("resolution", width, height)
+            shader.setFloatUniform("phase", time)
+            shader.setFloatUniform("energy", amplitude.coerceIn(0f, 1f))
+            shader.setFloatUniform("tilt", tilt)
+            shader.setFloatUniform("accent", *accent)
+            canvas.drawRect(0f, 0f, width, height, paint)
+            true
+        }.getOrElse {
+            failed = true
+            false
         }
     }
 }

@@ -9,6 +9,15 @@ import java.io.File
 
 /** JVM routing and source-contract regressions; hardware behavior requires instrumentation. */
 class JarvisEndToEndDeviceVerificationTest {
+    @Test fun sectionTenNativeShaderRequiresApiHardwareAndNormalRendering() {
+        assertTrue(com.example.ui.components.useNativeLiquidShader(33, true, false, false))
+        assertTrue(com.example.ui.components.useNativeLiquidShader(36, true, false, false))
+        assertFalse(com.example.ui.components.useNativeLiquidShader(32, true, false, false))
+        assertFalse(com.example.ui.components.useNativeLiquidShader(36, false, false, false))
+        assertFalse(com.example.ui.components.useNativeLiquidShader(36, true, true, false))
+        assertFalse(com.example.ui.components.useNativeLiquidShader(36, true, false, true))
+    }
+
     @Test fun sectionEightWorkflowCancellationFenceAndBoundedReceipts() {
         assertTrue(LocalCommandRouter.sequenceAuthorized(10L, 10L, true))
         assertFalse(LocalCommandRouter.sequenceAuthorized(10L, 11L, true))
