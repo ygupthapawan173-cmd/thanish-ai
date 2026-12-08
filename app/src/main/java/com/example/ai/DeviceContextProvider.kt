@@ -34,6 +34,15 @@ object DeviceContextProvider {
         val query = PhoneHealthQuery.parse(raw) ?: return null
         val te = MasterAiBrain.detectResponseLanguage(raw, configuredLanguage) == "te-IN"
         if (query == PhoneHealthQuery.EMERGENCY_INFO) return PhoneHealthAdvice.emergencyInfo(te)
+        if (query == PhoneHealthQuery.WORKSPACE) {
+            if (!privateReadAllowed || !maintenanceReadAllowed(context))
+                return if (te) "వర్క్‌స్పేస్ రిపోర్ట్ కోసం ఫోన్ అన్‌లాక్ చేసి JARVIS తెరవండి."
+                else "Unlock and open JARVIS for the workspace report."
+            val reading = captureWorkspace(context)
+            if (!maintenanceReadAllowed(context))
+                return if (te) "వర్క్‌స్పేస్ రిపోర్ట్ అందుబాటులో లేదు." else "Workspace report unavailable."
+            return PhoneHealthAdvice.workspaceReport(reading, te)
+        }
         if (query == PhoneHealthQuery.MAINTENANCE) {
             if (!privateReadAllowed || !maintenanceReadAllowed(context))
                 return if (te) "మెయింటెనెన్స్ రిపోర్ట్ కోసం ఫోన్ అన్‌లాక్ చేసి JARVIS తెరవండి."
@@ -62,6 +71,33 @@ object DeviceContextProvider {
             context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked == false &&
                 context.getSystemService(android.os.PowerManager::class.java)?.isInteractive == true
         }.getOrDefault(false)
+
+    /** Report only displays and input devices exposed by Android to this process. */
+    private fun captureWorkspace(context: Context): WorkspaceReading {
+        val displays = runCatching {
+            context.getSystemService(android.hardware.display.DisplayManager::class.java)?.displays?.toList()
+        }.getOrNull()
+        val inputs = runCatching {
+            android.view.InputDevice.getDeviceIds().mapNotNull { android.view.InputDevice.getDevice(it) }
+                .filterNot { it.isVirtual }
+        }.getOrNull()
+        val service = com.example.control.PanduAccessibilityService.instance
+        return WorkspaceReading(
+            visibleDisplays = displays?.size,
+            secondaryDisplays = displays?.count { it.displayId != android.view.Display.DEFAULT_DISPLAY },
+            keyboards = inputs?.count { it.keyboardType == android.view.InputDevice.KEYBOARD_TYPE_ALPHABETIC },
+            gameControllers = inputs?.count {
+                it.supportsSource(android.view.InputDevice.SOURCE_GAMEPAD) ||
+                    it.supportsSource(android.view.InputDevice.SOURCE_JOYSTICK)
+            },
+            keyFilterConfigured = runCatching {
+                service?.serviceInfo?.let { info ->
+                    (info.flags and android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS) != 0 &&
+                        (info.capabilities and android.accessibilityservice.AccessibilityServiceInfo.CAPABILITY_CAN_REQUEST_FILTER_KEY_EVENTS) != 0
+                }
+            }.getOrNull()
+        )
+    }
 
     /** Aggregate local evidence only; never return exception text, file contents or credentials. */
     private fun captureMaintenance(context: Context): MaintenanceReading {
@@ -296,10 +332,11 @@ object DeviceContextProvider {
 
 /** Exact read-only commands, never a trigger for phone actions or persistent tracking. */
 internal enum class PhoneHealthQuery {
-    HEALTH, HEAT, NETWORK, BATTERY_SAVING, USAGE, PROCESS_USAGE, PRIORITY_NOTIFICATIONS, CHARGING, EMERGENCY_INFO, HARDWARE, STORAGE, DIAGNOSTICS, MAINTENANCE;
+    HEALTH, HEAT, NETWORK, BATTERY_SAVING, USAGE, PROCESS_USAGE, PRIORITY_NOTIFICATIONS, CHARGING, EMERGENCY_INFO, HARDWARE, STORAGE, DIAGNOSTICS, MAINTENANCE, WORKSPACE;
 
     companion object {
         private val phrases = mapOf(
+            WORKSPACE to setOf("workspace status", "display workspace status", "hardware shortcut status", "వర్క్‌స్పేస్ స్టేటస్", "హార్డ్‌వేర్ షార్ట్‌కట్ స్టేటస్"),
             MAINTENANCE to setOf("maintenance report", "jarvis maintenance report", "jarvis error summary", "మెయింటెనెన్స్ రిపోర్ట్", "జార్విస్ ఎర్రర్ సమరీ"),
             STORAGE to setOf("storage status", "storage report", "internal storage status", "స్టోరేజ్ స్టేటస్", "స్టోరేజ్ ఎంత ఉంది"),
             DIAGNOSTICS to setOf("jarvis diagnostics", "device diagnostics", "system diagnostics", "జార్విస్ డయాగ్నస్టిక్స్", "సిస్టమ్ డయాగ్నస్టిక్స్"),
@@ -348,6 +385,14 @@ data class PhoneHealthReading(
     val diagnostics: DiagnosticReading? = null
 )
 
+data class WorkspaceReading(
+    val visibleDisplays: Int? = null,
+    val secondaryDisplays: Int? = null,
+    val keyboards: Int? = null,
+    val gameControllers: Int? = null,
+    val keyFilterConfigured: Boolean? = null
+)
+
 data class MaintenanceReading(
     val recordedFailures: Int? = null,
     val recentHttpFailures: Int? = null,
@@ -384,6 +429,24 @@ data class HardwareStatusReading(
 
 /** Pure formatter; unknown readings are not zero, 100%, or fabricated health scores. */
 internal object PhoneHealthAdvice {
+    internal fun workspaceReport(w: WorkspaceReading, te: Boolean): String {
+        fun label(en: String, telugu: String) = if (te) telugu else en
+        val unknown = label("Unknown", "తెలియదు")
+        fun count(value: Int?) = value?.takeIf { it >= 0 }?.toString() ?: unknown
+        val key = when (w.keyFilterConfigured) {
+            true -> label("Configured; delivery not verified", "కాన్ఫిగర్ అయింది; కీ ఈవెంట్స్ నిర్ధారించలేదు")
+            false -> label("Not configured", "కాన్ఫిగర్ కాలేదు")
+            null -> unknown
+        }
+        return label("Android-visible displays", "Android చూపించే డిస్ప్లేలు") + ": " + count(w.visibleDisplays) + ". " +
+            label("Secondary displays", "అదనపు డిస్ప్లేలు") + ": " + count(w.secondaryDisplays) + ". " +
+            label("Non-virtual alphabetic keyboards", "ఫిజికల్ కీబోర్డులు") + ": " + count(w.keyboards) + ". " +
+            label("Non-virtual game controllers", "గేమ్ కంట్రోలర్లు") + ": " + count(w.gameControllers) + ". " +
+            label("Accessibility key filter", "యాక్సెసిబిలిటీ కీ ఫిల్టర్") + ": $key. " +
+            label("Volume-down abort requires actual key delivery. No independent virtual workspace was created.",
+                "వాల్యూమ్ డౌన్ ఆపడానికి కీ ఈవెంట్ రావాలి. స్వతంత్ర వర్చువల్ వర్క్‌స్పేస్ సృష్టించలేదు.")
+    }
+
     internal fun maintenanceReport(m: MaintenanceReading, te: Boolean): String {
         fun label(en: String, telugu: String) = if (te) telugu else en
         val unknown = label("Unknown", "తెలియదు")
@@ -442,6 +505,7 @@ internal object PhoneHealthAdvice {
             else -> label("Android reports a validated network; speed is not measured.", "Android validated network చూపిస్తోంది; speed కొలవలేదు.")
         }
         return when (query) {
+            PhoneHealthQuery.WORKSPACE -> workspaceReport(WorkspaceReading(), te)
             PhoneHealthQuery.MAINTENANCE -> maintenanceReport(MaintenanceReading(), te)
             PhoneHealthQuery.STORAGE -> {
                 val total = h.storageTotalMb?.takeIf { it > 0L }

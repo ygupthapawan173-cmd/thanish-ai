@@ -804,7 +804,9 @@ class PanduAccessibilityService : AccessibilityService() {
     }
 
     override fun onKeyEvent(event: KeyEvent?): Boolean {
-        if (event?.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && event.action == KeyEvent.ACTION_DOWN) {
+        // One abort per physical press; do not consume or remap the owner's volume key.
+        if (event?.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && event.action == KeyEvent.ACTION_DOWN &&
+            event.repeatCount == 0) {
             AgentHudBus.triggerAbort()
         }
         return super.onKeyEvent(event)

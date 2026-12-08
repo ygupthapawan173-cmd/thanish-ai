@@ -737,6 +737,20 @@ class V110MasterIntelligenceTest {
             WebResearchClient.marketExcerptScore("gold price today", "Gold market news"))
     }
 
+    @Test fun workspaceReportDoesNotClaimIndependentDisplayControl() {
+        val q = com.example.ai.PhoneHealthQuery.Companion
+        assertEquals(com.example.ai.PhoneHealthQuery.WORKSPACE, q.parse("workspace status"))
+        assertEquals(com.example.ai.PhoneHealthQuery.WORKSPACE, q.parse("Hey Friday, hardware shortcut status"))
+        assertNull(q.parse("workspace status and launch apps"))
+        assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("workspace status"))
+        val report = com.example.ai.PhoneHealthAdvice.workspaceReport(com.example.ai.WorkspaceReading(
+            visibleDisplays = 2, secondaryDisplays = 1, keyboards = 1, keyFilterConfigured = true), false)
+        assertTrue(report.contains("Secondary displays: 1"))
+        assertTrue(report.contains("Non-virtual game controllers: Unknown"))
+        assertTrue(report.contains("delivery not verified"))
+        assertTrue(report.contains("No independent virtual workspace was created"))
+    }
+
     @Test fun maintenanceSummaryUsesBoundedEvidenceWithoutExposingLogs() {
         val q = com.example.ai.PhoneHealthQuery.Companion
         assertEquals(com.example.ai.PhoneHealthQuery.MAINTENANCE, q.parse("maintenance report"))
