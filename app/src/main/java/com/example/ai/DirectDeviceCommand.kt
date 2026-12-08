@@ -660,6 +660,12 @@ internal object DirectDeviceCommand {
             "open dnd access settings", "launch dnd access settings" ->
                 return Action("open_system_settings", "do not disturb access")
         }
+        // A fully matched package identifier is data, not a natural-language
+        // instruction (e.g. org.example.demo). Keep the negation/protocol guard
+        // for every other command; this narrow grammar cannot accept a suffix.
+        val managedPackage = Regex("""^managed (suspend|resume) app ([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z0-9_]*)+)$""").matchEntire(original)
+        if (managedPackage != null) return Action("managed_device_action",
+            managedPackage.groupValues[1] + ":" + managedPackage.groupValues[2])
         if (!SmartActionPolicy.permits(core)) return null
         // Bounded media-session operations, no inferred track selection or private metadata.
         if (core in setOf("media queue status", "playback queue status", "మీడియా క్యూ స్టేటస్"))
@@ -729,13 +735,10 @@ internal object DirectDeviceCommand {
             "managed private dns automatic" -> return Action("managed_device_action", "dns_auto")
             "bluetooth status", "paired bluetooth count", "బ్లూటూత్ స్టేటస్" -> return Action("get_backend_status", "bluetooth")
             "vpn status", "private dns status", "వీపీఎన్ స్టేటస్" -> return Action("get_backend_status", "network")
-            "jarvis appops status", "appops diagnostics" -> return Action("get_backend_status", "appops")
-            "jarvis network usage", "jarvis data usage" -> return Action("get_backend_status", "traffic")
+            "jarvis appops status", "appops status", "appops diagnostics" -> return Action("get_backend_status", "appops")
+            "jarvis network usage", "jarvis data usage", "network usage", "data usage" -> return Action("get_backend_status", "traffic")
             "request bluetooth enable", "turn on bluetooth", "enable bluetooth", "bluetooth on", "బ్లూటూత్ ఆన్ చేయి" -> return Action("request_bluetooth_enable")
         }
-        val managedPackage = Regex("""^managed (suspend|resume) app ([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z0-9_]*)+)$""").matchEntire(original)
-        if (managedPackage != null) return Action("managed_device_action",
-            managedPackage.groupValues[1] + ":" + managedPackage.groupValues[2])
         val queueSkip = Regex("""^play queue item ([1-9][0-9]?)$""").matchEntire(core)
         if (queueSkip != null) return Action("skip_media_queue", queueSkip.groupValues[1].toInt() - 1)
         if (core in setOf("dnd status", "డీఎన్డీ స్టేటస్"))
@@ -842,7 +845,7 @@ internal object DirectDeviceCommand {
             "app standby bucket", "app standby status", "యాప్ స్టాండ్బై స్టేటస్" -> return Action("get_app_standby_status")
             "thermal throttling status", "thermal status", "థర్మల్ స్టేటస్" -> return Action("get_thermal_status")
             "network metering status", "metered network status", "మీటర్డ్ నెట్వర్క్ స్టేటస్" -> return Action("get_network_metering_status")
-            "jarvis notification readiness", "jarvis notification permission status", "జార్విస్ నోటిఫికేషన్ స్టేటస్" -> return Action("get_notification_readiness")
+            "jarvis notification readiness", "notification readiness", "jarvis notification permission status", "notification permission status", "జార్విస్ నోటిఫికేషన్ స్టేటస్" -> return Action("get_notification_readiness")
             "wifi status", "wi-fi status", "airplane mode status", "radio status",
             "mobile data status", "వైఫై స్టేటస్", "ఎయిర్‌ప్లేన్ మోడ్ స్టేటస్".replace("\u200C", "") ->
                 return Action("get_radio_status")
@@ -851,9 +854,9 @@ internal object DirectDeviceCommand {
                 return Action("open_system_settings", "wifi")
             "open saved wifi settings", "manage saved wifi networks", "open saved wi-fi settings" ->
                 return Action("open_system_settings", "wifi")
-            "turn on bluetooth", "turn off bluetooth", "enable bluetooth", "disable bluetooth",
-            "bluetooth on", "bluetooth off", "connect bluetooth device", "disconnect bluetooth device",
-            "pair bluetooth device", "బ్లూటూత్ ఆన్ చేయి", "బ్లూటూత్ ఆఫ్ చేయి" ->
+            "turn off bluetooth", "disable bluetooth",
+            "bluetooth off", "connect bluetooth device", "disconnect bluetooth device",
+            "pair bluetooth device", "బ్లూటూత్ ఆఫ్ చేయి" ->
                 return Action("open_system_settings", "bluetooth")
             "turn on mobile data", "turn off mobile data", "mobile data on", "mobile data off",
             "మొబైల్ డేటా ఆన్ చేయి", "మొబైల్ డేటా ఆఫ్ చేయి" ->

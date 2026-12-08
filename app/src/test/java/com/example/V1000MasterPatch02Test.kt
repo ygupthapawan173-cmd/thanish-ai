@@ -3,6 +3,7 @@ package com.example
 import com.example.ai.AgentExecutionPolicy
 import com.example.ai.AutomationWorkflowCompiler
 import com.example.ai.DirectDeviceCommand
+import com.example.ai.SmartAiTaskRouter
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -110,7 +111,10 @@ class V1000MasterPatch02Test {
         val pause = requireNotNull(DirectDeviceCommand.parsePlan("pause workflow")).single()
         assertEquals("workflow_control", pause.tool)
         assertEquals("pause", pause.argument)
-        assertEquals("verified", AgentExecutionPolicy.resultStatus("workflow_control", "Workflow execution paused."))
+        assertEquals("dispatched_unverified", AgentExecutionPolicy.resultStatus("workflow_control", "Workflow pause requested; current step may finish."))
+        assertEquals("dispatched_unverified", AgentExecutionPolicy.resultStatus("workflow_control", "Workflow resume requested."))
+        assertEquals("verified", AgentExecutionPolicy.resultStatus("workflow_control", "Workflow status: phase=PAUSED, steps=1/2."))
+        assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("pause workflow"))
     }
 
     @Test

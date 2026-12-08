@@ -208,7 +208,11 @@ object SmartAiTaskRouter {
                     "browser_search", "set_alarm", "set_timer", "open_system_settings", "open_app_info", "get_app_version",
                     "navigate_device", "scroll_screen", "press_key",
                     "get_app_package", "get_app_permissions", "get_app_install_details", "get_app_signing_certificate", "get_app_splits",
-                    "get_app_components", "app_management", "open_app_deep_link") }
+                    "get_app_components", "app_management", "open_app_deep_link",
+                    "get_backend_status", "request_bluetooth_enable", "managed_device_action",
+                    "inspect_app_intents", "verify_app_integrity", "inspect_multi_window",
+                    "set_call_audio_route", "long_press_screen", "pinch_zoom_screen",
+                    "edit_focused_text", "workflow_control") }
         } == true
 
     /** Restrict speculative/streamed voice requests to ordinary questions, not phone actions. */

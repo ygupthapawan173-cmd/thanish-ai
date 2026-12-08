@@ -14,9 +14,13 @@ class V1000LocalCapabilitiesTest {
             assertEquals("managed_device_action", action.tool)
             assertEquals(operation, action.argument)
             assertEquals(operation, com.example.ai.LocalCommandRouter.arguments(action).optString("operation"))
+            assertTrue(phrase, SmartAiTaskRouter.requiresPriorityLocalRoute(phrase))
             assertNull(DirectDeviceCommand.lockedHardwareAction(phrase))
         }
         assertNull(DirectDeviceCommand.parsePlan("do not managed wifi on"))
+        assertNull(DirectDeviceCommand.parsePlan("do not managed suspend app org.example.demo"))
+        assertNull(DirectDeviceCommand.parsePlan("managed resume app org.example.demo then delete files"))
+        assertNull(DirectDeviceCommand.parsePlan("example managed suspend app org.example.demo"))
         assertEquals("unverified", AgentExecutionPolicy.resultStatus("managed_device_action", "Device Owner provisioning required; no change made."))
     }
     @Test fun authorizedBackendDiagnosticsAreExplicitAndNotLockScreenCommands() {
@@ -25,6 +29,9 @@ class V1000LocalCapabilitiesTest {
             val action = requireNotNull(DirectDeviceCommand.parsePlan(phrase)).single()
             assertEquals("get_backend_status", action.tool)
             assertEquals(kind, action.argument)
+            assertTrue(phrase, SmartAiTaskRouter.requiresPriorityLocalRoute(phrase))
+            assertEquals(action, DirectDeviceCommand.parsePlan("Hey JARVIS, $phrase")?.single())
+            assertNull(DirectDeviceCommand.parsePlan("do not $phrase"))
             assertNull(DirectDeviceCommand.lockedHardwareAction(phrase))
         }
         assertEquals("request_bluetooth_enable", DirectDeviceCommand.parsePlan("turn on bluetooth")?.single()?.tool)

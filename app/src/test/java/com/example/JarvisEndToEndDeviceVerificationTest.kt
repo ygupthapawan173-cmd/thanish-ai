@@ -96,7 +96,7 @@ class JarvisEndToEndDeviceVerificationTest {
     @Test fun sectionTwoRadioRoutesDoNotClaimProtectedMutations() {
         val commands = mapOf(
             "turn on wifi" to "wifi", "turn off wi-fi" to "wifi", "manage saved wifi networks" to "wifi",
-            "turn on bluetooth" to "bluetooth", "turn off bluetooth" to "bluetooth",
+            "turn off bluetooth" to "bluetooth",
             "connect bluetooth device" to "bluetooth", "disconnect bluetooth device" to "bluetooth",
             "turn on mobile data" to "mobile network", "turn off mobile data" to "mobile network",
             "turn on airplane mode" to "airplane mode", "turn off airplane mode" to "airplane mode",
@@ -108,6 +108,11 @@ class JarvisEndToEndDeviceVerificationTest {
             assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute(command))
             assertNull(DirectDeviceCommand.lockedHardwareAction(command))
         }
+        action("turn on bluetooth", "request_bluetooth_enable", null)
+        assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("turn on bluetooth"))
+        assertNull(DirectDeviceCommand.lockedHardwareAction("turn on bluetooth"))
+        assertEquals("dispatched_unverified", AgentExecutionPolicy.resultStatus("request_bluetooth_enable", "Bluetooth enable consent requested; state not verified."))
+        assertNull(DirectDeviceCommand.parsePlan("do not turn on bluetooth"))
         for (command in listOf("wifi status", "radio status", "airplane mode status", "mobile data status")) {
             action(command, "get_radio_status", null)
             assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute(command))
