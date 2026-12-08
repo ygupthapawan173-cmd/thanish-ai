@@ -203,7 +203,7 @@ fun SettingsTabScreen(
                     if (lockedConsent) androidx.compose.material3.AlertDialog(
                         onDismissRequest = { lockedConsent = false },
                         title = { Text("Allow voice while locked?") },
-                        text = { Text("After a local wake, command audio may be sent to Gemini and replies may be heard aloud. Anyone nearby can trigger the wake phrase. The phone stays locked and device actions still require unlock.") },
+                        text = { Text("After a local wake, command audio may be sent to Gemini and replies may be heard aloud. Anyone nearby can trigger the wake phrase. The phone stays locked. Torch and media volume can be separately enabled in Background & Lock-Screen settings; other device actions still require unlock.") },
                         confirmButton = { Button(onClick = {
                             lockedConsent = false
                             viewModel.updateSettings { it.copy(lockedVoiceConversationEnabled = true, screenLockWakeEnabled = true, cloudAudioConsentGranted = true, onlineWakePriority = true) }
@@ -736,7 +736,7 @@ internal fun WakeSettingsSection(uiState: PanduUiState, viewModel: PanduViewMode
             if (checked) lockConsentDialog = true
             else viewModel.updateSettings { it.copy(lockedVoiceConversationEnabled = false) }
         }
-        Text("Optional: after a local wake, send command audio to Gemini and speak public answers while locked. Device actions still require unlock.",
+        Text("Optional: after a local wake, send command audio to Gemini and speak public answers while locked. Private data and app actions still require unlock.",
             color = OmegaColors.MutedSlate, fontSize = 11.sp)
         if (lockConsentDialog) androidx.compose.material3.AlertDialog(
             onDismissRequest = { lockConsentDialog = false },
@@ -747,6 +747,22 @@ internal fun WakeSettingsSection(uiState: PanduUiState, viewModel: PanduViewMode
                 lockConsentDialog = false
             }) { Text("Allow") } },
             dismissButton = { androidx.compose.material3.TextButton(onClick = { lockConsentDialog = false }) { Text("Cancel") } }
+        )
+        var hardwareConsent by rememberSaveable { mutableStateOf(false) }
+        BrainToggleRow("Locked torch & media volume", s.lockedHardwareControlsEnabled) { checked ->
+            if (!checked) viewModel.updateSettings { it.copy(lockedHardwareControlsEnabled = false) }
+            else hardwareConsent = true
+        }
+        Text("Optional: enable only after granting locked voice consent. Anyone nearby can use these two hardware controls. No app launch, messages or private reads while locked.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+        if (hardwareConsent) androidx.compose.material3.AlertDialog(
+            onDismissRequest = { hardwareConsent = false },
+            title = { Text("Allow locked hardware controls?") },
+            text = { Text("Anyone who triggers the wake phrase may switch the flashlight or change media volume. Android permissions and biometric safety settings still apply. Enable locked voice conversation first.") },
+            confirmButton = { Button(enabled = s.lockedVoiceConversationEnabled && s.screenLockWakeEnabled, onClick = {
+                viewModel.updateSettings { it.copy(lockedHardwareControlsEnabled = it.lockedVoiceConversationEnabled && it.screenLockWakeEnabled) }
+                hardwareConsent = false
+            }) { Text("Allow") } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { hardwareConsent = false }) { Text("Cancel") } }
         )
         Text(uiState.bgServiceStatus, color = OmegaColors.MutedSlate, fontSize = 11.sp)
         OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = { viewModel.testYesBossAck() },

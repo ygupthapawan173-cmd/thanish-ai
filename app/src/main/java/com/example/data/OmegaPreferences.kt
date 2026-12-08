@@ -44,6 +44,7 @@ data class OmegaSettings(
     val wakeWordEnabled: Boolean = false,
     val screenLockWakeEnabled: Boolean = true,
     val lockedVoiceConversationEnabled: Boolean = false,
+    val lockedHardwareControlsEnabled: Boolean = false,
     val onlineWakePriority: Boolean = false,
     val cloudAudioConsentGranted: Boolean = false,
     val useLiveSessionAudio: Boolean = true,
@@ -196,6 +197,7 @@ class OmegaPreferences(context: Context) {
             wakeWordEnabled = prefs.getBoolean(KEY_WAKE_ENABLED, false),
             screenLockWakeEnabled = prefs.getBoolean(KEY_LOCK_WAKE_ENABLED, true),
             lockedVoiceConversationEnabled = prefs.getBoolean(KEY_LOCK_VOICE_CONSENT, false),
+            lockedHardwareControlsEnabled = prefs.getBoolean("locked_hardware_controls_v1000", false),
             onlineWakePriority = prefs.getBoolean("v113_online_wake_consent", false),
             cloudAudioConsentGranted = prefs.getBoolean(KEY_CLOUD_CONSENT, false),
             useLiveSessionAudio = prefs.getBoolean(KEY_LIVE_AUDIO, true),
@@ -229,6 +231,7 @@ class OmegaPreferences(context: Context) {
         val u = requested.copy(assistantName = "JARVIS V1000 • OMEGA CORE", activeProvider = AiProvider.GEMINI,
             freeModelPriority = true, allowPaidModels = false, continuousConversation = false,
             geminiTtsVoice = if (requested.activePersona == com.example.cognitive.AssistantPersonaMode.FRIDAY) "Aoede" else requested.geminiTtsVoice,
+            lockedHardwareControlsEnabled = requested.lockedHardwareControlsEnabled && requested.lockedVoiceConversationEnabled && requested.screenLockWakeEnabled,
             customWakePhrase = "")
         val geminiEnc = keepOrProtect(u.geminiApiKey, old.geminiApiKey, KEY_GEMINI_KEY)
         val releaseTokEnc = keepOrProtect(u.releaseAuthToken, old.releaseAuthToken, KEY_RELEASE_TOKEN)
@@ -278,6 +281,7 @@ class OmegaPreferences(context: Context) {
             .putBoolean(KEY_WAKE_ENABLED, u.wakeWordEnabled)
             .putBoolean(KEY_LOCK_WAKE_ENABLED, u.screenLockWakeEnabled)
             .putBoolean(KEY_LOCK_VOICE_CONSENT, u.lockedVoiceConversationEnabled)
+            .putBoolean("locked_hardware_controls_v1000", u.lockedHardwareControlsEnabled)
             .putBoolean("v113_online_wake_consent", u.onlineWakePriority)
             .remove(KEY_ONLINE_WAKE_PRIORITY)
             .putBoolean(KEY_CLOUD_CONSENT, u.cloudAudioConsentGranted)

@@ -99,8 +99,13 @@ class PhoneControlManager(private val context: Context) {
     }
 
     /** Callback-confirmed torch operation, without blocking the main thread. */
-    suspend fun setFlashlightVerified(enabled: Boolean): String = torchMutex.withLock {
-        if (!torchCameraPermissionGranted() && !ensureRuntimePermission(Manifest.permission.CAMERA)) {
+    suspend fun setFlashlightVerified(enabled: Boolean): String =
+        setFlashlightVerified(enabled, allowPermissionRequest = true, authorized = { true })
+
+    internal suspend fun setFlashlightVerified(enabled: Boolean, allowPermissionRequest: Boolean,
+        authorized: () -> Boolean): String = torchMutex.withLock {
+        if (!authorized()) return@withLock "Flashlight command no longer authorized."
+        if (!torchCameraPermissionGranted() && (!allowPermissionRequest || !ensureRuntimePermission(Manifest.permission.CAMERA))) {
             return@withLock "Camera permission not granted. Enable Camera permission in Android app settings."
         }
         withContext(Dispatchers.IO) {
@@ -126,6 +131,7 @@ class PhoneControlManager(private val context: Context) {
                 val before = withTimeoutOrNull(1000L) { events.receive() }
                 val success = if (enabled) "Flashlight turned ON." else "Flashlight turned OFF."
                 kotlin.coroutines.coroutineContext.ensureActive()
+                if (!authorized() || !torchCameraPermissionGranted()) return@withContext "Flashlight command no longer authorized."
                 // Even an already-OFF callback is not a substitute for the explicit OFF request.
                 cm.setTorchMode(id, enabled)
                 val confirmed = if (before == enabled) {
@@ -247,7 +253,9 @@ class PhoneControlManager(private val context: Context) {
         else "App launch requested: ${match.label}; foreground not verified."
     }
 
-    fun adjustMediaVolume(direction: String): String {
+    fun adjustMediaVolume(direction: String): String = adjustMediaVolume(direction, showSystemUi = true)
+
+    internal fun adjustMediaVolume(direction: String, showSystemUi: Boolean): String {
         if (direction !in setOf("up", "down")) return "Invalid volume direction."
         val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val before = am.getStreamVolume(AudioManager.STREAM_MUSIC)
@@ -255,7 +263,7 @@ class PhoneControlManager(private val context: Context) {
         if (max <= 0) return "Volume request not verified."
         val step = java.lang.Math.round(max * 0.15).toInt().coerceAtLeast(1)
         val target = (before + if (direction == "up") step else -step).coerceIn(0,max)
-        am.setStreamVolume(AudioManager.STREAM_MUSIC,target,AudioManager.FLAG_SHOW_UI or AudioManager.FLAG_PLAY_SOUND)
+        am.setStreamVolume(AudioManager.STREAM_MUSIC,target,if (showSystemUi) AudioManager.FLAG_SHOW_UI or AudioManager.FLAG_PLAY_SOUND else 0)
         val after = am.getStreamVolume(AudioManager.STREAM_MUSIC)
         val verified = after == target
         return if (verified && after in 0..max) "Media volume set to ${after * 100 / max}%."

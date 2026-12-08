@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -467,6 +468,19 @@ class V112MasterIntelligenceCoreTest {
         assertEquals("verified", policy.resultStatus("youtube_play", "YouTube requested video playback verified."))
         assertEquals("dispatched_unverified", policy.resultStatus("youtube_play", "YouTube playing state observed; requested selection not verified."))
         assertEquals("dispatched_unverified", policy.resultStatus("youtube_play", "YouTube playback requested; player state not verified."))
+    }
+
+    @Test fun lockedHardwarePolicyOnlyAcceptsSingleExplicitTorchAndMediaVolume() {
+        val p = com.example.ai.DirectDeviceCommand
+        assertEquals("toggle_flashlight", p.lockedHardwareAction("turn on flashlight")?.tool)
+        assertEquals("toggle_flashlight", p.lockedHardwareAction("టార్చ్ ఆన్ చెయ్")?.tool)
+        assertEquals("adjust_media_volume", p.lockedHardwareAction("volume penchu")?.tool)
+        listOf("open WhatsApp", "open YouTube", "play songs on youtube", "call Ravi",
+            "do not turn on flashlight", "turn on flashlight and open WhatsApp",
+            "brightness up", "self upgrade", "priority notifications").forEach {
+            assertNull(it, p.lockedHardwareAction(it))
+        }
+        assertFalse(com.example.data.OmegaSettings().lockedHardwareControlsEnabled)
     }
 
 }

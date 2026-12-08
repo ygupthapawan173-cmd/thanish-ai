@@ -643,6 +643,30 @@ class PanduAiRepository(
         })
     }
 
+    /** Dedicated confirmed locked-session path; never calls the generic tool executor. */
+    internal suspend fun executeLockedHardwareCommand(prompt: String, sessionAllowed: () -> Boolean): BackgroundSearchReply? {
+        val action = DirectDeviceCommand.lockedHardwareAction(prompt) ?: return null
+        fun authorized(): Boolean {
+            val s = settingsProvider()
+            return sessionAllowed() && s.lockedHardwareControlsEnabled && s.nativeLiveDeviceControl &&
+                s.lockedVoiceConversationEnabled && s.screenLockWakeEnabled && s.cloudAudioConsentGranted &&
+                s.onlineWakePriority && !s.micPrivacyMuted && !s.biometricSafetyLock
+        }
+        if (!authorized()) return BackgroundSearchReply("Locked hardware controls are disabled. Unlock and open JARVIS or enable them in Settings.", offlineSpeechOnly = true)
+        coroutineContext.ensureActive()
+        val phone = actionExecutor.phoneControl
+        val result = try {
+            when (action.tool) {
+                "toggle_flashlight" -> phone.setFlashlightVerified(action.argument as Boolean, allowPermissionRequest = false, authorized = ::authorized)
+                "set_media_volume" -> if (authorized()) phone.setMediaVolume(action.argument as Int, showSystemUi = false) else "Command no longer authorized."
+                "adjust_media_volume" -> if (authorized()) phone.adjustMediaVolume(action.argument as String, showSystemUi = false) else "Command no longer authorized."
+                else -> "Unsupported locked hardware command."
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { "Hardware command failed; unlock and try again." }
+        return BackgroundSearchReply(result, offlineSpeechOnly = true)
+    }
+
     suspend fun answerBackgroundQuestion(prompt: String, allowExplicitLocal: () -> Boolean = { false }, onSpeechPartial: (String) -> Unit = {}): Result<BackgroundSearchReply> = withContext(Dispatchers.IO) {
         val localSettings = settingsProvider()
         JarvisCapabilityManifest.engineeringAnswer(prompt,

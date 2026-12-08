@@ -212,6 +212,17 @@ internal object DirectDeviceCommand {
         "scroll_screen", "open_app_instance", "youtube_subscribe", "youtube_first_result", "youtube_like",
         "youtube_skip_ad", "youtube_open_channel", "inspect_screen", "press_key")
     val ordinaryTools = liveHardwareTools + liveForegroundTools
+
+    /** No app launch, screen access, private data, communications or model-proposed tool calls. */
+    internal fun lockedHardwareAction(raw: String): Action? {
+        val action = parsePlan(raw)?.singleOrNull() ?: return null
+        return when (action.tool) {
+            "toggle_flashlight" -> action.takeIf { it.argument is Boolean }
+            "set_media_volume" -> action.takeIf { (it.argument as? Int)?.let { value -> value in 0..100 } == true }
+            "adjust_media_volume" -> action.takeIf { it.argument in setOf("up", "down") }
+            else -> null
+        }
+    }
     val explicitCommunicationTools = setOf("dial_contact", "send_sms", "whatsapp_draft", "whatsapp_call")
     val sensitiveTools = explicitCommunicationTools + setOf("whatsapp_delete", "reply_notification", "run_routine")
     val foregroundScreenTools = setOf("click_ui_element", "type_text", "task_completed", "youtube_accessibility_action")

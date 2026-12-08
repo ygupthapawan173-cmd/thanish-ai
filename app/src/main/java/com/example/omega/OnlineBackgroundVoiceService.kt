@@ -972,6 +972,16 @@ class OnlineBackgroundVoiceService : Service() {
             var streamStarted = false
             var streamFinalized = false
             val reply = withTimeoutOrNull(45_000L) {
+                // Only a confirmed transcript in an opted-in locked voice session may
+                // enter the narrow hardware path. The existing local/model gates stay intact.
+                if (lockedVoiceSession && !screenReady()) {
+                    repository.executeLockedHardwareCommand(command.take(1_000)) {
+                        requestJob?.isActive == true && responseToken == responseGeneration &&
+                            phase == "Thinking" && started && !closed && lockedVoiceSession &&
+                            lockedConversationAllowed() && allowedOnlineAction() &&
+                            runCatching { getSystemService(KeyguardManager::class.java)?.isDeviceLocked == true }.getOrDefault(false)
+                    }?.let { return@withTimeoutOrNull it }
+                }
                 val explicitPlan = com.example.ai.DirectDeviceCommand.parsePlan(command)
                 val ordinaryCommand = explicitPlan?.all { it.tool in com.example.ai.DirectDeviceCommand.ordinaryTools } == true
                 val explicitCommunication = explicitPlan?.singleOrNull()?.tool in com.example.ai.DirectDeviceCommand.explicitCommunicationTools
