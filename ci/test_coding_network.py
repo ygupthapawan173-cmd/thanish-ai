@@ -613,7 +613,44 @@ class NetworkRoutingTest(unittest.TestCase):
             self.assertEqual(result.provider, KILO.slug)
             self.assertEqual([a["status"] for a in attempts], ["INVALID_JSON_OBJECT", "LIVE_OK"])
             self.assertEqual(transport.post_calls[0][2]["response_format"], {"type": "json_object"})
+            self.assertEqual(transport.post_calls[0][2]["reasoning_effort"], "low")
             self.assertNotIn("response_format", transport.post_calls[1][2])
+            self.assertNotIn("reasoning_effort", transport.post_calls[1][2])
+
+    def test_json_envelope_requires_one_complete_object_and_real_validation(self):
+        from tools.evo.coding_network import normalize_json_envelope
+        check = runpy.run_path(str(Path(__file__).resolve().with_name("live-coding-e2e.py")))
+        valid = json.dumps({"code": "def safe_div(a, b):\n    return None if b == 0 else a / b"})
+        for wrapped in (valid, "```json\n" + valid + "\n```",
+                        "```JSON\r\n" + valid + "\r\n```",
+                        "<think>draft</think>\n" + valid,
+                        "<think>draft</think>\n```json\n" + valid + "\n```"):
+            self.assertEqual(normalize_json_envelope(wrapped), valid)
+            self.assertTrue(check["verify_generated_code"](normalize_json_envelope(wrapped)))
+        for invalid in ("prefix " + valid, valid + "\n" + valid,
+                        "<think>" + valid + "</think>", "```json\n" + valid,
+                        "<think>unclosed " + valid, '{"code":'):
+            self.assertEqual(normalize_json_envelope(invalid), invalid)
+            self.assertFalse(check["verify_generated_code"](normalize_json_envelope(invalid)))
+        wrong = json.dumps({"code": "def safe_div(a, b):\n    return None"})
+        self.assertFalse(check["verify_generated_code"](normalize_json_envelope(
+            "<think>draft</think>\n" + wrong)))
+
+    def test_json_mode_validates_normalized_live_reply(self):
+        model = "coding-glm-5.3-free"
+        check = runpy.run_path(str(Path(__file__).resolve().with_name("live-coding-e2e.py")))
+        valid = json.dumps({"code": "def safe_div(a, b):\n    return None if b == 0 else a / b"})
+        with mock.patch.dict(os.environ, {
+            "AIHUBMIX_API_KEY": "test-aihubmix",
+            "EVO_FREE_MODEL_ALLOWLIST": "aihubmix:" + model,
+        }):
+            transport = FakeTransport(posts=[chat_ok("<think>draft</think>\n```json\n" + valid + "\n```", model=model)])
+            net = CodingNetwork(transport=transport, providers=[AIHUBMIX], clock=lambda: self.now)
+            net.register_model(AIHUBMIX, model)
+            result = net.generate(check["SYSTEM"], check["TASK"], json_response=True,
+                                  response_validator=check["verify_generated_code"])
+            self.assertEqual(result.text, valid)
+            self.assertEqual(len(transport.post_calls), 1)
 
     def test_json_mode_does_not_use_cached_text_or_change_diff_requests(self):
         model = "coding-glm-5.3-free"

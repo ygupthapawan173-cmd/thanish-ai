@@ -202,6 +202,33 @@ def is_free_model(provider: FreeProvider, model: str, allowlist: Optional[Dict[s
     return any(model.endswith(suffix) for suffix in provider.free_model_suffixes)
 
 
+def normalize_json_envelope(raw: str) -> str:
+    """Unwrap only a complete final JSON object, never repair or invent its contents.
+
+    Some compatible gateways return a single Markdown fence or a leading
+    delimited reasoning block despite JSON mode. Arbitrary prose, truncated
+    objects, multiple answers and reasoning-only responses stay invalid.
+    """
+    text = raw.strip()
+    if len(text.encode("utf-8")) > 180_000:
+        return text
+    candidate = text
+    if candidate.startswith("<think>"):
+        thought, separator, final = candidate[7:].partition("</think>")
+        if not separator or "<think>" in thought or not final.strip():
+            return text
+        candidate = final.strip()
+    fence = re.fullmatch(r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n```", candidate,
+                         flags=re.IGNORECASE | re.DOTALL)
+    if fence:
+        candidate = fence[1].strip()
+    try:
+        value = json.loads(candidate)
+    except (ValueError, TypeError, RecursionError):
+        return text
+    return candidate if isinstance(value, dict) else text
+
+
 @dataclass
 class CodingResponse:
     provider: str
@@ -828,6 +855,9 @@ class CodingNetwork:
         # to unverified models or to ordinary unified-diff requests.
         if json_response and provider.slug == "aihubmix" and model == "coding-glm-5.3-free":
             payload["response_format"] = {"type": "json_object"}
+            # GLM-5.3 thinking is always enabled; low effort is documented
+            # for short structured requests. Preserve ordinary coding settings.
+            payload["reasoning_effort"] = "low"
         started = time.monotonic()
         status, response_headers, text = self.transport.post_json(
             provider.base_url.rstrip("/") + "/chat/completions", headers, payload,
@@ -861,7 +891,7 @@ class CodingNetwork:
         return CodingResponse(
             provider=provider.slug,
             model_used=reported_model,
-            text=content.strip(),
+            text=normalize_json_envelope(content) if json_response else content.strip(),
             latency_ms=round(latency_ms, 2),
             prompt_tokens=int(usage.get("prompt_tokens", 0) or 0),
             candidate_tokens=int(usage.get("completion_tokens", 0) or 0),
