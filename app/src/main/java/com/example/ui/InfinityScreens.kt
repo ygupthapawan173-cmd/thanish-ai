@@ -332,13 +332,19 @@ private fun androidx.compose.foundation.lazy.LazyListScope.conversationItems(
 fun DashboardTabScreen(uiState: PanduUiState, viewModel: PanduViewModel, onOpenCamera: () -> Unit) {
     val core by MasterIntelligenceCore.snapshot.collectAsState()
     val scores = com.example.ai.OmegaSupremeOrchestrator.scoreboard(core)
+    val receipt by viewModel.codingTaskReceipts.collectAsState(initial = null)
+    androidx.compose.runtime.LaunchedEffect(Unit) { viewModel.refreshSystemMetrics() }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             Column(Modifier.fillMaxWidth().omegaGlassCard(20.dp).padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 val ready = scores.count { it.total > 0 && it.healthy == it.total }
-                Text("OMEGA SUPREME • $ready/${scores.size} ACTIVE", color = OmegaColors.NeonCyan, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("OMEGA SUPREME • " + ready + "/" + scores.size + " HEALTHY GROUPS", color = OmegaColors.NeonCyan, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                val verified = core.engines.values.count { it.verifiedAtMs > 0L }
+                Text("Runtime verification hooks: " + verified + "/" + EngineId.entries.size +
+                    " • Isolated: " + core.isolatedEngineCount, color = OmegaColors.MutedSlate, fontSize = 11.sp)
+                Text("Telemetry is not proof of every feature working.", color = OmegaColors.MutedSlate, fontSize = 10.sp)
                 Text(core.budget.label, color = OmegaColors.AmberWarn, fontSize = 11.sp)
                 scores.chunked(2).forEach { group ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -352,9 +358,81 @@ fun DashboardTabScreen(uiState: PanduUiState, viewModel: PanduViewModel, onOpenC
             }
         }
         item { DeviceQuickControls(uiState, viewModel, onOpenCamera) }
+        item { DeviceHealthCard(uiState, viewModel::refreshSystemMetrics) }
+        item { PerformanceAnalyticsCard(core, uiState.telemetry) }
+        item { CoreDirectoryRow("Evolution progress", codingPhaseText(receipt)) { viewModel.openSettingsPage(6) } }
+        item { CoreDirectoryRow("Coding provider status", "Local credential checks • runner status separate") { viewModel.openSettingsPage(0) } }
         item { CoreDirectoryRow("Engine diagnostics", "Measured health & logs") { viewModel.openSettingsPage(11) } }
         item { CoreDirectoryRow("Model status", "Free models & quota") { viewModel.openSettingsPage(2) } }
         item { Spacer(Modifier.height(12.dp)) }
+    }
+}
+
+/** Show only persisted run evidence, never a fabricated percentage or APK completion. */
+internal fun codingPhaseText(receipt: com.example.autonomous.CodingRunReceipt?): String {
+    if (receipt == null) return "No tracked coding run"
+    val phase = when (receipt.phase) {
+        com.example.autonomous.CodingRunPhase.NONE -> "Not started"
+        com.example.autonomous.CodingRunPhase.SUBMITTED -> "Submitted"
+        com.example.autonomous.CodingRunPhase.QUEUED -> "Queued"
+        com.example.autonomous.CodingRunPhase.RUNNING -> "Running"
+        com.example.autonomous.CodingRunPhase.VERIFYING -> "Verifying"
+        com.example.autonomous.CodingRunPhase.VERIFIED -> "Run verified; signed APK is separate"
+        com.example.autonomous.CodingRunPhase.FAILED -> "Failed; review CI"
+        com.example.autonomous.CodingRunPhase.CANCELLED -> "Cancelled; check publication"
+        com.example.autonomous.CodingRunPhase.UNKNOWN -> "Status unconfirmed"
+    }
+    return "Run #" + receipt.runId + " · " + phase
+}
+
+internal fun measuredLatencyLabel(sample: com.example.ai.MeasuredLatencyDistribution): String {
+    if (sample.samples <= 0 || sample.p50Ms == null || sample.p95Ms == null) return "Not measured"
+    return "p50 " + sample.p50Ms + " ms · p95 " + sample.p95Ms + " ms · n=" + sample.samples
+}
+
+@Composable
+private fun DeviceHealthCard(uiState: PanduUiState, onRefresh: () -> Unit) {
+    val h = uiState.phoneHealth
+    val unknown = "Unknown"
+    val battery = h?.batteryPercent?.let { "$it%" } ?: unknown
+    val ram = h?.ramAvailableMb?.let { "$it MiB free" } ?: unknown
+    val storage = h?.storageAvailableMb?.let { "$it MiB free" } ?: unknown
+    val temp = h?.batteryTemperatureC?.let { java.lang.String.format(java.util.Locale.ROOT, "%.1f°C", it) } ?: unknown
+    val charge = when (h?.charging) { true -> "Charging / full"; false -> "Not charging"; null -> unknown }
+    val thermal = h?.thermalStatus?.let { if (it >= 3) "High heat" else "Android status $it" } ?: unknown
+    val time = if (uiState.healthObservedAtMs > 0L)
+        java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(uiState.healthObservedAtMs))
+        else "Not sampled"
+    Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("DEVICE HEALTH", modifier = Modifier.weight(1f), color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            androidx.compose.material3.TextButton(onClick = onRefresh) { Text("Refresh") }
+        }
+        Text("Battery $battery · $charge", color = OmegaColors.IceWhite, fontSize = 13.sp)
+        Text("RAM: $ram / " + (h?.ramTotalMb?.let { "$it MiB" } ?: unknown), color = OmegaColors.IceWhite, fontSize = 12.sp)
+        Text("Internal storage: $storage / " + (h?.storageTotalMb?.let { "$it MiB" } ?: unknown), color = OmegaColors.IceWhite, fontSize = 12.sp)
+        Text("Temperature: $temp · $thermal", color = if ((h?.thermalStatus ?: 0) >= 3 ||
+            (h?.batteryTemperatureC ?: 0.0) >= 45.0) OmegaColors.AmberWarn else OmegaColors.IceWhite, fontSize = 12.sp)
+        Text("Network: " + (h?.network ?: unknown), color = OmegaColors.IceWhite, fontSize = 12.sp)
+        Text("Last local sample: $time · battery capacity health not measured", color = OmegaColors.MutedSlate, fontSize = 10.sp)
+    }
+}
+
+@Composable
+private fun PerformanceAnalyticsCard(core: com.example.ai.MasterCoreSnapshot, telemetry: com.example.data.ApiTelemetrySnapshot) {
+    Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("PERFORMANCE ANALYTICS", color = OmegaColors.NeonCyan, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text("Wake acknowledgement scheduling", color = OmegaColors.IceWhite, fontSize = 12.sp)
+        Text(measuredLatencyLabel(core.ackScheduleLatency), color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        Text("First response text", color = OmegaColors.IceWhite, fontSize = 12.sp)
+        Text(measuredLatencyLabel(core.firstTextLatency), color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        val successes = (telemetry.totalRequests - telemetry.failedRequests).coerceAtLeast(0)
+        val avg = if (successes > 0 && telemetry.averageLatencyMs > 0L) telemetry.averageLatencyMs.toString() + " ms" else "Not measured"
+        Text("Recorded HTTP requests: " + telemetry.totalRequests + " · failed: " + telemetry.failedRequests,
+            color = OmegaColors.IceWhite, fontSize = 12.sp)
+        Text("Average successful request latency: $avg", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        Text("Latency windows: up to 64 actual recent samples. Scheduling is not audible playback; Live audio is not included in HTTP counters.",
+            color = OmegaColors.MutedSlate, fontSize = 10.sp)
     }
 }
 

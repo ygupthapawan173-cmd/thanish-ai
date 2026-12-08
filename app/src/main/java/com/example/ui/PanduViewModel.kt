@@ -1,7 +1,6 @@
 package com.example.ui
 
 import android.Manifest
-import android.app.ActivityManager
 import android.app.Application
 import android.app.KeyguardManager
 import android.app.NotificationManager
@@ -11,7 +10,6 @@ import android.graphics.Bitmap
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
-import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
@@ -163,7 +161,9 @@ data class PanduUiState(
     val contactsPermGranted: Boolean = false,
     val phonePermGranted: Boolean = false,
     val calendarPermGranted: Boolean = false,
-    val statusBanner: String? = null
+    val statusBanner: String? = null,
+    val phoneHealth: com.example.ai.PhoneHealthReading? = null,
+    val healthObservedAtMs: Long = 0L
 )
 
 class PanduViewModel(application: Application) : AndroidViewModel(application) {
@@ -177,6 +177,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     private val updater = SecureSelfUpdater(appContext, preferences)
     private val evolutionEngine = com.example.autonomous.AutonomousEvolutionEngine(appContext, preferences)
     private val codingBridge = com.example.autonomous.CodingDispatchBridge(appContext, preferences)
+    internal val codingTaskReceipts = codingBridge.observeReceipt()
     private val haptics = runCatching { HapticFeedbackHelper(appContext) }.getOrNull()
 
     private val ttsController = TeluguTtsController(
@@ -1695,10 +1696,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun collectSystemMetrics() {
         val pm = appContext.getSystemService(PowerManager::class.java)
-        val bm = appContext.getSystemService(BatteryManager::class.java)
-        val am = appContext.getSystemService(ActivityManager::class.java)
-        val mem = ActivityManager.MemoryInfo()
-        am?.getMemoryInfo(mem)
+        val health = com.example.ai.DeviceContextProvider.captureHealth(appContext)
+        val healthObservedAt = System.currentTimeMillis()
 
         val cm = appContext.getSystemService(ConnectivityManager::class.java)
         val net = cm?.activeNetwork
@@ -1721,13 +1720,13 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         val phonePerm = ContextCompat.checkSelfPermission(appContext, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
         val calPerm = ContextCompat.checkSelfPermission(appContext, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
 
-        val batteryPct = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100) ?: 100
-        val charging = bm?.isCharging == true
-        val freeRam = mem.availMem / (1024L * 1024L)
-        val totalRam = mem.totalMem / (1024L * 1024L)
-        val powerSave = pm?.isPowerSaveMode == true
-        val thermalSevere = Build.VERSION.SDK_INT >= 29 &&
-            (pm?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE) >= PowerManager.THERMAL_STATUS_SEVERE
+        // Preserve the existing resource-policy defaults; the dashboard shows nullable actual readings.
+        val batteryPct = health.batteryPercent ?: 100
+        val charging = health.charging == true
+        val freeRam = health.ramAvailableMb ?: 0L
+        val totalRam = health.ramTotalMb ?: 0L
+        val powerSave = health.powerSave == true
+        val thermalSevere = (health.thermalStatus ?: 0) >= 3
 
         com.example.ai.MasterIntelligenceCore.updateResources(
             com.example.ai.SystemResourceSnapshot(
@@ -1770,7 +1769,9 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                 cameraPermGranted = camPerm,
                 contactsPermGranted = contactPerm,
                 phonePermGranted = phonePerm,
-                calendarPermGranted = calPerm
+                calendarPermGranted = calPerm,
+                phoneHealth = health,
+                healthObservedAtMs = healthObservedAt
             )
         }
         refreshDerivedMetrics()

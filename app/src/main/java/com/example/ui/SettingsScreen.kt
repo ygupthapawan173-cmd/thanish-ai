@@ -584,12 +584,14 @@ private fun CodingNetworkSection() {
     val store = remember { CodingKeyStore(context.applicationContext) }
     val credentials by store.credentials.collectAsState()
     val keyedProviders = CodingProviderCatalog.keySlots
-    val configured = credentials.count { it.apiKey.isNotBlank() && it.status != CodingCredentialStatus.INVALID_AUTH }
+    val configured = credentials.count { it.apiKey.isNotBlank() }
+    val verified = credentials.count { it.enabled && it.apiKey.isNotBlank() && it.status == CodingCredentialStatus.VERIFIED }
     Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("FREE CODING NETWORK", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         Text("Shared by JARVIS and FRIDAY", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
-        Text("$configured/${keyedProviders.size} local coding credentials stored · GitHub runner credentials are separate",
+        Text("$configured/" + keyedProviders.size + " local credentials stored · $verified enabled catalog connections verified",
             color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        Text("Catalog verification is not an inference test or GitHub runner verification.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
         keyedProviders.forEach { provider ->
             androidx.compose.runtime.key(provider.slug) {
                 val saved = credentials.firstOrNull { it.provider.slug == provider.slug }
@@ -614,12 +616,19 @@ private fun CodingNetworkSection() {
                                 saved == null || saved.apiKey.isBlank() -> if (provider.keyless) "Key optional" else "Not configured"
                                 else -> saved.status.label
                             },
-                            color = if (saved?.status == CodingCredentialStatus.VERIFIED) OmegaColors.EmeraldLive else OmegaColors.MutedSlate,
+                            color = if (saved?.enabled == true && saved.apiKey.isNotBlank() && saved.status == CodingCredentialStatus.VERIFIED)
+                                OmegaColors.EmeraldLive else OmegaColors.MutedSlate,
                             fontSize = 11.sp
                         )
                     }
                     if (saved != null && saved.apiKey.isNotBlank()) {
                         Text(if (revealed) saved.apiKey else saved.maskedKey(), color = OmegaColors.MutedSlate, fontSize = 12.sp)
+                        if (saved.lastHttpCode in 100..599 || saved.lastLatencyMs > 0L) {
+                            Text("Last catalog result: " + (saved.lastHttpCode.takeIf { it in 100..599 }?.let { "HTTP $it" } ?: "Unknown") +
+                                " · " + (saved.lastLatencyMs.takeIf { it > 0L }?.let { "$it ms" } ?: "Latency unknown"),
+                                color = OmegaColors.MutedSlate, fontSize = 11.sp)
+                            if (saved.lastDetail.isNotBlank()) Text(DiagnosticRedaction.clean(saved.lastDetail), color = OmegaColors.MutedSlate, fontSize = 11.sp)
+                        }
                     }
                     OutlinedTextField(
                         value = draft,
@@ -960,6 +969,7 @@ private fun PrivateVaultDialog(onClose: () -> Unit) {
 
 @Composable
 private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewModel) {
+    val receipt by viewModel.codingTaskReceipts.collectAsState(initial = null)
     var autoOpenVerifiedInstaller by remember { mutableStateOf(false) }
     LaunchedEffect(autoOpenVerifiedInstaller, uiState.availableRelease, uiState.isCheckingUpdate) {
         if (autoOpenVerifiedInstaller && uiState.availableRelease != null && !uiState.isCheckingUpdate) {
@@ -1010,7 +1020,9 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
                     scope.launch { try { notice = viewModel.refreshCodingTask(uiState.settings.evolutionActionsToken) } finally { busy = false } }
                 }) { Text("Refresh") }
             }
-            Text(viewModel.trackedCodingTaskSummary(), color = OmegaColors.IceWhite, fontSize = 11.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text(codingPhaseText(receipt), color = OmegaColors.IceWhite, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text("Last recorded phase · refresh for current GitHub evidence", color = OmegaColors.MutedSlate, fontSize = 10.sp)
+            Text(viewModel.trackedCodingTaskSummary(), color = OmegaColors.MutedSlate, fontSize = 11.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
             if (notice.isNotBlank()) Text(DiagnosticRedaction.clean(notice), color = OmegaColors.MutedSlate, fontSize = 11.sp)
         }
     }

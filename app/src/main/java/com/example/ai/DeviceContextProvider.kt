@@ -41,7 +41,7 @@ object DeviceContextProvider {
         return PhoneHealthAdvice.render(query, captureHealth(context), te)
     }
 
-    private fun captureHealth(context: Context): PhoneHealthReading {
+    internal fun captureHealth(context: Context): PhoneHealthReading {
         val battery = runCatching { context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }.getOrNull()
         val bm = context.getSystemService(BatteryManager::class.java)
         val pct = runCatching { bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 } }.getOrNull()
@@ -169,7 +169,7 @@ internal enum class PhoneHealthQuery {
     }
 }
 
-internal data class PhoneHealthReading(
+data class PhoneHealthReading(
     val batteryPercent: Int? = null,
     val charging: Boolean? = null,
     val batteryTemperatureC: Double? = null,

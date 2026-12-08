@@ -16,6 +16,9 @@ import com.example.ai.boundedJsonText
 import com.example.data.OmegaPreferences
 import com.example.data.OmegaSettings
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
@@ -55,6 +58,16 @@ class CodingDispatchBridge(
         .build()
 
     fun storedReceipt(): CodingRunReceipt? = CodingRunReceipt.decode(store.getString(KEY_RECEIPT, null))
+
+    /** Local receipt changes only; no network calls, tokens or new polling. */
+    internal fun observeReceipt(): Flow<CodingRunReceipt?> = callbackFlow {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == KEY_RECEIPT || key == null) trySend(storedReceipt())
+        }
+        store.registerOnSharedPreferenceChangeListener(listener)
+        trySend(storedReceipt())
+        awaitClose { store.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
 
     private fun persist(receipt: CodingRunReceipt, phase: CodingRunPhase) {
         val updated = receipt.copy(phase = phase)

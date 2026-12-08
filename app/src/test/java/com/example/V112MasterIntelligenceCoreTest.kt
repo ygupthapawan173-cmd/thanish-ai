@@ -395,4 +395,20 @@ class V112MasterIntelligenceCoreTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun dashboardLabelsNeverInventLatencyOrReleaseCompletion() {
+        assertEquals("Not measured", com.example.ui.measuredLatencyLabel(com.example.ai.MeasuredLatencyDistribution()))
+        assertEquals("Not measured", com.example.ui.measuredLatencyLabel(com.example.ai.MeasuredLatencyDistribution(1, 8L, null)))
+        assertEquals("p50 12 ms · p95 25 ms · n=3",
+            com.example.ui.measuredLatencyLabel(com.example.ai.MeasuredLatencyDistribution(3, 12L, 25L)))
+        assertEquals("No tracked coding run", com.example.ui.codingPhaseText(null))
+        val receipt = com.example.autonomous.CodingRunReceipt(123L, "a".repeat(64), 1L, "main", false,
+            com.example.autonomous.CodingRunPhase.VERIFIED)
+        assertTrue(com.example.ui.codingPhaseText(receipt).contains("signed APK is separate"))
+        assertTrue(com.example.ui.codingPhaseText(receipt.copy(phase = com.example.autonomous.CodingRunPhase.UNKNOWN)).contains("unconfirmed"))
+        assertTrue(com.example.ui.codingPhaseText(receipt.copy(phase = com.example.autonomous.CodingRunPhase.CANCELLED)).contains("check publication"))
+        val initial = com.example.ui.PanduUiState()
+        org.junit.Assert.assertNull(initial.phoneHealth)
+        assertEquals(0L, initial.healthObservedAtMs)
+    }
+
 }
