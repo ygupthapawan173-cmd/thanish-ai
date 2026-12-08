@@ -445,6 +445,7 @@ class PanduAiRepository(
         val s = settingsProvider()
         if (s.assistantSelection == com.example.cognitive.AssistantSelection.AUTO &&
             s.activePersona != com.example.cognitive.FridayInteractionPolicy.personaForTask(prompt)) return true
+        if (PhoneHealthQuery.parse(prompt) != null) return true
         if (SmartAiTaskRouter.explicitExpenseQuery(prompt) != null) return true
         if (SmartAiTaskRouter.localUtilityAnswer(prompt, s.languageTag, s.webSearchGrounding, s.geminiEnabled) != null) return true
         if (SelfUpgradeManager.isSourceReviewRequest(prompt) || SelfUpgradeManager.isUpgradeTrigger(prompt) ||
@@ -668,6 +669,10 @@ class PanduAiRepository(
         if (com.example.autonomous.VoiceUpgradeIntentParser.parse(prompt) != null) {
             return@withContext Result.success(BackgroundSearchReply(SelfUpgradeManager.backgroundUpdateReply(prompt)))
         }
+        DeviceContextProvider.healthAnswer(actionExecutor.webSearchContext, prompt, localSettings.languageTag,
+            allowExplicitLocal() && actionExecutor.foregroundActionAllowed() && com.example.control.AgentHudBus.isAppInForeground.value)?.let {
+            return@withContext Result.success(BackgroundSearchReply(it, nativeWebReply = true, offlineSpeechOnly = true))
+        }
         SmartAiTaskRouter.explicitExpenseQuery(prompt)?.let { query ->
             val requestJob = coroutineContext[kotlinx.coroutines.Job]
             val reply = expenseLedger.answer(query, java.time.LocalDate.now(),
@@ -856,6 +861,14 @@ class PanduAiRepository(
             }
         }
         if (attachedImageBase64.isNullOrBlank()) {
+            DeviceContextProvider.healthAnswer(actionExecutor.webSearchContext, userMessage, s.languageTag,
+                actionExecutor.foregroundActionAllowed() && com.example.control.AgentHudBus.isAppInForeground.value)?.let { answer ->
+                lastBrainPlan = null
+                lastRouteResult = null
+                return@withContext Result.success(AgentReplyResult(replyText = answer, usedModel = "local-device-health",
+                    providerUsed = "Android local readings", intelligenceMode = IntelligenceMode.FAST,
+                    nativeWebReply = true, offlineSpeechOnly = true))
+            }
             SmartAiTaskRouter.explicitExpenseQuery(userMessage)?.let { query ->
                 val requestJob = coroutineContext[kotlinx.coroutines.Job]
                 val answer = expenseLedger.answer(query, java.time.LocalDate.now(),

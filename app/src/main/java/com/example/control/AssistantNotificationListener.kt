@@ -24,7 +24,8 @@ data class CapturedNotification(
     val title: String,
     val body: String,
     val timeLabel: String,
-    val canDirectReply: Boolean = false
+    val canDirectReply: Boolean = false,
+    val priority: Boolean = false
 )
 
 data class PendingNotificationReply(
@@ -57,6 +58,15 @@ internal enum class PrivatePriorityAlert {
 }
 
 object NotificationInbox {
+    @Volatile internal var listenerConnected = false
+    internal fun prioritySummary(te: Boolean): String {
+        if (!listenerConnected) return if (te) "Notification listener కనెక్ట్ కాలేదు; సమరీ అందుబాటులో లేదు." else "Notification listener is not connected; summary unavailable."
+        val current = _items.value
+        val important = current.count { it.priority }
+        return if (te) "ప్రస్తుతం capture చేసిన ${current.size} నోటిఫికేషన్లలో ముఖ్యమైనవి $important. ఇది capture చేసిన వాటి సంఖ్య మాత్రమే; unread count కాదు."
+        else "Captured notifications: ${current.size}. Priority: $important. This is a bounded captured count, not an unread count."
+    }
+
     private val _priorityAlerts = kotlinx.coroutines.flow.MutableSharedFlow<PrivatePriorityAlert>(extraBufferCapacity = 4)
     internal val priorityAlerts = _priorityAlerts.asSharedFlow()
     private val recentAlerts = LinkedHashMap<PrivatePriorityAlert, Long>()
@@ -216,6 +226,21 @@ internal object PhishingNotificationMonitor {
 class AssistantNotificationListener : NotificationListenerService() {
     private val timeFormat = SimpleDateFormat("hh:mm a", Locale.getDefault())
 
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        NotificationInbox.listenerConnected = true
+    }
+
+    override fun onListenerDisconnected() {
+        NotificationInbox.listenerConnected = false
+        super.onListenerDisconnected()
+    }
+
+    override fun onDestroy() {
+        NotificationInbox.listenerConnected = false
+        super.onDestroy()
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null || sbn.isOngoing || sbn.packageName == packageName) return
         val extras = sbn.notification.extras
@@ -241,7 +266,8 @@ class AssistantNotificationListener : NotificationListenerService() {
                 title = if (sensitive) "Private notification" else title.ifBlank { appLabel },
                 body = if (sensitive) "Open the original app to view private details." else text.take(2000),
                 timeLabel = timeFormat.format(Date(sbn.postTime)),
-                canDirectReply = handle != null
+                canDirectReply = handle != null,
+                priority = priority != null || sbn.notification.category in setOf(Notification.CATEGORY_ALARM, Notification.CATEGORY_CALL, Notification.CATEGORY_EVENT, Notification.CATEGORY_REMINDER)
             ),
             replyHandle = handle
         )

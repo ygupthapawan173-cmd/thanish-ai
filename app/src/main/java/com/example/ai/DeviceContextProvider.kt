@@ -28,6 +28,61 @@ data class DeviceContextSnapshot(
  */
 object DeviceContextProvider {
 
+
+    /** On-demand read, no timer, persistence, network request, or new permissions. */
+    internal fun healthAnswer(context: Context, raw: String, configuredLanguage: String, privateReadAllowed: Boolean): String? {
+        val query = PhoneHealthQuery.parse(raw) ?: return null
+        val te = MasterAiBrain.detectResponseLanguage(raw, configuredLanguage) == "te-IN"
+        if (query == PhoneHealthQuery.EMERGENCY_INFO) return PhoneHealthAdvice.emergencyInfo(te)
+        if (query == PhoneHealthQuery.PRIORITY_NOTIFICATIONS) {
+            if (!privateReadAllowed) return if (te) "నోటిఫికేషన్ సమరీ కోసం ఫోన్ అన్‌లాక్ చేసి JARVIS తెరవండి." else "Unlock and open JARVIS for the notification summary."
+            return com.example.control.NotificationInbox.prioritySummary(te)
+        }
+        return PhoneHealthAdvice.render(query, captureHealth(context), te)
+    }
+
+    private fun captureHealth(context: Context): PhoneHealthReading {
+        val battery = runCatching { context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }.getOrNull()
+        val bm = context.getSystemService(BatteryManager::class.java)
+        val pct = runCatching { bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 } }.getOrNull()
+            ?: battery?.let {
+                val level = it.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                val scale = it.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+                if (scale > 0 && level in 0..scale) (level.toLong() * 100 / scale).toInt() else null
+            }
+        val charging = when (battery?.getIntExtra(BatteryManager.EXTRA_STATUS, -1)) {
+            BatteryManager.BATTERY_STATUS_CHARGING, BatteryManager.BATTERY_STATUS_FULL -> true
+            BatteryManager.BATTERY_STATUS_DISCHARGING, BatteryManager.BATTERY_STATUS_NOT_CHARGING -> false
+            else -> null
+        }
+        val temp = battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
+            ?.takeIf { it in -400..1000 }?.div(10.0)
+        val power = context.getSystemService(android.os.PowerManager::class.java)
+        val thermal = if (android.os.Build.VERSION.SDK_INT >= 29) runCatching { power?.currentThermalStatus }.getOrNull()?.takeIf { it in 0..6 } else null
+        val memory = runCatching {
+            context.getSystemService(android.app.ActivityManager::class.java)?.let { manager ->
+                android.app.ActivityManager.MemoryInfo().also { manager.getMemoryInfo(it) }
+            }
+        }.getOrNull()
+        val storage = runCatching { android.os.StatFs(context.filesDir.absolutePath) }.getOrNull()
+        val network = runCatching { readNetwork(context) }.getOrDefault("Unknown")
+        val metered = runCatching {
+            context.getSystemService(ConnectivityManager::class.java)?.let { if (it.activeNetwork != null) it.isActiveNetworkMetered else null }
+        }.getOrNull()
+        val processMinutes = (android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime()).takeIf { it >= 0L }?.div(60_000L)
+        val mb = 1024L * 1024L
+        return PhoneHealthReading(
+            batteryPercent = pct, charging = charging, batteryTemperatureC = temp, thermalStatus = thermal,
+            powerSave = runCatching { power?.isPowerSaveMode }.getOrNull(),
+            ramAvailableMb = memory?.availMem?.takeIf { it >= 0L }?.div(mb),
+            ramTotalMb = memory?.totalMem?.takeIf { it > 0L }?.div(mb),
+            lowMemory = memory?.lowMemory,
+            storageAvailableMb = storage?.availableBytes?.takeIf { it >= 0L }?.div(mb),
+            storageTotalMb = storage?.totalBytes?.takeIf { it > 0L }?.div(mb),
+            network = network, metered = metered, jarvisProcessMinutes = processMinutes
+        )
+    }
+
     fun capture(context: Context): DeviceContextSnapshot {
         val (batteryPct, charging) = readBattery(context)
         val network = readNetwork(context)
@@ -83,5 +138,100 @@ object DeviceContextProvider {
             else -> "Online"
         }
         return if (validated) transport else "$transport (Unvalidated)"
+    }
+}
+
+
+/** Exact read-only commands, never a trigger for phone actions or persistent tracking. */
+internal enum class PhoneHealthQuery {
+    HEALTH, HEAT, NETWORK, BATTERY_SAVING, USAGE, PRIORITY_NOTIFICATIONS, CHARGING, EMERGENCY_INFO;
+
+    companion object {
+        private val phrases = mapOf(
+            HEALTH to setOf("phone health", "device health", "check phone health", "check device health", "phone health report", "battery health monitor", "ఫోన్ హెల్త్", "ఫోన్ హెల్త్ చెక్ చేయి", "ఫోన్ పరిస్థితి చెప్పు", "ram and storage"),
+            HEAT to setOf("phone temperature", "phone overheating", "is my phone overheating", "check phone temperature", "ఫోన్ వేడిగా ఉందా", "ఫోన్ టెంపరేచర్ చెప్పు"),
+            NETWORK to setOf("network health", "network advisory", "check internet connection", "network status", "నెట్‌వర్క్ స్టేటస్", "ఇంటర్నెట్ కనెక్షన్ చెక్ చేయి"),
+            BATTERY_SAVING to setOf("battery optimization", "battery saving advice", "how to save battery", "battery optimization advice", "బ్యాటరీ ఎలా ఆదా చేయాలి", "బ్యాటరీ సేవింగ్ టిప్స్"),
+            USAGE to setOf("app usage", "app usage report", "jarvis usage", "jarvis process usage", "యాప్ యూసేజ్", "జార్విస్ యూసేజ్"),
+            PRIORITY_NOTIFICATIONS to setOf("notification priority", "priority notifications", "important notifications count", "ముఖ్యమైన నోటిఫికేషన్లు", "నోటిఫికేషన్ ప్రాధాన్యత"),
+            CHARGING to setOf("charging advice", "charging assistant", "check charging health", "charging status", "ఛార్జింగ్ స్టేటస్", "ఛార్జింగ్ సలహా"),
+            EMERGENCY_INFO to setOf("offline emergency info", "emergency numbers india", "india emergency number", "emergency information india", "అత్యవసర సమాచారం", "భారతదేశ అత్యవసర నంబర్")
+        )
+        fun parse(raw: String): PhoneHealthQuery? {
+            if (raw.length !in 1..160 || raw.any { it.isISOControl() }) return null
+            val q = com.example.voice.HandsFreeWakePolicy.commandAfterWake(raw)
+                .lowercase(Locale.ROOT)
+                .replace(Regex("""^(?:jarvis|friday|జార్విస్|ఫ్రైడే)[,:\s]+"""), "")
+                .trim().trimEnd('.', '?', '!').trim().removePrefix("please ").trim()
+                .replace(Regex("""\s+"""), " ")
+            return phrases.entries.firstOrNull { q in it.value }?.key
+        }
+    }
+}
+
+internal data class PhoneHealthReading(
+    val batteryPercent: Int? = null,
+    val charging: Boolean? = null,
+    val batteryTemperatureC: Double? = null,
+    val thermalStatus: Int? = null,
+    val powerSave: Boolean? = null,
+    val ramAvailableMb: Long? = null,
+    val ramTotalMb: Long? = null,
+    val lowMemory: Boolean? = null,
+    val storageAvailableMb: Long? = null,
+    val storageTotalMb: Long? = null,
+    val network: String = "Unknown",
+    val metered: Boolean? = null,
+    val jarvisProcessMinutes: Long? = null
+)
+
+/** Pure formatter; unknown readings are not zero, 100%, or fabricated health scores. */
+internal object PhoneHealthAdvice {
+    fun emergencyInfo(te: Boolean): String = if (te)
+        "భారతదేశంలో అత్యవసర సహాయం కోసం 112కు ఫోన్ చేయండి. ప్రమాదం ఉంటే సురక్షిత ప్రదేశానికి వెళ్లి మీ స్థానం సహాయకులకు చెప్పండి. ఇది offline సమాచారం మాత్రమే; కాల్ ప్రారంభించలేదు."
+    else "In India, call 112 for emergency assistance. Move to safety if possible and tell responders your location. This is offline information only; no call was placed."
+
+    fun render(query: PhoneHealthQuery, h: PhoneHealthReading, te: Boolean): String {
+        fun label(en: String, telugu: String) = if (te) telugu else en
+        val unknown = label("Unknown", "తెలియదు")
+        fun yesNo(value: Boolean?) = when (value) { true -> label("Yes", "అవును"); false -> label("No", "కాదు"); null -> unknown }
+        val pct = h.batteryPercent?.let { "$it%" } ?: unknown
+        val charge = when (h.charging) { true -> label("Charging / full", "ఛార్జింగ్ / పూర్తి"); false -> label("Not charging", "ఛార్జింగ్ లేదు"); null -> unknown }
+        val temp = h.batteryTemperatureC?.let { String.format(Locale.ROOT, "%.1f°C", it) } ?: unknown
+        val severe = h.thermalStatus?.let { it >= 3 } == true
+        val heatWarning = severe || h.batteryTemperatureC?.let { it >= 45.0 } == true
+        val heat = when {
+            heatWarning -> label("High heat reported. Stop heavy workloads, unplug if safe, and allow the phone to cool naturally. Do not use ice or water.", "వేడి ఎక్కువగా ఉంది. భారీ పనులు ఆపి, సురక్షితమైతే ఛార్జర్ తీసి, ఫోన్ సహజంగా చల్లబడనివ్వండి. ఐస్ లేదా నీరు వాడవద్దు.")
+            h.thermalStatus == null && h.batteryTemperatureC == null -> label("Heat readings unavailable.", "వేడి రీడింగ్స్ అందుబాటులో లేవు.")
+            else -> label("No high-heat warning in available readings.", "అందుబాటులో ఉన్న రీడింగ్స్‌లో అధిక వేడి హెచ్చరిక లేదు.")
+        }
+        val network = h.network.ifBlank { "Unknown" }
+        val networkAdvice = when {
+            network == "Offline" -> label("Check Wi-Fi or mobile data; online services may be unavailable.", "Wi-Fi లేదా mobile data చెక్ చేయండి; online సేవలు అందుబాటులో ఉండకపోవచ్చు.")
+            network.contains("Unvalidated") -> label("Android has not validated internet access. Check the connection or captive portal.", "Android internet access నిర్ధారించలేదు. కనెక్షన్ లేదా login portal చెక్ చేయండి.")
+            network == "Unknown" -> label("Internet validation unavailable.", "Internet validation సమాచారం లేదు.")
+            else -> label("Android reports a validated network; speed is not measured.", "Android validated network చూపిస్తోంది; speed కొలవలేదు.")
+        }
+        return when (query) {
+            PhoneHealthQuery.HEALTH -> label("Battery", "బ్యాటరీ") + ": $pct ($charge). " +
+                label("Battery temperature", "బ్యాటరీ ఉష్ణోగ్రత") + ": $temp. " +
+                label("Available RAM", "అందుబాటులో RAM") + ": " + (h.ramAvailableMb?.let { "$it MB" } ?: unknown) +
+                " / " + (h.ramTotalMb?.let { "$it MB" } ?: unknown) + ". " +
+                label("Available internal storage", "అందుబాటులో internal storage") + ": " + (h.storageAvailableMb?.let { "$it MB" } ?: unknown) +
+                " / " + (h.storageTotalMb?.let { "$it MB" } ?: unknown) + ". " +
+                label("Low memory", "తక్కువ memory") + ": " + yesNo(h.lowMemory) + ". " + label("Network", "నెట్‌వర్క్") + ": $network. $heat"
+            PhoneHealthQuery.HEAT -> label("Battery temperature", "బ్యాటరీ ఉష్ణోగ్రత") + ": $temp. " +
+                label("Android thermal status", "Android thermal status") + ": " + (h.thermalStatus?.toString() ?: unknown) + ". $heat"
+            PhoneHealthQuery.NETWORK -> "$network. $networkAdvice " + label("Metered connection", "Metered connection") + ": " + yesNo(h.metered)
+            PhoneHealthQuery.BATTERY_SAVING -> label("Battery", "బ్యాటరీ") + ": $pct. " + label("Battery Saver", "Battery Saver") + ": " + yesNo(h.powerSave) + ". " +
+                label("Reduce screen brightness and unnecessary background activity; review Android Battery settings. Keep JARVIS microphone service enabled if you need wake commands. No settings changed.", "Screen brightness, అనవసర background activity తగ్గించండి; Android Battery settings చూడండి. Wake commands కావాలంటే JARVIS microphone service కొనసాగించండి. సెట్టింగ్స్ మార్చలేదు.")
+            PhoneHealthQuery.CHARGING -> "$pct ($charge). " + label("Battery temperature", "బ్యాటరీ ఉష్ణోగ్రత") + ": $temp. $heat " +
+                label("Use a compatible charger and avoid covering the phone. Battery capacity health and time to full are not measured.", "సరిపోయే charger వాడండి; ఫోన్‌ను కప్పవద్దు. Battery capacity health, పూర్తి ఛార్జింగ్ సమయం కొలవలేదు.")
+            PhoneHealthQuery.USAGE -> label("JARVIS process uptime", "JARVIS process uptime") + ": " +
+                (h.jarvisProcessMinutes?.let { "$it " + label("minutes", "నిమిషాలు") } ?: unknown) + ". " +
+                label("This is process lifetime, not screen time. Other apps' usage is unavailable without Android Usage Access.", "ఇది process నడిచిన సమయం; screen time కాదు. ఇతర apps usage కోసం Android Usage Access అవసరం.")
+            PhoneHealthQuery.EMERGENCY_INFO -> emergencyInfo(te)
+            PhoneHealthQuery.PRIORITY_NOTIFICATIONS -> label("Notification summary unavailable.", "నోటిఫికేషన్ సమరీ అందుబాటులో లేదు.")
+        }
     }
 }

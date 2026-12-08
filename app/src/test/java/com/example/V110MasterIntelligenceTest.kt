@@ -737,4 +737,30 @@ class V110MasterIntelligenceTest {
             WebResearchClient.marketExcerptScore("gold price today", "Gold market news"))
     }
 
+    @Test fun localPhoneHealthCommandsAreExactAndNeverInventReadings() {
+        val q = com.example.ai.PhoneHealthQuery.Companion
+        val advice = com.example.ai.PhoneHealthAdvice
+        assertEquals(com.example.ai.PhoneHealthQuery.HEALTH, q.parse("check phone health"))
+        assertEquals(com.example.ai.PhoneHealthQuery.HEAT, q.parse("phone temperature"))
+        assertEquals(com.example.ai.PhoneHealthQuery.NETWORK, q.parse("network health"))
+        assertEquals(com.example.ai.PhoneHealthQuery.BATTERY_SAVING, q.parse("battery optimization"))
+        assertEquals(com.example.ai.PhoneHealthQuery.USAGE, q.parse("app usage"))
+        assertEquals(com.example.ai.PhoneHealthQuery.PRIORITY_NOTIFICATIONS, q.parse("priority notifications"))
+        assertEquals(com.example.ai.PhoneHealthQuery.CHARGING, q.parse("charging advice"))
+        assertEquals(com.example.ai.PhoneHealthQuery.EMERGENCY_INFO, q.parse("offline emergency info"))
+        assertEquals(com.example.ai.PhoneHealthQuery.HEALTH, q.parse("ఫోన్ హెల్త్"))
+        assertNull(q.parse("do not check phone health"))
+        assertNull(q.parse("call emergency services"))
+        assertNull(q.parse("phone health and delete files"))
+        val unknown = advice.render(com.example.ai.PhoneHealthQuery.HEALTH, com.example.ai.PhoneHealthReading(), false)
+        assertTrue(unknown.contains("Unknown"))
+        assertFalse(unknown.contains("100%"))
+        val hot = com.example.ai.PhoneHealthReading(batteryPercent = 25, batteryTemperatureC = 46.0, network = "Wi-Fi (Unvalidated)")
+        assertTrue(advice.render(com.example.ai.PhoneHealthQuery.HEAT, hot, false).contains("High heat"))
+        assertTrue(advice.render(com.example.ai.PhoneHealthQuery.NETWORK, hot, false).contains("not validated"))
+        assertTrue(advice.render(com.example.ai.PhoneHealthQuery.USAGE, hot, false).contains("not screen time"))
+        assertTrue(advice.emergencyInfo(false).contains("112"))
+        assertTrue(advice.emergencyInfo(false).contains("no call was placed"))
+    }
+
 }
