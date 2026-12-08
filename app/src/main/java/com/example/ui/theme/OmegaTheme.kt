@@ -159,7 +159,13 @@ fun Modifier.omegaGlassCard(
     cornerRadius: Dp = 18.dp,
     highlighted: Boolean = false
 ): Modifier = composed {
-    if (LocalCosmicGlass.current) {
+    val reduced = com.example.ui.components.LocalReducedRendering.current
+    if (reduced) {
+        val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+        Modifier.clip(shape).background(OmegaColors.SurfaceNavy)
+            .border(1.dp, if (highlighted) OmegaColors.SapphireCyan.copy(alpha = 0.55f)
+                else OmegaColors.ElevatedNavy, shape)
+    } else if (LocalCosmicGlass.current) {
         val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
         Modifier.clip(shape)
             .background(if (highlighted) cosmicSelectedCard else cosmicCard)

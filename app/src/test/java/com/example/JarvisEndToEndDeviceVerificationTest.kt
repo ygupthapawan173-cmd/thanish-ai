@@ -9,6 +9,17 @@ import java.io.File
 
 /** JVM routing and source-contract regressions; hardware behavior requires instrumentation. */
 class JarvisEndToEndDeviceVerificationTest {
+    @Test fun navigationPaletteIsBoundedAndOnlySelectsRealDestinations() {
+        val policy = com.example.ui.SettingsSearchPolicy
+        val all = policy.findDestinations("")
+        assertEquals(all.size, all.map { it.tab to it.page }.distinct().size)
+        assertTrue(all.all { it.page == -1 || it.tab == com.example.ui.JarvisTab.SETTINGS })
+        assertEquals(6, policy.findDestinations("signed updates").single().page)
+        assertEquals(com.example.ui.JarvisTab.CONTROL, policy.findDestinations("flashlight").single().tab)
+        assertTrue(policy.findDestinations("తెలుగు").any { it.page == 1 })
+        assertTrue(policy.findDestinations("delete all files").isEmpty())
+    }
+
     @Test fun sectionTenNativeShaderRequiresApiHardwareAndNormalRendering() {
         assertTrue(com.example.ui.components.useNativeLiquidShader(33, true, false, false))
         assertTrue(com.example.ui.components.useNativeLiquidShader(36, true, false, false))

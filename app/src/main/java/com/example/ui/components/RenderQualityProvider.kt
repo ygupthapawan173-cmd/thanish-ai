@@ -56,12 +56,18 @@ fun InfinityRenderQuality(quality: RenderQuality, content: @Composable () -> Uni
         readBattery(registration.getOrNull())
         onDispose { if (registration.isSuccess) runCatching { context.unregisterReceiver(receiver) } }
     }
-    val particleScale = remember(quality, saver, low, thermal) { quality.adaptiveParticleScale() }
+    val budget by com.example.ai.MasterIntelligenceCore.snapshot.collectAsState()
+    val reduced = quality.reduced(saver, low, thermal)
+    val particleScale = remember(quality, reduced, budget.budget) {
+        val requested = quality.adaptiveParticleScale(budget.budget)
+        if (reduced) requested.coerceAtMost(0.45f) else requested
+    }
+    val requestedFrameMs = quality.targetFrameIntervalMs(budget.budget)
     CompositionLocalProvider(
-        LocalReducedRendering provides quality.reduced(saver, low, thermal),
+        LocalReducedRendering provides reduced,
         LocalParticleScale provides particleScale,
         LocalScreenInteractive provides interactive,
-        LocalRenderFrameMs provides quality.targetFrameIntervalMs(),
+        LocalRenderFrameMs provides if (reduced) requestedFrameMs.coerceAtLeast(33L) else requestedFrameMs,
         content = content
     )
 }

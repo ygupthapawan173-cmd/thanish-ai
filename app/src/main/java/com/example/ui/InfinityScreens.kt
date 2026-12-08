@@ -333,6 +333,8 @@ fun DashboardTabScreen(uiState: PanduUiState, viewModel: PanduViewModel, onOpenC
     val core by MasterIntelligenceCore.snapshot.collectAsState()
     val scores = com.example.ai.OmegaSupremeOrchestrator.scoreboard(core)
     val receipt by viewModel.codingTaskReceipts.collectAsState(initial = null)
+    var compact by rememberSaveable { mutableStateOf(false) }
+    var showRegistry by rememberSaveable { mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(Unit) { viewModel.refreshSystemMetrics() }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -357,14 +359,78 @@ fun DashboardTabScreen(uiState: PanduUiState, viewModel: PanduViewModel, onOpenC
                 }
             }
         }
+        item {
+            Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("DASHBOARD LAYOUT", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = compact, onClick = { compact = true }, label = { Text("Compact") })
+                    FilterChip(selected = !compact, onClick = { compact = false }, label = { Text("Detailed") })
+                }
+                OutlinedButton(onClick = { showRegistry = !showRegistry }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (showRegistry) "Hide capability registry" else "Show capability registry")
+                }
+                if (showRegistry) CapabilityRegistryPanel()
+            }
+        }
         item { DeviceQuickControls(uiState, viewModel, onOpenCamera) }
         item { DeviceHealthCard(uiState, viewModel::refreshSystemMetrics, viewModel::openUsageAccessSettings) }
-        item { PerformanceAnalyticsCard(core, uiState.telemetry) }
+        if (!compact) {
+            item { PerformanceAnalyticsCard(core, uiState.telemetry) }
+            item { RenderPolicyPanel() }
+        }
         item { CoreDirectoryRow("Evolution progress", codingPhaseText(receipt)) { viewModel.openSettingsPage(6) } }
         item { CoreDirectoryRow("Coding provider status", "Local credential checks • runner status separate") { viewModel.openSettingsPage(0) } }
         item { CoreDirectoryRow("Engine diagnostics", "Measured health & logs") { viewModel.openSettingsPage(11) } }
         item { CoreDirectoryRow("Model status", "Free models & quota") { viewModel.openSettingsPage(2) } }
         item { Spacer(Modifier.height(12.dp)) }
+    }
+}
+
+@Composable
+private fun CapabilityRegistryPanel() {
+    val routes = remember { com.example.ai.JarvisCapabilityManifest.deviceRoutes() }
+    var group by rememberSaveable { mutableStateOf("ALL") }
+    var query by rememberSaveable { mutableStateOf("") }
+    val groups = remember(routes) { routes.map { it.group.name }.distinct().sorted() }
+    val filtered = remember(routes, group, query) {
+        routes.filter { (group == "ALL" || it.group.name == group) &&
+            SettingsSearchPolicy.matches(query, it.tool.replace('_', ' '), it.group.name, it.tool) }
+    }
+    Text("${routes.size} registered routes · permissions and hardware still apply",
+        color = OmegaColors.MutedSlate, fontSize = 11.sp)
+    OutlinedTextField(value = query, onValueChange = { query = it.take(128) }, singleLine = true,
+        label = { Text("Find a capability") }, modifier = Modifier.fillMaxWidth(), colors = omegaTextFieldColors())
+    (listOf("ALL") + groups).chunked(2).forEach { row ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            row.forEach { name ->
+                FilterChip(selected = name == group, onClick = { group = name },
+                    label = { Text(name.lowercase(), fontSize = 11.sp) }, modifier = Modifier.weight(1f))
+            }
+            if (row.size == 1) Spacer(Modifier.weight(1f))
+        }
+    }
+    Text("${filtered.size} matching routes", color = OmegaColors.IceWhite, fontSize = 12.sp)
+    var expanded by rememberSaveable(group, query) { mutableStateOf(false) }
+    (if (expanded) filtered else filtered.take(8)).forEach { route ->
+        Text(route.tool.replace('_', ' ') + if (route.lockedOptIn) " · optional lock route" else " · unlocked route",
+            color = OmegaColors.MutedSlate, fontSize = 11.sp)
+    }
+    if (filtered.size > 8) androidx.compose.material3.TextButton(onClick = { expanded = !expanded }) {
+        Text(if (expanded) "Show fewer" else "Show all ${filtered.size}")
+    }
+}
+
+@Composable
+private fun RenderPolicyPanel() {
+    val reduced = com.example.ui.components.LocalReducedRendering.current
+    val scale = com.example.ui.components.LocalParticleScale.current
+    val interval = com.example.ui.components.LocalRenderFrameMs.current
+    Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("RENDERING BUDGET", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        Text(if (reduced) "Reduced effects active" else "Standard effects active", color = OmegaColors.IceWhite, fontSize = 12.sp)
+        Text("Target frame interval: $interval ms · particle policy: ${(scale * 100).toInt()}%",
+            color = OmegaColors.MutedSlate, fontSize = 11.sp)
+        Text("Policy targets only; actual FPS is not measured.", color = OmegaColors.MutedSlate, fontSize = 10.sp)
     }
 }
 
@@ -409,6 +475,11 @@ private fun DeviceHealthCard(uiState: PanduUiState, onRefresh: () -> Unit, onUsa
             androidx.compose.material3.TextButton(onClick = onRefresh) { Text("Refresh") }
         }
         Text("Battery $battery · $charge", color = OmegaColors.IceWhite, fontSize = 13.sp)
+        h?.batteryPercent?.takeIf { it in 0..100 }?.let { percent ->
+            androidx.compose.material3.LinearProgressIndicator(progress = { percent / 100f },
+                modifier = Modifier.fillMaxWidth(), color = OmegaColors.EmeraldLive,
+                trackColor = OmegaColors.ElevatedNavy)
+        }
         Text("RAM: $ram / " + (h?.ramTotalMb?.let { "$it MiB" } ?: unknown), color = OmegaColors.IceWhite, fontSize = 12.sp)
         Text("Internal storage: $storage / " + (h?.storageTotalMb?.let { "$it MiB" } ?: unknown), color = OmegaColors.IceWhite, fontSize = 12.sp)
         Text("Temperature: $temp · $thermal", color = if ((h?.thermalStatus ?: 0) >= 3 ||

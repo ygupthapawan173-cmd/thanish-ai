@@ -112,6 +112,14 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
     val foregroundLive by viewModel.foregroundLiveState.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
     var liveCameraOpen by remember { mutableStateOf(false) }
+    var paletteOpen by remember { mutableStateOf(false) }
+    if (paletteOpen) {
+        DashboardCommandPalette(onDismiss = { paletteOpen = false }, onSelect = { destination ->
+            paletteOpen = false
+            if (destination.page >= 0) viewModel.openSettingsPage(destination.page)
+            else viewModel.navigateTo(destination.tab)
+        })
+    }
     val liveCameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted && viewModel.foregroundLiveState.value.isConnected && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) liveCameraOpen = true
     }
@@ -221,6 +229,11 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                 }
             }
 
+            }
+            if (uiState.currentTab == JarvisTab.DASHBOARD || uiState.currentTab == JarvisTab.CONTROL) {
+                TextButton(onClick = { paletteOpen = true }, modifier = Modifier.align(Alignment.End).padding(end = 12.dp)) {
+                    Text("Find screen or setting", color = personaAccent, fontSize = 12.sp)
+                }
             }
             if (uiState.currentTab == JarvisTab.VOICE && foregroundLive.isConnected) {
                 TextButton(onClick = {
@@ -413,4 +426,37 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
             }
         )
     }
+}
+
+/** Navigation-only palette: selecting a destination never executes a phone command. */
+@Composable
+private fun DashboardCommandPalette(onDismiss: () -> Unit, onSelect: (SettingsSearchPolicy.Destination) -> Unit) {
+    var query by remember { mutableStateOf("") }
+    val matches = remember(query) { SettingsSearchPolicy.findDestinations(query) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Command palette") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.OutlinedTextField(value = query,
+                    onValueChange = { query = it.take(SettingsSearchPolicy.MAX_QUERY) },
+                    singleLine = true, label = { Text("Search screens and settings") },
+                    modifier = Modifier.fillMaxWidth())
+                Text("${matches.size} destinations · navigation only", fontSize = 11.sp, color = OmegaColors.MutedSlate)
+                if (matches.isEmpty()) Text("No matching destination.")
+                androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                    items(matches.size) { index ->
+                        val item = matches[index]
+                        TextButton(onClick = { onSelect(item) }, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(item.title, fontWeight = FontWeight.SemiBold)
+                                Text(item.subtitle, fontSize = 11.sp, color = OmegaColors.MutedSlate)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+    )
 }
