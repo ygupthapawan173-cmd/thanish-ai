@@ -29,6 +29,34 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** Bounded owner-entered raw IR codes, not a guessed brand/power-code database. */
 internal object IrPulsePolicy {
     data class Frame(val frequency: Int, val pulses: IntArray)
+    /** Import only raw Flipper IR records. Parsed protocols require verified encoders. */
+    fun importRaw(raw: String): String? {
+        if (raw.length !in 1..24000) return null
+        val rows = raw.lineSequence().map { it.trim() }.filter { it.isNotBlank() && !it.startsWith("#") }.toList()
+        if (rows.size < 7 || rows[0] != "Filetype: IR signals file" || rows[1] != "Version: 1") return null
+        val frames = mutableListOf<String>()
+        var fields = linkedMapOf<String, String>()
+        fun finish(): Boolean {
+            if (fields.keys != setOf("name", "type", "frequency", "duty_cycle", "data") ||
+                fields["name"].orEmpty().length !in 1..100 || fields["type"] != "raw") return false
+            val duty = fields["duty_cycle"]?.toDoubleOrNull() ?: return false
+            if (!duty.isFinite() || duty !in 0.25..0.40) return false
+            val line = fields.getValue("frequency") + ": " + fields.getValue("data")
+            if (parse(line)?.size != 1 || frames.size >= 4) return false
+            frames.add(line)
+            fields = linkedMapOf()
+            return true
+        }
+        for (row in rows.drop(2)) {
+            val pair = row.split(':', limit = 2)
+            if (pair.size != 2 || pair[0] !in setOf("name", "type", "frequency", "duty_cycle", "data")) return null
+            if (pair[0] == "name" && fields.isNotEmpty() && !finish()) return null
+            if (fields.put(pair[0], pair[1].trim()) != null) return null
+        }
+        if (!finish()) return null
+        return frames.joinToString("\n").takeIf { parse(it) != null }
+    }
+
     fun parse(raw: String): List<Frame>? {
         if (raw.length !in 1..12000) return null
         val lines = raw.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
@@ -53,6 +81,10 @@ class PhoneControlManager(private val context: Context) {
 
     private val contactsHelper = ContactsHelper(context)
     private companion object { val torchMutex = Mutex(); val irMutex = Mutex() }
+
+    internal fun irSessionAllowed(): Boolean = AgentHudBus.isAppInForeground.value && runCatching {
+        context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked == false
+    }.getOrDefault(false)
 
     internal fun hasIrEmitter(): Boolean = runCatching {
         context.getSystemService(android.hardware.ConsumerIrManager::class.java)?.hasIrEmitter() == true

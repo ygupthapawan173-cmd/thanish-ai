@@ -752,6 +752,7 @@ fun ControlTabScreen(uiState: PanduUiState, viewModel: PanduViewModel, onOpenCam
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { DeviceQuickControls(uiState, viewModel, onOpenCamera) }
         item { OwnedIrControlCard() }
+        item { WebsiteWatchCard() }
     }
 }
 
@@ -764,6 +765,10 @@ private fun OwnedIrControlCard() {
     var codes by remember { mutableStateOf("") }
     var result by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
+    var profile by remember { mutableStateOf("") }
+    var minutes by remember { mutableStateOf("30") }
+    var timer by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val local = remember(context) { context.getSharedPreferences("owned_ir_scene", android.content.Context.MODE_PRIVATE) }
     Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("IR REMOTE & ROOM SCENE", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
@@ -774,7 +779,7 @@ private fun OwnedIrControlCard() {
             OutlinedTextField(value = codes, onValueChange = { if (it.length <= 12000) codes = it },
                 label = { Text("Frequency (Hz): on,off pulses (µs)") },
                 modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 6, enabled = !sending)
-            Button(enabled = !sending && com.example.control.IrPulsePolicy.parse(codes) != null,
+            Button(enabled = !sending && timer == null && com.example.control.IrPulsePolicy.parse(codes) != null,
                 onClick = {
                     val request = codes
                     sending = true
@@ -783,8 +788,90 @@ private fun OwnedIrControlCard() {
                         finally { sending = false }
                     }
                 }) { Text(if (sending) "TRANSMITTING…" else "SEND OWNED DEVICE CODES") }
+            OutlinedTextField(value = profile, onValueChange = { if (it.length <= 24000) profile = it },
+                label = { Text("Paste raw .ir profile") }, modifier = Modifier.fillMaxWidth(), maxLines = 4)
+            OutlinedButton(enabled = !sending && timer == null && profile.isNotBlank(), onClick = {
+                val imported = com.example.control.IrPulsePolicy.importRaw(profile)
+                if (imported == null) result = "Invalid or unsupported raw IR profile."
+                else { codes = imported; result = "Raw profile imported. Review your device codes before sending." }
+            }) { Text("IMPORT RAW PROFILE") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(enabled = !sending && timer == null && com.example.control.IrPulsePolicy.parse(codes) != null,
+                    onClick = {
+                        local.edit().putString("scene", codes).apply()
+                        result = "Scene saved locally."
+                    }) { Text("SAVE SCENE") }
+                OutlinedButton(enabled = !sending && timer == null, onClick = {
+                    val saved = local.getString("scene", "").orEmpty()
+                    if (com.example.control.IrPulsePolicy.parse(saved) != null) { codes = saved; result = "Scene loaded." }
+                    else result = "No saved scene."
+                }) { Text("LOAD SCENE") }
+            }
+            Text("Optional delayed send for your own AC/remote codes. Cancels when leaving this screen or locking the device.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+            OutlinedTextField(value = minutes, onValueChange = { if (it.length <= 3 && it.all(Char::isDigit)) minutes = it },
+                label = { Text("Delay minutes (1–120)") }, enabled = timer == null, modifier = Modifier.fillMaxWidth())
+            val delayMinutes = minutes.toIntOrNull()
+            if (timer == null) {
+                OutlinedButton(enabled = !sending && delayMinutes != null && delayMinutes in 1..120 &&
+                    com.example.control.IrPulsePolicy.parse(codes) != null,
+                    onClick = {
+                        val request = codes
+                        val seconds = (delayMinutes ?: 1) * 60
+                        timer = scope.launch {
+                            try {
+                                for (remaining in seconds downTo 1) {
+                                    if (!manager.irSessionAllowed()) { result = "Timer stopped: device locked or app backgrounded."; return@launch }
+                                    result = "Delayed send in ${remaining}s"
+                                    kotlinx.coroutines.delay(1000L)
+                                }
+                                result = manager.transmitOwnedIr(request)
+                            } finally { timer = null }
+                        }
+                    }) { Text("ARM DELAYED SEND") }
+            } else OutlinedButton(onClick = { timer?.cancel(); result = "Timer cancelled." }) { Text("CANCEL TIMER") }
             if (result.isNotBlank()) Text(result, color = OmegaColors.MutedSlate, fontSize = 12.sp)
         }
+    }
+}
+
+@Composable
+private fun WebsiteWatchCard() {
+    val context = LocalContext.current
+    val app = context.applicationContext
+    val scope = rememberCoroutineScope()
+    var url by remember { mutableStateOf(com.example.evo.WebsiteWatchPolicy.currentUrl(app)) }
+    var status by remember { mutableStateOf(com.example.evo.WebsiteWatchPolicy.status(app)) }
+    var busy by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(app) {
+        while (true) {
+            status = com.example.evo.WebsiteWatchPolicy.status(app)
+            kotlinx.coroutines.delay(5000L)
+        }
+    }
+    Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("WEBSITE CHANGE WATCH", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
+        Text("Monitor public HTTPS page text every 15 minutes or later (Android scheduling). No login, cookies or AI execution.",
+            color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        OutlinedTextField(value = url, onValueChange = { if (it.length <= 500) url = it },
+            label = { Text("Public HTTPS URL") }, modifier = Modifier.fillMaxWidth(), enabled = !busy)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(enabled = !busy && com.example.evo.WebsiteWatchPolicy.normalizedUrl(url) != null, onClick = {
+                busy = true
+                val selected = url
+                scope.launch {
+                    try {
+                        val accepted = com.example.evo.WebsiteWatchPolicy.start(app, selected)
+                        status = if (accepted) "Scheduled; initial fingerprint pending." else "Invalid, unavailable or non-public HTTPS address."
+                    } finally { busy = false }
+                }
+            }) { Text("START WATCH") }
+            OutlinedButton(enabled = !busy, onClick = {
+                com.example.evo.WebsiteWatchPolicy.stop(app)
+                status = com.example.evo.WebsiteWatchPolicy.status(app)
+            }) { Text("STOP") }
+        }
+        Text(status, color = OmegaColors.MutedSlate, fontSize = 12.sp)
     }
 }
 

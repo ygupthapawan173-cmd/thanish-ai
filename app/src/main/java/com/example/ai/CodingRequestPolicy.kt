@@ -47,6 +47,7 @@ object CodingRequestPolicy {
         if (SmartActionPolicy.permits(command) && lower in setOf("ai review your code", "ai analyze your code", "ai analyse your code",
                 "నీ కోడ్ ఏఐ విశ్లేషణ చేయి", "నీ కోడ్ ai విశ్లేషణ చేయి", "సెల్ఫ్ కోడ్ విశ్లేషణ",
                 "detect your bugs", "detect bugs in your code", "scan your code for bugs",
+                "full source audit", "scan all source files", "audit all source files", "మొత్తం సోర్స్ కోడ్ ఆడిట్ చేయి",
                 "detect issues in jarvis", "నీ సమస్యలు గుర్తించు", "నీ కోడ్ లో బగ్స్ గుర్తించు",
                 "నీ కోడ్‌లో బగ్స్ గుర్తించు", "సెల్ఫ్ బగ్ డిటెక్షన్"))
             return com.example.autonomous.CodingDispatchPolicy.REPOSITORY_OVERVIEW

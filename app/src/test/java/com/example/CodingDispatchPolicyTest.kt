@@ -79,6 +79,21 @@ class CodingDispatchPolicyTest {
             List(5) { "38000: 100,100" }.joinToString("\n")).forEach { assertNull(it, policy.parse(it)) }
     }
 
+    @Test fun rawIrImportAndPublicWatchValidation() {
+        val raw = "Filetype: IR signals file\nVersion: 1\n#\nname: TV\n type: raw\nfrequency: 38000\nduty_cycle: 0.33\ndata: 9000 4500 560 560"
+        val policy = com.example.control.IrPulsePolicy
+        assertEquals("38000: 9000 4500 560 560", policy.importRaw(raw))
+        assertNull(policy.importRaw(raw.replace("type: raw", "type: parsed")))
+        assertNull(policy.importRaw(raw.replace("duty_cycle: 0.33", "duty_cycle: 0.9")))
+        val watch = com.example.evo.WebsiteWatchPolicy
+        assertEquals("https://example.org/news", watch.normalizedUrl("https://example.org/news"))
+        listOf("http://example.org", "https://127.0.0.1", "https://test.local",
+            "https://user@example.org", "https://example.org/?token=abc",
+            "https://example.org:8080", "https://example.org/#fragment").forEach { assertNull(it, watch.normalizedUrl(it)) }
+        assertEquals(CodingDispatchPolicy.REPOSITORY_OVERVIEW,
+            com.example.ai.CodingRequestPolicy.sourceAnalysisTarget("full source audit"))
+    }
+
     @Test fun automaticCrashTargetsKeepProtectedFilesReadOnly() {
         val handler = com.example.security.CrashSelfRepairHandler
         assertEquals("app/src/main/java/com/example/ai/OfflineUnitConverter.kt:42",

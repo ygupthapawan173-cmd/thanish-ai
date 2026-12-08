@@ -186,6 +186,25 @@ class RecoveryPolicyTest(unittest.TestCase):
         self.assertLessEqual(len(result["excerpts"]), 5)
         self.assertFalse(m.checked_paths([path]))
 
+    def test_repository_static_scan_reports_parser_errors_without_source_or_secrets(self):
+        files = {"ci/a.py": b"def broken(:\n", "ci/b.py": b"pass\n",
+                 "ci/private.py": b"# " + b"ghp_" + b"x" * 25,
+                 "app/src/main/java/com/example/Example.kt": b"package com.example\n"}
+        def git(args):
+            path = args[-1].removeprefix("HEAD:")
+            if args[1] == "ls-tree":
+                return ("100644 blob " + "a" * 40 + " " + str(len(files[path])) + "\t" + path + "\0").encode()
+            return files[path]
+        with patch.object(m.subprocess, "check_output", side_effect=git):
+            result = m.repository_static_scan(list(files) + ["../secret.kt"])
+        self.assertEqual(result["scanned_files"], 3)
+        self.assertEqual(result["parser_checked_files"], 2)
+        self.assertEqual(result["skipped_files"], 2)
+        self.assertEqual(result["issue_count"], 1)
+        self.assertEqual(result["findings"][0]["path"], "ci/a.py")
+        self.assertNotIn("ghp_", str(result))
+        self.assertNotIn("def broken", str(result))
+
     def test_repository_review_prioritizes_named_and_relevant_tracked_sources(self):
         prefix = "app/src/main/java/com/example/"
         paths = [prefix + name for name in (

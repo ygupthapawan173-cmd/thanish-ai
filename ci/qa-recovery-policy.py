@@ -321,6 +321,68 @@ def repository_review_targets(task, indexed_paths):
     return list(selected.values())[:5]
 
 
+def repository_static_scan(paths):
+    """Read bounded tracked regular sources; emit counts and parser findings, never source bytes."""
+    import ast
+    import tomllib
+    import xml.etree.ElementTree as ET
+    scanned = 0
+    parsed = 0
+    skipped = 0
+    issues = 0
+    findings = []
+    total_bytes = 0
+    for path in sorted(set(paths)):
+        if not REVIEW_SPEC.fullmatch(path) or ":" in path:
+            skipped += 1
+            continue
+        try:
+            entry = subprocess.check_output(["git", "ls-tree", "-l", "-z", "HEAD", "--", path]).decode("utf-8")
+            metadata, actual = entry.split("\t", 1)
+            mode, kind, _, size = metadata.split()
+            size = int(size)
+            if mode not in ("100644", "100755") or kind != "blob" or actual != path + "\0" or not 0 <= size <= 262144 or total_bytes + size > 32 * 1024 * 1024:
+                skipped += 1
+                continue
+            raw = subprocess.check_output(["git", "show", "HEAD:" + path])
+            if len(raw) != size:
+                skipped += 1
+                continue
+            total_bytes += size
+            source = raw.decode("utf-8")
+        except (ValueError, OSError, subprocess.SubprocessError):
+            skipped += 1
+            continue
+        if SECRET_LIKE.search(source):
+            skipped += 1
+            continue
+        scanned += 1
+        suffix = pathlib.Path(path).suffix
+        try:
+            if suffix == ".py":
+                ast.parse(source, filename=path)
+            elif suffix == ".json":
+                json.loads(source)
+            elif suffix == ".xml":
+                if re.search(r"<!DOCTYPE|<!ENTITY", source, re.IGNORECASE):
+                    continue
+                ET.fromstring(source)
+            elif suffix == ".toml":
+                tomllib.loads(source)
+            else:
+                continue
+            parsed += 1
+        except (ValueError, SyntaxError, ET.ParseError) as error:
+            parsed += 1
+            issues += 1
+            line = getattr(error, "lineno", None) or getattr(error, "position", (0, 0))[0] or 0
+            if len(findings) < 40:
+                findings.append({"path": path, "line": line, "kind": "parse_error", "format": suffix})
+    return {"scanned_files": scanned, "parser_checked_files": parsed, "skipped_files": skipped,
+            "issue_count": issues, "findings": findings, "bytes_read": total_bytes,
+            "limitations": "Syntax checks for Python, JSON, XML and TOML; other formats read only. Not Kotlin compilation or exhaustive bug detection."}
+
+
 def repository_review_context(task=""):
     """Index tracked source files and inspect up to five task-relevant excerpts."""
     raw = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", "-z", "HEAD"]).decode("utf-8")
@@ -354,8 +416,11 @@ def repository_review_context(task=""):
         excerpts.append(item)
     if not excerpts:
         raise ValueError("No representative source excerpts available")
-    return {"indexed_file_count": len(paths), "indexed_paths": index, "index_truncated": len(index) < len(paths),
-            "excerpts": excerpts, "unavailable": unavailable, "scope": "repository index and task-relevant excerpts, not exhaustive audit"}
+    report = {"indexed_file_count": len(paths), "indexed_paths": index, "index_truncated": len(index) < len(paths),
+              "excerpts": excerpts, "unavailable": unavailable, "scope": "repository index and task-relevant excerpts, not exhaustive audit"}
+    if re.search(r"full source audit|(?:scan|audit) all source files|detect (?:your bugs|bugs in your code)|scan your code for bugs|crash diagnosis|మొత్తం సోర్స్ కోడ్ ఆడిట్", task, re.IGNORECASE):
+        report["static_scan"] = repository_static_scan(paths)
+    return report
 
 
 def related_review_specs(spec):
