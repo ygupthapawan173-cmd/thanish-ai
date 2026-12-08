@@ -1361,7 +1361,8 @@ class PanduAiRepository(
                 .put("parts", JSONArray().put(JSONObject().put("text", safe)))))
         val rewritten = kotlinx.coroutines.withTimeoutOrNull(5_000L) {
             try {
-                val queue = geminiQueue(slot, settings.geminiChatModel, true)
+                val queue = GeminiModelSelectionPolicy.prioritize(
+                    geminiQueue(slot, settings.geminiChatModel, true), "gemma-4-26b-a4b-it")
                 if (queue.isEmpty()) null else extractGeminiText(postGeminiWithFallback(slot, queue, payload, true, reportActive = false).first)
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { null }
@@ -1391,18 +1392,20 @@ class PanduAiRepository(
         onActivityChange: (AiActivityState, String) -> Unit
     ): Result<WebResearchResult> {
         // Send only the current public query to the built-in search providers.
-        if (!SmartAiTaskRouter.safeAutomaticVoiceSearch(query))
+        if (!WebResearchClient.safeSearchPair(query, query))
             return Result.failure(IOException("Private, oversized or opted-out search query"))
-        // A configured, enabled Gemini key selects the grounded-only route. Never
-        // substitute RSS excerpts for a failed grounded request or bypass quota gates.
+        // Try free grounding first. On quota exhaustion or unavailable grounding,
+        // keep the existing Google-only public evidence route available without
+        // paying for search or bypassing provider/project quota restrictions.
         val groundedSlot = orderedSlots.firstOrNull {
             it.provider == SlotProvider.GEMINI && !it.isPaidTier && it.apiKey.isNotBlank()
         }
-        if (s.geminiEnabled && (groundedSlot != null || s.effectiveGeminiKey().isNotBlank())) {
-            val slot = groundedSlot ?: return Result.failure(IOException("No eligible free Gemini search slot; check key status and quota"))
-            if (!CostProtectionPolicy.evaluateRequest(ApiQuotaTracker.requestsToday(),
-                    ApiQuotaTracker.snapshot.value.knownCostUsd, 0.0, !s.allowPaidModels || s.freeModelPriority).allowed)
-                return Result.failure(IOException("Search request quota cap reached"))
+        fun withinRequestBudget(): Boolean = CostProtectionPolicy.evaluateRequest(
+            ApiQuotaTracker.requestsToday(), ApiQuotaTracker.snapshot.value.knownCostUsd,
+            0.0, true).allowed
+        var allowModelAssistance = s.geminiEnabled && groundedSlot != null && withinRequestBudget()
+        if (allowModelAssistance && groundedSlot != null) {
+            val slot = groundedSlot
             val started = System.nanoTime()
             var failure: Throwable = IOException("Gemini Google Search unavailable")
             val grounded = kotlinx.coroutines.withTimeoutOrNull(20_000L) {
@@ -1434,13 +1437,21 @@ class PanduAiRepository(
                 return Result.success(grounded)
             }
             MasterIntelligenceCore.recordFailure(EngineId.INTERNET_SEARCH, WebResearchClient.searchFailureDetail(failure), elapsed)
-            return Result.failure(failure)
+            val reason = failure.message.orEmpty()
+            if (parseHttpCode(reason) in setOf(401, 403) ||
+                GeminiModelSelectionPolicy.isProjectWideQuota(reason)) {
+                allowModelAssistance = false
+            }
+            coroutineContext.ensureActive()
+            onActivityChange(AiActivityState.SEARCHING, "Grounding unavailable; using public Google News evidence")
         }
+        // Recheck after grounding: it may have consumed the final local request.
+        fun canAssist(): Boolean = allowModelAssistance && !s.zeroQuotaWebSearch && withinRequestBudget()
         val multiSource = plan.cognitiveLevel in setOf(CognitiveLevel.RESEARCH, CognitiveLevel.OMEGA) ||
             plan.prefersDeepResearch || plan.domain in setOf(KnowledgeDomain.FACT_VERIFICATION, KnowledgeDomain.MULTI_SOURCE_ANALYSIS)
         // Cache only successful zero-quota public evidence, never model actions or contextual requests.
         val refresh = SmartAiTaskRouter.isExplicitSearchRefresh(query)
-        val cacheKey = if (s.webSearchGrounding && s.zeroQuotaWebSearch && !refresh &&
+        val cacheKey = if (s.webSearchGrounding && !canAssist() && !refresh &&
             plan.extractedUrl == null && !SmartAiTaskRouter.isFollowUpQuestion(query))
             "${plan.responseLanguage}|$multiSource|${query.trim().replace(Regex("\\s+"), " ")}" else null
         if (MasterIntelligenceCore.currentResources().lowMemory) publicEvidenceCache.clear()
@@ -1460,13 +1471,13 @@ class PanduAiRepository(
         onActivityChange(AiActivityState.SEARCHING, "Searching the web with built-in search...")
         val searchQuery = SmartAiTaskRouter.normalizeVoiceSearchQuery(query)
         val normalized = SmartAiTaskRouter.englishIndexSearchQuery(query) ?:
-            if (s.zeroQuotaWebSearch) searchQuery else normalizePublicSearchQuery(searchQuery, orderedSlots, s)
+            if (!canAssist()) searchQuery else normalizePublicSearchQuery(searchQuery, orderedSlots, s)
         val searchStarted = System.nanoTime()
         val builtIn = webResearch.searchKeyless(normalized, originalQuery = query, multiSource = multiSource)
         val searchElapsed = ((System.nanoTime() - searchStarted) / 1_000_000L).coerceAtLeast(1L)
         val evidence = builtIn.getOrNull()
         if (evidence != null && evidence.sources.isNotEmpty() &&
-            (s.zeroQuotaWebSearch || evidence.evidenceSufficient)) {
+            (!canAssist() || evidence.evidenceSufficient)) {
             if (evidence.evidenceSufficient) {
                 MasterIntelligenceCore.recordSuccess(EngineId.INTERNET_SEARCH, searchElapsed, "Keyless excerpts retrieved; factual agreement unverified")
             } else {
@@ -1489,7 +1500,7 @@ class PanduAiRepository(
                 onActivityChange(AiActivityState.SEARCHING,
                     "FRIDAY evidence: ${graph.sourceCount} distinct URLs, ${graph.hostCount} hosts; agreement unverified")
             }
-            if (s.zeroQuotaWebSearch || !evidence.evidenceSufficient) return Result.success(evidence)
+            if (!canAssist() || !evidence.evidenceSufficient) return Result.success(evidence)
             // Synthesis is text-only: untrusted snippets cannot invoke device tools.
             val payload = JSONObject()
                 .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text",
@@ -1504,12 +1515,17 @@ class PanduAiRepository(
                             put(JSONObject().put("url", src.url).put("excerpt", src.excerpt))
                         } }).toString())))))
             onActivityChange(AiActivityState.THINKING, "Summarizing search results...")
-            for (slot in orderedSlots.filter { it.provider == SlotProvider.GEMINI && (!it.isPaidTier || s.allowPaidModels) }) {
+            for (slot in orderedSlots.filter { it.provider == SlotProvider.GEMINI && !it.isPaidTier && it.apiKey.isNotBlank() }) {
                 coroutineContext.ensureActive()
+                if (!canAssist()) break
                 try {
-                    val available = geminiQueue(slot, s.geminiChatModel, s.freeModelPriority)
-                    val (json, model) = postGeminiWithFallback(slot, GeminiModelSelectionPolicy.rankForTask(plan, available),
-                        payload, s.freeModelPriority, taskPlan = plan)
+                    val available = geminiQueue(slot, s.geminiChatModel, true)
+                    val ranked = GeminiModelSelectionPolicy.rankForTask(plan, available)
+                    val preferred = GeminiModelSelectionPolicy.prioritize(
+                        GeminiModelSelectionPolicy.prioritize(ranked, "gemini-3.1-flash-lite"),
+                        "gemini-3.5-flash-lite")
+                    val (json, model) = postGeminiWithFallback(slot, preferred,
+                        payload, true, taskPlan = plan)
                     val answer = extractGeminiText(json).ifBlank { throw IOException("Empty search synthesis") }
                     val crossDomain = multiSource
                     val checked = WebResearchClient.validateCitedClaims(answer, evidence.sources, crossDomain)

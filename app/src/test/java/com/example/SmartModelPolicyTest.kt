@@ -85,6 +85,18 @@ class SmartModelPolicyTest {
         assertTrue(policy.isZeroQuota("lyria-3-any-preview"))
         assertTrue(policy.buildCandidates("gemini-4-carbon", listOf("gemini-4-carbon", "gemini-unknown-pro")).isEmpty())
     }
+    @Test fun freeGroundingDailyCapLeavesSeparateTextBudget() {
+        val budget = com.example.ai.GeminiModelSelectionPolicy.RequestBudget()
+        val now = java.time.Instant.parse("2026-11-30T08:01:00Z").toEpochMilli()
+        repeat(20) { assertTrue(budget.reserveSearch("gemini-2.5-flash-lite", 100, now + it * 60_001L)) }
+        val after = now + 21 * 60_001L
+        assertFalse(budget.reserveSearch("gemini-2.5-flash-lite", 100, after))
+        assertFalse(budget.reserveSearch("gemini-3.5-flash-lite", 100, after))
+        assertTrue(budget.reserve("gemma-4-26b-a4b-it", 100, after))
+        assertTrue(budget.reserve("gemini-3.5-flash-lite", 100, after))
+        assertTrue(budget.reserveSearch("gemini-2.5-flash-lite", 100, now + 86_400_000L))
+    }
+
     @Test fun persistedModelBudgetSurvivesRestartAndResetsAtPacificMidnight() {
         val policy = com.example.ai.GeminiModelSelectionPolicy
         val now = java.time.Instant.parse("2026-11-30T08:01:00Z").toEpochMilli()
