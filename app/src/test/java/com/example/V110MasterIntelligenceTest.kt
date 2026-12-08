@@ -746,13 +746,22 @@ class V110MasterIntelligenceTest {
         assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("network diagnostics"))
         val report = com.example.ai.PhoneHealthAdvice.networkAdminReport(com.example.ai.NetworkAdminReading(
             transport = "Wi-Fi", validated = true, vpn = false, privateDns = true,
-            downlinkKbps = 10000, receivedBytes = 1048576L), false)
+            downlinkKbps = 10000, receivedBytes = 1048576L,
+            internetCapability = true, captivePortal = false, dnsServerCount = 2,
+            ipv4DefaultRoute = true), false)
         assertTrue(report.contains("Internet validated by Android: Yes"))
         assertTrue(report.contains("Private DNS active: Yes"))
         assertTrue(report.contains("Active network VPN transport: No"))
         assertTrue(report.contains("10000 kbps down, Unknown up"))
         assertTrue(report.contains("1.00 MiB received, Unknown sent"))
         assertTrue(report.contains("not measured speed"))
+        assertTrue(report.contains("Internet capability: Yes"))
+        assertTrue(report.contains("Captive portal reported: No"))
+        assertTrue(report.contains("Visible DNS server count: 2"))
+        assertTrue(report.contains("IPv4 default route: Yes"))
+        assertTrue(report.contains("IPv6 default route: Unknown"))
+        assertEquals(com.example.ai.PhoneHealthQuery.NETWORK_ADMIN, q.parse("captive portal status"))
+        assertEquals(com.example.ai.PhoneHealthQuery.NETWORK_ADMIN, q.parse("network route status"))
         assertTrue(report.contains("other apps' traffic not inspected"))
     }
 

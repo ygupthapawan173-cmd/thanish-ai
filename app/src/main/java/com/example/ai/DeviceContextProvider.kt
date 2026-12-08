@@ -106,7 +106,18 @@ object DeviceContextProvider {
             downlinkKbps = caps?.linkDownstreamBandwidthKbps?.takeIf { it > 0 },
             uplinkKbps = caps?.linkUpstreamBandwidthKbps?.takeIf { it > 0 },
             receivedBytes = runCatching { android.net.TrafficStats.getUidRxBytes(uid) }.getOrNull()?.takeIf { it >= 0L },
-            transmittedBytes = runCatching { android.net.TrafficStats.getUidTxBytes(uid) }.getOrNull()?.takeIf { it >= 0L }
+            transmittedBytes = runCatching { android.net.TrafficStats.getUidTxBytes(uid) }.getOrNull()?.takeIf { it >= 0L },
+            internetCapability = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+            captivePortal = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL),
+            notSuspended = if (android.os.Build.VERSION.SDK_INT >= 28)
+                caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED) else null,
+            dnsServerCount = runCatching { properties?.dnsServers?.size }.getOrNull(),
+            ipv4DefaultRoute = runCatching { properties?.routes?.any {
+                it.isDefaultRoute && it.destination.address is java.net.Inet4Address
+            } }.getOrNull(),
+            ipv6DefaultRoute = runCatching { properties?.routes?.any {
+                it.isDefaultRoute && it.destination.address is java.net.Inet6Address
+            } }.getOrNull()
         )
     }
 
@@ -377,7 +388,7 @@ internal enum class PhoneHealthQuery {
 
     companion object {
         private val phrases = mapOf(
-            NETWORK_ADMIN to setOf("network administration report", "network diagnostics", "jarvis network usage", "private dns status", "vpn status", "నెట్‌వర్క్ డయాగ్నస్టిక్స్", "జార్విస్ డేటా యూసేజ్"),
+            NETWORK_ADMIN to setOf("network administration report", "network diagnostics", "jarvis network usage", "private dns status", "vpn status", "captive portal status", "network route status", "dns server count", "నెట్‌వర్క్ డయాగ్నస్టిక్స్", "జార్విస్ డేటా యూసేజ్"),
             WORKSPACE to setOf("workspace status", "display workspace status", "hardware shortcut status", "వర్క్‌స్పేస్ స్టేటస్", "హార్డ్‌వేర్ షార్ట్‌కట్ స్టేటస్"),
             MAINTENANCE to setOf("maintenance report", "jarvis maintenance report", "jarvis error summary", "మెయింటెనెన్స్ రిపోర్ట్", "జార్విస్ ఎర్రర్ సమరీ"),
             STORAGE to setOf("storage status", "storage report", "internal storage status", "స్టోరేజ్ స్టేటస్", "స్టోరేజ్ ఎంత ఉంది"),
@@ -437,7 +448,13 @@ data class NetworkAdminReading(
     val downlinkKbps: Int? = null,
     val uplinkKbps: Int? = null,
     val receivedBytes: Long? = null,
-    val transmittedBytes: Long? = null
+    val transmittedBytes: Long? = null,
+    val internetCapability: Boolean? = null,
+    val captivePortal: Boolean? = null,
+    val notSuspended: Boolean? = null,
+    val dnsServerCount: Int? = null,
+    val ipv4DefaultRoute: Boolean? = null,
+    val ipv6DefaultRoute: Boolean? = null
 )
 
 data class WorkspaceReading(
@@ -501,6 +518,13 @@ internal object PhoneHealthAdvice {
             label("Internet validated by Android", "Android ఇంటర్నెట్ నిర్ధారణ") + ": " + flag(n.validated) + ". " +
             label("Active network VPN transport", "యాక్టివ్ నెట్‌వర్క్ VPN") + ": " + flag(n.vpn) + ". " +
             label("Metered network", "మీటర్డ్ నెట్‌వర్క్") + ": " + flag(n.metered) + ". " +
+            label("Internet capability", "ఇంటర్నెట్ సామర్థ్యం") + ": " + flag(n.internetCapability) + ". " +
+            label("Captive portal reported", "క్యాప్టివ్ పోర్టల్") + ": " + flag(n.captivePortal) + ". " +
+            label("Network not suspended", "నెట్‌వర్క్ నిలిపివేయలేదు") + ": " + flag(n.notSuspended) + ". " +
+            label("Visible DNS server count", "DNS సర్వర్ల సంఖ్య") + ": " +
+            (n.dnsServerCount?.takeIf { it >= 0 }?.toString() ?: unknown) + ". " +
+            label("IPv4 default route", "IPv4 డిఫాల్ట్ రూట్") + ": " + flag(n.ipv4DefaultRoute) + ". " +
+            label("IPv6 default route", "IPv6 డిఫాల్ట్ రూట్") + ": " + flag(n.ipv6DefaultRoute) + ". " +
             label("JARVIS background data restriction", "జార్విస్ బ్యాక్‌గ్రౌండ్ డేటా పరిమితి") + ": " + (n.dataSaver ?: unknown) + ". " +
             label("Private DNS active", "ప్రైవేట్ DNS యాక్టివ్") + ": " + flag(n.privateDns) + ". " +
             label("Android link estimates (not measured speed)", "Android లింక్ అంచనాలు (స్పీడ్ టెస్ట్ కాదు)") + ": " +

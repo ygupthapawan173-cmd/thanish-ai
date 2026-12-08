@@ -1231,6 +1231,8 @@ class PhoneControlManager(private val context: Context) {
             "data usage" -> Settings.ACTION_DATA_USAGE_SETTINGS
             "battery saver" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
             "nfc" -> Settings.ACTION_NFC_SETTINGS
+            "installed apps" -> Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS
+            "default apps" -> Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS
             "do not disturb access" -> Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS
             "general" -> Settings.ACTION_SETTINGS
             else -> return "Invalid settings section."
