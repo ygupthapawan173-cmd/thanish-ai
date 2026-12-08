@@ -158,6 +158,18 @@ class QuotaTest(unittest.TestCase):
         self.assertEqual(ledger.remaining(KILO, now), 3)
 
 
+    def test_positive_remaining_with_reset_does_not_block_fallback(self):
+        ledger = QuotaLedger(None, default_limit=10)
+        now = 1_800_000_000.0
+        ledger.observe_headers(NIM, {"x-ratelimit-remaining-requests": "3",
+                                     "x-ratelimit-reset-requests": "120"}, now)
+        self.assertTrue(ledger.can_spend(NIM, now))
+        self.assertEqual(ledger.remaining(NIM, now), 3)
+        ledger.observe_headers(NIM, {"x-ratelimit-remaining-requests": "0",
+                                     "x-ratelimit-reset-requests": "120"}, now)
+        self.assertFalse(ledger.can_spend(NIM, now))
+
+
 class NetworkRoutingTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -683,6 +695,13 @@ class NetworkRoutingTest(unittest.TestCase):
         other = json.dumps({"code": "def safe_div(a, b):\n    if not b:\n        return None\n    return a / b"})
         self.assertTrue(verifier(correct))
         self.assertTrue(verifier(other))
+        diagnose = check["generated_code_failure"]
+        self.assertIsNone(diagnose(correct))
+        self.assertEqual(diagnose("not json"), "INVALID_JSON")
+        self.assertEqual(diagnose(json.dumps({"code": "def safe_div(a, b):\n    return None"})),
+                         "INDEPENDENT_CASE_MISMATCH")
+        self.assertEqual(diagnose(json.dumps({"code": "def safe_div(a, b):\n    return open(a)"})),
+                         "AST_NODE_NOT_ALLOWED")
         for code in ("def safe_div(a, b):\n    return None",
                      "def safe_div(a, b):\n    return b / a",
                      "def safe_div(a, b):\n    return open(a)",

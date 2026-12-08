@@ -29,6 +29,7 @@ UTC_DAY = "%Y-%m-%d"
 # Bound live diagnostics even when a gateway advertises a large catalogue.
 PROBE_MAX_MODELS = 6
 PROBE_OUTPUT_TOKENS = 1024
+LIVE_CODING_OUTPUT_TOKENS = 4096
 LIVE_ROUTING_MAX_MODELS = 3
 NVIDIA_MAX_TIMED_OUT_MODELS = 3
 
@@ -275,15 +276,20 @@ class QuotaLedger:
 
     def observe_headers(self, provider: FreeProvider, headers: Dict[str, str], now: float) -> None:
         remaining = headers.get("x-ratelimit-remaining-requests") or headers.get("x-ratelimit-remaining")
+        remaining_count = None
         if remaining is not None:
             try:
+                remaining_count = max(0, int(float(remaining)))
                 state = self._state_for(provider, now)
-                state.used = max(state.used, state.limit - int(float(remaining)))
+                state.used = max(state.used, state.limit - remaining_count)
                 self._persist()
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 pass
         reset = headers.get("x-ratelimit-reset-requests")
-        if reset:
+        # Reset describes the window, not a rate-limit rejection. A positive
+        # remaining count must not suppress otherwise available free requests.
+        # Missing/invalid remaining is handled conservatively as before.
+        if reset and (remaining_count is None or remaining_count == 0):
             seconds = _parse_retry_after(reset)
             if seconds is not None:
                 self.observe_retry_after(provider, seconds, now)
@@ -1015,10 +1021,17 @@ def main() -> None:
     if args.verify_routing:
         attempts: List[Dict[str, object]] = []
         system, task, validator = coding_check
+        diagnose = check["generated_code_failure"]
+        def validated(text):
+            valid = validator(text)
+            if not valid and attempts:
+                # Only fixed diagnostic categories; never log model-generated code.
+                attempts[-1]["validation_reason"] = diagnose(text)
+            return valid
         try:
             response = network.generate(system, task, temperature=0.0,
-                                        max_output_tokens=PROBE_OUTPUT_TOKENS,
-                                        response_validator=validator, attempt_log=attempts,
+                                        max_output_tokens=LIVE_CODING_OUTPUT_TOKENS,
+                                        response_validator=validated, attempt_log=attempts,
                                         validation_retry=True)
         except (CodingBlocked, CodingDisabled):
             print(json.dumps({"network_status": "BLOCKED", "live": False,

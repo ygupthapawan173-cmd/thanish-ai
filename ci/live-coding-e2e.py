@@ -14,7 +14,10 @@ from pathlib import Path
 SYSTEM = (
     "Return exactly one JSON object with a single code string containing Python source. "
     "Define only safe_div(a, b), no annotations, imports, calls or assignments. "
-    "Return None when b is zero, otherwise a / b. Use if/return or a conditional expression."
+    "Return None when b is zero, otherwise a / b. Use if/return or a conditional expression. "
+    "Use only a, b, None, integer zero, equality or inequality, not, and division in expressions. "
+    "No docstrings, comments outside the function, type hints, extra functions or Markdown. "
+    "The JSON code value must contain escaped newlines and complete valid Python."
 )
 TASK = "Implement safe_div(a, b) according to the specification. Return JSON with the code key."
 
@@ -61,26 +64,26 @@ def statements(nodes, a, b):
     return False, None
 
 
-def verify_generated_code(raw: str) -> bool:
-    """Validate the entire AST, then check unseen fixed cases; no model-authored tests."""
+def generated_code_failure(raw: str):
+    """Return a fixed failure category or None. Never expose provider text."""
     try:
         if not isinstance(raw, str) or len(raw.encode()) > 8000:
-            return False
+            return "RESPONSE_SIZE_OR_TYPE"
         text = raw.strip()
         if text.startswith("```json") and text.endswith("```"):
             text = text[7:-3].strip()
         payload = json.loads(text)
         if not isinstance(payload, dict) or set(payload) != {"code"}:
-            return False
+            return "JSON_SCHEMA"
         code = payload["code"]
         if not isinstance(code, str) or len(code.encode()) > 2000:
-            return False
+            return "SOURCE_SIZE_OR_TYPE"
         tree = ast.parse(code)
         nodes = list(ast.walk(tree))
         if len(nodes) > 80 or any(type(n) not in NODES for n in nodes):
-            return False
+            return "AST_NODE_NOT_ALLOWED"
         if len(tree.body) != 1 or type(tree.body[0]) is not ast.FunctionDef:
-            return False
+            return "FUNCTION_SHAPE"
         fn = tree.body[0]
         args = fn.args
         if (fn.name != "safe_div" or fn.decorator_list or fn.returns or fn.type_comment or
@@ -88,20 +91,29 @@ def verify_generated_code(raw: str) -> bool:
                 args.vararg or args.kwarg or args.defaults or args.kw_defaults or
                 [arg.arg for arg in args.args] != ["a", "b"] or
                 any(arg.annotation for arg in args.args)):
-            return False
+            return "FUNCTION_SIGNATURE"
         if any(type(n) is ast.Name and n.id not in {"a", "b"} for n in nodes):
-            return False
+            return "UNKNOWN_IDENTIFIER"
         if any(type(n) is ast.Constant and not (n.value is None or type(n.value) is int and n.value == 0) for n in nodes):
-            return False
+            return "UNSUPPORTED_LITERAL"
         for a, b in ((8, 2), (7, 2), (3, 0), (0, 0), (-9, 3), (9, -3),
                      (-9, -3), (0, 7), (1.25, 0.5), (123456, 17)):
             found, actual = statements(fn.body, a, b)
             expected = None if b == 0 else a / b
             if not found or type(actual) is not type(expected) or actual != expected:
-                return False
-        return True
-    except (ValueError, TypeError, SyntaxError, ArithmeticError, RecursionError, OverflowError):
-        return False
+                return "INDEPENDENT_CASE_MISMATCH"
+        return None
+    except json.JSONDecodeError:
+        return "INVALID_JSON"
+    except SyntaxError:
+        return "INVALID_PYTHON_SYNTAX"
+    except (ValueError, TypeError, ArithmeticError, RecursionError, OverflowError):
+        return "PARSE_OR_EVALUATION_ERROR"
+
+
+def verify_generated_code(raw: str) -> bool:
+    """Validate the entire AST, then check unseen fixed cases; no model-authored tests."""
+    return generated_code_failure(raw) is None
 
 
 def run_failover_once(transport=None, *, force_nvidia=False, clock=None):
