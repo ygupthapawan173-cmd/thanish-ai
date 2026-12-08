@@ -37,13 +37,36 @@ secret_patterns = [
     r'sk-(?:proj-|ant-)[0-9A-Za-z\-_]{20,}',
 ]
 
+# The device-control upgrade permits only these reviewed Nearby Devices
+# permission references. Bluetooth voice capture/routing remains forbidden
+# in all other source files. No secret or other source guard is relaxed.
+bluetooth_device_control_lines = {
+    'AndroidManifest.xml': [
+        '<uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />',
+    ],
+    'java/com/example/MainActivity.kt': [
+        'android.Manifest.permission.BLUETOOTH_CONNECT',
+    ],
+    'java/com/example/control/PhoneControlManager.kt': [
+        'Manifest.permission.BLUETOOTH_CONNECT)) return false',
+        'context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED)',
+        '!ensureRuntimePermission(android.Manifest.permission.BLUETOOTH_CONNECT))',
+        '!ensureRuntimePermission(android.Manifest.permission.BLUETOOTH_CONNECT))',
+    ],
+}
+
 for p in root.rglob('*'):
     if p.suffix not in ('.kt', '.xml', '.kts'):
         continue
     txt = p.read_text(errors='ignore')
     if 'ModelCatalogPolicy.kt' not in str(p):
         for pat in forbidden_main_patterns:
-            assert not re.search(pat, txt), f"Forbidden pattern '{pat}' found in {p}"
+            if pat == 'BLUETOOTH_CONNECT':
+                actual = [line.strip() for line in txt.splitlines() if re.search(pat, line)]
+                expected = bluetooth_device_control_lines.get(p.relative_to(root).as_posix(), [])
+                assert sorted(actual) == sorted(expected), f"Unexpected Bluetooth permission reference in {p}"
+            else:
+                assert not re.search(pat, txt), f"Forbidden pattern '{pat}' found in {p}"
     for sp in secret_patterns:
         assert not re.search(sp, txt), f"Potential hardcoded credential pattern '{sp}' in {p}"
 
