@@ -207,19 +207,23 @@ internal enum class PhoneHealthQuery {
             NETWORK to setOf("network health", "network advisory", "check internet connection", "network status", "నెట్‌వర్క్ స్టేటస్", "ఇంటర్నెట్ కనెక్షన్ చెక్ చేయి"),
             BATTERY_SAVING to setOf("battery optimization", "battery saving advice", "how to save battery", "battery optimization advice", "బ్యాటరీ ఎలా ఆదా చేయాలి", "బ్యాటరీ సేవింగ్ టిప్స్"),
             USAGE to setOf("app usage", "app usage report", "today app usage", "యాప్ యూసేజ్", "యాప్ యూసేజ్ చెప్పు"),
-            PROCESS_USAGE to setOf("jarvis usage", "jarvis process usage", "జార్విస్ యూసేజ్"),
+            PROCESS_USAGE to setOf("jarvis usage", "jarvis process usage", "process usage", "జార్విస్ యూసేజ్"),
             PRIORITY_NOTIFICATIONS to setOf("notification priority", "priority notifications", "important notifications count", "ముఖ్యమైన నోటిఫికేషన్లు", "నోటిఫికేషన్ ప్రాధాన్యత"),
             CHARGING to setOf("charging advice", "charging assistant", "check charging health", "charging status", "ఛార్జింగ్ స్టేటస్", "ఛార్జింగ్ సలహా"),
             EMERGENCY_INFO to setOf("offline emergency info", "emergency numbers india", "india emergency number", "emergency information india", "అత్యవసర సమాచారం", "భారతదేశ అత్యవసర నంబర్")
         )
         fun parse(raw: String): PhoneHealthQuery? {
             if (raw.length !in 1..160 || raw.any { it.isISOControl() }) return null
-            val q = com.example.voice.HandsFreeWakePolicy.commandAfterWake(raw)
-                .lowercase(Locale.ROOT)
-                .replace(Regex("""^(?:jarvis|friday|జార్విస్|ఫ్రైడే)[,:\s]+"""), "")
+            fun normalize(text: String): String = text.lowercase(Locale.ROOT)
                 .trim().trimEnd('.', '?', '!').trim().removePrefix("please ").trim()
                 .replace(Regex("""\s+"""), " ")
-            return phrases.entries.firstOrNull { q in it.value }?.key
+            val command = com.example.voice.HandsFreeWakePolicy.commandAfterWake(raw)
+            val exact = normalize(command)
+            // JARVIS can be the subject of a usage query, not just a spoken prefix.
+            phrases.entries.firstOrNull { exact in it.value }?.let { return it.key }
+            val withoutPersona = normalize(command.lowercase(Locale.ROOT)
+                .replace(Regex("""^(?:jarvis|friday|జార్విస్|ఫ్రైడే)[,:\s]+"""), ""))
+            return phrases.entries.firstOrNull { withoutPersona in it.value }?.key
         }
     }
 }
