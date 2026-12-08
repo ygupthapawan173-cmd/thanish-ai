@@ -209,7 +209,8 @@ internal object DirectDeviceCommand {
         "set_brightness", "adjust_brightness", "media_control", "set_volume_action", "set_brightness_action",
         "set_auto_rotation", "set_adaptive_brightness", "set_screen_timeout", "set_torch_strength", "get_torch_status",
         "set_ring_volume", "set_alarm_volume", "get_audio_levels", "get_playback_status", "seek_media", "get_media_queue", "get_audio_output",
-        "set_fixed_rotation", "vibrate_once", "get_vibrator_status")
+        "set_fixed_rotation", "vibrate_once", "get_vibrator_status",
+        "get_ringer_status", "get_dnd_status", "get_communication_audio")
     val liveForegroundTools = setOf("open_app", "set_alarm", "set_timer", "open_system_settings", "open_website",
         "browser_search", "youtube_search", "youtube_play", "youtube_fullscreen", "go_background", "navigate_device",
         "scroll_screen", "open_app_instance", "youtube_subscribe", "youtube_first_result", "youtube_like",
@@ -393,7 +394,7 @@ internal object DirectDeviceCommand {
         if (q in setOf("scroll up","scroll down","scroll left","scroll right")) return Action("scroll_screen",q.substringAfter("scroll "))
         // Restricted network and power controls use Android's owner-visible settings.
         // Opening a settings page does not imply the setting itself was changed.
-        val section = Regex("^(?:open|launch) (wifi|wi-fi|internet|bluetooth|display|brightness|sound|volume|battery|accessibility|general|airplane mode|vpn|mobile network|data usage|battery saver|nfc) settings$").matchEntire(q)
+        val section = Regex("^(?:open|launch) (wifi|wi-fi|internet|bluetooth|display|brightness|sound|volume|battery|accessibility|general|airplane mode|vpn|mobile network|data usage|battery saver|nfc|do not disturb access) settings$").matchEntire(q)
         if (section != null) return Action("open_system_settings",section.groupValues[1])
         val extraSettings = mapOf(
             "ఎయిర్‌ప్లేన్ మోడ్ సెట్టింగ్స్ ఓపెన్ చేయి" to "airplane mode",
@@ -637,6 +638,13 @@ internal object DirectDeviceCommand {
         val seek = Regex("""^seek media to (\d{1,5}) seconds?$""").matchEntire(core)
             ?: Regex("""^మీడియా (\d{1,5}) సెకన్లకు జరుపు$""").matchEntire(core)
         if (seek != null) return seek.groupValues[1].toIntOrNull()?.takeIf { it in 0..86400 }?.let { Action("seek_media", it) }
+        // Local audio policy observations; do not change DND, calls, or routes.
+        if (core in setOf("ringer mode status", "ringer status", "రింగ్ మోడ్ స్టేటస్"))
+            return Action("get_ringer_status")
+        if (core in setOf("do not disturb status", "dnd status", "డీఎన్డీ స్టేటస్"))
+            return Action("get_dnd_status")
+        if (core in setOf("communication audio status", "call audio route status", "కాల్ ఆడియో స్టేటస్"))
+            return Action("get_communication_audio")
         // Separate explicit ring/alarm requests from ordinary media volume.
         if (core in setOf("audio levels", "volume levels", "వాల్యూమ్ స్థాయిలు చెప్పు"))
             return Action("get_audio_levels")

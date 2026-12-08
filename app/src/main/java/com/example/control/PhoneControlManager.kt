@@ -848,6 +848,55 @@ class PhoneControlManager(private val context: Context) {
         return "$prefix media ${media?.let { "$it%" } ?: "unknown"}, ring ${ring?.let { "$it%" } ?: "unknown"}, alarm ${alarm?.let { "$it%" } ?: "unknown"}."
     }
 
+    internal fun ringerStatus(): String = try {
+        when (context.getSystemService(AudioManager::class.java)?.ringerMode) {
+            AudioManager.RINGER_MODE_NORMAL -> "Ringer mode verified: normal."
+            AudioManager.RINGER_MODE_VIBRATE -> "Ringer mode verified: vibrate."
+            AudioManager.RINGER_MODE_SILENT -> "Ringer mode verified: silent."
+            else -> "Ringer mode unavailable."
+        }
+    } catch (_: Exception) { "Ringer mode unavailable." }
+
+    /** Read the actual interruption filter, not the user's rules or notification contents. */
+    internal fun dndStatus(): String = try {
+        when (context.getSystemService(android.app.NotificationManager::class.java)?.currentInterruptionFilter) {
+            android.app.NotificationManager.INTERRUPTION_FILTER_ALL -> "Interruption filter verified: all."
+            android.app.NotificationManager.INTERRUPTION_FILTER_PRIORITY -> "Interruption filter verified: priority."
+            android.app.NotificationManager.INTERRUPTION_FILTER_ALARMS -> "Interruption filter verified: alarms."
+            android.app.NotificationManager.INTERRUPTION_FILTER_NONE -> "Interruption filter verified: none."
+            else -> "Interruption filter unavailable."
+        }
+    } catch (_: Exception) { "Interruption filter unavailable." }
+
+    /** Report audio mode and, on API 31+, selected communication device category only. */
+    internal fun communicationAudioStatus(): String = try {
+        val audio = context.getSystemService(AudioManager::class.java)
+        if (audio == null) "Communication audio unavailable."
+        else {
+            val mode = when (audio.mode) {
+                AudioManager.MODE_NORMAL -> "normal"
+                AudioManager.MODE_RINGTONE -> "ringtone"
+                AudioManager.MODE_IN_CALL -> "in-call"
+                AudioManager.MODE_IN_COMMUNICATION -> "in-communication"
+                else -> "unknown"
+            }
+            val route = if (android.os.Build.VERSION.SDK_INT >= 31) {
+                when (audio.communicationDevice?.type) {
+                    android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "earpiece"
+                    android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "speaker"
+                    android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                    android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "wired headset"
+                    android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+                    android.media.AudioDeviceInfo.TYPE_BLE_HEADSET -> "Bluetooth headset"
+                    android.media.AudioDeviceInfo.TYPE_USB_HEADSET -> "USB headset"
+                    null -> "not reported"
+                    else -> "other"
+                }
+            } else "not reported on this Android version"
+            "Communication audio mode: $mode; selected communication device: $route. This does not verify a call or actual audio output."
+        }
+    } catch (_: Exception) { "Communication audio unavailable." }
+
     /** No track title or private metadata; read only an unambiguous visible media session. */
     internal fun playbackStatus(): String {
         val controller = readableMediaSessions().singleOrNull()
@@ -1182,6 +1231,7 @@ class PhoneControlManager(private val context: Context) {
             "data usage" -> Settings.ACTION_DATA_USAGE_SETTINGS
             "battery saver" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
             "nfc" -> Settings.ACTION_NFC_SETTINGS
+            "do not disturb access" -> Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS
             "general" -> Settings.ACTION_SETTINGS
             else -> return "Invalid settings section."
         }

@@ -411,6 +411,9 @@ class DeviceActionExecutor(
                 "set_alarm_volume" -> (args.opt("percent") as? Int)?.let { phoneControl.setSecondaryVolume("alarm", it) }
                     ?: "Invalid audio level."
                 "get_audio_levels" -> phoneControl.audioLevels()
+                "get_ringer_status" -> phoneControl.ringerStatus()
+                "get_dnd_status" -> phoneControl.dndStatus()
+                "get_communication_audio" -> phoneControl.communicationAudioStatus()
                 "get_playback_status" -> phoneControl.playbackStatus()
                 "seek_media" -> (args.opt("seconds") as? Int)?.let { phoneControl.seekMedia(it) }
                     ?: "Invalid media position."

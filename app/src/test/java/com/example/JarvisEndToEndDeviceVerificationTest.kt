@@ -199,6 +199,21 @@ class JarvisEndToEndDeviceVerificationTest {
         assertEquals("unverified", AgentExecutionPolicy.resultStatus("get_audio_output", "Available audio outputs: speaker; active route not verified."))
     }
 
+    @Test fun audioPolicyQueriesDoNotMutateCallOrDndState() {
+        action("ringer mode status", "get_ringer_status", null)
+        action("dnd status", "get_dnd_status", null)
+        action("communication audio status", "get_communication_audio", null)
+        action("open do not disturb access settings", "open_system_settings", "do not disturb access")
+        assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("dnd status"))
+        assertNull(DirectDeviceCommand.lockedHardwareAction("dnd status"))
+        assertNull(DirectDeviceCommand.lockedHardwareAction("communication audio status"))
+        assertNull(DirectDeviceCommand.parsePlan("don't check dnd status"))
+        assertEquals("verified", AgentExecutionPolicy.resultStatus("get_ringer_status", "Ringer mode verified: silent."))
+        assertEquals("verified", AgentExecutionPolicy.resultStatus("get_dnd_status", "Interruption filter verified: priority."))
+        assertEquals("unverified", AgentExecutionPolicy.resultStatus("get_dnd_status", "Interruption filter unavailable."))
+        assertEquals("unverified", AgentExecutionPolicy.resultStatus("get_communication_audio", "Communication audio mode: in-call; selected communication device: speaker."))
+    }
+
     @Test fun sectionFourAudioControlsAreExplicitAndVerified() {
         action("set ring volume to 50%", "set_ring_volume", 50)
         action("set alarm volume to 80%", "set_alarm_volume", 80)
