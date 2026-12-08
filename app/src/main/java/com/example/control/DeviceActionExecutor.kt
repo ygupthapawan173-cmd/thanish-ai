@@ -37,6 +37,37 @@ class DeviceActionExecutor(
 
     internal fun foregroundActionAllowed(): Boolean = deviceUnlocked()
 
+    internal fun workflowPreconditionFailure(
+        condition: com.example.ai.AutomationWorkflowCompiler.Precondition = com.example.ai.AutomationWorkflowCompiler.Precondition()
+    ): String? {
+        val snapshot = SystemBackendGateway.observeLiveSystemState(appContext)
+        return com.example.ai.AutomationWorkflowCompiler.evaluatePreconditions(
+            condition, snapshot.batteryPercent, snapshot.networkValidated, deviceUnlocked())
+    }
+
+    internal fun workflowStepDelayMs(): Long {
+        val snapshot = SystemBackendGateway.observeLiveSystemState(appContext)
+        val lowMemory = runCatching {
+            val manager = appContext.getSystemService(android.app.ActivityManager::class.java)
+            val info = android.app.ActivityManager.MemoryInfo()
+            manager?.getMemoryInfo(info)
+            manager != null && info.lowMemory
+        }.getOrDefault(false)
+        return com.example.ai.AutomationWorkflowCompiler.interStepDelayMs(
+            snapshot.thermalStatus, lowMemory, snapshot.powerSaveMode)
+    }
+
+    private fun permissionFailureHint(tool: String, message: String, verified: Boolean): String? {
+        if (verified) return null
+        return runCatching {
+            val nm = appContext.getSystemService(android.app.NotificationManager::class.java)
+            com.example.ai.AutomationWorkflowCompiler.permissionFailureHint(
+                tool, message, verified, PanduAccessibilityService.isConnected.value,
+                android.provider.Settings.System.canWrite(appContext),
+                NotificationInbox.listenerConnected, nm?.isNotificationPolicyAccessGranted == true)
+        }.getOrNull()
+    }
+
     // Only explicit locally parsed communication may use this narrower gate.
     internal fun explicitCommunicationAllowed(): Boolean = deviceUnlocked()
 
@@ -217,7 +248,7 @@ class DeviceActionExecutor(
         } else 0L
         coroutineContext.ensureActive()
         if (!allowed() || !foregroundActionAllowed()) return blocked("Routine no longer available.")
-        val message = executeRoutineByName(routine.name, approvedRoutine = routine, biometricExpiresAt = expiry)
+        val message = executeRoutineByName(routine.name, approvedRoutine = routine, biometricExpiresAt = expiry, ownerAllowed = allowed)
         val verified = message.startsWith("Automation '${routine.name}' completed:")
         return ToolExecutionOutput(JSONObject().put("result", message).put("verified", verified)
             .put("status", if (verified) "verified" else "unverified"))
@@ -612,24 +643,28 @@ class DeviceActionExecutor(
                 elapsedMs
             )
         }
-        return ToolExecutionOutput(JSONObject().put("result", message).put("verified", verifiedOk).put("status", outcome), screenshotBase64)
+        val hint = permissionFailureHint(name, message, verifiedOk)
+        val result = if (hint == null) message else "$message $hint"
+        return ToolExecutionOutput(JSONObject().put("result", result).put("verified", verifiedOk).put("status", outcome), screenshotBase64)
     }
 
     suspend fun executeRoutineByName(
         query: String,
         onActionLog: (String) -> Unit = {},
         approvedRoutine: VoiceRoutine? = null,
-        biometricExpiresAt: Long = 0L
+        biometricExpiresAt: Long = 0L,
+        ownerAllowed: () -> Boolean = { true }
     ): String {
         if (!foregroundActionAllowed()) return "Routine blocked: unlock and open JARVIS."
         val routine = withContext(Dispatchers.IO) { database.findRoutineByNameOrTrigger(query) }
             ?: return "No unique scheduled automation found matching '$query'."
         if (approvedRoutine != null && approvedRoutine != routine) return "Routine changed; request it again."
-        fun authorized(): Boolean = foregroundActionAllowed() &&
+        fun authorized(): Boolean = ownerAllowed() && foregroundActionAllowed() &&
             (!preferences.settings.value.biometricSafetyLock ||
                 (approvedRoutine == routine && (ordinaryRoutine(routine) ||
                     android.os.SystemClock.elapsedRealtime() < biometricExpiresAt)))
-        if (!authorized()) return "Routine blocked: biometric approval required."
+        if (!authorized()) return "Routine blocked: owner authorization or biometric approval required."
+        workflowPreconditionFailure()?.let { return it }
         val steps = runCatching { JSONArray(routine.stepsJson) }.getOrNull() ?: return "Invalid automation steps."
         if (!AgentExecutionPolicy.routineAllowed(steps.length())) return "Invalid step count; no actions dispatched."
         val validated = (0 until steps.length()).map { i ->
@@ -653,6 +688,7 @@ class DeviceActionExecutor(
                 coroutineContext.ensureActive()
                 while (workflow.routinePaused() && active()) delay(150)
                 if (!active()) return "Routine stopped: owner cancellation or authorization expired."
+                workflowPreconditionFailure()?.let { return it }
                 val unchanged = withContext(Dispatchers.IO) { database.findRoutineByNameOrTrigger(query) == routine }
                 if (!unchanged || !active()) return "Routine changed or authorization expired; request it again."
                 if (tool.isNotBlank() && tool != "run_routine") {
@@ -663,7 +699,10 @@ class DeviceActionExecutor(
                     workflow.persistProgress(appContext)
                     if (!verified) return "Automation paused at an unsuccessful or unconfirmed step: " + results.joinToString(" | ")
                     if (!active()) return "Routine stopped after step ${index + 1}; completed actions were not undone."
-                    delay(320)
+                    if (index < validated.lastIndex) {
+                        val pacing = workflowStepDelayMs()
+                        if (pacing > 0L) delay(pacing)
+                    }
                 }
             }
             successful = true

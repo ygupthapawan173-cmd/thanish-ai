@@ -243,6 +243,9 @@ class LocalCommandRouter(
         val sequence = plan.size > 1
         val generation = AgentHudBus.currentAbortGeneration()
         val evidence = mutableListOf<StepReceipt>()
+        if (sequence) executor.workflowPreconditionFailure()?.let {
+            return LocalRouteResult(it, "device_control", status = "blocked")
+        }
         if (sequence && !sequenceLease.tryLock())
             return LocalRouteResult("Another multi-step workflow is active; repeat after it finishes.", "device_control", status = "blocked")
         val workflow = AutomationWorkflowCompiler
@@ -298,6 +301,14 @@ class LocalCommandRouter(
                     return choicePrompt(choice)
                 }
             }
+            if (sequence) {
+                val failure = executor.workflowPreconditionFailure()
+                if (failure != null) {
+                    status = "blocked"
+                    messages.add(failure)
+                    break
+                }
+            }
             val args = arguments(action)
             val out = executor.executeExplicitTool(action.tool, args, stepAllowed)
             status = out.responseJson.optString("status", "unverified")
@@ -324,6 +335,10 @@ class LocalCommandRouter(
                 break
             }
             verifiedCount++
+            if (sequence && index < plan.lastIndex) {
+                val pacing = executor.workflowStepDelayMs()
+                if (pacing > 0L) kotlinx.coroutines.delay(pacing)
+            }
         }
         } catch (e: CancellationException) {
             status = "cancelled"

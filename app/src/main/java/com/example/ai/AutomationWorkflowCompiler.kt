@@ -265,6 +265,29 @@ internal object AutomationWorkflowCompiler {
         }
     }
 
+    // A device mutation sequence is deliberately ordered. Resource pressure only
+    // adjusts inter-step pacing; no artificial battery/network gate for local commands.
+    internal fun interStepDelayMs(thermalStatus: Int, lowMemory: Boolean, powerSaveMode: Boolean): Long =
+        when (maxParallelTasks(thermalStatus, lowMemory, powerSaveMode)) {
+            1 -> 640L
+            2 -> 320L
+            else -> 0L
+        }
+
+    internal fun permissionFailureHint(
+        tool: String, message: String, verified: Boolean,
+        accessibilityConnected: Boolean, canWriteSettings: Boolean,
+        notificationAccess: Boolean, dndAccess: Boolean
+    ): String? {
+        if (verified) return null
+        val normalized = message.lowercase(Locale.ROOT)
+        // Never infer a missing permission from a generic failure or a pending dispatch.
+        if (listOf("permission not granted", "policy access not granted", "accessibility automation service is off",
+                "accessibility unavailable", "notification listener is disconnected",
+                "notification access not granted").none { it in normalized }) return null
+        return diagnosePermissionGap(tool, accessibilityConnected, canWriteSettings, notificationAccess, dndAccess)
+    }
+
     /** ID 197: Deterministic permission failure diagnosis without modifying settings. */
     fun diagnosePermissionGap(
         tool: String,
@@ -274,7 +297,7 @@ internal object AutomationWorkflowCompiler {
         dndAccess: Boolean
     ): String? {
         return when (tool) {
-            "set_brightness", "set_auto_rotation", "set_adaptive_brightness", "set_screen_timeout", "set_fixed_rotation" ->
+            "set_brightness", "adjust_brightness", "set_brightness_action", "set_auto_rotation", "set_adaptive_brightness", "set_screen_timeout", "set_fixed_rotation" ->
                 if (!canWriteSettings) "Missing WRITE_SETTINGS access: grant Modify system settings in Android App Info." else null
             "set_dnd_mode" ->
                 if (!dndAccess) "Missing Do Not Disturb access: allow Notification Policy access in Android Settings." else null

@@ -128,6 +128,24 @@ class V1000MasterPatch02Test {
     }
 
     @Test
+    fun runnerPolicyKeepsLocalCommandsAvailableAndExplainsActualPermissionFailures() {
+        val c = AutomationWorkflowCompiler
+        assertNull(c.evaluatePreconditions(c.Precondition(), 1, false, true))
+        assertNotNull(c.evaluatePreconditions(c.Precondition(), 100, true, false))
+        assertNotNull(c.evaluatePreconditions(c.Precondition(requireValidatedNetwork = true), 100, false, true))
+        assertEquals(0L, c.interStepDelayMs(0, false, false))
+        assertEquals(320L, c.interStepDelayMs(2, false, false))
+        assertEquals(640L, c.interStepDelayMs(3, false, false))
+        assertEquals(640L, c.interStepDelayMs(0, true, false))
+        assertNotNull(c.permissionFailureHint("set_brightness", "System Settings permission not granted.", false, true, false, true, true))
+        assertNull(c.permissionFailureHint("set_brightness", "Brightness request not verified.", false, true, false, true, true))
+        assertNull(c.permissionFailureHint("set_brightness", "System Settings permission not granted.", true, true, false, true, true))
+        assertNull(c.permissionFailureHint("toggle_flashlight", "Camera permission not granted.", false, true, false, true, true))
+        assertNotNull(c.permissionFailureHint("set_dnd_mode", "Do Not Disturb policy access not granted.", false, true, true, true, false))
+        assertNotNull(c.permissionFailureHint("edit_focused_text", "Accessibility Automation Service is OFF.", false, false, true, true, true))
+    }
+
+    @Test
     fun rollbackSnapshotRoundTripsOnce() {
         AutomationWorkflowCompiler.recordRollbackSnapshot(
             AutomationWorkflowCompiler.RollbackSnapshot(previousTorchOn = true, previousVolumePercent = 60, previousBrightnessPercent = 80)
