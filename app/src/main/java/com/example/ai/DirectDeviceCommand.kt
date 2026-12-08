@@ -394,7 +394,7 @@ internal object DirectDeviceCommand {
         if (q in setOf("scroll up","scroll down","scroll left","scroll right")) return Action("scroll_screen",q.substringAfter("scroll "))
         // Restricted network and power controls use Android's owner-visible settings.
         // Opening a settings page does not imply the setting itself was changed.
-        val section = Regex("^(?:open|launch) (wifi|wi-fi|internet|bluetooth|display|brightness|sound|volume|battery|accessibility|general|airplane mode|vpn|mobile network|data usage|battery saver|nfc|do not disturb access) settings$").matchEntire(q)
+        val section = Regex("^(?:open|launch) (wifi|wi-fi|internet|bluetooth|display|brightness|sound|volume|battery|accessibility|general|airplane mode|vpn|mobile network|data usage|battery saver|nfc) settings$").matchEntire(q)
         if (section != null) return Action("open_system_settings",section.groupValues[1])
         val extraSettings = mapOf(
             "ఎయిర్‌ప్లేన్ మోడ్ సెట్టింగ్స్ ఓపెన్ చేయి" to "airplane mode",
@@ -629,6 +629,14 @@ internal object DirectDeviceCommand {
         val core = normalizedDigits.replace(Regex("^(?:(?:హే|హేయ్|ఏ) )?(?:జార్విస్|జెర్విస్|ఫ్రైడే)[ ,:]+"), "")
             .replace(Regex("^(?:(?:can|could|would) you |please |just )+"), "")
             .removeSuffix(" please").trim()
+        // "Do not disturb" is the Android feature name, not a negated instruction.
+        // Accept only these whole normalized commands; the general negation guard stays intact.
+        when (core) {
+            "do not disturb status" -> return Action("get_dnd_status")
+            "open do not disturb access settings", "launch do not disturb access settings",
+            "open dnd access settings", "launch dnd access settings" ->
+                return Action("open_system_settings", "do not disturb access")
+        }
         if (!SmartActionPolicy.permits(core)) return null
         // Bounded media-session operations, no inferred track selection or private metadata.
         if (core in setOf("media queue status", "playback queue status", "మీడియా క్యూ స్టేటస్"))
@@ -641,7 +649,7 @@ internal object DirectDeviceCommand {
         // Local audio policy observations; do not change DND, calls, or routes.
         if (core in setOf("ringer mode status", "ringer status", "రింగ్ మోడ్ స్టేటస్"))
             return Action("get_ringer_status")
-        if (core in setOf("do not disturb status", "dnd status", "డీఎన్డీ స్టేటస్"))
+        if (core in setOf("dnd status", "డీఎన్డీ స్టేటస్"))
             return Action("get_dnd_status")
         if (core in setOf("communication audio status", "call audio route status", "కాల్ ఆడియో స్టేటస్"))
             return Action("get_communication_audio")
