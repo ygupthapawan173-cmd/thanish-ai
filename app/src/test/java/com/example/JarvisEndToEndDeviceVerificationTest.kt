@@ -167,7 +167,7 @@ class JarvisEndToEndDeviceVerificationTest {
         action("5 నిమిషాల టైమర్ పెట్టు", "set_timer", 300)
     }
     @Test fun extendedNativeConnectivitySettingsStayOwnerVisible() {
-        for (section in listOf("airplane mode", "vpn", "mobile network", "data usage", "battery saver", "nfc", "installed apps", "default apps")) {
+        for (section in listOf("airplane mode", "vpn", "mobile network", "data usage", "battery saver", "nfc", "installed apps", "default apps", "keyboard")) {
             val command = "open $section settings"
             action(command, "open_system_settings", section)
             assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute(command))

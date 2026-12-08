@@ -394,7 +394,7 @@ internal object DirectDeviceCommand {
         if (q in setOf("scroll up","scroll down","scroll left","scroll right")) return Action("scroll_screen",q.substringAfter("scroll "))
         // Restricted network and power controls use Android's owner-visible settings.
         // Opening a settings page does not imply the setting itself was changed.
-        val section = Regex("^(?:open|launch) (wifi|wi-fi|internet|bluetooth|display|brightness|sound|volume|battery|accessibility|general|airplane mode|vpn|mobile network|data usage|battery saver|nfc|installed apps|default apps) settings$").matchEntire(q)
+        val section = Regex("^(?:open|launch) (wifi|wi-fi|internet|bluetooth|display|brightness|sound|volume|battery|accessibility|general|airplane mode|vpn|mobile network|data usage|battery saver|nfc|installed apps|default apps|keyboard) settings$").matchEntire(q)
         if (section != null) return Action("open_system_settings",section.groupValues[1])
         val extraSettings = mapOf(
             "ఎయిర్‌ప్లేన్ మోడ్ సెట్టింగ్స్ ఓపెన్ చేయి" to "airplane mode",
@@ -402,7 +402,8 @@ internal object DirectDeviceCommand {
             "మొబైల్ నెట్‌వర్క్ సెట్టింగ్స్ ఓపెన్ చేయి" to "mobile network",
             "డేటా యూసేజ్ సెట్టింగ్స్ ఓపెన్ చేయి" to "data usage",
             "బ్యాటరీ సేవర్ సెట్టింగ్స్ ఓపెన్ చేయి" to "battery saver",
-            "ఎన్ఎఫ్‌సీ సెట్టింగ్స్ ఓపెన్ చేయి" to "nfc"
+            "ఎన్ఎఫ్‌సీ సెట్టింగ్స్ ఓపెన్ చేయి" to "nfc",
+            "కీబోర్డ్ సెట్టింగ్స్ ఓపెన్ చేయి" to "keyboard"
         )
         extraSettings.entries.firstOrNull { it.key.replace(Regex("[\\u200C\\u200D]"), "") == q }?.let {
             return Action("open_system_settings", it.value)

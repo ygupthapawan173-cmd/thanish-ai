@@ -773,11 +773,17 @@ class V110MasterIntelligenceTest {
         assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("workspace status"))
         val report = com.example.ai.PhoneHealthAdvice.workspaceReport(com.example.ai.WorkspaceReading(
             visibleDisplays = 2, secondaryDisplays = 1, keyboards = 1, keyFilterConfigured = true,
-            deliveredAbortPresses = 3L), false)
+            deliveredAbortPresses = 3L, enabledInputMethods = 2, assistantAssociations = 0), false)
         assertTrue(report.contains("Secondary displays: 1"))
         assertTrue(report.contains("Non-virtual game controllers: Unknown"))
         assertTrue(report.contains("delivery not verified"))
         assertTrue(report.contains("Delivered volume-down abort presses in this process: 3"))
+        assertTrue(report.contains("Enabled system input methods: 2"))
+        assertTrue(report.contains("JARVIS companion associations: 0"))
+        assertTrue(report.contains("does not verify connectivity"))
+        assertTrue(report.contains("No JARVIS input method is registered"))
+        assertEquals(com.example.ai.PhoneHealthQuery.WORKSPACE, q.parse("keyboard readiness"))
+        assertEquals(com.example.ai.PhoneHealthQuery.WORKSPACE, q.parse("companion association status"))
         assertTrue(report.contains("No independent virtual workspace was created"))
     }
 

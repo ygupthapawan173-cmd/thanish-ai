@@ -147,7 +147,18 @@ object DeviceContextProvider {
                         (info.capabilities and android.accessibilityservice.AccessibilityServiceInfo.CAPABILITY_CAN_REQUEST_FILTER_KEY_EVENTS) != 0
                 }
             }.getOrNull(),
-            deliveredAbortPresses = com.example.control.AgentHudBus.hardwareAbortCount.value
+            deliveredAbortPresses = com.example.control.AgentHudBus.hardwareAbortCount.value,
+            enabledInputMethods = runCatching {
+                context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.enabledInputMethodList?.size
+            }.getOrNull(),
+            assistantAssociations = if (android.os.Build.VERSION.SDK_INT >= 26 &&
+                context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_COMPANION_DEVICE_SETUP)) runCatching {
+                val manager = context.getSystemService(android.companion.CompanionDeviceManager::class.java)
+                @Suppress("DEPRECATION")
+                val count = if (android.os.Build.VERSION.SDK_INT >= 33) manager?.myAssociations?.size
+                    else manager?.associations?.size
+                count
+            }.getOrNull() else null
         )
     }
 
@@ -389,7 +400,7 @@ internal enum class PhoneHealthQuery {
     companion object {
         private val phrases = mapOf(
             NETWORK_ADMIN to setOf("network administration report", "network diagnostics", "jarvis network usage", "private dns status", "vpn status", "captive portal status", "network route status", "dns server count", "నెట్‌వర్క్ డయాగ్నస్టిక్స్", "జార్విస్ డేటా యూసేజ్"),
-            WORKSPACE to setOf("workspace status", "display workspace status", "hardware shortcut status", "వర్క్‌స్పేస్ స్టేటస్", "హార్డ్‌వేర్ షార్ట్‌కట్ స్టేటస్"),
+            WORKSPACE to setOf("workspace status", "display workspace status", "hardware shortcut status", "keyboard readiness", "companion association status", "వర్క్‌స్పేస్ స్టేటస్", "హార్డ్‌వేర్ షార్ట్‌కట్ స్టేటస్"),
             MAINTENANCE to setOf("maintenance report", "jarvis maintenance report", "jarvis error summary", "మెయింటెనెన్స్ రిపోర్ట్", "జార్విస్ ఎర్రర్ సమరీ"),
             STORAGE to setOf("storage status", "storage report", "internal storage status", "స్టోరేజ్ స్టేటస్", "స్టోరేజ్ ఎంత ఉంది"),
             DIAGNOSTICS to setOf("jarvis diagnostics", "device diagnostics", "system diagnostics", "జార్విస్ డయాగ్నస్టిక్స్", "సిస్టమ్ డయాగ్నస్టిక్స్"),
@@ -463,7 +474,9 @@ data class WorkspaceReading(
     val keyboards: Int? = null,
     val gameControllers: Int? = null,
     val keyFilterConfigured: Boolean? = null,
-    val deliveredAbortPresses: Long? = null
+    val deliveredAbortPresses: Long? = null,
+    val enabledInputMethods: Int? = null,
+    val assistantAssociations: Int? = null
 )
 
 data class MaintenanceReading(
@@ -548,6 +561,9 @@ internal object PhoneHealthAdvice {
             label("Secondary displays", "అదనపు డిస్ప్లేలు") + ": " + count(w.secondaryDisplays) + ". " +
             label("Non-virtual alphabetic keyboards", "ఫిజికల్ కీబోర్డులు") + ": " + count(w.keyboards) + ". " +
             label("Non-virtual game controllers", "గేమ్ కంట్రోలర్లు") + ": " + count(w.gameControllers) + ". " +
+            label("Enabled system input methods", "యాక్టివ్ సిస్టమ్ కీబోర్డులు") + ": " + count(w.enabledInputMethods) + ". " +
+            label("JARVIS companion associations", "జార్విస్ కంపానియన్ కనెక్షన్లు") + ": " + count(w.assistantAssociations) + ". " +
+            label("Association count does not verify connectivity. No JARVIS input method is registered.", "కంపానియన్ సంఖ్య కనెక్షన్ నిర్ధారణ కాదు. జార్విస్ కీబోర్డ్ రిజిస్టర్ కాలేదు.") + " " +
             label("Accessibility key filter", "యాక్సెసిబిలిటీ కీ ఫిల్టర్") + ": $key. " +
             label("Delivered volume-down abort presses in this process", "ఈ ప్రాసెస్‌లో అందిన వాల్యూమ్ డౌన్ అబార్ట్ ప్రెస్‌లు") + ": " +
             (w.deliveredAbortPresses?.takeIf { it >= 0L }?.toString() ?: unknown) + ". " +

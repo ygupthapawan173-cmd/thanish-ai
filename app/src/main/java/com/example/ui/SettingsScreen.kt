@@ -698,8 +698,21 @@ private fun CodingNetworkSection() {
 @Composable
 internal fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduViewModel) {
     val s = uiState.settings
+    val context = LocalContext.current
+    var inputNotice by remember { mutableStateOf("") }
     Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("VOICE STUDIO", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold)
+        OutlinedButton(onClick = {
+            if (!backupOwnerVisible(context)) inputNotice = "Open and unlock JARVIS first."
+            else inputNotice = runCatching {
+                val manager = context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                if (manager == null) "Keyboard picker unavailable." else {
+                    manager.showInputMethodPicker()
+                    "System keyboard picker requested; selection not verified."
+                }
+            }.getOrDefault("Keyboard picker unavailable.")
+        }, modifier = Modifier.fillMaxWidth()) { Text("CHOOSE SYSTEM KEYBOARD") }
+        if (inputNotice.isNotBlank()) Text(inputNotice, color = OmegaColors.MutedSlate, fontSize = 11.sp)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             com.example.cognitive.AssistantSelection.entries.forEach { mode ->
                 FilterChip(selected = s.assistantSelection == mode, onClick = { viewModel.updateSettings { it.selectAssistant(mode) } },

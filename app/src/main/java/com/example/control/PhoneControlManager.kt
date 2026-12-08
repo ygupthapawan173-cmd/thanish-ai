@@ -1233,6 +1233,7 @@ class PhoneControlManager(private val context: Context) {
             "nfc" -> Settings.ACTION_NFC_SETTINGS
             "installed apps" -> Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS
             "default apps" -> Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS
+            "keyboard" -> Settings.ACTION_INPUT_METHOD_SETTINGS
             "do not disturb access" -> Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS
             "general" -> Settings.ACTION_SETTINGS
             else -> return "Invalid settings section."
