@@ -101,6 +101,19 @@ class LocalCommandRouter(
         internal data class WorkflowReceipt(val planned: Int, val steps: List<StepReceipt>, val status: String)
         private val receiptLock = Any()
         private val receipts = ArrayDeque<WorkflowReceipt>()
+        // Reject overlapping multi-step plans rather than queueing stale commands.
+        private val sequenceLease = kotlinx.coroutines.sync.Mutex()
+        internal fun workflowReport(history: List<WorkflowReceipt>, te: Boolean): String {
+            val recent = history.takeLast(20)
+            val latest = recent.lastOrNull()
+            val verified = recent.count { it.status == "verified" && it.steps.size == it.planned && it.steps.all { step -> step.verified } }
+            val prefix = if (te) "ఈ ప్రాసెస్‌లో వర్క్‌ఫ్లో రికార్డులు: ${recent.size}; నిర్ధారించినవి: $verified."
+                else "Workflow records in this process: ${recent.size}; fully verified: $verified."
+            if (latest == null) return prefix
+            val steps = latest.steps.joinToString(", ") { step -> "${step.tool}: ${step.status}" }
+            return prefix + if (te) " చివరి వర్క్‌ఫ్లో: ${latest.status}; ${latest.steps.size}/${latest.planned} చర్యల ఫలితాలు. $steps. పూర్తి చేసిన చర్యలు తిరిగి మార్చలేదు."
+                else " Latest workflow: ${latest.status}; ${latest.steps.size}/${latest.planned} step outcomes. $steps. Completed actions were not rolled back."
+        }
         internal fun recentWorkflowReceipts(): List<WorkflowReceipt> = synchronized(receiptLock) { receipts.toList() }
         internal fun recordWorkflowReceipt(receipt: WorkflowReceipt) {
             synchronized(receiptLock) {
@@ -202,6 +215,8 @@ class LocalCommandRouter(
         val sequence = plan.size > 1
         val generation = AgentHudBus.currentAbortGeneration()
         val evidence = mutableListOf<StepReceipt>()
+        if (sequence && !sequenceLease.tryLock())
+            return LocalRouteResult("Another multi-step workflow is active; repeat after it finishes.", "device_control", status = "blocked")
         val stepAllowed: () -> Boolean = {
             allowed() && (!sequence || sequenceAuthorized(generation, AgentHudBus.currentAbortGeneration(), true))
         }
@@ -277,8 +292,12 @@ class LocalCommandRouter(
             status = "failed"
             throw e
         } finally {
-            if (sequence) recordWorkflowReceipt(WorkflowReceipt(plan.size, evidence.toList(),
-                if (verifiedCount == plan.size) "verified" else status))
+            if (sequence) {
+                try {
+                    recordWorkflowReceipt(WorkflowReceipt(plan.size, evidence.toList(),
+                        if (verifiedCount == plan.size) "verified" else status))
+                } finally { sequenceLease.unlock() }
+            }
         }
         return LocalRouteResult(messages.joinToString(" "), executed.firstOrNull().orEmpty(), executed.toList(), verifiedCount == plan.size, if (verifiedCount == plan.size) "verified" else status)
     }

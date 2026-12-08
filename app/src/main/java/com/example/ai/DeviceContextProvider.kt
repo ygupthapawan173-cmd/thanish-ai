@@ -34,6 +34,14 @@ object DeviceContextProvider {
         val query = PhoneHealthQuery.parse(raw) ?: return null
         val te = MasterAiBrain.detectResponseLanguage(raw, configuredLanguage) == "te-IN"
         if (query == PhoneHealthQuery.EMERGENCY_INFO) return PhoneHealthAdvice.emergencyInfo(te)
+        if (query == PhoneHealthQuery.WORKFLOW) {
+            if (!privateReadAllowed || !maintenanceReadAllowed(context))
+                return if (te) "వర్క్‌ఫ్లో రిపోర్ట్ కోసం ఫోన్ అన్‌లాక్ చేసి JARVIS తెరవండి."
+                else "Unlock and open JARVIS for the workflow report."
+            val report = LocalCommandRouter.workflowReport(LocalCommandRouter.recentWorkflowReceipts(), te)
+            return if (maintenanceReadAllowed(context)) report
+                else if (te) "వర్క్‌ఫ్లో రిపోర్ట్ అందుబాటులో లేదు." else "Workflow report unavailable."
+        }
         if (query == PhoneHealthQuery.NETWORK_ADMIN) {
             if (!privateReadAllowed || !maintenanceReadAllowed(context))
                 return if (te) "నెట్‌వర్క్ రిపోర్ట్ కోసం ఫోన్ అన్‌లాక్ చేసి JARVIS తెరవండి."
@@ -395,10 +403,11 @@ object DeviceContextProvider {
 
 /** Exact read-only commands, never a trigger for phone actions or persistent tracking. */
 internal enum class PhoneHealthQuery {
-    HEALTH, HEAT, NETWORK, BATTERY_SAVING, USAGE, PROCESS_USAGE, PRIORITY_NOTIFICATIONS, CHARGING, EMERGENCY_INFO, HARDWARE, STORAGE, DIAGNOSTICS, MAINTENANCE, WORKSPACE, NETWORK_ADMIN;
+    HEALTH, HEAT, NETWORK, BATTERY_SAVING, USAGE, PROCESS_USAGE, PRIORITY_NOTIFICATIONS, CHARGING, EMERGENCY_INFO, HARDWARE, STORAGE, DIAGNOSTICS, MAINTENANCE, WORKSPACE, NETWORK_ADMIN, WORKFLOW;
 
     companion object {
         private val phrases = mapOf(
+            WORKFLOW to setOf("workflow report", "execution receipts", "workflow execution history", "వర్క్‌ఫ్లో రిపోర్ట్"),
             NETWORK_ADMIN to setOf("network administration report", "network diagnostics", "jarvis network usage", "private dns status", "vpn status", "captive portal status", "network route status", "dns server count", "నెట్‌వర్క్ డయాగ్నస్టిక్స్", "జార్విస్ డేటా యూసేజ్"),
             WORKSPACE to setOf("workspace status", "display workspace status", "hardware shortcut status", "keyboard readiness", "companion association status", "వర్క్‌స్పేస్ స్టేటస్", "హార్డ్‌వేర్ షార్ట్‌కట్ స్టేటస్"),
             MAINTENANCE to setOf("maintenance report", "jarvis maintenance report", "jarvis error summary", "మెయింటెనెన్స్ రిపోర్ట్", "జార్విస్ ఎర్రర్ సమరీ"),
@@ -629,6 +638,7 @@ internal object PhoneHealthAdvice {
             else -> label("Android reports a validated network; speed is not measured.", "Android validated network చూపిస్తోంది; speed కొలవలేదు.")
         }
         return when (query) {
+            PhoneHealthQuery.WORKFLOW -> if (te) "వర్క్‌ఫ్లో రిపోర్ట్ అందుబాటులో లేదు." else "Workflow report unavailable."
             PhoneHealthQuery.NETWORK_ADMIN -> networkAdminReport(NetworkAdminReading(), te)
             PhoneHealthQuery.WORKSPACE -> workspaceReport(WorkspaceReading(), te)
             PhoneHealthQuery.MAINTENANCE -> maintenanceReport(MaintenanceReading(), te)

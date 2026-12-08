@@ -867,6 +867,11 @@ private fun PrivacySecuritySection(uiState: PanduUiState, viewModel: PanduViewMo
                 status = "Stop requested for active assistant actions; completed actions are not undone."
             }
         }, modifier = Modifier.fillMaxWidth()) { Text("STOP ACTIVE ASSISTANT ACTIONS") }
+        OutlinedButton(onClick = {
+            status = if (backupOwnerVisible(context))
+                com.example.ai.LocalCommandRouter.workflowReport(com.example.ai.LocalCommandRouter.recentWorkflowReceipts(), false)
+            else "Open and unlock JARVIS to view workflow outcomes."
+        }, modifier = Modifier.fillMaxWidth()) { Text("RECENT WORKFLOW OUTCOMES") }
         Button(enabled = !busy, onClick = {
             busy = true
             viewModel.clearSessionContext()

@@ -18,6 +18,22 @@ class JarvisEndToEndDeviceVerificationTest {
         assertFalse(com.example.ui.components.useNativeLiquidShader(36, true, false, true))
     }
 
+    @Test fun workflowReportSeparatesVerifiedAndPartialOutcomes() {
+        val complete = LocalCommandRouter.Companion.WorkflowReceipt(2,
+            listOf(LocalCommandRouter.Companion.StepReceipt("toggle_flashlight", "verified", true),
+                LocalCommandRouter.Companion.StepReceipt("set_media_volume", "verified", true)), "verified")
+        val partial = LocalCommandRouter.Companion.WorkflowReceipt(3,
+            listOf(LocalCommandRouter.Companion.StepReceipt("set_screen_timeout", "verified", true)), "cancelled")
+        val report = LocalCommandRouter.workflowReport(listOf(complete, partial), false)
+        assertTrue(report.contains("fully verified: 1"))
+        assertTrue(report.contains("Latest workflow: cancelled; 1/3 step outcomes"))
+        assertTrue(report.contains("not rolled back"))
+        assertTrue(LocalCommandRouter.workflowReport(emptyList(), false).contains("records in this process: 0"))
+        assertEquals(PhoneHealthQuery.WORKFLOW, PhoneHealthQuery.parse("workflow report"))
+        assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("execution receipts"))
+        assertNull(PhoneHealthQuery.parse("workflow report and call Ravi"))
+    }
+
     @Test fun sectionEightWorkflowCancellationFenceAndBoundedReceipts() {
         assertTrue(LocalCommandRouter.sequenceAuthorized(10L, 10L, true))
         assertFalse(LocalCommandRouter.sequenceAuthorized(10L, 11L, true))
