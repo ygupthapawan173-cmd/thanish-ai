@@ -207,7 +207,8 @@ object SmartAiTaskRouter {
                 it.tool in setOf("open_app", "open_app_instance", "youtube_play", "youtube_search",
                     "browser_search", "set_alarm", "set_timer", "open_system_settings", "open_app_info", "get_app_version",
                     "navigate_device", "scroll_screen", "press_key",
-                    "get_app_package", "get_app_permissions", "get_app_install_details", "get_app_signing_certificate", "get_app_splits") }
+                    "get_app_package", "get_app_permissions", "get_app_install_details", "get_app_signing_certificate", "get_app_splits",
+                    "get_app_components", "app_management", "open_app_deep_link") }
         } == true
 
     /** Restrict speculative/streamed voice requests to ordinary questions, not phone actions. */

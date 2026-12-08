@@ -368,6 +368,9 @@ class DeviceActionExecutor(
                 "get_app_install_details" -> phoneControl.inspectAppMetadata(args.optString("app_name"), "install")
                 "get_app_signing_certificate" -> phoneControl.inspectAppMetadata(args.optString("app_name"), "certificate")
                 "get_app_splits" -> phoneControl.inspectAppMetadata(args.optString("app_name"), "splits")
+                "get_app_components" -> phoneControl.inspectAppMetadata(args.optString("app_name"), "components")
+                "app_management" -> phoneControl.openAppManagement(args.optString("app_name"), args.optString("operation"))
+                "open_app_deep_link" -> phoneControl.openAppDeepLink(args.optString("app_name"), args.optString("url"))
                 "youtube_subscribe" -> PanduAccessibilityService.instance?.youtubeSubscribe()
                     ?: "Accessibility Automation Service is OFF."
                 "youtube_first_result" -> PanduAccessibilityService.instance?.youtubeFirstResult()

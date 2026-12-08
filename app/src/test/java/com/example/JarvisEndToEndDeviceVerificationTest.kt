@@ -342,6 +342,32 @@ class JarvisEndToEndDeviceVerificationTest {
         assertEquals("verified", AgentExecutionPolicy.resultStatus("get_app_splits", "Installed app split metadata verified: YouTube; base APK plus 2 splits."))
     }
 
+    @Test fun sectionThreeAppManagementAndComponents() {
+        for (operation in listOf("force stop", "clear cache for", "update app", "uninstall app", "freeze app", "unfreeze app", "suspend app", "resume app")) {
+            val command = "$operation youtube"
+            action(command, "app_management", DirectDeviceCommand.AppManagement("youtube", operation))
+            assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute(command))
+            assertNull(DirectDeviceCommand.lockedHardwareAction(command))
+            val args = LocalCommandRouter.arguments(requireNotNull(DirectDeviceCommand.parse(command)))
+            assertEquals(operation, args.getString("operation"))
+            assertEquals("youtube", args.getString("app_name"))
+        }
+        action("installed app components of youtube", "get_app_components", "youtube")
+        assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("installed app components of youtube"))
+        assertNull(DirectDeviceCommand.lockedHardwareAction("installed app components of youtube"))
+        assertNull(DirectDeviceCommand.parsePlan("do not uninstall app youtube"))
+        assertNull(DirectDeviceCommand.parsePlan("force stop youtube and delete files"))
+        val url = "https://www.youtube.com/watch?v=AbCdEfGh123"
+        action("open app link in youtube: $url", "open_app_deep_link", DirectDeviceCommand.AppDeepLink("youtube", url))
+        assertNull(DirectDeviceCommand.supportedAppLink("intent://example.com"))
+        assertNull(DirectDeviceCommand.supportedAppLink("https://user@example.com"))
+        assertNull(DirectDeviceCommand.supportedAppLink("https://127.0.0.1"))
+        assertNull(DirectDeviceCommand.lockedHardwareAction("open app link in youtube: $url"))
+        assertEquals("blocked", AgentExecutionPolicy.resultStatus("app_management", "App management unsupported: freeze app requires authorized system or device-owner capabilities. No changes made."))
+        assertEquals("dispatched_unverified", AgentExecutionPolicy.resultStatus("app_management", "App management page requested for YouTube; use Android settings for uninstall app. No changes made by JARVIS."))
+        assertEquals("verified", AgentExecutionPolicy.resultStatus("get_app_components", "Installed app component metadata verified: YouTube; activities 1."))
+    }
+
     @Test fun installedAppMetadataRequiresExactExplicitRequests() {
         action("installed app package of youtube", "get_app_package", "youtube")
         action("installed app permissions of whatsapp", "get_app_permissions", "whatsapp")

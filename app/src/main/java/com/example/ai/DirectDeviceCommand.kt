@@ -230,11 +230,13 @@ internal object DirectDeviceCommand {
     }
     val explicitCommunicationTools = setOf("dial_contact", "send_sms", "whatsapp_draft", "whatsapp_call")
     val sensitiveTools = explicitCommunicationTools + setOf("whatsapp_delete", "reply_notification", "run_routine")
-    val foregroundScreenTools = setOf("click_ui_element", "type_text", "task_completed", "youtube_accessibility_action")
+    val foregroundScreenTools = setOf("click_ui_element", "type_text", "task_completed", "youtube_accessibility_action", "app_management", "open_app_deep_link", "get_app_components")
     val explicitAllowedTools = ordinaryTools + sensitiveTools + foregroundScreenTools
     data class Sms(val target: String, val message: String)
     data class Alarm(val hour24: Int, val minute: Int, val tomorrow: Boolean = false)
     data class AppInstance(val label: String, val number: Int)
+    data class AppManagement(val label: String, val operation: String)
+    data class AppDeepLink(val label: String, val url: String)
     data class DeleteMessage(val target: String, val everyone: Boolean)
     data class Draft(val target: String, val message: String, val typingOnly: Boolean = false, val explicitSend: Boolean = false)
     data class NotificationReply(val sender: String, val message: String)
@@ -544,6 +546,17 @@ internal object DirectDeviceCommand {
         }
         return null
     }
+    internal fun supportedAppLink(raw: String): String? {
+        if (raw.length !in 9..300 || !raw.startsWith("https://", true) || raw.any { it.isWhitespace() || it.isISOControl() }) return null
+        return runCatching {
+            val uri = java.net.URI(raw)
+            val host = uri.host ?: return null
+            if (!uri.scheme.equals("https", true) || uri.userInfo != null || uri.port !in setOf(-1, 443) ||
+                !host.contains('.') || host.all { it.isDigit() || it == '.' } ||
+                host.endsWith(".local", true)) null else uri.toASCIIString()
+        }.getOrNull()
+    }
+
     private fun publicWebsite(raw: String): String? {
         val value = raw.trim().trimEnd(',', ';', '.', '!')
         val alias = when(value.lowercase(java.util.Locale.ROOT)) {
@@ -667,6 +680,21 @@ internal object DirectDeviceCommand {
         }
         // Inspect only an explicitly named installed application. No fuzzy match or mutation.
         val appInfoTarget = """([\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} ._-]{0,79})"""
+        val management = Regex("^(force stop|clear cache for|update app|uninstall app|freeze app|unfreeze app|suspend app|resume app) $appInfoTarget$").matchEntire(core)
+        if (management != null) {
+            val target = management.groupValues[2].trim()
+            if (Regex("""\b(and|then|or|not|after|before|if|delete|send|pay)\b""").containsMatchIn(target) ||
+                listOf("తర్వాత", "తరువాత", "మరియు").any { it in target }) return null
+            return Action("app_management", AppManagement(SmartActionPolicy.canonicalAppLabel(target), management.groupValues[1]))
+        }
+        val deepLink = Regex("^open app link in $appInfoTarget: (https://[^\\s]+)$", RegexOption.IGNORE_CASE).matchEntire(original)
+        if (deepLink != null) {
+            val target = deepLink.groupValues[1].trim()
+            if (Regex("""\b(and|then|or|not|after|before|if|delete|send|pay)\b""", RegexOption.IGNORE_CASE).containsMatchIn(target)) return null
+            val url = supportedAppLink(deepLink.groupValues[2]) ?: return null
+            return Action("open_app_deep_link", AppDeepLink(SmartActionPolicy.canonicalAppLabel(target), url))
+        }
+        val components = Regex("^installed app components of $appInfoTarget$").matchEntire(core)
         val info = Regex("^open app info for $appInfoTarget$").matchEntire(core)
             ?: Regex("^$appInfoTarget యాప్ ఇన్ఫో ఓపెన్ చేయి$").matchEntire(core)
         val version = Regex("^installed app version of $appInfoTarget$").matchEntire(core)
@@ -679,7 +707,7 @@ internal object DirectDeviceCommand {
             ?: Regex("^$appInfoTarget యాప్ వివరాలు చెప్పు$").matchEntire(core)
         val certificate = Regex("^installed app signing certificate of $appInfoTarget$").matchEntire(core)
         val splits = Regex("^installed app splits of $appInfoTarget$").matchEntire(core)
-        val inspection = info ?: version ?: packageName ?: permissions ?: installation ?: certificate ?: splits
+        val inspection = info ?: version ?: packageName ?: permissions ?: installation ?: certificate ?: splits ?: components
         if (inspection != null) {
             val target = inspection.groupValues[1].trim()
             if (Regex("""\b(and|then|or|not|after|before|if|delete|send|pay)\b""").containsMatchIn(target) ||
@@ -691,6 +719,7 @@ internal object DirectDeviceCommand {
                 permissions != null -> "get_app_permissions"
                 certificate != null -> "get_app_signing_certificate"
                 splits != null -> "get_app_splits"
+                components != null -> "get_app_components"
                 else -> "get_app_install_details"
             }
             return Action(tool, SmartActionPolicy.canonicalAppLabel(target))

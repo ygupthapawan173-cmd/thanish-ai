@@ -304,9 +304,57 @@ class PhoneControlManager(private val context: Context) {
         }
     }
 
+    /** User-visible app administration; never alter another package silently. */
+    internal suspend fun openAppManagement(appName: String, operation: String): String = withContext(Dispatchers.Main) {
+        if (appName.length !in 1..80 || operation !in setOf("force stop", "clear cache for", "update app", "uninstall app", "freeze app", "unfreeze app", "suspend app", "resume app"))
+            return@withContext "Invalid app management request."
+        fun ownerVisible(): Boolean = AgentHudBus.isAppInForeground.value &&
+            context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked == false
+        if (!ownerVisible()) return@withContext "Device locked or JARVIS hidden; app management blocked."
+        val matches = SmartActionPolicy.exactAppMatches(appName, getInstalledLauncherApps())
+        if (matches.isEmpty()) return@withContext "No installed app matched the exact name."
+        if (matches.size != 1) return@withContext "Multiple apps matched; specify one app."
+        val app = matches.single()
+        val label = app.label.filterNot { it.isISOControl() }.take(80)
+        if (operation in setOf("freeze app", "unfreeze app", "suspend app", "resume app"))
+            return@withContext "App management unsupported: $operation requires authorized system or device-owner capabilities. No changes made."
+        kotlin.coroutines.coroutineContext.ensureActive()
+        if (!ownerVisible()) return@withContext "Device locked or JARVIS hidden; app management blocked."
+        if (operation == "update app") {
+            val market = Uri.Builder().scheme("market").authority("details").appendQueryParameter("id", app.packageId).build()
+            val intent = Intent(Intent.ACTION_VIEW, market).setPackage("com.android.vending")
+            return@withContext if (startNative(intent)) "App update page requested for $label; availability and installation not verified."
+                else "Could not open the app update page."
+        }
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", app.packageId, null))
+        if (startNative(intent)) "App management page requested for $label; use Android settings for $operation. No changes made by JARVIS."
+        else "Could not open the app management page."
+    }
+
+    /** Only a user-supplied HTTPS link and an exact installed app, no browser fallback. */
+    internal suspend fun openAppDeepLink(appName: String, url: String): String = withContext(Dispatchers.Main) {
+        val safeUrl = com.example.ai.DirectDeviceCommand.supportedAppLink(url)
+            ?: return@withContext "Invalid app link."
+        fun ownerVisible(): Boolean = AgentHudBus.isAppInForeground.value &&
+            context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked == false
+        if (!ownerVisible()) return@withContext "Device locked or JARVIS hidden; app link blocked."
+        if (appName.length !in 1..80) return@withContext "Invalid app name."
+        val matches = SmartActionPolicy.exactAppMatches(appName, getInstalledLauncherApps())
+        if (matches.isEmpty()) return@withContext "No installed app matched the exact name."
+        if (matches.size != 1) return@withContext "Multiple apps matched; specify one app."
+        val app = matches.single()
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(app.packageId)
+        kotlin.coroutines.coroutineContext.ensureActive()
+        if (!ownerVisible()) return@withContext "Device locked or JARVIS hidden; app link blocked."
+        if (intent.resolveActivity(context.packageManager)?.packageName != app.packageId)
+            return@withContext "Could not resolve link in the selected app."
+        if (startNative(intent)) "App link requested for ${app.label.filterNot { it.isISOControl() }.take(80)}; destination not verified."
+        else "Could not open the app link."
+    }
+
     /** On-demand package metadata, never private data or permission mutations. */
     internal suspend fun inspectAppMetadata(appName: String, kind: String): String = withContext(Dispatchers.IO) {
-        if (appName.length !in 1..80 || kind !in setOf("package", "permissions", "install", "certificate", "splits"))
+        if (appName.length !in 1..80 || kind !in setOf("package", "permissions", "install", "certificate", "splits", "components"))
             return@withContext "Invalid app inspection request."
         fun ownerVisible(): Boolean = AgentHudBus.isAppInForeground.value &&
             runCatching { context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked == false }.getOrDefault(false)
@@ -335,6 +383,12 @@ class PhoneControlManager(private val context: Context) {
                         }
                         "Installed app permission flags verified: $label; $granted of ${names.size} declared permissions granted. AppOps and effective access not measured."
                     }
+                }
+                "components" -> {
+                    val flags = PackageManager.GET_ACTIVITIES or PackageManager.GET_SERVICES or
+                        PackageManager.GET_RECEIVERS or PackageManager.GET_PROVIDERS
+                    val info = pm.getPackageInfo(app.packageId, flags)
+                    "Installed app component metadata verified: $label; activities ${info.activities?.size ?: 0}; services ${info.services?.size ?: 0}; receivers ${info.receivers?.size ?: 0}; providers ${info.providers?.size ?: 0}. Manifest metadata only; running components not inspected."
                 }
                 "certificate" -> {
                     @Suppress("DEPRECATION")

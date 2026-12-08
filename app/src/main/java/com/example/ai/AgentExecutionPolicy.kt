@@ -108,6 +108,13 @@ object AgentExecutionPolicy {
             "get_app_install_details" -> if (m.startsWith("installed app details verified: ")) "verified" else "unverified"
             "get_app_signing_certificate" -> if (m.startsWith("installed app signing certificate fingerprints verified: ")) "verified" else "unverified"
             "get_app_splits" -> if (m.startsWith("installed app split metadata verified: ")) "verified" else "unverified"
+            "get_app_components" -> if (m.startsWith("installed app component metadata verified: ")) "verified" else "unverified"
+            "app_management" -> when {
+                m.startsWith("app management unsupported: ") -> "blocked"
+                m.startsWith("app management page requested for ") || m.startsWith("app update page requested for ") -> "dispatched_unverified"
+                else -> "unverified"
+            }
+            "open_app_deep_link" -> if (m.startsWith("app link requested for ")) "dispatched_unverified" else "unverified"
             "open_app_info" -> if (m.startsWith("app info requested for ")) "dispatched_unverified" else "unverified"
             "youtube_subscribe" -> if (m.startsWith("already subscribed")) "verified" else "dispatched_unverified"
             "youtube_play" -> if (m == "youtube requested video playback verified.") "verified" else "dispatched_unverified"

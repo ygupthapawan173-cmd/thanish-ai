@@ -142,7 +142,13 @@ class LocalCommandRouter(
                     put("target", it.target); put("message", it.message)
                 }
                 "open_app", "open_app_info", "get_app_version", "get_app_package",
-                "get_app_permissions", "get_app_install_details", "get_app_signing_certificate", "get_app_splits" -> put("app_name", action.argument as String)
+                "get_app_permissions", "get_app_install_details", "get_app_signing_certificate", "get_app_splits", "get_app_components" -> put("app_name", action.argument as String)
+                "app_management" -> (action.argument as DirectDeviceCommand.AppManagement).let {
+                    put("app_name", it.label); put("operation", it.operation)
+                }
+                "open_app_deep_link" -> (action.argument as DirectDeviceCommand.AppDeepLink).let {
+                    put("app_name", it.label); put("url", it.url)
+                }
                 "open_app_instance" -> (action.argument as DirectDeviceCommand.AppInstance).let {
                     put("app_name",it.label); put("app_number",it.number)
                 }
