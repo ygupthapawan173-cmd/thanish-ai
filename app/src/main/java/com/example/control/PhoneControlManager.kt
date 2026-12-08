@@ -1264,6 +1264,20 @@ class PhoneControlManager(private val context: Context) {
             "installed apps" -> Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS
             "default apps" -> Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS
             "keyboard" -> Settings.ACTION_INPUT_METHOD_SETTINGS
+            "date and time" -> Settings.ACTION_DATE_SETTINGS
+            "language" -> Settings.ACTION_LOCALE_SETTINGS
+            "storage" -> Settings.ACTION_INTERNAL_STORAGE_SETTINGS
+            "security" -> Settings.ACTION_SECURITY_SETTINGS
+            "privacy" -> Settings.ACTION_PRIVACY_SETTINGS
+            "location" -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
+            "notification access" -> Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS
+            "usage access" -> Settings.ACTION_USAGE_ACCESS_SETTINGS
+            "modify system" -> Settings.ACTION_MANAGE_WRITE_SETTINGS
+            "printing" -> Settings.ACTION_PRINT_SETTINGS
+            "cast" -> Settings.ACTION_CAST_SETTINGS
+            "sync" -> Settings.ACTION_SYNC_SETTINGS
+            "captions" -> Settings.ACTION_CAPTIONING_SETTINGS
+            "night display" -> Settings.ACTION_NIGHT_DISPLAY_SETTINGS
             "do not disturb access" -> Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS
             "general" -> Settings.ACTION_SETTINGS
             else -> return "Invalid settings section."

@@ -394,7 +394,7 @@ internal object DirectDeviceCommand {
         if (q in setOf("scroll up","scroll down","scroll left","scroll right")) return Action("scroll_screen",q.substringAfter("scroll "))
         // Restricted network and power controls use Android's owner-visible settings.
         // Opening a settings page does not imply the setting itself was changed.
-        val section = Regex("^(?:open|launch) (wifi|wi-fi|internet|bluetooth|display|brightness|sound|volume|battery|accessibility|general|airplane mode|vpn|mobile network|data usage|battery saver|nfc|installed apps|default apps|keyboard) settings$").matchEntire(q)
+        val section = Regex("^(?:open|launch) (wifi|wi-fi|internet|bluetooth|display|brightness|sound|volume|battery|accessibility|general|airplane mode|vpn|mobile network|data usage|battery saver|nfc|installed apps|default apps|keyboard|date and time|language|storage|security|privacy|location|notification access|usage access|modify system|printing|cast|sync|captions|night display) settings$").matchEntire(q)
         if (section != null) return Action("open_system_settings",section.groupValues[1])
         val extraSettings = mapOf(
             "ఎయిర్‌ప్లేన్ మోడ్ సెట్టింగ్స్ ఓపెన్ చేయి" to "airplane mode",

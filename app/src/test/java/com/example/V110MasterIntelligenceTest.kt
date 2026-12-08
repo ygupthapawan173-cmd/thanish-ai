@@ -805,6 +805,26 @@ class V110MasterIntelligenceTest {
         assertTrue(report.contains("No settings changed"))
     }
 
+    @Test fun selectedDocumentWorkspacePolicyIsBounded() {
+        val p = com.example.ui.SelectedDocumentPolicy
+        assertEquals("report.pdf", p.safeName("report.pdf"))
+        assertNull(p.safeName("../secret"))
+        assertNull(p.safeName("bad\\name"))
+        assertNull(p.safeName("x".repeat(101)))
+        val rows = listOf(
+            com.example.ui.SelectedDocumentPolicy.Entry("report.pdf", 2048L, false),
+            com.example.ui.SelectedDocumentPolicy.Entry("REPORT.PDF", 2048L, false),
+            com.example.ui.SelectedDocumentPolicy.Entry("large.zip", 2097152L, false),
+            com.example.ui.SelectedDocumentPolicy.Entry("folder", null, true))
+        assertEquals(2, p.matches(rows, "", false, true).size)
+        assertEquals("large.zip", p.matches(rows, "", true, false).single().name)
+        assertEquals(2, p.matches(rows, "report", false, false).size)
+        assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", p.hash("abc".toByteArray()))
+        assertNotNull(p.parseRestore("""{"schema":1,"renderQuality":"ADAPTIVE","intelligenceMode":"SMART"}"""))
+        assertNull(p.parseRestore("""{"schema":1,"renderQuality":"ADAPTIVE","intelligenceMode":"SMART","token":"secret"}"""))
+        assertNull(p.parseRestore("""{"schema":1,"renderQuality":"UNKNOWN","intelligenceMode":"SMART"}"""))
+    }
+
     @Test fun selectedFileMetadataIsBoundedAndDoesNotClaimContentInspection() {
         val summary = com.example.ui.selectedFileSummary("report.pdf", 2048L, "application/pdf")
         assertTrue(summary.contains("2048 bytes"))

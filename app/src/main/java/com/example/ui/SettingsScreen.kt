@@ -61,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.example.ai.CodingProviderCatalog
@@ -1200,6 +1201,295 @@ private fun ExportConfigSection(uiState: PanduUiState, viewModel: PanduViewModel
                 .onFailure { note = "File picker unavailable" }
         }, enabled = !exportingExpenses && !fileBusy, modifier = Modifier.fillMaxWidth()) { Text(if (exportingExpenses) "EXPORTING…" else "EXPORT EXPENSES CSV") }
         if (note.isNotBlank()) Text(note, color = OmegaColors.MutedSlate, fontSize = 12.sp)
+    }
+    SelectedDocumentWorkspace(viewModel)
+}
+
+/** No broad storage permission, persistent URI grants, recursive scans or silent deletion. */
+internal object SelectedDocumentPolicy {
+    const val FILE_LIMIT = 4 * 1024 * 1024
+    const val ARCHIVE_LIMIT = 16 * 1024 * 1024
+    const val FOLDER_LIMIT = 200
+    internal data class Entry(val name: String, val size: Long?, val directory: Boolean)
+    internal fun safeName(raw: String): String? = raw.trim().takeIf {
+        it.length in 1..100 && it != "." && it != ".." &&
+            it.none { c -> c.isISOControl() || c in "/\\:" || c in '\u202A'..'\u202E' || c in '\u2066'..'\u2069' }
+    }
+    internal fun matches(entries: List<Entry>, query: String, largeOnly: Boolean, duplicateOnly: Boolean): List<Entry> {
+        val duplicates = entries.filter { !it.directory && it.size != null }
+            .groupingBy { it.name.lowercase(java.util.Locale.ROOT) to it.size }.eachCount()
+        return entries.filter {
+            it.name.contains(query.trim().take(100), ignoreCase = true) &&
+                (!largeOnly || (!it.directory && (it.size ?: -1L) >= 1024L * 1024)) &&
+                (!duplicateOnly || (!it.directory && it.size != null &&
+                    (duplicates[it.name.lowercase(java.util.Locale.ROOT) to it.size] ?: 0) > 1))
+        }
+    }
+    internal fun hash(bytes: ByteArray): String = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(bytes).joinToString("") { "%02x".format(java.util.Locale.ROOT, it.toInt() and 255) }
+
+    // Restore only non-secret, non-voice policy fields. Never import credentials or relax paid-model policy.
+    internal data class Restore(val quality: com.example.data.RenderQuality, val mode: com.example.data.IntelligenceMode)
+    internal fun parseRestore(raw: String): Restore? = runCatching {
+        if (raw.toByteArray(Charsets.UTF_8).size > 8192) return null
+        val json = org.json.JSONObject(raw)
+        val allowed = setOf("schema", "language", "renderQuality", "intelligenceMode",
+            "freeModelPriority", "autoSpeak", "voicePlaybackSpeed", "offlineVoicePreferred", "webSearchGrounding")
+        if (json.optInt("schema", -1) != 1 || json.keys().asSequence().any { it !in allowed }) return null
+        val quality = com.example.data.RenderQuality.entries.firstOrNull { it.name == json.optString("renderQuality") }
+            ?: return null
+        val mode = com.example.data.IntelligenceMode.entries.firstOrNull { it.name == json.optString("intelligenceMode") }
+            ?: return null
+        Restore(quality, mode)
+    }.getOrNull()
+}
+
+private suspend fun awaitDocumentOwner(context: android.content.Context): Boolean {
+    repeat(20) {
+        if (backupOwnerVisible(context)) return true
+        if (context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked != false) return false
+        delay(50)
+    }
+    return backupOwnerVisible(context)
+}
+
+private suspend fun readSelectedDocument(context: android.content.Context, uri: android.net.Uri, limit: Int): ByteArray {
+    require(uri.scheme == "content" && backupOwnerVisible(context))
+    return requireNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+        val output = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+            kotlin.coroutines.coroutineContext.ensureActive()
+            check(backupOwnerVisible(context))
+            val n = input.read(buffer)
+            if (n < 0) break
+            if (n == 0) continue
+            require(n <= limit - output.size()) { "Document exceeds local size limit" }
+            output.write(buffer, 0, n)
+        }
+        output.toByteArray()
+    }
+}
+
+private suspend fun writeSelectedDocument(context: android.content.Context, uri: android.net.Uri, bytes: ByteArray) {
+    require(uri.scheme == "content" && backupOwnerVisible(context))
+    requireNotNull(context.contentResolver.openOutputStream(uri, "w")).use { output ->
+        var offset = 0
+        while (offset < bytes.size) {
+            kotlin.coroutines.coroutineContext.ensureActive()
+            check(backupOwnerVisible(context))
+            val count = minOf(8192, bytes.size - offset)
+            output.write(bytes, offset, count)
+            offset += count
+        }
+        output.flush()
+    }
+}
+
+/** All file changes are explicit UI actions on Android document-picker selections. */
+@Composable
+private fun SelectedDocumentWorkspace(viewModel: PanduViewModel) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("") }
+    var selected by remember { mutableStateOf<android.net.Uri?>(null) }
+    var selectedName by remember { mutableStateOf("selected-file") }
+    var rename by remember { mutableStateOf("") }
+    var noteText by remember { mutableStateOf("") }
+    var entries by remember { mutableStateOf<List<SelectedDocumentPolicy.Entry>>(emptyList()) }
+    var scanned by remember { mutableStateOf(false) }
+    var truncated by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var large by remember { mutableStateOf(false) }
+    var duplicates by remember { mutableStateOf(false) }
+    var archiveSources by remember { mutableStateOf<List<android.net.Uri>>(emptyList()) }
+    var restore by remember { mutableStateOf<SelectedDocumentPolicy.Restore?>(null) }
+    fun task(block: suspend () -> String) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                status = if (awaitDocumentOwner(context)) block() else "Unlock and open JARVIS to continue."
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { status = "Document operation not confirmed. Check provider access and size limits." }
+            finally { busy = false }
+        }
+    }
+    fun nameOf(uri: android.net.Uri): String =
+        context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { c -> if (c.moveToFirst() && !c.isNull(0)) SelectedDocumentPolicy.safeName(c.getString(0)) else null }
+            ?: "selected-file"
+    val choose = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        selected = null
+        if (uri != null && uri.scheme == "content") task {
+            val name = withContext(Dispatchers.IO) { nameOf(uri) }
+            check(backupOwnerVisible(context))
+            selected = uri
+            selectedName = name
+            rename = name
+            "Selected: $name"
+        }
+    }
+    val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) task {
+            val result = withContext(Dispatchers.IO) {
+                require(uri.scheme == "content")
+                val child = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(uri,
+                    android.provider.DocumentsContract.getTreeDocumentId(uri))
+                val cols = arrayOf(android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    android.provider.DocumentsContract.Document.COLUMN_SIZE,
+                    android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE)
+                val list = mutableListOf<SelectedDocumentPolicy.Entry>()
+                var more = false
+                requireNotNull(context.contentResolver.query(child, cols, null, null, null)).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        kotlin.coroutines.coroutineContext.ensureActive()
+                        check(backupOwnerVisible(context))
+                        if (list.size >= SelectedDocumentPolicy.FOLDER_LIMIT) { more = true; break }
+                        val name = if (cursor.isNull(0)) "Unknown" else
+                            SelectedDocumentPolicy.safeName(cursor.getString(0)) ?: "Unknown"
+                        val size = if (cursor.isNull(1)) null else cursor.getLong(1).takeIf { it >= 0 }
+                        val dir = cursor.getString(2) == android.provider.DocumentsContract.Document.MIME_TYPE_DIR
+                        list.add(SelectedDocumentPolicy.Entry(name, size, dir))
+                    }
+                }
+                list.toList() to more
+            }
+            check(backupOwnerVisible(context))
+            entries = result.first
+            truncated = result.second
+            scanned = true
+            "Selected folder indexed; immediate children only."
+        }
+    }
+    val copy = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { target ->
+        val source = selected
+        if (source != null && target != null) task {
+            require(source != target)
+            withContext(Dispatchers.IO) {
+                val data = readSelectedDocument(context, source, SelectedDocumentPolicy.FILE_LIMIT)
+                writeSelectedDocument(context, target, data)
+            }
+            "Copy written to chosen destination; original unchanged. Readback not verified."
+        }
+    }
+    val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { target ->
+        if (target != null) task {
+            val bytes = noteText.toByteArray(Charsets.UTF_8)
+            require(bytes.size <= 8192)
+            withContext(Dispatchers.IO) { writeSelectedDocument(context, target, bytes) }
+            noteText = ""
+            "Text document written; readback not verified."
+        }
+    }
+    val chooseArchive = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        archiveSources = if (uris.size in 1..8 && uris.all { it.scheme == "content" }) uris.distinct() else emptyList()
+        status = if (archiveSources.isEmpty()) "Choose one to eight documents." else "${archiveSources.size} documents selected for ZIP."
+    }
+    val saveArchive = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { target ->
+        val sources = archiveSources
+        archiveSources = emptyList()
+        if (target != null && sources.isNotEmpty()) task {
+            require(target !in sources)
+            withContext(Dispatchers.IO) {
+                val buffer = java.io.ByteArrayOutputStream()
+                var total = 0
+                java.util.zip.ZipOutputStream(buffer).use { zip ->
+                    sources.forEachIndexed { index, source ->
+                        val data = readSelectedDocument(context, source,
+                            minOf(SelectedDocumentPolicy.FILE_LIMIT, SelectedDocumentPolicy.ARCHIVE_LIMIT - total))
+                        total += data.size
+                        zip.putNextEntry(java.util.zip.ZipEntry("${index + 1}-${nameOf(source)}"))
+                        zip.write(data)
+                        zip.closeEntry()
+                    }
+                }
+                require(buffer.size() <= SelectedDocumentPolicy.ARCHIVE_LIMIT + 65536)
+                writeSelectedDocument(context, target, buffer.toByteArray())
+            }
+            "ZIP backup written for ${sources.size} selected documents; readback not verified."
+        }
+    }
+    val importConfig = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        restore = null
+        if (uri != null) task {
+            val parsed = withContext(Dispatchers.IO) {
+                SelectedDocumentPolicy.parseRestore(readSelectedDocument(context, uri, 8192).toString(Charsets.UTF_8))
+            }
+            check(backupOwnerVisible(context))
+            restore = parsed
+            if (parsed == null) "Invalid or unsupported configuration." else
+                "Preview: rendering ${parsed.quality.label}, intelligence ${parsed.mode.name}. Voice and security settings unchanged."
+        }
+    }
+    Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("LOCAL DOCUMENT WORKSPACE", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold)
+        Text("Android-selected documents only. Copies and hashes up to 4 MiB each; ZIP input up to 16 MiB. No silent deletion.", fontSize = 11.sp, color = OmegaColors.MutedSlate)
+        OutlinedButton(enabled = !busy, onClick = { choose.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) { Text("SELECT DOCUMENT") }
+        if (selected != null) {
+            Text(selectedName, fontSize = 12.sp, color = OmegaColors.IceWhite)
+            OutlinedButton(enabled = !busy, onClick = {
+                val source = selected
+                if (source != null) task {
+                    val digest = withContext(Dispatchers.IO) {
+                        SelectedDocumentPolicy.hash(readSelectedDocument(context, source, SelectedDocumentPolicy.FILE_LIMIT))
+                    }
+                    "SHA-256: $digest"
+                }
+            }, modifier = Modifier.fillMaxWidth()) { Text("COMPUTE SHA-256") }
+            OutlinedButton(enabled = !busy, onClick = { copy.launch("copy-" + selectedName.take(90)) }, modifier = Modifier.fillMaxWidth()) { Text("COPY TO CHOSEN FILE") }
+            OutlinedTextField(value = rename, onValueChange = { rename = it.take(100) }, singleLine = true,
+                label = { Text("New document name") }, modifier = Modifier.fillMaxWidth())
+            OutlinedButton(enabled = !busy && SelectedDocumentPolicy.safeName(rename) != null, onClick = {
+                val source = selected
+                val name = SelectedDocumentPolicy.safeName(rename)
+                if (source != null && name != null) task {
+                    val renamed = withContext(Dispatchers.IO) {
+                        check(backupOwnerVisible(context))
+                        android.provider.DocumentsContract.renameDocument(context.contentResolver, source, name)
+                    }
+                    if (renamed == null) "Provider did not confirm rename." else {
+                        selected = renamed
+                        selectedName = withContext(Dispatchers.IO) { nameOf(renamed) }
+                        if (selectedName == name) "Renamed; provider name verified." else "Rename requested; name not verified."
+                    }
+                }
+            }, modifier = Modifier.fillMaxWidth()) { Text("RENAME SELECTED DOCUMENT") }
+        }
+        OutlinedTextField(value = noteText, onValueChange = { noteText = it.take(2048) },
+            label = { Text("New text document") }, modifier = Modifier.fillMaxWidth(), maxLines = 4)
+        OutlinedButton(enabled = !busy && noteText.isNotBlank(), onClick = { create.launch("jarvis-note.txt") }, modifier = Modifier.fillMaxWidth()) { Text("CREATE TEXT DOCUMENT") }
+        OutlinedButton(enabled = !busy, onClick = { folder.launch(null) }, modifier = Modifier.fillMaxWidth()) { Text("INDEX SELECTED FOLDER") }
+        if (scanned) {
+            Text("${entries.size} entries${if (truncated) " (limited)" else ""}; known file sizes total ${entries.filterNot { it.directory }.sumOf { (it.size ?: 0L).coerceAtMost(Long.MAX_VALUE / 200) }} bytes.", fontSize = 11.sp, color = OmegaColors.IceWhite)
+            OutlinedTextField(value = query, onValueChange = { query = it.take(100) }, singleLine = true,
+                label = { Text("Search names") }, modifier = Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(selected = large, onClick = { large = !large }, label = { Text("≥1 MiB") })
+                FilterChip(selected = duplicates, onClick = { duplicates = !duplicates }, label = { Text("Duplicate candidates") })
+            }
+            val matches = SelectedDocumentPolicy.matches(entries, query, large, duplicates)
+            Text("${matches.size} matching entries; duplicates use name and size, not content.", fontSize = 11.sp, color = OmegaColors.MutedSlate)
+            matches.take(20).forEach { entry ->
+                Text(entry.name + if (entry.directory) " · folder" else " · " + (entry.size?.toString() ?: "?") + " bytes",
+                    fontSize = 11.sp, color = OmegaColors.IceWhite, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (matches.size > 20) Text("First 20 shown; refine search.", fontSize = 11.sp, color = OmegaColors.MutedSlate)
+        }
+        OutlinedButton(enabled = !busy, onClick = { chooseArchive.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) { Text("SELECT ZIP BACKUP FILES") }
+        OutlinedButton(enabled = !busy && archiveSources.isNotEmpty(), onClick = { saveArchive.launch("jarvis-selected-backup.zip") }, modifier = Modifier.fillMaxWidth()) { Text("SAVE SELECTED FILES AS ZIP (${archiveSources.size})") }
+        OutlinedButton(enabled = !busy, onClick = { importConfig.launch(arrayOf("application/json", "text/plain")) }, modifier = Modifier.fillMaxWidth()) { Text("PREVIEW CONFIGURATION RESTORE") }
+        if (restore != null) OutlinedButton(enabled = !busy, onClick = {
+            val config = restore
+            if (config != null && backupOwnerVisible(context)) {
+                viewModel.updateSettings { it.copy(renderQuality = config.quality, intelligenceMode = config.mode) }
+                restore = null
+                status = "Rendering and intelligence preferences applied. Voice, credentials and security unchanged."
+            }
+        }, modifier = Modifier.fillMaxWidth()) { Text("APPLY PREVIEWED PREFERENCES") }
+        if (busy) Text("Working locally…", fontSize = 11.sp, color = OmegaColors.NeonCyan)
+        if (status.isNotBlank()) Text(status, fontSize = 11.sp, color = OmegaColors.MutedSlate)
     }
 }
 
