@@ -160,6 +160,71 @@ class PhoneControlManager(private val context: Context) {
         }
     }
 
+    /** Observe the rear torch without toggling it; strength changes require explicit input. */
+    internal suspend fun inspectOrSetTorchStrength(percent: Int? = null): String = torchMutex.withLock {
+        if (percent != null && percent !in 1..100) return@withLock "Invalid torch brightness."
+        if (percent != null && android.os.Build.VERSION.SDK_INT < 33)
+            return@withLock "Torch brightness control unavailable on this Android version."
+        if (!torchCameraPermissionGranted()) return@withLock "Camera permission not granted."
+        withContext(Dispatchers.IO) {
+            val cm = context.getSystemService(CameraManager::class.java)
+                ?: return@withContext "Flashlight error: camera service unavailable."
+            val id = runCatching { rearTorchId(cm) }.getOrNull()
+                ?: return@withContext "No rear flashlight found."
+            val events = Channel<Boolean?>(Channel.CONFLATED)
+            val callback = object : CameraManager.TorchCallback() {
+                override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                    if (cameraId == id) events.trySend(enabled)
+                }
+                override fun onTorchModeUnavailable(cameraId: String) {
+                    if (cameraId == id) events.trySend(null)
+                }
+            }
+            val thread = android.os.HandlerThread("jarvis-torch-strength")
+            thread.start()
+            try {
+                cm.registerTorchCallback(callback, android.os.Handler(thread.looper))
+                val before = withTimeoutOrNull(1000L) { events.receive() }
+                    ?: return@withContext "Flashlight status unavailable."
+                if (percent == null) return@withContext if (before) "Flashlight status verified: ON." else "Flashlight status verified: OFF."
+                if (android.os.Build.VERSION.SDK_INT < 33)
+                    return@withContext "Torch brightness control unavailable on this Android version."
+                val maximum = cm.getCameraCharacteristics(id)
+                    .get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1
+                if (maximum <= 1) return@withContext "Torch brightness control unsupported by this camera."
+                val level = ((percent.toLong() * maximum + 50) / 100).toInt().coerceIn(1, maximum)
+                kotlin.coroutines.coroutineContext.ensureActive()
+                if (!torchCameraPermissionGranted() ||
+                    context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked != false)
+                    return@withContext "Device locked; action blocked."
+                cm.turnOnTorchWithStrengthLevel(id, level)
+                var active: Boolean? = before
+                withTimeoutOrNull(1500L) {
+                    while (active != true || cm.getTorchStrengthLevel(id) != level) {
+                        val next = withTimeoutOrNull(100L) { events.receiveCatching() }
+                        if (next != null) active = next.getOrNull()
+                        kotlinx.coroutines.delay(25L)
+                    }
+                }
+                // Drain any queued mode changes before reporting an observed result.
+                while (true) {
+                    val next = events.tryReceive()
+                    if (!next.isSuccess) break
+                    active = next.getOrNull()
+                }
+                if (active == true && cm.getTorchStrengthLevel(id) == level)
+                    "Torch brightness verified: level $level of $maximum."
+                else "Torch brightness request not verified."
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { "Flashlight error: brightness or status unavailable." }
+            finally {
+                runCatching { cm.unregisterTorchCallback(callback) }
+                events.close()
+                thread.quitSafely()
+            }
+        }
+    }
+
     fun getMediaVolumePercent(): Int = runCatching {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)

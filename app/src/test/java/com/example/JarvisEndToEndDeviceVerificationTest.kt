@@ -9,6 +9,23 @@ import java.io.File
 
 /** JVM routing and source-contract regressions; hardware behavior requires instrumentation. */
 class JarvisEndToEndDeviceVerificationTest {
+    @Test fun nativeTorchStrengthAndStatusRemainExplicit() {
+        action("torch brightness 50%", "set_torch_strength", 50)
+        action("set torch brightness to 100%", "set_torch_strength", 100)
+        action("టార్చ్ బ్రైట్నెస్ ౫౦ శాతం పెట్టు", "set_torch_strength", 50)
+        action("torch status", "get_torch_status", null)
+        assertNull(DirectDeviceCommand.parsePlan("torch brightness 0%"))
+        assertNull(DirectDeviceCommand.parsePlan("torch brightness 101%"))
+        assertNull(DirectDeviceCommand.parsePlan("don't set torch brightness to 50%"))
+        assertNull(DirectDeviceCommand.lockedHardwareAction("torch brightness 50%"))
+        assertNull(DirectDeviceCommand.lockedHardwareAction("torch status"))
+        assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("torch brightness 50%"))
+        assertEquals(50, LocalCommandRouter.arguments(requireNotNull(DirectDeviceCommand.parse("torch brightness 50%"))).getInt("percent"))
+        assertEquals("verified", AgentExecutionPolicy.resultStatus("set_torch_strength", "Torch brightness verified: level 3 of 6."))
+        assertEquals("verified", AgentExecutionPolicy.resultStatus("get_torch_status", "Flashlight status verified: OFF."))
+        assertEquals("unverified", AgentExecutionPolicy.resultStatus("set_torch_strength", "Torch brightness request not verified."))
+    }
+
     @Test fun nativeDisplayControlsUseExactUnlockedLocalCommands() {
         action("auto rotate on", "set_auto_rotation", true)
         action("auto rotation off", "set_auto_rotation", false)

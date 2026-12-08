@@ -207,7 +207,7 @@ internal object DirectDeviceCommand {
     data class Action(val tool: String, val argument: Any? = null)
     val liveHardwareTools = setOf("toggle_flashlight", "set_media_volume", "adjust_media_volume", "get_battery_status",
         "set_brightness", "adjust_brightness", "media_control", "set_volume_action", "set_brightness_action",
-        "set_auto_rotation", "set_adaptive_brightness", "set_screen_timeout")
+        "set_auto_rotation", "set_adaptive_brightness", "set_screen_timeout", "set_torch_strength", "get_torch_status")
     val liveForegroundTools = setOf("open_app", "set_alarm", "set_timer", "open_system_settings", "open_website",
         "browser_search", "youtube_search", "youtube_play", "youtube_fullscreen", "go_background", "navigate_device",
         "scroll_screen", "open_app_instance", "youtube_subscribe", "youtube_first_result", "youtube_like",
@@ -611,6 +611,14 @@ internal object DirectDeviceCommand {
             .replace(Regex("^(?:(?:can|could|would) you |please |just )+"), "")
             .removeSuffix(" please").trim()
         if (!SmartActionPolicy.permits(core)) return null
+        // Exact torch requests; no change to the locked-hardware allowlist.
+        if (core in setOf("torch status", "flashlight status", "టార్చ్ స్టేటస్", "టార్చ్ స్టేటస్ చెప్పు"))
+            return Action("get_torch_status")
+        val strength = Regex("""^(?:set )?(?:torch|flashlight) (?:brightness|strength) (?:to )?([1-9][0-9]?)\s*(?:%|percent)$""").matchEntire(core)
+            ?: Regex("""^టార్చ్ బ్రైట్నెస్ ([1-9][0-9]?)\s*శాతం (?:పెట్టు|చేయి|చెయ్)$""").matchEntire(core)
+        if (strength != null) return Action("set_torch_strength", strength.groupValues[1].toInt())
+        if (core in setOf("torch brightness 100%", "flashlight brightness 100%", "set torch brightness to 100%", "టార్చ్ బ్రైట్నెస్ 100 శాతం పెట్టు"))
+            return Action("set_torch_strength", 100)
         // Exact display requests only; the locked-hardware allowlist is unchanged.
         when (core) {
             "auto rotate on", "auto rotation on", "enable auto rotation", "turn on auto rotate",

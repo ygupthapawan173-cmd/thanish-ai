@@ -252,7 +252,7 @@ class DeviceActionExecutor(
         if (tool == "toggle_flashlight" && toolArgs.opt("enabled") !is Boolean)
             return blocked("Invalid flashlight argument.")
         val permission = when (tool) {
-            "toggle_flashlight" -> android.Manifest.permission.CAMERA
+            "toggle_flashlight", "set_torch_strength", "get_torch_status" -> android.Manifest.permission.CAMERA
             "dial_contact" -> android.Manifest.permission.CALL_PHONE
             "send_sms" -> android.Manifest.permission.SEND_SMS
             else -> null
@@ -376,6 +376,9 @@ class DeviceActionExecutor(
                 "whatsapp_delete" -> phoneControl.openWhatsAppDelete(args.optString("target"),args.optString("recipient_label"),args.optBoolean("everyone"))
                 "toggle_flashlight" -> (args.opt("enabled") as? Boolean)?.let { phoneControl.setFlashlightVerified(it) }
                     ?: "Invalid flashlight argument."
+                "set_torch_strength" -> (args.opt("percent") as? Int)?.let { phoneControl.inspectOrSetTorchStrength(it) }
+                    ?: "Invalid torch brightness."
+                "get_torch_status" -> phoneControl.inspectOrSetTorchStrength()
                 "set_media_volume" -> args.optInt("percent", -1).takeIf { it in 0..100 }?.let { phoneControl.setMediaVolume(it) }
                     ?: "Invalid volume argument."
                 "adjust_media_volume" -> phoneControl.adjustMediaVolume(args.optString("direction"))
