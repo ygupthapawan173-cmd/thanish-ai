@@ -675,12 +675,13 @@ class CodingNetwork:
         response_validator: Optional[Callable[[str], bool]] = None,
         attempt_log: Optional[List[Dict[str, object]]] = None,
         validation_retry: bool = False,
+        json_response: bool = False,
     ) -> CodingResponse:
         if not system_instruction.strip() and not user_prompt.strip():
             raise ValueError("empty coding request")
         now = self.clock()
         cache_key = self.cache.key(system_instruction, user_prompt, temperature, max_output_tokens)
-        cached = self.cache.get(cache_key, now) if response_validator is None else None
+        cached = self.cache.get(cache_key, now) if response_validator is None and not json_response else None
         if cached is not None:
             return cached
 
@@ -711,7 +712,8 @@ class CodingNetwork:
                             prompt += ("\nThe previous answer did not pass independent validation. "
                                        "Recheck every requirement and return a complete final answer in the exact requested format, "
                                        "without explanations or extra fields.")
-                        response = self._call(provider, model, prompt, user_prompt, temperature, max_output_tokens)
+                        response = self._call(provider, model, prompt, user_prompt, temperature, max_output_tokens,
+                                              json_response=json_response)
                     except urllib.error.HTTPError as exc:
                         attempt.update(status="HTTP_ERROR", http_status=exc.code)
                         errors.append(f"{provider.slug}:{exc.code}")
@@ -764,9 +766,22 @@ class CodingNetwork:
                             correction_used = True
                             work.append((model, True))
                         continue
+                    if json_response:
+                        try:
+                            value = json.loads(response.text)
+                            if not isinstance(value, dict):
+                                raise ValueError("expected JSON object")
+                        except (ValueError, TypeError):
+                            attempt.update(status="INVALID_JSON_OBJECT")
+                            errors.append(f"{provider.slug}:invalid-json-object")
+                            self.health.record_model_defect(provider, "invalid JSON object")
+                            if validation_retry and not correction_used and not corrective:
+                                correction_used = True
+                                work.append((model, True))
+                            continue
                     attempt.update(status="LIVE_OK")
                     self.health.record_success(provider, response.latency_ms)
-                    if response_validator is None:
+                    if response_validator is None and not json_response:
                         self.cache.put(cache_key, response, now)
                     return response
             raise CodingBlocked(
@@ -794,6 +809,8 @@ class CodingNetwork:
         user_prompt: str,
         temperature: float,
         max_output_tokens: int,
+        *,
+        json_response: bool = False,
     ) -> CodingResponse:
         headers = self._authorization_headers(provider)
         payload = {
@@ -806,6 +823,11 @@ class CodingNetwork:
             "max_tokens": max(1, min(16_384, max_output_tokens)),
             "stream": False,
         }
+        # The AIHubMix GLM-5.3 coding route supports the Chat Completions
+        # JSON-object response format. Do not send provider-specific options
+        # to unverified models or to ordinary unified-diff requests.
+        if json_response and provider.slug == "aihubmix" and model == "coding-glm-5.3-free":
+            payload["response_format"] = {"type": "json_object"}
         started = time.monotonic()
         status, response_headers, text = self.transport.post_json(
             provider.base_url.rstrip("/") + "/chat/completions", headers, payload,
@@ -888,7 +910,9 @@ class CodingNetwork:
                 # Reasoning models may consume completion tokens before emitting content.
                 # Never count reasoning alone as a successful response.
                 system, task = coding_check[:2] if coding_check else ("Return only the word OK as your final answer.", "Reply OK.")
-                response = self._call(provider, model, system, task, 0.0, PROBE_OUTPUT_TOKENS)
+                response = self._call(provider, model, system, task, 0.0,
+                                      LIVE_CODING_OUTPUT_TOKENS if coding_check else PROBE_OUTPUT_TOKENS,
+                                      json_response=bool(coding_check))
             except urllib.error.HTTPError as exc:
                 if exc.code in (401, 403):
                     return {"provider": provider.slug, "status": "CREDENTIAL_REJECTED", "http_status": exc.code, "live": False}
@@ -1032,7 +1056,7 @@ def main() -> None:
             response = network.generate(system, task, temperature=0.0,
                                         max_output_tokens=LIVE_CODING_OUTPUT_TOKENS,
                                         response_validator=validated, attempt_log=attempts,
-                                        validation_retry=True)
+                                        validation_retry=True, json_response=True)
         except (CodingBlocked, CodingDisabled):
             print(json.dumps({"network_status": "BLOCKED", "live": False,
                               "coding_cases_verified": False, "attempts": attempts}, indent=2))

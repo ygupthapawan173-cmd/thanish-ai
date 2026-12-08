@@ -593,6 +593,46 @@ class NetworkRoutingTest(unittest.TestCase):
         net.discover_missing_models()
         self.assertFalse(net.quota.can_spend(KILO, self.now + 3599))
 
+    def test_aihubmix_json_mode_is_explicit_and_invalid_json_falls_back(self):
+        model = "coding-glm-5.3-free"
+        with mock.patch.dict(os.environ, {
+            "AIHUBMIX_API_KEY": "test-aihubmix",
+            "EVO_FREE_MODEL_ALLOWLIST": "aihubmix:" + model,
+        }):
+            transport = FakeTransport(posts=[
+                chat_ok("not JSON", model=model),
+                chat_ok('{"files": {}}', model="test:free"),
+            ])
+            net = CodingNetwork(transport=transport, providers=[AIHUBMIX, KILO],
+                                clock=lambda: self.now)
+            net.register_model(AIHUBMIX, model)
+            net.register_model(KILO, "test:free")
+            attempts = []
+            result = net.generate("Return a JSON object", "task", json_response=True,
+                                  attempt_log=attempts)
+            self.assertEqual(result.provider, KILO.slug)
+            self.assertEqual([a["status"] for a in attempts], ["INVALID_JSON_OBJECT", "LIVE_OK"])
+            self.assertEqual(transport.post_calls[0][2]["response_format"], {"type": "json_object"})
+            self.assertNotIn("response_format", transport.post_calls[1][2])
+
+    def test_json_mode_does_not_use_cached_text_or_change_diff_requests(self):
+        model = "coding-glm-5.3-free"
+        with mock.patch.dict(os.environ, {
+            "AIHUBMIX_API_KEY": "test-aihubmix",
+            "EVO_FREE_MODEL_ALLOWLIST": "aihubmix:" + model,
+        }):
+            transport = FakeTransport(posts=[
+                chat_ok("diff --git a/x b/x", model=model),
+                chat_ok('{"files": {}}', model=model),
+            ])
+            net = CodingNetwork(transport=transport, providers=[AIHUBMIX], clock=lambda: self.now)
+            net.register_model(AIHUBMIX, model)
+            net.generate("Return JSON or diff", "task")
+            result = net.generate("Return JSON or diff", "task", json_response=True)
+            self.assertEqual(json.loads(result.text), {"files": {}})
+            self.assertNotIn("response_format", transport.post_calls[0][2])
+            self.assertEqual(transport.post_calls[1][2]["response_format"], {"type": "json_object"})
+
     def test_routing_gate_does_not_accept_cached_or_unverified_text(self):
         transport = FakeTransport(posts=[chat_ok("unverified"), chat_ok("wrong"), chat_ok("wrong")])
         net = self.network(transport)

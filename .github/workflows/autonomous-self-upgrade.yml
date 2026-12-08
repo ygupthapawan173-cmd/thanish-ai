@@ -282,7 +282,8 @@ jobs:
                   result = network.generate(
                       instruction + ('\n' + feedback if feedback else ''),
                       json.dumps(context, ensure_ascii=False),
-                      temperature=0.1, max_output_tokens=4096 if review_spec else 8192)
+                      temperature=0.1, max_output_tokens=4096 if review_spec else 8192,
+                      json_response=True, validation_retry=True)
               except (CodingBlocked, CodingDisabled) as exc:
                   failures.append(type(exc).__name__)
                   raise policy['ProposalUnavailable']() from None
