@@ -142,6 +142,21 @@ object SmartActionPolicy {
         else -> raw.trim().lowercase(Locale.ROOT)
     }
     data class App(val label: String, val packageId: String)
+    /** Inspection must not fall back to a partial or similar app name. */
+    internal fun exactAppMatches(query: String, apps: List<App>): List<App> {
+        val canonical = canonicalAppLabel(query)
+        val q = normalizeLabel(canonical)
+        if (q.isBlank()) return emptyList()
+        val unique = apps.distinctBy { it.packageId }
+        val exact = unique.filter { it.packageId.equals(canonical, true) || normalizeLabel(it.label) == q }
+        val mapped = appAliases[canonical] ?: appAliases.entries.firstOrNull { normalizeLabel(it.key) == q }?.value
+        if (mapped != null) {
+            val known = unique.filter { it.packageId == mapped }
+            return (known + exact).distinctBy { it.packageId }
+        }
+        return exact
+    }
+
     fun matchApp(query: String, apps: List<App>): List<App> {
         val canonical = canonicalAppLabel(query)
         val q = normalizeLabel(canonical)

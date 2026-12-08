@@ -203,7 +203,7 @@ object SmartAiTaskRouter {
             PhoneHealthQuery.parse(raw) != null || SelfUpgradeManager.isSourceReviewRequest(raw) || DirectDeviceCommand.parsePlan(raw)?.let { plan ->
             plan.isNotEmpty() && plan.all { it.tool in DirectDeviceCommand.liveHardwareTools ||
                 it.tool in setOf("open_app", "open_app_instance", "youtube_play", "youtube_search",
-                    "browser_search", "set_alarm", "set_timer", "open_system_settings") }
+                    "browser_search", "set_alarm", "set_timer", "open_system_settings", "open_app_info", "get_app_version") }
         } == true
 
     /** Restrict speculative/streamed voice requests to ordinary questions, not phone actions. */

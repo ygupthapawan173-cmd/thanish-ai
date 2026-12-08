@@ -277,6 +277,33 @@ class PhoneControlManager(private val context: Context) {
         return SmartActionPolicy.matchApp(name, getInstalledLauncherApps())
     }
 
+    /** Only launcher-visible apps and exact labels/known aliases; no private app data. */
+    internal suspend fun inspectInstalledApp(appName: String, openInfo: Boolean): String = withContext(Dispatchers.Main) {
+        if (appName.length !in 1..80) return@withContext "Invalid app name."
+        fun unlocked(): Boolean = context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked == false
+        if (!unlocked()) return@withContext "Device locked; app inspection blocked."
+        val matches = SmartActionPolicy.exactAppMatches(appName, getInstalledLauncherApps())
+        if (matches.isEmpty()) return@withContext "No installed app matched the exact name."
+        if (matches.size != 1) return@withContext "Multiple apps matched; specify one app."
+        val app = matches.single()
+        kotlin.coroutines.coroutineContext.ensureActive()
+        if (!unlocked()) return@withContext "Device locked; app inspection blocked."
+        if (openInfo) {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", app.packageId, null))
+            return@withContext if (startNative(intent)) "App info requested for ${app.label}; foreground not verified."
+                else "Settings error: app info page unavailable."
+        }
+        try {
+            val info = context.packageManager.getPackageInfo(app.packageId, 0)
+            val version = info.versionName?.filterNot { it.isISOControl() }?.take(80)?.takeIf { it.isNotBlank() }
+                ?: return@withContext "Installed app version unavailable."
+            if (!unlocked()) return@withContext "Device locked; app inspection blocked."
+            "Installed app version verified: ${app.label.filterNot { it.isISOControl() }.take(80)} $version."
+        } catch (e: Exception) {
+            "App version error: unavailable."
+        }
+    }
+
     /** Verify a launch against the actual active accessibility window when consented. */
     suspend fun openAppVerified(appName: String): String = withContext(Dispatchers.Main) {
         val canonical = SmartActionPolicy.canonicalAppLabel(appName).let { if (it == "cam") "camera" else it }

@@ -211,7 +211,7 @@ internal object DirectDeviceCommand {
     val liveForegroundTools = setOf("open_app", "set_alarm", "set_timer", "open_system_settings", "open_website",
         "browser_search", "youtube_search", "youtube_play", "youtube_fullscreen", "go_background", "navigate_device",
         "scroll_screen", "open_app_instance", "youtube_subscribe", "youtube_first_result", "youtube_like",
-        "youtube_skip_ad", "youtube_open_channel", "inspect_screen", "press_key")
+        "youtube_skip_ad", "youtube_open_channel", "inspect_screen", "press_key", "open_app_info", "get_app_version")
     val ordinaryTools = liveHardwareTools + liveForegroundTools
 
     /** No app launch, screen access, private data, communications or model-proposed tool calls. */
@@ -624,6 +624,19 @@ internal object DirectDeviceCommand {
             .replace(Regex("^(?:(?:can|could|would) you |please |just )+"), "")
             .removeSuffix(" please").trim()
         if (!SmartActionPolicy.permits(core)) return null
+        // Inspect only an explicitly named installed application. No fuzzy match or mutation.
+        val appInfoTarget = """([\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} ._-]{0,79})"""
+        val info = Regex("^open app info for $appInfoTarget$").matchEntire(core)
+            ?: Regex("^$appInfoTarget యాప్ ఇన్ఫో ఓపెన్ చేయి$").matchEntire(core)
+        val version = Regex("^installed app version of $appInfoTarget$").matchEntire(core)
+            ?: Regex("^$appInfoTarget యాప్ వెర్షన్ చెప్పు$").matchEntire(core)
+        val inspection = info ?: version
+        if (inspection != null) {
+            val target = inspection.groupValues[1].trim()
+            if (Regex("""\b(and|then|or|not|after|before|if|delete|send|pay)\b""").containsMatchIn(target) ||
+                listOf("తర్వాత", "తరువాత", "మరియు").any { it in target }) return null
+            return Action(if (info != null) "open_app_info" else "get_app_version", SmartActionPolicy.canonicalAppLabel(target))
+        }
         // Exact torch requests; no change to the locked-hardware allowlist.
         if (core in setOf("torch status", "flashlight status", "టార్చ్ స్టేటస్", "టార్చ్ స్టేటస్ చెప్పు"))
             return Action("get_torch_status")

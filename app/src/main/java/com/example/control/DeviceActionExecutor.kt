@@ -361,6 +361,8 @@ class DeviceActionExecutor(
                     else phoneControl.openAppVerified(appName)
                 }
                 "open_app_instance" -> phoneControl.openAppInstance(args.optString("app_name"),args.optInt("app_number",0))
+                "open_app_info" -> phoneControl.inspectInstalledApp(args.optString("app_name"), openInfo = true)
+                "get_app_version" -> phoneControl.inspectInstalledApp(args.optString("app_name"), openInfo = false)
                 "youtube_subscribe" -> PanduAccessibilityService.instance?.youtubeSubscribe()
                     ?: "Accessibility Automation Service is OFF."
                 "youtube_first_result" -> PanduAccessibilityService.instance?.youtubeFirstResult()

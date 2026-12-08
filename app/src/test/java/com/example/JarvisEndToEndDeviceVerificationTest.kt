@@ -143,6 +143,23 @@ class JarvisEndToEndDeviceVerificationTest {
         action("వైఫై సెట్టింగ్స్ ఓపెన్ చెయ్", "open_system_settings", "wifi")
         action("bluetooth settings open chey", "open_system_settings", "bluetooth")
     }
+    @Test fun appInspectionUsesExplicitExactInstalledTargets() {
+        action("open app info for youtube", "open_app_info", "youtube")
+        action("installed app version of whatsapp", "get_app_version", "whatsapp")
+        action("యూట్యూబ్ యాప్ వెర్షన్ చెప్పు", "get_app_version", "youtube")
+        assertNull(DirectDeviceCommand.lockedHardwareAction("open app info for youtube"))
+        assertNull(DirectDeviceCommand.parsePlan("don't open app info for youtube"))
+        assertNull(DirectDeviceCommand.parsePlan("open app info for youtube and delete files"))
+        assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("installed app version of whatsapp"))
+        val apps = listOf(SmartActionPolicy.App("YouTube", "com.google.android.youtube"),
+            SmartActionPolicy.App("YouTube Music", "com.google.android.apps.youtube.music"))
+        assertEquals(listOf(apps.first()), SmartActionPolicy.exactAppMatches("youtube", apps))
+        assertTrue(SmartActionPolicy.exactAppMatches("youtub", apps).isEmpty())
+        assertEquals("verified", AgentExecutionPolicy.resultStatus("get_app_version", "Installed app version verified: YouTube 1.0."))
+        assertEquals("unverified", AgentExecutionPolicy.resultStatus("get_app_version", "Installed app version unavailable."))
+        assertEquals("dispatched_unverified", AgentExecutionPolicy.resultStatus("open_app_info", "App info requested for YouTube; foreground not verified."))
+    }
+
     @Test fun s17CallsAndApps() {
         action("Ravi ki call chey", "dial_contact", "Ravi")
         action("వాట్సాప్ ఓపెన్ చెయ్", "open_app", "whatsapp")

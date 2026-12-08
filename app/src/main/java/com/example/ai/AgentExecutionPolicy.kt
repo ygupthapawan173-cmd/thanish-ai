@@ -102,6 +102,8 @@ object AgentExecutionPolicy {
             m.startsWith("multiple apps matched") || m.contains("missing or ambiguous")) return "failed"
         return when (effective) {
             "open_app" -> if (m.startsWith("app foreground verified: ")) "verified" else "dispatched_unverified"
+            "get_app_version" -> if (m.startsWith("installed app version verified: ")) "verified" else "unverified"
+            "open_app_info" -> if (m.startsWith("app info requested for ")) "dispatched_unverified" else "unverified"
             "youtube_subscribe" -> if (m.startsWith("already subscribed")) "verified" else "dispatched_unverified"
             "youtube_play" -> if (m == "youtube requested video playback verified.") "verified" else "dispatched_unverified"
             "whatsapp_delete" -> "pending_confirmation"

@@ -105,7 +105,7 @@ class LocalCommandRouter(
                 "send_sms" -> (action.argument as DirectDeviceCommand.Sms).let {
                     put("target", it.target); put("message", it.message)
                 }
-                "open_app" -> put("app_name", action.argument as String)
+                "open_app", "open_app_info", "get_app_version" -> put("app_name", action.argument as String)
                 "open_app_instance" -> (action.argument as DirectDeviceCommand.AppInstance).let {
                     put("app_name",it.label); put("app_number",it.number)
                 }
