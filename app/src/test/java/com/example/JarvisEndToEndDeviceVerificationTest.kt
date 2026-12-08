@@ -9,6 +9,22 @@ import java.io.File
 
 /** JVM routing and source-contract regressions; hardware behavior requires instrumentation. */
 class JarvisEndToEndDeviceVerificationTest {
+    @Test fun sectionEightWorkflowCancellationFenceAndBoundedReceipts() {
+        assertTrue(LocalCommandRouter.sequenceAuthorized(10L, 10L, true))
+        assertFalse(LocalCommandRouter.sequenceAuthorized(10L, 11L, true))
+        assertFalse(LocalCommandRouter.sequenceAuthorized(10L, 10L, false))
+        repeat(25) {
+            LocalCommandRouter.recordWorkflowReceipt(LocalCommandRouter.Companion.WorkflowReceipt(2,
+                listOf(LocalCommandRouter.Companion.StepReceipt("toggle_flashlight", "verified", true)), "cancelled"))
+        }
+        val receipts = LocalCommandRouter.recentWorkflowReceipts()
+        assertEquals(20, receipts.size)
+        assertEquals("cancelled", receipts.last().status)
+        assertEquals(2, receipts.last().planned)
+        assertEquals(1, receipts.last().steps.size)
+        assertTrue(receipts.last().steps.single().verified)
+    }
+
     @Test fun nativeTorchStrengthAndStatusRemainExplicit() {
         action("torch brightness 50%", "set_torch_strength", 50)
         action("set torch brightness to 100%", "set_torch_strength", 100)

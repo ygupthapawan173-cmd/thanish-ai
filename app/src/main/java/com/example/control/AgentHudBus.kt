@@ -62,7 +62,13 @@ object AgentHudBus {
 
     fun updateState(newState: AgentHudState) { _state.value = newState }
     fun emitEvent(event: HudVisualEvent) { _events.tryEmit(event) }
-    fun triggerAbort() { _abortSignal.tryEmit(Unit) }
+    // A generation fence remains observable even when the best-effort event is dropped.
+    private val abortGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+    internal fun currentAbortGeneration(): Long = abortGeneration.get()
+    fun triggerAbort() {
+        abortGeneration.incrementAndGet()
+        _abortSignal.tryEmit(Unit)
+    }
     fun emitWakeTrigger(inlineCommand: String, detectedAtElapsedMs: Long = android.os.SystemClock.elapsedRealtime()) {
         _timedWakeTriggers.tryEmit(TimedWakeTrigger(inlineCommand, detectedAtElapsedMs))
         _wakeTriggers.tryEmit(inlineCommand)

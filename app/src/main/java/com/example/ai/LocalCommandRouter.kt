@@ -1,6 +1,10 @@
 package com.example.ai
 
 import com.example.control.DeviceActionExecutor
+import com.example.control.AgentHudBus
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.coroutineContext
 import org.json.JSONObject
 
 data class LocalRouteResult(val replyText: String, val executedTool: String, val executedTools: List<String> = listOf(executedTool), val verified: Boolean = false, val status: String = if (verified) "verified" else "unverified")
@@ -91,6 +95,22 @@ class LocalCommandRouter(
     }
 
     internal companion object {
+        // Receipts deliberately contain only tool identifiers and outcome states.
+        // Never persist command text, contacts, messages or tool arguments here.
+        internal data class StepReceipt(val tool: String, val status: String, val verified: Boolean)
+        internal data class WorkflowReceipt(val planned: Int, val steps: List<StepReceipt>, val status: String)
+        private val receiptLock = Any()
+        private val receipts = ArrayDeque<WorkflowReceipt>()
+        internal fun recentWorkflowReceipts(): List<WorkflowReceipt> = synchronized(receiptLock) { receipts.toList() }
+        internal fun recordWorkflowReceipt(receipt: WorkflowReceipt) {
+            synchronized(receiptLock) {
+                receipts.addLast(receipt.copy(steps = receipt.steps.toList()))
+                while (receipts.size > 20) receipts.removeFirst()
+            }
+        }
+        internal fun sequenceAuthorized(originalGeneration: Long, currentGeneration: Long, allowed: Boolean): Boolean =
+            allowed && originalGeneration == currentGeneration
+
         fun arguments(action: DirectDeviceCommand.Action): JSONObject = JSONObject().apply {
             when (action.tool) {
                 "toggle_flashlight", "set_auto_rotation", "set_adaptive_brightness" -> put("enabled", action.argument as Boolean)
@@ -176,10 +196,19 @@ class LocalCommandRouter(
         val executed = mutableListOf<String>()
         var verifiedCount = 0
         var status = "blocked"
+        val sequence = plan.size > 1
+        val generation = AgentHudBus.currentAbortGeneration()
+        val evidence = mutableListOf<StepReceipt>()
+        val stepAllowed: () -> Boolean = {
+            allowed() && (!sequence || sequenceAuthorized(generation, AgentHudBus.currentAbortGeneration(), true))
+        }
+        try {
         for (action in plan) {
-            if (!allowed()) {
-                status = "blocked"
-                messages.add("Device action no longer authorized.")
+            coroutineContext.ensureActive()
+            if (!stepAllowed()) {
+                status = if (sequence && generation != AgentHudBus.currentAbortGeneration()) "cancelled" else "blocked"
+                messages.add(if (status == "cancelled") "Remaining actions cancelled by owner; completed actions were not undone."
+                    else "Device action no longer authorized.")
                 break
             }
             if (action.tool in setOf("dial_contact","send_sms","whatsapp_call","whatsapp_draft","whatsapp_delete")) {
@@ -216,11 +245,12 @@ class LocalCommandRouter(
                 }
             }
             val args = arguments(action)
-            val out = executor.executeExplicitTool(action.tool, args, allowed)
+            val out = executor.executeExplicitTool(action.tool, args, stepAllowed)
             status = out.responseJson.optString("status", "unverified")
             executed.add(action.tool)
             val reply = out.responseJson.optString("result")
             val verified = out.responseJson.optBoolean("verified")
+            if (sequence) evidence.add(StepReceipt(action.tool, status, verified))
             val telugu = com.example.voice.VoiceSpeechPolicy.recognizedLocale(rawPrompt) == "te-IN"
             messages.add(if (verified && telugu && action.tool == "toggle_flashlight") {
                 if (action.argument == true) "Boss, టార్చ్ ఆన్ అయింది." else "Boss, టార్చ్ ఆఫ్ అయింది."
@@ -236,6 +266,16 @@ class LocalCommandRouter(
                 break
             }
             verifiedCount++
+        }
+        } catch (e: CancellationException) {
+            status = "cancelled"
+            throw e
+        } catch (e: Exception) {
+            status = "failed"
+            throw e
+        } finally {
+            if (sequence) recordWorkflowReceipt(WorkflowReceipt(plan.size, evidence.toList(),
+                if (verifiedCount == plan.size) "verified" else status))
         }
         return LocalRouteResult(messages.joinToString(" "), executed.firstOrNull().orEmpty(), executed.toList(), verifiedCount == plan.size, if (verifiedCount == plan.size) "verified" else status)
     }
