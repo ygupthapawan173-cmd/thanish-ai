@@ -25,6 +25,7 @@ class JarvisEndToEndDeviceVerificationTest {
             null
         } as com.example.control.DeviceControlEngine.ControlResult.Handled
         assertEquals("unverified", unknown.status)
+        assertEquals("Command result unavailable; not retrying automatically.", unknown.reply)
         assertFalse(unknown.verified)
         assertEquals(1, dispatches)
 
@@ -406,7 +407,12 @@ class JarvisEndToEndDeviceVerificationTest {
         assertTrue(router.contains("executor.explicitCommunicationAllowed()"))
         assertTrue(router.contains("pendingContact.compareAndSet(null, contact)"))
         val repository = source("ai/PanduAiRepository.kt")
-        assertTrue(repository.contains("Command result unavailable; not retrying automatically."))
+        // The no-retry outcome now belongs to the shared control kernel.
+        val kernel = source("control/DeviceControlEngine.kt")
+        assertTrue(kernel.contains("Command result unavailable; not retrying automatically."))
+        assertTrue(repository.contains("DeviceControlEngine.tryExecute("))
+        assertTrue(repository.contains("if (engineResult is com.example.control.DeviceControlEngine.ControlResult.Handled)"))
+        assertTrue(repository.contains("BackgroundSearchReply(engineResult.reply)"))
         assertTrue(repository.contains("GeminiModelSelectionPolicy.isFreeTextModel(model)"))
     }
 
