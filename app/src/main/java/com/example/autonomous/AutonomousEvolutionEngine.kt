@@ -215,6 +215,22 @@ class AutonomousEvolutionEngine(
     fun trackingInfo(runId: Long): androidx.lifecycle.LiveData<List<WorkInfo>> =
         WorkManager.getInstance(appContext).getWorkInfosForUniqueWorkLiveData(EvolutionSyncWorker.workName(runId))
 
+    /** Consume only exact verified worker evidence; this never downloads or installs an APK. */
+    internal suspend fun releaseCheckRequested(runId: Long): Boolean = withContext(Dispatchers.IO) {
+        val receipt = bridge.storedReceipt()
+        if (receipt?.runId != runId || receipt.readOnly || receipt.phase != CodingRunPhase.VERIFIED)
+            return@withContext false
+        try {
+            val infos = WorkManager.getInstance(appContext)
+                .getWorkInfosForUniqueWork(EvolutionSyncWorker.workName(runId)).get(2, TimeUnit.SECONDS)
+            infos.any { info -> info.state == WorkInfo.State.SUCCEEDED &&
+                info.outputData.getLong(EvolutionSyncWorker.KEY_RUN_ID, -1L) == runId &&
+                info.outputData.getBoolean(EvolutionSyncWorker.KEY_RELEASE_CHECK_REQUESTED, false) } &&
+                bridge.storedReceipt() == receipt
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { false }
+    }
+
     /** Independent, explicitly selected signed-release installation; call from a visible Activity. */
     suspend fun installSelectedRelease(activity: Activity, release: ReleaseUpdateInfo,
         onProgress: (String) -> Unit = {}): Result<String> {

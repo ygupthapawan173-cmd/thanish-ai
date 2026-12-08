@@ -166,7 +166,6 @@ class PhoneControlManager(private val context: Context) {
         val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         val target = kotlin.math.round(clamped * maxVol / 100.0).toInt().coerceIn(0,maxVol)
         am.setStreamVolume(AudioManager.STREAM_MUSIC, target, if (showSystemUi) AudioManager.FLAG_SHOW_UI or AudioManager.FLAG_PLAY_SOUND else 0)
-        if (clamped == 0) runCatching { am.setStreamVolume(AudioManager.STREAM_NOTIFICATION,0,0) }
         if (maxVol <= 0 || am.getStreamVolume(AudioManager.STREAM_MUSIC) != target) "Volume request not verified."
         else "Media volume set to ${getMediaVolumePercent()}%."
     } catch (e: Exception) {
@@ -629,6 +628,58 @@ class PhoneControlManager(private val context: Context) {
             "YouTube search opened for $query; select a video to play."
         else "Could not open YouTube."
 
+    private data class YouTubePlayback(
+        val token: android.media.session.MediaSession.Token,
+        val state: Int?,
+        val mediaId: String,
+        val title: String
+    )
+
+    private fun youtubePlayback(): YouTubePlayback? = readableMediaSessions()
+        .filter { it.packageName in setOf("com.google.android.youtube", "app.revanced.android.youtube") }
+        .singleOrNull()?.let { controller ->
+            runCatching {
+                YouTubePlayback(controller.sessionToken, controller.playbackState?.state,
+                    controller.metadata?.getString(android.media.MediaMetadata.METADATA_KEY_MEDIA_ID).orEmpty(),
+                    controller.metadata?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE).orEmpty())
+            }.getOrNull()
+        }
+
+    private suspend fun observeYouTubePlayback(before: YouTubePlayback?, videoId: String?, dispatched: String): String {
+        // Media-session access is optional. Never repeat the click or media command.
+        if (!NotificationInbox.listenerConnected) return dispatched
+        val observed = withTimeoutOrNull(2_500L) {
+            while (true) {
+                kotlin.coroutines.coroutineContext.ensureActive()
+                if (context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked != false)
+                    return@withTimeoutOrNull null
+                val current = youtubePlayback()
+                if (current != null && current.state == android.media.session.PlaybackState.STATE_PLAYING) {
+                    if (videoId != null && current.mediaId == videoId)
+                        return@withTimeoutOrNull "YouTube requested video playback verified."
+                    val changed = before != null && (before.token != current.token ||
+                        before.state != current.state ||
+                        (current.mediaId.isNotBlank() && before.mediaId != current.mediaId) ||
+                        (current.title.isNotBlank() && before.title != current.title))
+                    if (changed || (before == null && (current.mediaId.isNotBlank() || current.title.isNotBlank())))
+                        return@withTimeoutOrNull "YouTube playing state observed; requested selection not verified."
+                }
+                kotlinx.coroutines.delay(150L)
+            }
+            @Suppress("UNREACHABLE_CODE")
+            null
+        }
+        return observed ?: dispatched
+    }
+
+    private suspend fun openYouTubeIntent(url: String): Boolean {
+        val svc = PanduAccessibilityService.instance
+        if (svc?.launchYouTubeLink(url) == true) return true
+        kotlin.coroutines.coroutineContext.ensureActive()
+        if (context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked != false) return false
+        return browserIntent(url, "com.google.android.youtube")
+    }
+
     suspend fun openYouTubePlay(query: String): String {
         if (query.isBlank() || query.length>160) return "Invalid YouTube query."
         val videoId = runCatching {
@@ -640,9 +691,11 @@ class PhoneControlManager(private val context: Context) {
                 else -> null
             }
         }.getOrNull()?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{11}")) }
-        if (videoId != null) return if(browserIntent("https://www.youtube.com/watch?v="+videoId,"com.google.android.youtube"))
-            "YouTube playback requested; player state not verified." else "Could not open YouTube video."
-        if (!browserIntent("https://www.youtube.com/results?search_query="+Uri.encode(query)+"&gl=IN&hl=en","com.google.android.youtube"))
+        val before = youtubePlayback()
+        if (videoId != null) return if(openYouTubeIntent("https://www.youtube.com/watch?v="+videoId))
+            observeYouTubePlayback(before, videoId, "YouTube playback requested; player state not verified.")
+            else "Could not open YouTube video."
+        if (!openYouTubeIntent("https://www.youtube.com/results?search_query="+Uri.encode(query)+"&gl=IN&hl=en"))
             return "Could not open YouTube."
         val svc = PanduAccessibilityService.instance
             ?: return "YouTube search opened; select the video."
@@ -656,7 +709,9 @@ class PhoneControlManager(private val context: Context) {
             false
         } == true
         if (!ready) return "YouTube search requested; player state not verified."
-        return svc.selectYouTubeSearchResult(query)
+        val dispatched = svc.selectYouTubeSearchResult(query)
+        return if (dispatched.startsWith("YouTube playback requested for "))
+            observeYouTubePlayback(before, null, dispatched) else dispatched
     }
 
     fun goBackground(): String = if (startNative(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)))

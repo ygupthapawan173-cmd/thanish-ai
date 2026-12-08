@@ -583,17 +583,12 @@ internal class WebResearchClient(private val context: Context? = null) {
                 u != null && u.isHttps && u.username.isEmpty() && u.password.isEmpty() &&
                     u.topPrivateDomain() != null
             }.distinctBy { it.url }.take(32).toList()
-            val direct = linked.filterNot { ref ->
-                val u = ref.url.toHttpUrlOrNull() ?: return@filterNot true
-                u.host in setOf("news.google.com", "vertexaisearch.cloud.google.com", "www.google.com", "google.com") ||
-                    u.encodedPath.startsWith("/grounding-api-redirect/")
-            }
             val dates = linked.filter { it.provider == "Google News RSS" }.mapNotNull { ref ->
                 val raw = ref.excerpt.substringAfterLast(" | Published: ", "").trim()
                 runCatching { java.time.ZonedDateTime.parse(raw, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant() }
                     .getOrNull()?.takeIf { !it.isAfter(now) }
             }
-            return EvidenceCoverage(linked.size, independentHostCount(direct), dates.size,
+            return EvidenceCoverage(linked.size, independentHostCount(linked), dates.size,
                 dates.count { !it.isBefore(now.minusSeconds(86_400L)) }, result.evidenceSufficient)
         }
 
@@ -620,6 +615,9 @@ internal class WebResearchClient(private val context: Context? = null) {
             sources.mapNotNull { ref ->
                 val url = ref.url.toHttpUrlOrNull() ?: return@mapNotNull null
                 if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty()) return@mapNotNull null
+                // Search intermediaries cannot establish publisher identity or source diversity.
+                if (url.host in setOf("news.google.com", "vertexaisearch.cloud.google.com", "www.google.com", "google.com") ||
+                    url.encodedPath.startsWith("/grounding-api-redirect/")) return@mapNotNull null
                 url.topPrivateDomain()
             }.distinct().size
 

@@ -379,6 +379,12 @@ internal object DirectDeviceCommand {
         val regionalSettings = Regex("""^(wifi|wi-fi|వైఫై|వై ఫై|bluetooth|బ్లూటూత్|బ్లూటూతు) (?:settings|సెట్టింగ్స్|సెట్టింగులు) (?:open chey|open cheyyi|open cheyi|ఓపెన్ చెయ్|ఓపెన్ చేయి|తెరువు|తెరవండి)$""").matchEntire(q)
         if (regionalSettings != null) return Action("open_system_settings", if (regionalSettings.groupValues[1] in setOf("bluetooth", "బ్లూటూత్", "బ్లూటూతు")) "bluetooth" else "wifi")
         if (q in setOf("open settings","launch settings","సెట్టింగ్స్ ఓపెన్ చేయి","సెట్టింగ్స్ తెరువు")) return Action("open_system_settings","general")
+        // Generic explicit YouTube song requests select a public search topic, not a guessed personal preference.
+        if (q in setOf("యూట్యూబ్ లో పాటలు పెట్టు", "యూట్యూబ్‌లో పాటలు పెట్టు", "యూట్యూబ్లో పాటలు పెట్టు",
+                "యూట్యూబ్ లో పాట పెట్టు", "యూట్యూబ్‌లో పాట పెట్టు", "యూట్యూబ్లో పాట పెట్టు",
+                "youtube lo song pettu", "youtube lo songs pettu", "play songs on youtube",
+                "play music on youtube", "play a song on youtube"))
+            return Action("youtube_play", if (q.startsWith("యూట్యూబ్") || q.startsWith("youtube lo")) "Telugu songs" else "songs")
         // Common spoken "open YouTube and play" is one native play operation.
         val openAndPlay = Regex(
             """^(?:యూట్యూబ్|youtube)\s+(?:ఓపెన్\s+చేసి|open\s+chesi|తెరిచి)\s+(.{1,140}?)\s+(?:ప్లే\s+(?:చేయి|చెయ్|చెయ్యి|చేయండి|చేసేయ్)|పెట్టు|play\s+(?:chey|cheyyi|cheyandi)|pettu)$""",
@@ -532,8 +538,8 @@ internal object DirectDeviceCommand {
 
     private fun parseExplicitSms(raw: String): Action? {
         val text = raw.trim()
-            .replace(Regex("^(?:(?:hey|hi|hello|ok|okay) )?(?:(?:jarvis|jervis)|jervis)[, :]+|^service[, :]+", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("^(?:(?:హే|హేయ్|ఏ) )?(?:జార్విస్|జెర్విస్)[ ,:]+"), "")
+            .replace(Regex("^(?:(?:hey|hi|hello|ok|okay) )?(?:jarvis|jervis|friday)[, :]+|^service[, :]+", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("^(?:(?:హే|హేయ్|ఏ) )?(?:జార్విస్|జెర్విస్|ఫ్రైడే)[ ,:]+"), "")
             .replace(Regex("^(?:(?:can|could|would) you |please |just )+", RegexOption.IGNORE_CASE), "")
         val match = Regex("""^(?:send (?:an? )?sms to)\s+([^:\r\n]{1,80}):\s*(.{1,300})$""", RegexOption.IGNORE_CASE).matchEntire(text)
             ?: Regex("""^([^:\r\n]{1,80}?)\s+(?:ki|కి|కు)\s+(?:sms|ఎస్ఎంఎస్|ఎస్‌ఎంఎస్)\s+(?:pampu|పంపు|పంపించు)\s*:\s*(.{1,300})$""", RegexOption.IGNORE_CASE).matchEntire(text)
@@ -580,16 +586,16 @@ internal object DirectDeviceCommand {
     fun parse(raw: String): Action? {
         if (raw.length > 400) return null
         val original = raw.trim().trimEnd('.', '!', '?', ':', ';').trim()
-            .replace(Regex("^(?:(?:hey|hi|hello|ok|okay) )?(?:jarvis|jervis)[, :]+|^service[, :]+", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("^(?:(?:హే|హేయ్|ఏ) )?(?:జార్విస్|జెర్విస్)[ ,:]+"), "")
+            .replace(Regex("^(?:(?:hey|hi|hello|ok|okay) )?(?:jarvis|jervis|friday)[, :]+|^service[, :]+", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("^(?:(?:హే|హేయ్|ఏ) )?(?:జార్విస్|జెర్విస్|ఫ్రైడే)[ ,:]+"), "")
             .replace(Regex("^(?:(?:can|could|would) you |please |just )+", RegexOption.IGNORE_CASE), "")
         val q = raw.lowercase(java.util.Locale.ROOT).trim().trimEnd('.', '!', '?', ':', ';').trim()
             .replace(Regex("[\\u200C\\u200D]"), "")
-            .replace(Regex("\\s+"), " ").replace(Regex("^(?:(?:hey|hi|hello|ok|okay) )?(?:jarvis|jervis)[, :]+|^service[, :]+"), "")
+            .replace(Regex("\\s+"), " ").replace(Regex("^(?:(?:hey|hi|hello|ok|okay) )?(?:jarvis|jervis|friday)[, :]+|^service[, :]+"), "")
         val normalizedDigits = q.map { ch ->
             if (ch in '\u0C66'..'\u0C6F') ('0'.code + (ch.code - '\u0C66'.code)).toChar() else ch
         }.joinToString("")
-        val core = normalizedDigits.replace(Regex("^(?:(?:హే|హేయ్|ఏ) )?(?:జార్విస్|జెర్విస్)[ ,:]+"), "")
+        val core = normalizedDigits.replace(Regex("^(?:(?:హే|హేయ్|ఏ) )?(?:జార్విస్|జెర్విస్|ఫ్రైడే)[ ,:]+"), "")
             .replace(Regex("^(?:(?:can|could|would) you |please |just )+"), "")
             .removeSuffix(" please").trim()
         if (!SmartActionPolicy.permits(core)) return null

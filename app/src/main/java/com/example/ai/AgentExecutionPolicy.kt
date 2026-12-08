@@ -103,6 +103,7 @@ object AgentExecutionPolicy {
         return when (effective) {
             "open_app" -> if (m.startsWith("app foreground verified: ")) "verified" else "dispatched_unverified"
             "youtube_subscribe" -> if (m.startsWith("already subscribed")) "verified" else "dispatched_unverified"
+            "youtube_play" -> if (m == "youtube requested video playback verified.") "verified" else "dispatched_unverified"
             "whatsapp_delete" -> "pending_confirmation"
             "toggle_flashlight" -> if (m in setOf("flashlight turned on.", "flashlight turned off.")) "verified" else "unverified"
             "set_media_volume", "adjust_media_volume", "set_volume_action" -> if (m.startsWith("media volume set to ")) "verified" else "unverified"

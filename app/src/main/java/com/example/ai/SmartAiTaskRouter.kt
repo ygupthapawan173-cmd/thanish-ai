@@ -201,7 +201,9 @@ object SmartAiTaskRouter {
     internal fun requiresPriorityLocalRoute(raw: String): Boolean =
         isEngineeringCommand(raw) || JarvisCapabilityManifest.isEngineeringCapabilityQuestion(raw) ||
             PhoneHealthQuery.parse(raw) != null || SelfUpgradeManager.isSourceReviewRequest(raw) || DirectDeviceCommand.parsePlan(raw)?.let { plan ->
-            plan.isNotEmpty() && plan.all { it.tool in setOf("toggle_flashlight", "open_app") }
+            plan.isNotEmpty() && plan.all { it.tool in DirectDeviceCommand.liveHardwareTools ||
+                it.tool in setOf("open_app", "open_app_instance", "youtube_play", "youtube_search",
+                    "browser_search", "set_alarm", "set_timer") }
         } == true
 
     /** Restrict speculative/streamed voice requests to ordinary questions, not phone actions. */

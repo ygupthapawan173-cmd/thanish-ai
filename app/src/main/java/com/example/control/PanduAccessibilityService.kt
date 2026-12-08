@@ -68,6 +68,28 @@ class PanduAccessibilityService : AccessibilityService() {
         }.getOrDefault(false)
     }
 
+    /** Only the already-authorized YouTube play route may use this fixed-package public link. */
+    internal suspend fun launchYouTubeLink(url: String): Boolean = withContext(Dispatchers.Main.immediate) {
+        if (!available() || url.length > 2048) return@withContext false
+        val uri = android.net.Uri.parse(url)
+        if (uri.scheme != "https" || uri.host != "www.youtube.com" || uri.userInfo != null ||
+            uri.port != -1 || uri.fragment != null) return@withContext false
+        val valid = when (uri.path) {
+            "/watch" -> uri.queryParameterNames == setOf("v") &&
+                uri.getQueryParameter("v")?.matches(Regex("[A-Za-z0-9_-]{11}")) == true
+            "/results" -> uri.queryParameterNames == setOf("search_query", "gl", "hl") &&
+                (uri.getQueryParameter("search_query")?.length ?: 0) in 1..160 &&
+                uri.getQueryParameter("gl") == "IN" && uri.getQueryParameter("hl") == "en"
+            else -> false
+        }
+        if (!valid || !available()) return@withContext false
+        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, uri)
+            .setPackage("com.google.android.youtube")
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (intent.resolveActivity(packageManager)?.packageName != "com.google.android.youtube") return@withContext false
+        runCatching { startActivity(intent); true }.getOrDefault(false)
+    }
+
     /** Window-level observation, not proof that an individual UI task succeeded. */
     internal suspend fun foregroundPackageMatches(packageId: String): Boolean = withContext(Dispatchers.Main) {
         available() && runCatching { rootInActiveWindow?.packageName?.toString() == packageId }.getOrDefault(false)

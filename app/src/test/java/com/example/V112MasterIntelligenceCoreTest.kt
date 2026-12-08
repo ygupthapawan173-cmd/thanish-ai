@@ -442,4 +442,31 @@ class V112MasterIntelligenceCoreTest {
         assertFalse(decoder.codeReply(wifi, false).contains("private123"))
     }
 
+    @Test fun masterWiringPrioritizesExplicitDeviceCommandsAndSeparatesEvidence() {
+        val router = com.example.ai.SmartAiTaskRouter
+        val parser = com.example.ai.DirectDeviceCommand
+        assertTrue(router.requiresPriorityLocalRoute("youtube lo Naatu Naatu song pettu"))
+        assertEquals("open_app", requireNotNull(parser.parsePlan("Hey Friday open WhatsApp")).single().tool)
+        assertEquals("toggle_flashlight", requireNotNull(parser.parsePlan("ఫ్రైడే టార్చ్ ఆన్ చెయ్")).single().tool)
+        assertFalse(router.requiresPriorityLocalRoute("Hey Friday don't open WhatsApp"))
+        assertTrue(router.requiresPriorityLocalRoute("volume penchu"))
+        assertTrue(router.requiresPriorityLocalRoute("brightness up"))
+        val generic = requireNotNull(parser.parsePlan("యూట్యూబ్ లో పాటలు పెట్టు")).single()
+        assertEquals("youtube_play", generic.tool)
+        assertEquals("Telugu songs", generic.argument)
+        assertFalse(router.requiresPriorityLocalRoute("don't open youtube and play music"))
+        val evidence = listOf(
+            WebSourceReference("RSS", "https://news.google.com/rss/articles/a", "Google News RSS"),
+            WebSourceReference("Redirect", "https://vertexaisearch.cloud.google.com/grounding-api-redirect/b", "Google Search"),
+            WebSourceReference("Direct", "https://example.org/report", "Direct")
+        )
+        assertEquals(1, WebResearchClient.independentHostCount(evidence))
+        val result = com.example.ai.WebResearchResult("Evidence", evidence, "Google")
+        assertFalse(WebResearchClient.searchEvidenceSufficient("current facts", listOf(result), false))
+        val policy = com.example.ai.AgentExecutionPolicy
+        assertEquals("verified", policy.resultStatus("youtube_play", "YouTube requested video playback verified."))
+        assertEquals("dispatched_unverified", policy.resultStatus("youtube_play", "YouTube playing state observed; requested selection not verified."))
+        assertEquals("dispatched_unverified", policy.resultStatus("youtube_play", "YouTube playback requested; player state not verified."))
+    }
+
 }

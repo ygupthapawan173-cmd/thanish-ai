@@ -321,7 +321,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                         testYesBossAck(playAfter = false)
                         if (options.automaticDiagnostics) inspectCoreHealth()
                         if (options.smartOptimization) maintainCacheIfIdle()
-                        maybeCheckVerifiedUpdates()
+                        if (!maybeCheckEvolutionRelease()) maybeCheckVerifiedUpdates()
                     }
                     delay(if (options.smartOptimization) com.example.ai.EnergyThermalPolicy.optionalMaintenanceIntervalMs(budget) else 120_000L)
                 }
@@ -1525,6 +1525,50 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     fun setAutomaticVerifiedUpdates(enabled: Boolean) {
         updateSettings { it.copy(autoCheckVerifiedUpdates = enabled) }
         if (enabled) maybeCheckVerifiedUpdates()
+    }
+
+    private var evolutionReleaseRunId = -1L
+    private var evolutionReleaseAttempts = 0
+    private var lastEvolutionReleaseCheckMs = 0L
+
+    /** An opt-in foreground metadata check prompted by a verified mutation run.
+     * Release publication is separate and may arrive later; never auto-install here.
+     */
+    private suspend fun maybeCheckEvolutionRelease(): Boolean {
+        val settings = preferences.settings.value
+        if (!settings.autoCheckVerifiedUpdates || !AgentHudBus.isAppInForeground.value ||
+            !actionExecutor.foregroundActionAllowed()) return false
+        val state = _uiState.value
+        if (state.isCheckingUpdate || updateDownloadRunning || state.isListening || state.isSpeaking ||
+            state.isThinking || state.liveDuplexState.isConnected || state.liveDuplexState.isConnecting ||
+            AgentHudBus.isMainMicBusy.value || AgentHudBus.isTtsBusy.value || state.availableRelease != null) return false
+        val receipt = codingBridge.storedReceipt() ?: return false
+        if (receipt.readOnly || receipt.phase != com.example.autonomous.CodingRunPhase.VERIFIED) return false
+        if (receipt.runId != evolutionReleaseRunId) {
+            evolutionReleaseRunId = receipt.runId
+            evolutionReleaseAttempts = 0
+            lastEvolutionReleaseCheckMs = 0L
+        }
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (evolutionReleaseAttempts >= 5 || (evolutionReleaseAttempts > 0 &&
+                now - lastEvolutionReleaseCheckMs < 60_000L)) return false
+        val online = runCatching {
+            val cm = appContext.getSystemService(ConnectivityManager::class.java)
+            cm?.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        }.getOrDefault(false)
+        if (!online || !evolutionEngine.releaseCheckRequested(receipt.runId)) return false
+        kotlin.coroutines.coroutineContext.ensureActive()
+        val current = _uiState.value
+        if (!preferences.settings.value.autoCheckVerifiedUpdates || !AgentHudBus.isAppInForeground.value ||
+            !actionExecutor.foregroundActionAllowed() || codingBridge.storedReceipt() != receipt ||
+            current.isCheckingUpdate || updateDownloadRunning || current.isListening || current.isSpeaking ||
+            current.isThinking || current.liveDuplexState.isConnected || current.liveDuplexState.isConnecting ||
+            AgentHudBus.isMainMicBusy.value || AgentHudBus.isTtsBusy.value || current.availableRelease != null) return false
+        evolutionReleaseAttempts++
+        lastEvolutionReleaseCheckMs = now
+        lastAutomaticUpdateCheck = now
+        checkSignedUpdates(automatic = true)
+        return true
     }
 
     fun maybeCheckVerifiedUpdates() {
