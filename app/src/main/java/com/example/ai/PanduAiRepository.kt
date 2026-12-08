@@ -578,7 +578,7 @@ class PanduAiRepository(
 
     /** Only the confirmed user command may dispatch a bounded owner-reviewed proposal. */
     private suspend fun engineeringReply(command: String, settings: OmegaSettings, allowed: () -> Boolean,
-        hasImage: Boolean = false): String {
+        hasImage: Boolean = false, fromBackgroundVoice: Boolean = false): String {
         val te = MasterAiBrain.detectResponseLanguage(command, settings.languageTag) == "te-IN"
         fun message(en: String, telugu: String) = if (te) telugu else en
         val action = CodingRequestPolicy.selfCodingAction(command)
@@ -592,21 +592,31 @@ class PanduAiRepository(
         if (hasImage || (action == null && !draft)) return message(
             "Say Self coding: for an approved utility repair, AI review your code for analysis, or Add feature: to queue a feature implementation. Images are not supported by this coding route.",
             "యుటిలిటీ బగ్ కోసం Self coding:, విశ్లేషణ కోసం AI review your code, కొత్త ఫీచర్ కోసం Add feature: అని చెప్పండి. ఈ coding routeలో images అందుబాటులో లేవు.")
-        if (!actionExecutor.foregroundActionAllowed()) return message(
-            "The device is locked. Unlock it to authorize a new coding task; already accepted tasks can continue.",
-            "ఫోన్ లాక్‌లో ఉంది. కొత్త కోడింగ్ పనికి అన్‌లాక్ చేయండి; ఇప్పటికే స్వీకరించిన పనులు కొనసాగుతాయి.")
-        if (!allowed()) return message(
-            "This voice or app session is not authorized for engineering. Open JARVIS and repeat the request.",
-            "ఈ వాయిస్ లేదా యాప్ సెషన్‌కు కోడింగ్ అనుమతి లేదు. JARVIS తెరిచి మళ్లీ చెప్పండి.")
         val token = settingsProvider().evolutionActionsToken
         if (!OmegaSettings.validEvolutionToken(token)) return message(
             "Self-Upgrade, Self-Repair and Add Feature are available. Open Settings > Autonomous Evolution Hub and enter your repository-scoped GitHub Actions token. Then repeat the command.",
             "Self-Upgrade, Self-Repair, Add Feature అందుబాటులో ఉన్నాయి. Settings > Autonomous Evolution Hubలో మీ GitHub Actions టోకెన్ ఇవ్వండి. తర్వాత కమాండ్ చెప్పండి.")
         if (com.example.security.DiagnosticRedaction.clean(command) != command) return message(
             "Coding task rejected because it may contain private data or credentials.", "ప్రైవేట్ సమాచారం లేదా టోకెన్ ఉండవచ్చు; పని పంపలేదు.")
-        // The explicit request has already passed the owner/session gate above.
-        // Engineering dispatch is not a phone action: losing foreground or locking
-        // the screen after acceptance must not revoke an accepted coding task.
+        val reviewSource = CodingRequestPolicy.sourceAnalysisTarget(command)
+        val mutation = action != CodingRequestPolicy.SelfCodingAction.STATUS && reviewSource == null &&
+            !(draft && command.trimEnd().endsWith('?'))
+        if (!actionExecutor.foregroundActionAllowed() || !allowed()) {
+            val current = settingsProvider()
+            if (fromBackgroundVoice && action == CodingRequestPolicy.SelfCodingAction.SUBMIT && mutation &&
+                current.evolutionActionsToken == token && current.lockedVoiceConversationEnabled &&
+                current.screenLockWakeEnabled && current.cloudAudioConsentGranted && !current.micPrivacyMuted &&
+                com.example.MainActivity.queueEvolutionAuthorization(actionExecutor.webSearchContext, command, token)) {
+                return message("Evolution request captured. Tap the private approval notification, unlock and verify your identity. No code has been changed yet.",
+                    "కోడింగ్ అభ్యర్థన స్వీకరించాను. నోటిఫికేషన్ తెరిచి అన్‌లాక్ చేసి మీ గుర్తింపు నిర్ధారించండి. ఇంకా కోడ్ మారలేదు.")
+            }
+            return message("Unlock and open JARVIS to authorize this Evolution request. Accepted tasks continue after locking.",
+                "ఈ కోడింగ్ అభ్యర్థనను ఆమోదించడానికి JARVIS తెరిచి అన్‌లాక్ చేయండి. ఆమోదించిన పని లాక్‌లోనూ కొనసాగుతుంది.")
+        }
+        if (mutation && !com.example.MainActivity.confirmEvolutionAuthorization(command)) return message(
+            "Owner verification was cancelled or unavailable; no coding task was dispatched.",
+            "యజమాని ధృవీకరణ పూర్తికాలేదు; కోడింగ్ పని పంపలేదు.")
+        // Only this exact approved request may continue when the screen subsequently locks.
         // Cancellation and owner credential revocation still stop pending dispatch.
         coroutineContext.ensureActive()
         val engineeringJob = coroutineContext[kotlinx.coroutines.Job]
@@ -615,7 +625,6 @@ class PanduAiRepository(
         }
         if (!stillAuthorized()) return message(
             "Coding authorization changed; no task dispatched.", "కోడింగ్ అనుమతి మారింది; పని పంపలేదు.")
-        val reviewSource = CodingRequestPolicy.sourceAnalysisTarget(command)
         val result = when (action) {
             CodingRequestPolicy.SelfCodingAction.SUBMIT -> if (feature != null) {
                 evolutionEngine.executeFeatureUpgrade(token, feature, authorized = stillAuthorized)
@@ -680,7 +689,7 @@ class PanduAiRepository(
         // Background voice uses the same hard coding ban as foreground and Live routes.
         if (CodingRequestPolicy.isCodingRequest(prompt) || CodingRequestPolicy.selfCodingAction(prompt) != null || explicitEvolutionTrigger(prompt)) {
             return@withContext Result.success(BackgroundSearchReply(
-                text = engineeringReply(prompt, localSettings, allowExplicitLocal),
+                text = engineeringReply(prompt, localSettings, allowExplicitLocal, fromBackgroundVoice = true),
                 nativeWebReply = true,
                 offlineSpeechOnly = true
             ))
@@ -878,9 +887,8 @@ class PanduAiRepository(
             lastBrainPlan = null
             lastRouteResult = null
             onActivityChange(AiActivityState.THINKING, "FRIDAY: routing engineering to the free network")
-            // The explicit command and existing repository-scoped owner token authorize
-            // engineering while the app is foregrounded and the device is unlocked.
-            // Do not apply the separate phone-action biometric prompt to this route.
+            // The engineering route authenticates the exact high-privilege request
+            // independently from ordinary phone-action preferences.
             return@withContext Result.success(AgentReplyResult(
                 replyText = engineeringReply(userMessage, s, {
                     com.example.control.AgentHudBus.isAppInForeground.value &&

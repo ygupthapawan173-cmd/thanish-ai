@@ -1043,6 +1043,16 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     private var wakeAckInProgress = false
     private var wakeAckGeneration = 0L
 
+    internal fun resumeLockedEvolutionCommand(command: String, tokenDigest: String) {
+        val s = preferences.settings.value
+        if (!AgentHudBus.isAppInForeground.value || !actionExecutor.foregroundActionAllowed() ||
+            !s.lockedVoiceConversationEnabled || !s.screenLockWakeEnabled ||
+            !s.cloudAudioConsentGranted || s.micPrivacyMuted ||
+            com.example.autonomous.CodingDispatchPolicy.sha256(s.evolutionActionsToken) != tokenDigest ||
+            com.example.ai.CodingRequestPolicy.selfCodingAction(command) != com.example.ai.CodingRequestPolicy.SelfCodingAction.SUBMIT) return
+        askAssistant(command, acknowledge = false)
+    }
+
     fun handleInlineWakeCommand(inlineCmd: String, ackAt: Long = android.os.SystemClock.elapsedRealtime()) {
         if (wakeAckInProgress || preferences.settings.value.micPrivacyMuted || !AgentHudBus.isAppInForeground.value) return
         wakeAckInProgress = true
@@ -1639,14 +1649,16 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
 
     suspend fun testLlmGateway(): String = repository.testLlmGateway()
 
-    suspend fun requestEvolutionProposalResult(actionToken: String, task: String, source: String): Result<String> =
-        if (source.isBlank() && task.trim().startsWith(com.example.autonomous.CodingDispatchPolicy.FEATURE_EXECUTE_PREFIX)) {
-            evolutionEngine.executeFeatureUpgrade(actionToken, task.trim(), authorized = {
-                actionExecutor.foregroundActionAllowed() && preferences.settings.value.evolutionActionsToken == actionToken
-            })
-        } else codingBridge.submit(actionToken, task, source, queueIfBusy = true, authorized = {
-            actionExecutor.foregroundActionAllowed() && preferences.settings.value.evolutionActionsToken == actionToken
-        })
+    suspend fun requestEvolutionProposalResult(actionToken: String, task: String, source: String): Result<String> {
+        if (!actionExecutor.foregroundActionAllowed() || preferences.settings.value.evolutionActionsToken != actionToken ||
+            (source.isBlank() && !com.example.MainActivity.confirmEvolutionAuthorization(task))) {
+            return Result.failure(IllegalStateException("Evolution owner authorization required."))
+        }
+        val authorized = { preferences.settings.value.evolutionActionsToken == actionToken }
+        return if (source.isBlank() && task.trim().startsWith(com.example.autonomous.CodingDispatchPolicy.FEATURE_EXECUTE_PREFIX)) {
+            evolutionEngine.executeFeatureUpgrade(actionToken, task.trim(), authorized = authorized)
+        } else codingBridge.submit(actionToken, task, source, queueIfBusy = true, authorized = authorized)
+    }
 
     suspend fun requestEvolutionProposal(actionToken: String, task: String, source: String): String =
         requestEvolutionProposalResult(actionToken, task, source).getOrElse {

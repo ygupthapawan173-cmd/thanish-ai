@@ -20,7 +20,8 @@ object BiometricSafetyGate {
         onError: (String) -> Unit
     ) = authenticateWithSignal(context, title, subtitle, CancellationSignal(), onSuccess, onError)
 
-    internal suspend fun authenticateAwait(context: Context, title: String, subtitle: String): Boolean =
+    internal suspend fun authenticateAwait(context: Context, title: String, subtitle: String,
+        deviceCredentialFallback: Boolean = false): Boolean =
         withContext(Dispatchers.Main.immediate) {
             withTimeoutOrNull(30_000L) {
                 suspendCancellableCoroutine<Boolean> { continuation ->
@@ -29,15 +30,18 @@ object BiometricSafetyGate {
                     if (continuation.isActive) {
                         authenticateWithSignal(context, title, subtitle, signal,
                             onSuccess = { if (continuation.isActive) continuation.resume(true) },
-                            onError = { if (continuation.isActive) continuation.resume(false) })
+                            onError = { if (continuation.isActive) continuation.resume(false) },
+                            deviceCredentialFallback = deviceCredentialFallback)
                     }
                 }
             } == true
         }
 
+    @Suppress("DEPRECATION")
     private fun authenticateWithSignal(
         context: Context, title: String, subtitle: String, signal: CancellationSignal,
-        onSuccess: () -> Unit, onError: (String) -> Unit
+        onSuccess: () -> Unit, onError: (String) -> Unit,
+        deviceCredentialFallback: Boolean = false
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
             onError("Biometric verification is unavailable on this Android version.")
@@ -48,11 +52,21 @@ object BiometricSafetyGate {
         fun successOnce() { if (delivered.compareAndSet(false, true)) onSuccess() }
         fun errorOnce(message: String) { if (delivered.compareAndSet(false, true)) onError(message) }
         try {
-            val prompt = BiometricPrompt.Builder(context)
-                .setTitle(title)
-                .setSubtitle(subtitle)
-                .setNegativeButton("Cancel", executor) { _, _ -> errorOnce("Cancelled by user.") }
-                .build()
+            val builder = BiometricPrompt.Builder(context).setTitle(title).setSubtitle(subtitle)
+            when {
+                deviceCredentialFallback && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
+                    builder.setAllowedAuthenticators(
+                        android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                            android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                deviceCredentialFallback && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
+                    builder.setDeviceCredentialAllowed(true)
+                deviceCredentialFallback -> {
+                    errorOnce("Evolution owner authentication requires Android 10 or newer.")
+                    return
+                }
+                else -> builder.setNegativeButton("Cancel", executor) { _, _ -> errorOnce("Cancelled by user.") }
+            }
+            val prompt = builder.build()
 
             prompt.authenticate(
                 signal,

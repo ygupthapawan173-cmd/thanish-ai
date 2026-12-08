@@ -74,6 +74,11 @@ REVIEWED_FEATURE_PATHS = frozenset({
     "app/src/main/java/com/example/ai/LocalCommandRouter.kt",
     "app/src/main/java/com/example/ai/PanduAiRepository.kt",
     "app/src/main/java/com/example/ai/GeminiLiveDuplexEngine.kt",
+    "app/src/main/java/com/example/ai/OmniWebSwarmEngine.kt",
+    "app/src/main/java/com/example/ai/OmegaSupremeOrchestrator.kt",
+    "app/src/main/java/com/example/ai/ModelCooldownLedger.kt",
+    "app/src/main/java/com/example/ai/VoiceExpenseLedger.kt",
+    "app/src/main/java/com/example/ui/components/MicPremiumPanels.kt",
 })
 
 # The automated repair cycle may use reviewed application sources except the core Live transport.

@@ -59,6 +59,15 @@ class CodingDispatchPolicyTest {
         assertNull(com.example.autonomous.SecureSelfUpdater.evolutionProposalInputs("Review source", ".env"))
     }
 
+    @Test fun lockedEvolutionIntakeRequiresExactUnexpiredNonce() {
+        val pending = MainActivity.Companion.PendingEvolutionCommand("nonce", "Add feature: calculator", "digest", 120_000L)
+        assertTrue(pending.matches("nonce", 119_999L))
+        assertFalse(pending.matches("nonce", 120_000L))
+        assertFalse(pending.matches("other", 1L))
+        assertFalse(pending.matches("", 1L))
+        assertFalse(pending.matches("nonce", -1L))
+    }
+
     @Test fun automaticCrashTargetsKeepProtectedFilesReadOnly() {
         val handler = com.example.security.CrashSelfRepairHandler
         assertEquals("app/src/main/java/com/example/ai/OfflineUnitConverter.kt:42",

@@ -37,6 +37,24 @@ class RecoveryPolicyTest(unittest.TestCase):
                 reviewed_feature_sources("unrecognized feature", root,
                                          automatic_paths=m.AUTOMATIC_FEATURE_PATHS)
 
+    def test_extended_feature_scope_is_not_authorization_scope(self):
+        from tools.evo.repair_engine import REPAIR_PATHS, REVIEWED_FEATURE_PATHS
+        for name in ("CreatorIdentity.kt", "OmniWebSwarmEngine.kt"):
+            self.assertIn("app/src/main/java/com/example/ai/" + name, m.AUTOMATIC_FEATURE_PATHS)
+        for path in ("ai/OmegaSupremeOrchestrator.kt", "ai/ModelCooldownLedger.kt",
+                     "ai/VoiceExpenseLedger.kt", "ui/components/MicPremiumPanels.kt"):
+            full = "app/src/main/java/com/example/" + path
+            self.assertIn(full, REVIEWED_FEATURE_PATHS)
+            self.assertIn(full, REPAIR_PATHS)
+            self.assertNotIn(full, m.AUTOMATIC_FEATURE_PATHS)
+        for path in ("control/BiometricSafetyGate.kt", "MainActivity.kt", "security/KeystoreCryptoManager.kt",
+                     "autonomous/SecureSelfUpdater.kt", "omega/OnlineBackgroundVoiceService.kt",
+                     "voice/MicLease.kt", "voice/TeluguTtsController.kt"):
+            full = "app/src/main/java/com/example/" + path
+            self.assertNotIn(full, REVIEWED_FEATURE_PATHS)
+            self.assertNotIn(full, REPAIR_PATHS)
+            self.assertNotIn(full, m.AUTOMATIC_FEATURE_PATHS)
+
     def test_multitopic_selection_is_bounded_and_preserves_independent_scope(self):
         from tools.evo.future_intelligence import reviewed_feature_sources, MAX_REVIEW_SOURCE_FILES
         names = {"OfflineUnitConverter.kt", "FinancialPulseEngine.kt", "JarvisColors.kt",

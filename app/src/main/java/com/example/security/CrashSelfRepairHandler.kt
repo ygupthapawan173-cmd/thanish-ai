@@ -27,7 +27,9 @@ internal object CrashSelfRepairHandler {
         "app/src/main/java/com/example/ui/theme/JarvisColors.kt",
         "app/src/main/java/com/example/ui/theme/OmegaTheme.kt",
         "app/src/main/java/com/example/control/HapticFeedbackHelper.kt",
-        "app/src/main/java/com/example/evo/DailyTeluguReport.kt"
+        "app/src/main/java/com/example/evo/DailyTeluguReport.kt",
+        "app/src/main/java/com/example/ai/CreatorIdentity.kt",
+        "app/src/main/java/com/example/ai/OmniWebSwarmEngine.kt"
     )
 
     internal fun automaticTarget(className: String, fileName: String?, line: Int, runtimeState: Boolean): String? {
@@ -93,6 +95,8 @@ internal object CrashSelfRepairHandler {
                 "). Identify source-evidenced defects and tests; do not modify source. " + evidence
         }
         val source = if (hint != null) "" else com.example.autonomous.CodingDispatchPolicy.REPOSITORY_OVERVIEW
+        if (hint != null && !com.example.MainActivity.confirmEvolutionAuthorization(task)) return
+        if (!authorized()) return
         // Existing encrypted FIFO handles a busy runner; no duplicate submission on an uncertain result.
         val result = bridge.submit(token, task, source, queueIfBusy = true, authorized = authorized)
         if (result.isSuccess) withContext(Dispatchers.IO) { clearIfUnchanged(context, evidence) }

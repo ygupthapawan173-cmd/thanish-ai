@@ -183,6 +183,19 @@ class MainActivity : ComponentActivity() {
     private fun handleLaunchIntent(intent: Intent?) {
         if (intent == null) return
 
+        val evolutionNonce = intent.getStringExtra(EXTRA_EVOLUTION_AUTH_NONCE)
+        if (evolutionNonce != null) {
+            intent.removeExtra(EXTRA_EVOLUTION_AUTH_NONCE)
+            if (approvalAvailable()) {
+                val pending = takePendingEvolution(evolutionNonce)
+                if (pending != null) {
+                    getSystemService(android.app.NotificationManager::class.java)?.cancel(EVOLUTION_AUTH_NOTIFICATION)
+                    viewModel.resumeLockedEvolutionCommand(pending.command, pending.tokenDigest)
+                }
+            }
+            return
+        }
+
         if (intent.action == Intent.ACTION_ASSIST || intent.action == Intent.ACTION_VOICE_COMMAND) {
             intent.action = null
             viewModel.startVoiceListening()
@@ -222,6 +235,87 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private var activeHost: WeakReference<MainActivity>? = null
+        private const val EXTRA_EVOLUTION_AUTH_NONCE = "extra_evolution_auth_nonce"
+        private const val EVOLUTION_AUTH_NOTIFICATION = 79103
+        private const val EVOLUTION_AUTH_CHANNEL = "evolution_owner_authorization"
+        private const val EVOLUTION_REQUEST_TTL_MS = 120_000L
+        private val evolutionAuthInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        // One expiring in-memory request; neither credentials nor task text are put
+        // into the notification or exported Activity intent.
+        internal data class PendingEvolutionCommand(val nonce: String, val command: String,
+            val tokenDigest: String, val expiresAt: Long) {
+            fun matches(supplied: String, now: Long): Boolean =
+                supplied.isNotBlank() && supplied == nonce && now >= 0L && now < expiresAt
+        }
+        private var pendingEvolution: PendingEvolutionCommand? = null
+
+        @Synchronized private fun takePendingEvolution(nonce: String): PendingEvolutionCommand? {
+            val pending = pendingEvolution ?: return null
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now >= pending.expiresAt) { pendingEvolution = null; return null }
+            if (!pending.matches(nonce, now)) return null
+            pendingEvolution = null
+            return pending
+        }
+
+        /** A locked voice transcript is only an intake, never an authorization. */
+        @Synchronized internal fun queueEvolutionAuthorization(context: android.content.Context,
+            command: String, token: String): Boolean {
+            if (command.length !in 1..1_000 || !com.example.data.OmegaSettings.validEvolutionToken(token) ||
+                com.example.security.DiagnosticRedaction.clean(command) != command) return false
+            val manager = context.getSystemService(android.app.NotificationManager::class.java) ?: return false
+            if (!manager.areNotificationsEnabled()) return false
+            val now = android.os.SystemClock.elapsedRealtime()
+            val digest = com.example.autonomous.CodingDispatchPolicy.sha256(token)
+            val existing = pendingEvolution
+            if (existing != null && now < existing.expiresAt)
+                return existing.command == command && existing.tokenDigest == digest
+            val nonce = java.util.UUID.randomUUID().toString()
+            return try {
+                if (android.os.Build.VERSION.SDK_INT >= 26) {
+                    manager.createNotificationChannel(android.app.NotificationChannel(EVOLUTION_AUTH_CHANNEL,
+                        "Evolution owner approval", android.app.NotificationManager.IMPORTANCE_DEFAULT))
+                }
+                val intent = Intent(context, MainActivity::class.java)
+                    .putExtra(EXTRA_EVOLUTION_AUTH_NONCE, nonce)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                val click = android.app.PendingIntent.getActivity(context, EVOLUTION_AUTH_NOTIFICATION, intent,
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
+                val notification = androidx.core.app.NotificationCompat.Builder(context, EVOLUTION_AUTH_CHANNEL)
+                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setContentTitle("JARVIS Evolution")
+                    .setContentText("Unlock and verify owner identity to approve the pending task.")
+                    .setVisibility(androidx.core.app.NotificationCompat.VISIBILITY_SECRET)
+                    .setContentIntent(click).setAutoCancel(true)
+                    .setTimeoutAfter(EVOLUTION_REQUEST_TTL_MS).build()
+                pendingEvolution = PendingEvolutionCommand(nonce, command, digest, now + EVOLUTION_REQUEST_TTL_MS)
+                manager.notify(EVOLUTION_AUTH_NOTIFICATION, notification)
+                true
+            } catch (_: Exception) { pendingEvolution = null; false }
+        }
+
+        /** Require the exact task to be reviewed and verified by Android, not a voice match. */
+        internal suspend fun confirmEvolutionAuthorization(command: String): Boolean =
+            withContext(Dispatchers.Main.immediate) {
+                val host = activeHost?.get() ?: return@withContext false
+                if (!host.approvalAvailable() || command.length !in 1..16_000 ||
+                    !evolutionAuthInFlight.compareAndSet(false, true)) return@withContext false
+                try {
+                    val confirmed = withTimeoutOrNull(30_000L) {
+                        suspendCancellableCoroutine<Boolean> { continuation ->
+                            val dialog = host.requestApproval("Approve JARVIS Evolution task", command) {
+                                if (continuation.isActive) continuation.resume(it)
+                            }
+                            continuation.invokeOnCancellation { host.runOnUiThread { dialog?.dismiss() } }
+                        }
+                    } == true
+                    confirmed && host.approvalAvailable() &&
+                        com.example.control.BiometricSafetyGate.authenticateAwait(host,
+                            "JARVIS Evolution owner verification", "Verify fingerprint or device credential",
+                            deviceCredentialFallback = true) && host.approvalAvailable()
+                } finally { evolutionAuthInFlight.set(false) }
+            }
 
         /** Only a resumed, unlocked visible Activity can hand off the verified APK. */
         internal fun verifiedUpdateHost(): MainActivity? {
