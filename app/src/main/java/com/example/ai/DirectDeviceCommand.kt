@@ -217,8 +217,13 @@ internal object DirectDeviceCommand {
         "browser_search", "youtube_search", "youtube_play", "youtube_fullscreen", "go_background", "navigate_device",
         "scroll_screen", "open_app_instance", "youtube_subscribe", "youtube_first_result", "youtube_like",
         "youtube_skip_ad", "youtube_open_channel", "inspect_screen", "press_key", "open_app_info", "get_app_version",
-        "get_app_package", "get_app_permissions", "get_app_install_details", "get_app_signing_certificate", "get_app_splits")
+        "get_app_package", "get_app_permissions", "get_app_install_details", "get_app_signing_certificate", "get_app_splits", "social_feed_control")
     val ordinaryTools = liveHardwareTools + liveForegroundTools
+
+    /** Exact, low-risk commands use the local backend before general AI routing. */
+    internal fun priorityLocalCommand(raw: String): Boolean =
+        parsePlan(raw)?.singleOrNull()?.tool in setOf("toggle_flashlight", "open_app", "open_app_instance",
+            "set_media_volume", "adjust_media_volume", "navigate_device", "scroll_screen", "social_feed_control")
 
     /** No app launch, screen access, private data, communications or model-proposed tool calls. */
     internal fun lockedHardwareAction(raw: String): Action? {
@@ -654,6 +659,14 @@ internal object DirectDeviceCommand {
                 return Action("open_system_settings", "do not disturb access")
         }
         if (!SmartActionPolicy.permits(core)) return null
+        // Stop must be checked before start. Only exact user utterances are accepted.
+        when (core) {
+            "stop auto scroll", "stop auto scrolling", "stop scroll", "stop scrolling", "ఆటో స్క్రోల్ ఆపు", "స్క్రోల్ ఆపు", "ఆటో స్క్రోలింగ్ ఆపు" -> return Action("social_feed_control", "stop")
+            "auto scroll", "auto scrolling", "start auto scroll", "start auto scrolling", "ఆటో స్క్రోల్ చేయి", "ఆటో స్క్రోల్ చెయ్", "ఆటో స్క్రోలింగ్ స్టార్ట్ చేయి" -> return Action("social_feed_control", "start")
+            "next reel", "next short", "నెక్స్ట్ రీల్", "నెక్స్ట్ షార్ట్" -> return Action("social_feed_control", "next")
+            "like this reel", "like this short", "ఈ రీల్ లైక్ చేయి", "ఈ షార్ట్ లైక్ చేయి" -> return Action("social_feed_control", "like")
+            "close current app", "close this app", "exit current app", "ఈ యాప్ క్లోజ్ చేయి", "యాప్ క్లోజ్ చెయ్", "యాప్ క్లోజ్ చేయి" -> return Action("navigate_device", "home")
+        }
         // Bounded media-session operations, no inferred track selection or private metadata.
         if (core in setOf("media queue status", "playback queue status", "మీడియా క్యూ స్టేటస్"))
             return Action("get_media_queue")
@@ -828,7 +841,7 @@ internal object DirectDeviceCommand {
         if (routine != null) return Action("run_routine", routine.groupValues[1].trim())
         val extra = parseEliteCommand(core.trimEnd('?').trim(), original)
         if (extra != null) return extra
-        val torch = "(?:flash[ -]?(?:light|lite)|flash|torch(?: light)?|light|batti|టార్చ్(?: లైట్)?|లైట్|ఫ్లాష్[ -]?లైట్|ఫ్లాష్[ -]?లైటు|ఫ్లాష్ లైటు)"
+        val torch = "(?:flash[ -]?(?:light|lite)|flash|torch(?: light)?|light|batti|టార్చ్(?: లైట్)?|లైట్|ఫ్లాష్[ -]?లైట్|ఫ్లాష్[ -]?లైటు|ఫ్లాష్ లైటు|ఫ్లాష్‌లైట్|టార్చి)"
         val on = "(?:on|ఆన్|chalu)"; val off = "(?:off|ఆఫ్|bandh|band|బంద్|బండ్)"
         val suffix = "(?: (?:chey|cheyi|cheyyi|cheyu|chesey|cheyandi|karo|pannu|veyi|veyyi|చేయి|చెయ్|చెయ్యి|చేయండి|వేయి|వెయ్యి|వేసేయ్|వేయండి|చెయ్యండి|చేసేయ్|పెట్టు))?"
         val torchCommand = core.trimEnd('?').trim()
@@ -875,7 +888,7 @@ internal object DirectDeviceCommand {
             return null
         }
         val label = "[\\p{L}\\p{N}][\\p{L}\\p{M}\\p{N} ._-]{0,59}"
-        val openWord = "(?:open|launch|ఓపెన్ చెయ్|ఓపెన్ చేయి|ఓపెన్ చెయ్యి|ఓపెన్|తెరువు|తెరవండి|తెరుచు)"
+        val openWord = "(?:open|launch|ఓపెన్ చెయ్|ఓపెన్ చేయి|ఓపెన్ చెయ్యి|ఓపెన్ చేయండి|ఓపెన్ చెయ్యండి|ఓపెన్ చేసేయ్|ఓపెన్ చేసేయి|ఓపెన్|తెరువు|తెరవండి|తెరుచు)"
         val appCommand = core.trimEnd('?').trim()
             .replace(Regex("^(?:సరే|okay|ok|sare)\\s*[, ]\\s*"), "")
         val app = (Regex("^$openWord (?:the )?($label)$").matchEntire(appCommand)?.groupValues?.get(1)

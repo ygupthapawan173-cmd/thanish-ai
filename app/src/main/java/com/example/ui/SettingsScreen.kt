@@ -193,17 +193,17 @@ fun SettingsTabScreen(
                         dismissButton = { androidx.compose.material3.TextButton(onClick = { wakeConsent = false }) { Text("Cancel") } }
                     )
                     var lockedConsent by rememberSaveable { mutableStateOf(false) }
-                    BrainToggleRow("Background & Lock-Screen Voice", s.lockedVoiceConversationEnabled && s.screenLockWakeEnabled) { enabled ->
+                    BrainToggleRow("Lock-Screen Voice + Torch & Volume", s.lockedVoiceConversationEnabled && s.screenLockWakeEnabled && s.lockedHardwareControlsEnabled && s.nativeLiveDeviceControl) { enabled ->
                         if (enabled) lockedConsent = true
                         else viewModel.updateSettings { it.copy(lockedVoiceConversationEnabled = false, screenLockWakeEnabled = false) }
                     }
                     if (lockedConsent) androidx.compose.material3.AlertDialog(
                         onDismissRequest = { lockedConsent = false },
                         title = { Text("Allow voice while locked?") },
-                        text = { Text("After a local wake, command audio may be sent to Gemini and replies may be heard aloud. Anyone nearby can trigger the wake phrase. The phone stays locked. Torch and media volume can be separately enabled in Background & Lock-Screen settings; other device actions still require unlock.") },
+                        text = { Text("After a local wake, command audio may be sent to Gemini and replies may be heard aloud. Anyone nearby can trigger the wake phrase and control the torch and media volume. Allowing this enables local device control and locked torch/volume together. The phone stays locked. App opening, screen access and private actions require unlock. Camera and microphone permissions must be granted in Android.") },
                         confirmButton = { Button(onClick = {
                             lockedConsent = false
-                            viewModel.updateSettings { it.copy(lockedVoiceConversationEnabled = true, screenLockWakeEnabled = true, cloudAudioConsentGranted = true, onlineWakePriority = true) }
+                            viewModel.updateSettings { it.copy(lockedVoiceConversationEnabled = true, screenLockWakeEnabled = true, cloudAudioConsentGranted = true, onlineWakePriority = true, lockedHardwareControlsEnabled = true, nativeLiveDeviceControl = true) }
                             viewModel.toggleBackgroundWake(true)
                         }) { Text("Allow") } },
                         dismissButton = { androidx.compose.material3.TextButton(onClick = { lockedConsent = false }) { Text("Cancel") } }

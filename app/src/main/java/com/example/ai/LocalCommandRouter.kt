@@ -159,7 +159,7 @@ class LocalCommandRouter(
                     put("target",it.target); put("everyone",it.everyone)
                 }
                 "open_system_settings" -> put("section", action.argument as String)
-                "media_control", "navigate_device" -> put("action", action.argument as String)
+                "media_control", "navigate_device", "social_feed_control" -> put("action", action.argument as String)
                 "scroll_screen" -> {
                     val raw = action.argument as String
                     val parts = raw.split(":", limit = 2)

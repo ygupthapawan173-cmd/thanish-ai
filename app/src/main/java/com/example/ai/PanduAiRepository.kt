@@ -602,6 +602,14 @@ class PanduAiRepository(
 
     suspend fun answerBackgroundQuestion(prompt: String, allowExplicitLocal: () -> Boolean = { false }, onSpeechPartial: (String) -> Unit = {}): Result<BackgroundSearchReply> = withContext(Dispatchers.IO) {
         val localSettings = settingsProvider()
+        if (DirectDeviceCommand.priorityLocalCommand(prompt)) {
+            if (!allowExplicitLocal()) return@withContext Result.success(BackgroundSearchReply("Unlock and open JARVIS for this command."))
+            coroutineContext.ensureActive()
+            return@withContext runCatching {
+                val hit = localRouter.executeExplicit(prompt, allowExplicitLocal)
+                BackgroundSearchReply(hit?.replyText ?: "Device command result unavailable; repeat if needed.")
+            }.onFailure { if (it is CancellationException) throw it }
+        }
         JarvisCapabilityManifest.engineeringAnswer(prompt,
             MasterAiBrain.detectResponseLanguage(prompt, localSettings.languageTag))?.let {
             return@withContext Result.success(BackgroundSearchReply(it, nativeWebReply = true, offlineSpeechOnly = true))
@@ -778,6 +786,19 @@ class PanduAiRepository(
             return@withContext Result.failure(IOException("Image is invalid or exceeds the JPEG size limit. Attach a new photo."))
         val s = settingsProvider()
         val started = System.currentTimeMillis()
+        if (attachedImageBase64.isNullOrBlank() && DirectDeviceCommand.priorityLocalCommand(userMessage)) {
+            lastBrainPlan = null
+            lastRouteResult = null
+            coroutineContext.ensureActive()
+            onActivityChange(AiActivityState.EXECUTING, "Executing explicit local device command")
+            val hit = localRouter.executeExplicit(userMessage, actionExecutor::foregroundActionAllowed)
+            return@withContext Result.success(AgentReplyResult(
+                replyText = hit?.replyText ?: "Device command result unavailable; repeat if needed.",
+                executedTools = hit?.executedTools.orEmpty(),
+                latencyMs = (System.currentTimeMillis() - started).coerceAtLeast(1L),
+                usedModel = "android-direct", providerUsed = "Android Direct Control",
+                intelligenceMode = IntelligenceMode.FAST))
+        }
         if (!attachedImageBase64.isNullOrBlank() &&
             com.example.control.VisionEncodingPolicy.task(userMessage) == com.example.control.VisionEncodingPolicy.Task.CODE &&
             !SmartAiTaskRouter.isEngineeringCommand(userMessage) && !explicitEvolutionTrigger(userMessage)) {

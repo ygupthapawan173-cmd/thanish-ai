@@ -5,6 +5,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class V105SmartActionTest {
+    @Test fun instantLocalCommandsRemainExactAndRespectSecureLock() {
+        val p = com.example.ai.DirectDeviceCommand
+        for (cmd in listOf("turn on flashlight", "ఫ్లాష్ లైట్ ఆన్ చేయి", "టార్చ్ వేయి", "open YouTube", "యూట్యూబ్ ఓపెన్ చేయి", "వాట్సాప్ ఓపెన్ చేయి", "close current app", "stop auto scrolling")) {
+            assertTrue(cmd, p.priorityLocalCommand(cmd))
+        }
+        assertEquals(p.parse("open youtube"), p.parse("యూట్యూబ్ ఓపెన్ చేయి"))
+        assertEquals(p.parse("open whatsapp"), p.parse("వాట్సాప్ ఓపెన్ చేయి"))
+        assertEquals(p.parse("turn on flashlight"), p.lockedHardwareAction("ఫ్లాష్ లైట్ ఆన్ చేయి"))
+        assertNull(p.lockedHardwareAction("open WhatsApp"))
+        assertNull(p.lockedHardwareAction("close current app"))
+        assertNull(p.lockedHardwareAction("auto scroll"))
+        assertFalse(p.priorityLocalCommand("do not open youtube"))
+        assertFalse(p.priorityLocalCommand("how to turn on flashlight"))
+    }
     @Test fun universalFeedCommandsAreExactAndDoNotClaimContentChanges() {
         val p = com.example.ai.DirectDeviceCommand
         assertEquals(com.example.ai.DirectDeviceCommand.Action("social_feed_control", "next"), p.parse("next reel"))
