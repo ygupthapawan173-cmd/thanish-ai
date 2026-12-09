@@ -753,6 +753,8 @@ fun ControlTabScreen(uiState: PanduUiState, viewModel: PanduViewModel, onOpenCam
         item { DeviceQuickControls(uiState, viewModel, onOpenCamera) }
         item { OwnedIrControlCard() }
         item { WebsiteWatchCard() }
+        item { OwnedUsbBridgeCard() }
+        item { IrProfileMatchingCard() }
     }
 }
 
@@ -882,6 +884,120 @@ private fun OwnedIrControlCard() {
                 }) { Text("SEND DSLR SHUTTER") }
             if (result.isNotBlank()) Text(result, color = OmegaColors.MutedSlate, fontSize = 12.sp)
         }
+    }
+}
+
+@Composable
+private fun IrProfileMatchingCard() {
+    val context = LocalContext.current
+    val store = remember(context) { context.getSharedPreferences("owned_ir_reference_profiles", android.content.Context.MODE_PRIVATE) }
+    var label by remember { mutableStateOf("") }
+    var reference by remember { mutableStateOf("") }
+    var observed by remember { mutableStateOf("") }
+    var result by remember { mutableStateOf("") }
+    fun references(): Map<String, String> = store.all.mapNotNull { (key, value) ->
+        (value as? String)?.let { key to it }
+    }.toMap()
+    Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("IR PROFILE IDENTIFICATION", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
+        Text("Compare a captured raw signal with your labeled references. A match is a candidate, not verified manufacturer identification.",
+            color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        OutlinedTextField(value = label, onValueChange = { if (it.length <= 64) label = it },
+            label = { Text("Reference brand / model label") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = reference, onValueChange = { if (it.length <= 12000) reference = it },
+            label = { Text("Known raw frame") }, modifier = Modifier.fillMaxWidth(), maxLines = 3)
+        OutlinedButton(enabled = label.isNotBlank() && com.example.control.IrPulsePolicy.parse(reference)?.singleOrNull()?.pulses?.size?.let { it >= 8 } == true,
+            onClick = {
+                val existing = references()
+                val key = label.trim()
+                if (existing.size < 16 || key in existing) {
+                    store.edit().putString(key, reference).apply()
+                    result = "Reference saved."
+                } else result = "16-reference limit reached. Clear references first."
+            }) { Text("SAVE REFERENCE") }
+        OutlinedTextField(value = observed, onValueChange = { if (it.length <= 12000) observed = it },
+            label = { Text("Observed raw frame") }, modifier = Modifier.fillMaxWidth(), maxLines = 3)
+        Button(enabled = com.example.control.IrPulsePolicy.parse(observed)?.size == 1, onClick = {
+            val candidates = com.example.control.IrPulsePolicy.matchingProfiles(observed, references())
+            result = when (candidates.size) {
+                0 -> "No matching reference; brand unknown."
+                1 -> "Candidate: " + candidates.first() + " (not verified)."
+                else -> "Ambiguous candidates: " + candidates.joinToString(", ")
+            }
+        }) { Text("MATCH SIGNAL") }
+        OutlinedButton(onClick = { store.edit().clear().apply(); result = "References cleared." }) { Text("CLEAR REFERENCES") }
+        Text(result, color = OmegaColors.MutedSlate, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun OwnedUsbBridgeCard() {
+    val context = LocalContext.current
+    val app = context.applicationContext
+    val scope = rememberCoroutineScope()
+    val bridge = com.example.control.OwnedUsbIrBridge
+    var devices by remember { mutableStateOf(bridge.devices(app)) }
+    var selected by remember { mutableStateOf<com.example.control.OwnedUsbIrBridge.Device?>(null) }
+    var permitted by remember { mutableStateOf(false) }
+    var codes by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf("") }
+    // Permission callback never dispatches a command. Re-read actual OS permission.
+    androidx.compose.runtime.DisposableEffect(app) {
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: android.content.Context?, intent: android.content.Intent?) {
+                if (intent?.action == bridge.PERMISSION_ACTION) {
+                    devices = bridge.devices(app)
+                    permitted = selected?.let { bridge.permitted(app, it) } == true
+                    result = if (permitted) "USB access granted; press Send to transmit." else "USB access not granted."
+                }
+            }
+        }
+        val registered = runCatching {
+            androidx.core.content.ContextCompat.registerReceiver(app, receiver,
+                android.content.IntentFilter(bridge.PERMISSION_ACTION),
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+        }.isSuccess
+        onDispose { if (registered) runCatching { app.unregisterReceiver(receiver) } }
+    }
+    Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("DIY USB IR BRIDGE", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
+        Text("Requires owner-built JARVIS_IR_V1 firmware (vendor interface 255/74/1, bulk IN/OUT). Not a generic USB or ESP32 driver.",
+            color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        OutlinedButton(enabled = !busy, onClick = {
+            devices = bridge.devices(app)
+            if (selected !in devices) selected = null
+            permitted = selected?.let { bridge.permitted(app, it) } == true
+        }) { Text("REFRESH USB DEVICES") }
+        if (devices.isEmpty()) Text("No compatible bridge detected.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
+        devices.forEach { device ->
+            OutlinedButton(enabled = !busy, onClick = {
+                selected = device; permitted = bridge.permitted(app, device)
+            }) {
+                Text((if (selected == device) "Selected: " else "") + "USB " + device.vendor + ":" + device.product + " #" + device.id)
+            }
+        }
+        val device = selected
+        OutlinedButton(enabled = !busy && device != null, onClick = {
+            if (device != null) {
+                result = if (bridge.requestPermission(app, device)) "Check Android USB permission, then refresh."
+                    else "USB permission request unavailable."
+            }
+        }) { Text("REQUEST USB ACCESS") }
+        OutlinedTextField(value = codes, onValueChange = { if (it.length <= 12000) codes = it },
+            label = { Text("Single owned-device raw IR frame") }, modifier = Modifier.fillMaxWidth(), enabled = !busy)
+        Button(enabled = !busy && permitted && device != null && bridge.payload(codes) != null, onClick = {
+            if (device != null) {
+                val raw = codes
+                val generation = com.example.control.AgentHudBus.currentAbortGeneration()
+                busy = true
+                scope.launch {
+                    try { result = bridge.transmit(app, device, raw, generation) }
+                    finally { busy = false }
+                }
+            }
+        }) { Text(if (busy) "BRIDGE BUSY" else "SEND ONE FRAME") }
+        Text(result, color = OmegaColors.MutedSlate, fontSize = 12.sp)
     }
 }
 

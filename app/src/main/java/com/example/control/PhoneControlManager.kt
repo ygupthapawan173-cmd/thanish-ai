@@ -30,6 +30,22 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal object IrPulsePolicy {
     data class Frame(val frequency: Int, val pulses: IntArray)
 
+    /** Compare an observed frame with owner-labeled references; shared protocols may be ambiguous. */
+    internal fun matchingProfiles(observed: String, profiles: Map<String, String>): List<String> {
+        val sample = parse(observed)?.singleOrNull() ?: return emptyList()
+        if (sample.pulses.size < 8 || profiles.size > 16) return emptyList()
+        return profiles.entries.filter { (name, raw) ->
+            val ref = parse(raw)?.singleOrNull() ?: return@filter false
+            name.isNotBlank() && name.length <= 64 &&
+                sample.pulses.size == ref.pulses.size &&
+                kotlin.math.abs(sample.frequency - ref.frequency) <= maxOf(1000, ref.frequency / 20) &&
+                sample.pulses.indices.all { index ->
+                    val expected = ref.pulses[index]
+                    kotlin.math.abs(sample.pulses[index] - expected) <= maxOf(120, expected / 4)
+                }
+        }.map { it.key }.sorted()
+    }
+
     /** Require a measured crossing, rather than firing on the initial sensor sample. */
     internal class DarknessCrossing(private val threshold: Float) {
         init { require(threshold.isFinite() && threshold in 1f..1000f) }
@@ -156,6 +172,107 @@ internal object OwnedIrSleepTimer {
         runCatching { androidx.work.WorkManager.getInstance(context.applicationContext)
             .cancelUniqueWork("jarvis-owned-ir-sleep") }
     }
+}
+
+/** USB host contract for owner-built IR firmware, not a universal USB/serial driver.
+ * Vendor interface class 255, subclass 74, protocol 1. UTF-8 newline-terminated messages:
+ * HELLO JARVIS_IR_V1 -> READY JARVIS_IR_V1; SEND <frequency>:<comma-separated pulses> -> OK.
+ * One bounded frame per explicit owner click; no shell or arbitrary byte payload. */
+internal object OwnedUsbIrBridge {
+    private val mutex = Mutex()
+    const val PERMISSION_ACTION = "com.example.jarvis.USB_IR_PERMISSION"
+    internal data class Device(val name: String, val id: Int, val vendor: Int, val product: Int)
+    private data class Port(val intf: android.hardware.usb.UsbInterface,
+        val input: android.hardware.usb.UsbEndpoint, val output: android.hardware.usb.UsbEndpoint)
+
+    private fun port(device: android.hardware.usb.UsbDevice): Port? {
+        val ports = (0 until device.interfaceCount).mapNotNull { index ->
+            val intf = device.getInterface(index)
+            if (intf.interfaceClass != 255 || intf.interfaceSubclass != 74 || intf.interfaceProtocol != 1)
+                return@mapNotNull null
+            val endpoints = (0 until intf.endpointCount).map { intf.getEndpoint(it) }
+                .filter { it.type == android.hardware.usb.UsbConstants.USB_ENDPOINT_XFER_BULK }
+            val input = endpoints.singleOrNull { it.direction == android.hardware.usb.UsbConstants.USB_DIR_IN }
+                ?: return@mapNotNull null
+            val output = endpoints.singleOrNull { it.direction == android.hardware.usb.UsbConstants.USB_DIR_OUT }
+                ?: return@mapNotNull null
+            Port(intf, input, output)
+        }
+        return ports.singleOrNull()
+    }
+
+    private fun manager(context: Context) = context.getSystemService(android.hardware.usb.UsbManager::class.java)
+    private fun identity(device: android.hardware.usb.UsbDevice) =
+        Device(device.deviceName, device.deviceId, device.vendorId, device.productId)
+    private fun resolve(manager: android.hardware.usb.UsbManager, selected: Device) =
+        manager.deviceList[selected.name]?.takeIf { identity(it) == selected && port(it) != null }
+
+    fun devices(context: Context): List<Device> = runCatching {
+        manager(context)?.deviceList?.values.orEmpty().filter { port(it) != null }
+            .map(::identity).sortedBy { it.name }.take(16)
+    }.getOrDefault(emptyList())
+
+    fun permitted(context: Context, selected: Device): Boolean = runCatching {
+        val usb = manager(context) ?: return@runCatching false
+        val device = resolve(usb, selected) ?: return@runCatching false
+        usb.hasPermission(device)
+    }.getOrDefault(false)
+
+    fun requestPermission(context: Context, selected: Device): Boolean = runCatching {
+        if (!PhoneControlManager(context).irSessionAllowed()) return@runCatching false
+        val usb = manager(context) ?: return@runCatching false
+        val device = resolve(usb, selected) ?: return@runCatching false
+        val intent = Intent(PERMISSION_ACTION).setPackage(context.packageName)
+        val result = android.app.PendingIntent.getBroadcast(context, selected.id, intent,
+            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+        usb.requestPermission(device, result)
+        true
+    }.getOrDefault(false)
+
+    internal fun payload(raw: String): String? =
+        IrPulsePolicy.parse(raw)?.singleOrNull()?.let {
+            "SEND " + it.frequency + ":" + it.pulses.joinToString(",") + "\n"
+        }
+
+    suspend fun transmit(context: Context, selected: Device, raw: String, generation: Long): String =
+        withContext(Dispatchers.IO) {
+            val message = payload(raw) ?: return@withContext "Use one valid raw IR frame."
+            val usb = manager(context) ?: return@withContext "USB host unavailable."
+            val device = resolve(usb, selected) ?: return@withContext "Selected bridge disconnected."
+            val endpoints = port(device) ?: return@withContext "Unsupported bridge interface."
+            val control = PhoneControlManager(context)
+            fun allowed() = control.irSessionAllowed() && AgentHudBus.currentAbortGeneration() == generation &&
+                resolve(usb, selected) != null && usb.hasPermission(device)
+            if (!allowed()) return@withContext "Unlock JARVIS and grant selected USB device access."
+            if (!mutex.tryLock()) return@withContext "Bridge busy."
+            try {
+                val connection = usb.openDevice(device) ?: return@withContext "USB bridge could not open."
+                try {
+                    if (!connection.claimInterface(endpoints.intf, false)) return@withContext "USB interface busy."
+                    try {
+                        fun write(value: String): Boolean {
+                            val bytes = value.toByteArray(Charsets.UTF_8)
+                            return bytes.size <= 8192 && allowed() &&
+                                connection.bulkTransfer(endpoints.output, bytes, bytes.size, 1500) == bytes.size
+                        }
+                        fun read(expected: String): Boolean {
+                            val buffer = ByteArray(128)
+                            val count = connection.bulkTransfer(endpoints.input, buffer, buffer.size, 1500)
+                            return count == expected.toByteArray(Charsets.UTF_8).size &&
+                                String(buffer, 0, count, Charsets.UTF_8) == expected
+                        }
+                        if (!write("HELLO JARVIS_IR_V1\n") || !read("READY JARVIS_IR_V1\n"))
+                            return@withContext "Bridge protocol handshake failed; no IR command sent."
+                        kotlin.coroutines.coroutineContext.ensureActive()
+                        if (!write(message)) return@withContext "Bridge write incomplete; target state unknown. Do not retry automatically."
+                        if (read("OK\n")) "Bridge acknowledged frame; appliance response not verified."
+                        else "No bridge acknowledgement; target state unknown. Do not retry automatically."
+                    } finally { connection.releaseInterface(endpoints.intf) }
+                } finally { connection.close() }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { "USB bridge unavailable or interrupted; target state unknown." }
+            finally { mutex.unlock() }
+        }
 }
 
 class PhoneControlManager(private val context: Context) {

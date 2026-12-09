@@ -613,7 +613,8 @@ class PanduAiRepository(
             return message("Unlock and open JARVIS to authorize this Evolution request. Accepted tasks continue after locking.",
                 "ఈ కోడింగ్ అభ్యర్థనను ఆమోదించడానికి JARVIS తెరిచి అన్‌లాక్ చేయండి. ఆమోదించిన పని లాక్‌లోనూ కొనసాగుతుంది.")
         }
-        if (mutation && !com.example.MainActivity.confirmEvolutionAuthorization(command)) return message(
+        val protectedReview = CodingRequestPolicy.protectedCoreReviewTarget(command) != null
+        if ((mutation || protectedReview) && !com.example.MainActivity.confirmEvolutionAuthorization(command)) return message(
             "Owner verification was cancelled or unavailable; no coding task was dispatched.",
             "యజమాని ధృవీకరణ పూర్తికాలేదు; కోడింగ్ పని పంపలేదు.")
         // Only this exact approved request may continue when the screen subsequently locks.
@@ -630,6 +631,7 @@ class PanduAiRepository(
                 evolutionEngine.executeFeatureUpgrade(token, feature, authorized = stillAuthorized)
             } else if (reviewSource != null) {
                 codingDispatch.submit(token,
+                    (if (protectedReview) "Owner-approved protected-core review. Suggest an inert minimal change and voice-parity regression plan; no repository mutation. " else "") +
                     "Read-only AI source analysis: state the exact checked-out revision and files actually inspected; distinguish confirmed defects from lexical hypotheses. Cite path and line, describe reproducible evidence and confidence limits. Map observed imports and affected existing JUnit/Python tests without guessing unresolved dependencies. Suggest a minimal deterministic regression test with expected pre-fix failure and post-fix success; mark tests not executed. Do not modify source or disclose secrets. Answer in " + (if (te) "Telugu" else "English") + ". Original owner request: " + command,
                     reviewSource, queueIfBusy = true, authorized = stillAuthorized)
             } else if (com.example.autonomous.AutonomousEvolutionEngine.isBareRepairRequest(command)) {

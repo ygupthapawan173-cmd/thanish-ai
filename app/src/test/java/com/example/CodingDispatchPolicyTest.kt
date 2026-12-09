@@ -94,6 +94,24 @@ class CodingDispatchPolicyTest {
             com.example.ai.CodingRequestPolicy.sourceAnalysisTarget("full source audit"))
     }
 
+    @Test fun protectedCoreReviewAndOwnerLabeledIrMatching() {
+        val policy = com.example.ai.CodingRequestPolicy
+        val path = "app/src/main/java/com/example/voice/MicLease.kt:42"
+        assertEquals(path, policy.protectedCoreReviewTarget("protected core review: " + path))
+        assertEquals(path, policy.sourceAnalysisTarget("protected core review: " + path))
+        assertNull(policy.protectedCoreReviewTarget("do not protected core review: " + path))
+        assertNull(policy.protectedCoreReviewTarget("protected core review: ../MicLease.kt"))
+        assertNull(policy.protectedCoreReviewTarget("protected core review: app/src/main/java/com/example/security/KeystoreCryptoManager.kt"))
+        val raw = "38000: 9000,4500,560,560,560,1690,560,560"
+        val observed = "39000: 9100,4550,580,570,550,1600,570,570"
+        val profiles = mapOf("Owner A" to raw, "Owner B" to raw, "Different" to "56000: 9000,4500,560,560,560,1690,560,560")
+        assertEquals(listOf("Owner A", "Owner B"), com.example.control.IrPulsePolicy.matchingProfiles(observed, profiles))
+        assertTrue(com.example.control.IrPulsePolicy.matchingProfiles("38000: 100,100", profiles).isEmpty())
+        assertEquals("SEND 38000:9000,4500,560,560,560,1690,560,560\n", com.example.control.OwnedUsbIrBridge.payload(raw))
+        assertNull(com.example.control.OwnedUsbIrBridge.payload(raw + "\n" + raw))
+        assertNull(com.example.control.OwnedUsbIrBridge.payload("RUN arbitrary command"))
+    }
+
     @Test fun scheduledIrWindowRejectsEarlyLateAndInvalidExecution() {
         val policy = com.example.control.OwnedIrSleepTimer
         assertFalse(policy.withinWindow(1000L, 999L))
