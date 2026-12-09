@@ -94,6 +94,15 @@ class CodingDispatchPolicyTest {
             com.example.ai.CodingRequestPolicy.sourceAnalysisTarget("full source audit"))
     }
 
+    @Test fun scheduledIrWindowRejectsEarlyLateAndInvalidExecution() {
+        val policy = com.example.control.OwnedIrSleepTimer
+        assertFalse(policy.withinWindow(1000L, 999L))
+        assertTrue(policy.withinWindow(1000L, 1000L))
+        assertTrue(policy.withinWindow(1000L, 301000L))
+        assertFalse(policy.withinWindow(1000L, 301001L))
+        assertFalse(policy.withinWindow(-1L, 1000L))
+    }
+
     @Test fun sensorSceneRequiresCrossingAndFiresOnlyOnce() {
         val crossing = com.example.control.IrPulsePolicy.DarknessCrossing(20f)
         assertFalse(crossing.sample(5f))

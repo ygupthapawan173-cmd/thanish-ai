@@ -91,6 +91,73 @@ internal object IrPulsePolicy {
     }
 }
 
+/** Process-bound owner consent; an old WorkManager job cannot send after process death or reboot. */
+internal object OwnedIrSleepTimer {
+    internal data class Request(val token: String, val raw: String, val due: Long, val generation: Long)
+    private var pending: Request? = null
+    private var claimed = false
+    private val _status = kotlinx.coroutines.flow.MutableStateFlow("No background IR timer armed.")
+    val status: kotlinx.coroutines.flow.StateFlow<String> = _status
+    internal fun withinWindow(due: Long, now: Long): Boolean =
+        due >= 0L && now >= due && now - due <= 300_000L
+
+    @Synchronized fun arm(context: Context, raw: String, minutes: Int): Boolean {
+        val control = PhoneControlManager(context)
+        if (pending != null || minutes !in 1..120 || IrPulsePolicy.parse(raw)?.size != 1 ||
+            !control.irSessionAllowed() || !control.hasIrEmitter()) return false
+        val delay = minutes * 60_000L
+        val request = Request(java.util.UUID.randomUUID().toString(), raw,
+            android.os.SystemClock.elapsedRealtime() + delay, AgentHudBus.currentAbortGeneration())
+        pending = request
+        claimed = false
+        return try {
+            val work = androidx.work.OneTimeWorkRequestBuilder<com.example.evo.OwnedIrSleepWorker>()
+                .setInitialDelay(delay, java.util.concurrent.TimeUnit.MILLISECONDS)
+                .setInputData(androidx.work.workDataOf("token" to request.token)).build()
+            androidx.work.WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+                "jarvis-owned-ir-sleep", androidx.work.ExistingWorkPolicy.REPLACE, work)
+            _status.value = "Armed for approximately $minutes minute(s); one send only."
+            true
+        } catch (_: Exception) {
+            pending = null
+            _status.value = "Unable to schedule IR."
+            false
+        }
+    }
+
+    @Synchronized fun claim(token: String): Request? {
+        val request = pending ?: return null
+        if (request.token != token || claimed) return null
+        if (!stillAuthorized(request)) {
+            finish(token)
+            _status.value = "Timer expired or stopped; no IR sent."
+            return null
+        }
+        claimed = true
+        _status.value = "Scheduled IR transmission starting."
+        return request
+    }
+
+    @Synchronized fun stillAuthorized(request: Request): Boolean =
+        pending == request && request.generation == AgentHudBus.currentAbortGeneration() &&
+            withinWindow(request.due, android.os.SystemClock.elapsedRealtime())
+
+    @Synchronized fun finish(token: String) {
+        if (pending?.token != token) return
+        pending = null
+        claimed = false
+        _status.value = "Timer consumed; appliance response not verified."
+    }
+
+    @Synchronized fun cancel(context: Context) {
+        pending = null
+        claimed = false
+        _status.value = "Background IR timer cancelled."
+        runCatching { androidx.work.WorkManager.getInstance(context.applicationContext)
+            .cancelUniqueWork("jarvis-owned-ir-sleep") }
+    }
+}
+
 class PhoneControlManager(private val context: Context) {
 
     private val contactsHelper = ContactsHelper(context)
@@ -106,12 +173,19 @@ class PhoneControlManager(private val context: Context) {
 
     /** Explicit foreground UI action only. Transmission does not verify the target state. */
     internal suspend fun transmitOwnedIr(raw: String,
-        expectedGeneration: Long = AgentHudBus.currentAbortGeneration()): String = withContext(Dispatchers.IO) {
+        expectedGeneration: Long = AgentHudBus.currentAbortGeneration()): String =
+        transmitIr(raw) { irSessionAllowed() && AgentHudBus.currentAbortGeneration() == expectedGeneration }
+
+    /** Only the one-shot, owner-armed timer may use the background route. */
+    internal suspend fun transmitScheduledIr(token: String): String {
+        val request = OwnedIrSleepTimer.claim(token) ?: return "Scheduled IR expired or cancelled."
+        return try {
+            transmitIr(request.raw) { OwnedIrSleepTimer.stillAuthorized(request) }
+        } finally { OwnedIrSleepTimer.finish(request.token) }
+    }
+
+    private suspend fun transmitIr(raw: String, allowed: () -> Boolean): String = withContext(Dispatchers.IO) {
         val frames = IrPulsePolicy.parse(raw) ?: return@withContext "Invalid IR codes. Use frequency: on,off pulses (microseconds), up to four lines."
-        val keyguard = context.getSystemService(android.app.KeyguardManager::class.java)
-            ?: return@withContext "Device lock state unavailable."
-        fun allowed() = AgentHudBus.isAppInForeground.value && !keyguard.isDeviceLocked &&
-            AgentHudBus.currentAbortGeneration() == expectedGeneration
         if (!allowed()) return@withContext "IR action cancelled or device locked."
         val ir = context.getSystemService(android.hardware.ConsumerIrManager::class.java)
             ?: return@withContext "No Android IR service."

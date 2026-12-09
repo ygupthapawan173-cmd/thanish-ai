@@ -164,3 +164,14 @@ class WebsiteWatchWorker(context: Context, params: androidx.work.WorkerParameter
         return Result.success()
     }
 }
+
+
+/** No retry: owner authorization is consumed even when physical delivery cannot be confirmed. */
+class OwnedIrSleepWorker(context: Context, params: androidx.work.WorkerParameters) :
+    androidx.work.CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val token = inputData.getString("token").orEmpty()
+        if (token.isNotBlank()) com.example.control.PhoneControlManager(applicationContext).transmitScheduledIr(token)
+        return Result.success()
+    }
+}

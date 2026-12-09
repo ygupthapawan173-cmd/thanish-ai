@@ -762,6 +762,7 @@ private fun OwnedIrControlCard() {
     val manager = remember(context) { com.example.control.PhoneControlManager(context.applicationContext) }
     val scope = rememberCoroutineScope()
     val supported = remember(manager) { manager.hasIrEmitter() }
+    val sleepStatus by com.example.control.OwnedIrSleepTimer.status.collectAsState()
     var codes by remember { mutableStateOf("") }
     var result by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
@@ -834,6 +835,18 @@ private fun OwnedIrControlCard() {
                         }
                     }) { Text("ARM DELAYED SEND") }
             } else OutlinedButton(onClick = { timer?.cancel(); result = "Automation cancelled." }) { Text("CANCEL AUTOMATION") }
+            Text("Background AC sleep: use only a known single appliance OFF frame. Android timing is approximate; a process restart cancels consent.",
+                color = OmegaColors.MutedSlate, fontSize = 12.sp)
+            OutlinedButton(enabled = !sending && timer == null && delayMinutes != null &&
+                delayMinutes in 1..120 && com.example.control.IrPulsePolicy.parse(codes)?.size == 1,
+                onClick = {
+                    val accepted = com.example.control.OwnedIrSleepTimer.arm(context.applicationContext, codes, delayMinutes ?: 30)
+                    result = if (accepted) "Background OFF timer armed." else "Timer not armed; check existing timer, code and hardware."
+                }) { Text("ARM BACKGROUND OFF TIMER") }
+            OutlinedButton(onClick = { com.example.control.OwnedIrSleepTimer.cancel(context.applicationContext) }) {
+                Text("CANCEL BACKGROUND TIMER")
+            }
+            Text(sleepStatus, color = OmegaColors.MutedSlate, fontSize = 12.sp)
             Text("Sensor IR: arm one scene for a measured bright-to-dark crossing within 60 seconds. Remain on this screen.",
                 color = OmegaColors.MutedSlate, fontSize = 12.sp)
             OutlinedTextField(value = lux, onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) lux = it },
