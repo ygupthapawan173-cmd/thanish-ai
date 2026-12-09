@@ -2,6 +2,11 @@ package com.example.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.key
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -391,6 +396,7 @@ fun DashboardTabScreen(uiState: PanduUiState, viewModel: PanduViewModel, onOpenC
 }
 
 /** IDs 191-200, 219-232, 240, 242, 245-257, 267-274, 278: Real-Time Command Center, Seven-Layer Access Visualizer, Reorderable Bento Tiles & Telemetry Graph. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CommandCenterBentoCard(
     core: com.example.ai.MasterCoreSnapshot,
@@ -428,7 +434,7 @@ private fun CommandCenterBentoCard(
     )
     val matrix = com.example.ai.AutomationWorkflowCompiler.MasterFeatureMatrix
     Column(
-        Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp),
+        Modifier.fillMaxWidth().animateContentSize().omegaGlassCard(18.dp).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -459,8 +465,45 @@ private fun CommandCenterBentoCard(
                     modifier = Modifier.weight(1f)
                 ) { Text("Reorder Bento Tiles", fontSize = 11.sp) }
             }
-            tileOrder.forEach { tile ->
-                when (tile) {
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val paneFraction = if (maxWidth >= 600.dp) 0.48f else 1f
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    tileOrder.forEach { tile ->
+                        key(tile) {
+                            var widthFraction by rememberSaveable { mutableFloatStateOf(1f) }
+                            Column(Modifier.fillMaxWidth(paneFraction * widthFraction)
+                                .omegaGlassCard(12.dp).padding(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(tile, color = OmegaColors.NeonCyan, fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    Text("↕ Move", color = OmegaColors.MutedSlate, fontSize = 11.sp,
+                                        modifier = Modifier.padding(8.dp).pointerInput(tile, tileOrder) {
+                                            var distance = 0f
+                                            detectDragGesturesAfterLongPress(
+                                                onDragStart = { distance = 0f },
+                                                onDragEnd = {
+                                                    val from = tileOrder.indexOf(tile)
+                                                    val to = (from + if (distance > 24.dp.toPx()) 1 else if (distance < -24.dp.toPx()) -1 else 0)
+                                                        .coerceIn(0, tileOrder.lastIndex)
+                                                    if (from >= 0 && from != to) tileOrder = tileOrder.toMutableList().apply {
+                                                        add(to, removeAt(from))
+                                                    }
+                                                    distance = 0f
+                                                },
+                                                onDragCancel = { distance = 0f }
+                                            ) { change, delta -> change.consume(); distance += delta.y }
+                                        })
+                                    Text("↔ Resize", color = OmegaColors.MutedSlate, fontSize = 11.sp,
+                                        modifier = Modifier.padding(8.dp).pointerInput(tile) {
+                                            detectDragGestures { change, delta ->
+                                                change.consume()
+                                                widthFraction = (widthFraction + delta.x / 300.dp.toPx()).coerceIn(0.65f, 1f)
+                                            }
+                                        })
+                                }
+                                when (tile) {
                     "ACCESS" -> {
                         // Seven-Layer Access Visualizer & Live Permission Indicators (IDs 228, 240, 270)
                         layers.chunked(2).forEach { pair ->
@@ -541,6 +584,10 @@ private fun CommandCenterBentoCard(
                                 },
                                 modifier = Modifier.weight(1f)
                             ) { Text("Net Admin", fontSize = 11.sp) }
+                        }
+                    }
+                                }
+                            }
                         }
                     }
                 }

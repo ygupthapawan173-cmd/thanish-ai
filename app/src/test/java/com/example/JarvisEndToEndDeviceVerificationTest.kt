@@ -21,6 +21,18 @@ class JarvisEndToEndDeviceVerificationTest {
         assertEquals("failed", AgentExecutionPolicy.resultStatus("send_sms", "Android SMS permission is not granted."))
     }
 
+    @Test fun explicitWhatsAppSendPreservesBodyWithoutNegationBypass() {
+        val action = requireNotNull(DirectDeviceCommand.parse("Ravi కి వాట్సాప్ లో మెసేజ్ పంపు రేపు రావద్దు"))
+        val draft = action.argument as DirectDeviceCommand.Draft
+        assertEquals("whatsapp_draft", action.tool)
+        assertEquals("రేపు రావద్దు", draft.message)
+        assertTrue(draft.explicitSend)
+        assertNull(DirectDeviceCommand.parse("don't send whatsapp message to Ravi: hello"))
+        assertFalse((requireNotNull(DirectDeviceCommand.parse("whatsapp message to Ravi: Hello")).argument as DirectDeviceCommand.Draft).explicitSend)
+        assertEquals("pending_confirmation", AgentExecutionPolicy.resultStatus("whatsapp_draft",
+            "WhatsApp draft requested; automatic sending requires enabled Accessibility. Check the chat and tap Send."))
+    }
+
     @Test fun navigationPaletteIsBoundedAndOnlySelectsRealDestinations() {
         val policy = com.example.ui.SettingsSearchPolicy
         val all = policy.findDestinations("")

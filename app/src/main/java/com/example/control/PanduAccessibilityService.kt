@@ -68,6 +68,21 @@ class PanduAccessibilityService : AccessibilityService() {
         }.getOrDefault(false)
     }
 
+    /** Exact, locally resolved WhatsApp draft only. Never launches an arbitrary URI. */
+    internal suspend fun launchWhatsAppDraft(packageId: String, number: String, message: String): Boolean =
+        withContext(Dispatchers.Main.immediate) {
+            if (!available() || packageId !in setOf("com.whatsapp", "com.whatsapp.w4b") ||
+                !number.matches(Regex("[0-9]{7,15}")) || message.isBlank() || message.length > 500 ||
+                message.any { it.isISOControl() }) return@withContext false
+            val uri = android.net.Uri.parse("https://api.whatsapp.com/send").buildUpon()
+                .appendQueryParameter("phone", number).appendQueryParameter("text", message).build()
+            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, uri)
+                .setPackage(packageId).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (intent.resolveActivity(packageManager)?.packageName != packageId || !available())
+                return@withContext false
+            runCatching { startActivity(intent); true }.getOrDefault(false)
+        }
+
     /** Only the already-authorized YouTube play route may use this fixed-package public link. */
     internal suspend fun launchYouTubeLink(url: String): Boolean = withContext(Dispatchers.Main.immediate) {
         if (!available() || url.length > 2048) return@withContext false

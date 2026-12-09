@@ -149,6 +149,7 @@ object AgentExecutionPolicy {
             "get_playback_status" -> if (m in setOf("playback status verified: playing.", "playback status verified: paused.", "playback status verified: stopped.", "playback status verified: buffering.")) "verified" else "unverified"
             "set_brightness", "adjust_brightness", "set_brightness_action" -> if (m.startsWith("screen brightness set to ")) "verified" else "unverified"
             "whatsapp_draft" -> when {
+                m.startsWith("whatsapp draft requested") && (m.contains("requires enabled accessibility") || m.contains("could not be verified")) -> "pending_confirmation"
                 m.startsWith("whatsapp draft requested") -> "dispatched_unverified"
                 m.startsWith("whatsapp draft opened") -> "pending_confirmation"
                 m.startsWith("whatsapp send requested") -> "dispatched_unverified"

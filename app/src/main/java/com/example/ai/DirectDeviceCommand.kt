@@ -588,6 +588,19 @@ internal object DirectDeviceCommand {
         }.getOrNull()
     }
 
+    // Explicit message grammar separates a verified recipient from the opaque body.
+    private fun parseExplicitWhatsAppSend(original: String): Action? {
+        val match = Regex("""^(?:send (?:a )?whatsapp message to|send whatsapp to)\s+([^:\r\n]{1,80}?)(?:\s*:\s*|\s+saying\s+)(.{1,300})$""", RegexOption.IGNORE_CASE).matchEntire(original)
+            ?: Regex("""^([\p{L}\p{M}\p{N}+ ._-]{1,80}?)\s*(?:కి|కు|\bki)\s+(?:whatsapp|వాట్సాప్)(?:\s*లో| lo)?\s+(?:message|msg|మెసేజ్|మెసేజి|మెసేజ్‌)\s+(?:పంపించు|పంపేయ్|పంపు|pampu|పంపించేయ్)(?:\s*:\s*|\s+)(.{1,300})$""", RegexOption.IGNORE_CASE).matchEntire(original)
+            ?: return null
+        val target = match.groupValues[1].trim()
+        val message = match.groupValues[2].trim()
+        if (!SmartActionPolicy.permits(target) || target.any { it.isISOControl() } ||
+            message.isBlank() || message.any { it.isISOControl() } ||
+            target.lowercase(java.util.Locale.ROOT) in setOf("him", "her", "them", "someone", "anyone")) return null
+        return Action("whatsapp_draft", Draft(target, message, explicitSend = true))
+    }
+
     private fun parseExplicitSms(raw: String): Action? {
         val text = raw.trim()
             .replace(Regex("^(?:(?:hey|hi|hello|ok|okay) )?(?:jarvis|jervis|friday)[, :]+|^service[, :]+", RegexOption.IGNORE_CASE), "")
@@ -669,6 +682,7 @@ internal object DirectDeviceCommand {
             managedPackage.groupValues[1] + ":" + managedPackage.groupValues[2])
         // Only a complete explicit SMS grammar may treat message text as data.
         parseExplicitSms(raw)?.let { return it }
+        parseExplicitWhatsAppSend(original)?.let { return it }
         if (!SmartActionPolicy.permits(core)) return null
         // Bounded media-session operations, no inferred track selection or private metadata.
         if (core in setOf("media queue status", "playback queue status", "మీడియా క్యూ స్టేటస్"))

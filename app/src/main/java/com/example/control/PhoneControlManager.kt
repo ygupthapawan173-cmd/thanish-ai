@@ -801,13 +801,13 @@ class PhoneControlManager(private val context: Context) {
         } catch (e: android.content.ActivityNotFoundException) {
             return@withContext "Unable to launch ${match.label}: activity not found."
         }
-        if (svc == null) return@withContext "App launch requested: ${match.label}; foreground not verified."
+        if (svc == null) return@withContext "App launch requested: ${match.label}; foreground not verified. Android may restrict background starts; open JARVIS or enable Accessibility manually if needed."
         val observed = withTimeoutOrNull(1_800L) {
             while (!svc.foregroundPackageMatches(match.packageId)) kotlinx.coroutines.delay(100L)
             true
         } == true
         if (observed) "App foreground verified: ${match.label}."
-        else "App launch requested: ${match.label}; foreground not verified."
+        else "App launch requested: ${match.label}; foreground not verified. Check whether Android allowed the activity start."
     }
 
     fun adjustMediaVolume(direction: String): String = adjustMediaVolume(direction, showSystemUi = true)
@@ -2104,19 +2104,30 @@ class PhoneControlManager(private val context: Context) {
         "Multiple WhatsApp apps found. Please specify WhatsApp 1 or 2."
 
     suspend fun openWhatsAppDraft(target: String,message: String,recipientLabel: String,appNumber: Int? = null, sendApproved: Boolean = true): String {
-        if (message.isBlank() || message.length>500) return "Invalid WhatsApp message."
+        if (message.isBlank() || message.length>500 || message.any { it.isISOControl() }) return "Invalid WhatsApp message."
+        if (runCatching { context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked != false }.getOrDefault(true))
+            return "Device locked; WhatsApp action blocked."
         val number = whatsappNumber(target) ?: return "Contact missing or ambiguous."
         val selected = selectWhatsAppPackage(appNumber)
             ?: return if (installedWhatsAppPackages().size > 1) whatsAppAmbiguityMessage() else "Could not open WhatsApp."
         val uri = Uri.parse("https://api.whatsapp.com/send").buildUpon()
             .appendQueryParameter("phone",number).appendQueryParameter("text",message).build()
-        val pkg = if (startNative(Intent(Intent.ACTION_VIEW,uri).setPackage(selected))) selected
-            else return "Could not open WhatsApp."
+        val svc = PanduAccessibilityService.instance
+        // Prefer the consented accessibility service for an unlocked background launch.
+        // Only fall back if no launch was dispatched; never resend a message on timeout.
+        val launched = if (!AgentHudBus.isAppInForeground.value && svc != null) {
+            svc.launchWhatsAppDraft(selected, number, message) ||
+                startNative(Intent(Intent.ACTION_VIEW, uri).setPackage(selected))
+        } else {
+            startNative(Intent(Intent.ACTION_VIEW, uri).setPackage(selected)) ||
+                (svc?.launchWhatsAppDraft(selected, number, message) == true)
+        }
+        if (!launched) return "Could not open WhatsApp. Open unlocked JARVIS or check Android background launch restrictions."
         if (!sendApproved) return "WhatsApp draft requested; message not sent. Check the chat."
-        val svc = PanduAccessibilityService.instance ?: return "WhatsApp draft opened. Automatic sending unavailable; tap Send in WhatsApp."
-        return if (svc.sendApprovedWhatsAppDraft(pkg,recipientLabel,number,message))
+        if (svc == null) return "WhatsApp draft requested; automatic sending requires enabled Accessibility. Check the chat and tap Send."
+        return if (svc.sendApprovedWhatsAppDraft(selected,recipientLabel,number,message))
             "WhatsApp send requested; delivery not verified."
-        else "WhatsApp draft opened. Automatic sending unavailable; tap Send in WhatsApp."
+        else "WhatsApp draft requested; recipient, message or Send control could not be verified. Check the chat before tapping Send."
     }
     suspend fun openWhatsAppCall(target: String,video: Boolean,allowDirect: Boolean,recipientLabel: String = "",appNumber: Int? = null): String {
         val recipient = resolveExplicitRecipient(target) ?: return "Contact missing or ambiguous."
