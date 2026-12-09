@@ -108,13 +108,6 @@ class PanduAiRepository(
     internal fun exportExpenseCsv(): String? =
         expenseLedger.exportCsv(java.time.LocalDate.now()) { actionExecutor.foregroundActionAllowed() }
 
-    private val codingDispatch by lazy {
-        com.example.autonomous.CodingDispatchBridge(actionExecutor.webSearchContext)
-    }
-    private val evolutionEngine by lazy {
-        com.example.autonomous.AutonomousEvolutionEngine(actionExecutor.webSearchContext,
-            com.example.data.OmegaPreferences(actionExecutor.webSearchContext))
-    }
     private val localRouter = LocalCommandRouter(actionExecutor)
     private val discoveryService = ModelDiscoveryService()
     private data class StreamReply(val text: String, val model: String)
@@ -577,85 +570,11 @@ class PanduAiRepository(
             !command.trimEnd().endsWith('?')
 
     /** Only the confirmed user command may dispatch a bounded owner-reviewed proposal. */
-    private suspend fun engineeringReply(command: String, settings: OmegaSettings, allowed: () -> Boolean,
-        hasImage: Boolean = false, fromBackgroundVoice: Boolean = false): String {
-        val te = MasterAiBrain.detectResponseLanguage(command, settings.languageTag) == "te-IN"
-        fun message(en: String, telugu: String) = if (te) telugu else en
-        val action = CodingRequestPolicy.selfCodingAction(command)
-            ?: CodingRequestPolicy.SelfCodingAction.SUBMIT.takeIf { explicitEvolutionTrigger(command) }
-        val feature = CodingRequestPolicy.featureProposalRequest(command)
-        val draft = CodingRequestPolicy.codeDraftAllowed(command)
-        if (action == CodingRequestPolicy.SelfCodingAction.SUBMIT && feature == null &&
-            CodingRequestPolicy.isUndescribedFeatureRequest(command)) return message(
-            "Tell me which feature to add; I can queue it through the verified coding network.",
-            "ఏ ఫీచర్ యాడ్ చేయాలో చెప్పండి; ధృవీకరించిన కోడింగ్ నెట్‌వర్క్ క్యూకి పంపుతాను.")
-        if (hasImage || (action == null && !draft)) return message(
-            "Say Self coding: for an approved utility repair, AI review your code for analysis, or Add feature: to queue a feature implementation. Images are not supported by this coding route.",
-            "యుటిలిటీ బగ్ కోసం Self coding:, విశ్లేషణ కోసం AI review your code, కొత్త ఫీచర్ కోసం Add feature: అని చెప్పండి. ఈ coding routeలో images అందుబాటులో లేవు.")
-        val token = settingsProvider().evolutionActionsToken
-        if (!OmegaSettings.validEvolutionToken(token)) return message(
-            "Self-Upgrade, Self-Repair and Add Feature are available. Open Settings > Autonomous Evolution Hub and enter your repository-scoped GitHub Actions token. Then repeat the command.",
-            "Self-Upgrade, Self-Repair, Add Feature అందుబాటులో ఉన్నాయి. Settings > Autonomous Evolution Hubలో మీ GitHub Actions టోకెన్ ఇవ్వండి. తర్వాత కమాండ్ చెప్పండి.")
-        if (com.example.security.DiagnosticRedaction.clean(command) != command) return message(
-            "Coding task rejected because it may contain private data or credentials.", "ప్రైవేట్ సమాచారం లేదా టోకెన్ ఉండవచ్చు; పని పంపలేదు.")
-        val reviewSource = CodingRequestPolicy.sourceAnalysisTarget(command)
-        val mutation = action != CodingRequestPolicy.SelfCodingAction.STATUS && reviewSource == null &&
-            !(action == null && draft)
-        if (!actionExecutor.foregroundActionAllowed() || !allowed()) {
-            val current = settingsProvider()
-            if (fromBackgroundVoice && action == CodingRequestPolicy.SelfCodingAction.SUBMIT && mutation &&
-                current.evolutionActionsToken == token && current.lockedVoiceConversationEnabled &&
-                current.screenLockWakeEnabled && current.cloudAudioConsentGranted && !current.micPrivacyMuted &&
-                com.example.MainActivity.queueEvolutionAuthorization(actionExecutor.webSearchContext, command, token)) {
-                return message("Evolution request captured. Tap the private approval notification, unlock and verify your identity. No code has been changed yet.",
-                    "కోడింగ్ అభ్యర్థన స్వీకరించాను. నోటిఫికేషన్ తెరిచి అన్‌లాక్ చేసి మీ గుర్తింపు నిర్ధారించండి. ఇంకా కోడ్ మారలేదు.")
-            }
-            return message("Unlock and open JARVIS to authorize this Evolution request. Accepted tasks continue after locking.",
-                "ఈ కోడింగ్ అభ్యర్థనను ఆమోదించడానికి JARVIS తెరిచి అన్‌లాక్ చేయండి. ఆమోదించిన పని లాక్‌లోనూ కొనసాగుతుంది.")
-        }
-        val protectedReview = reviewSource?.let(CodingRequestPolicy::protectedCoreSource) == true
-        if ((mutation || protectedReview) && !com.example.MainActivity.confirmEvolutionAuthorization(command)) return message(
-            "Owner verification was cancelled or unavailable; no coding task was dispatched.",
-            "యజమాని ధృవీకరణ పూర్తికాలేదు; కోడింగ్ పని పంపలేదు.")
-        // Only this exact approved request may continue when the screen subsequently locks.
-        // Cancellation and owner credential revocation still stop pending dispatch.
-        coroutineContext.ensureActive()
-        val engineeringJob = coroutineContext[kotlinx.coroutines.Job]
-        val stillAuthorized = {
-            engineeringJob?.isActive != false && settingsProvider().evolutionActionsToken == token
-        }
-        if (!stillAuthorized()) return message(
-            "Coding authorization changed; no task dispatched.", "కోడింగ్ అనుమతి మారింది; పని పంపలేదు.")
-        val result = when (action) {
-            CodingRequestPolicy.SelfCodingAction.SUBMIT -> if (feature != null) {
-                evolutionEngine.executeFeatureUpgrade(token, feature, authorized = stillAuthorized)
-            } else if (reviewSource != null) {
-                codingDispatch.submit(token,
-                    (if (protectedReview) "Owner-approved protected-core review. Suggest an inert minimal change and voice-parity regression plan; no repository mutation. " else "") +
-                    "Read-only AI source analysis: state the exact checked-out revision and files actually inspected; distinguish confirmed defects from lexical hypotheses. Cite path and line, describe reproducible evidence and confidence limits. Map observed imports and affected existing JUnit/Python tests without guessing unresolved dependencies. Suggest a minimal deterministic regression test with expected pre-fix failure and post-fix success; mark tests not executed. Do not modify source or disclose secrets. Answer in " + (if (te) "Telugu" else "English") + ". Original owner request: " + command,
-                    reviewSource, queueIfBusy = true, authorized = stillAuthorized)
-            } else if (com.example.autonomous.AutonomousEvolutionEngine.isBareRepairRequest(command)) {
-                evolutionEngine.triggerSelfHealingIfNeeded(token, authorized = stillAuthorized)
-            } else evolutionEngine.executeFeatureUpgrade(token, command, authorized = stillAuthorized)
-            CodingRequestPolicy.SelfCodingAction.STATUS -> {
-                val resumed = if (stillAuthorized()) {
-                    evolutionEngine.reconnect(token)
-                    codingDispatch.resumePending(token, stillAuthorized)
-                } else "Queue not resumed."
-                val status = codingDispatch.refresh(token)
-                Result.success(status.getOrElse { it.message ?: "Status unavailable." } + "\n" +
-                    resumed + "\n" + codingDispatch.queueSummary())
-            }
-            CodingRequestPolicy.SelfCodingAction.CANCEL -> codingDispatch.cancel(token)
-            null -> codingDispatch.submit(token,
-                "Provide an inert complete source draft, suggested repository path and tests. No file creation or execution authorized. Request: " + command,
-                com.example.autonomous.CodingDispatchPolicy.CODE_DRAFT, queueIfBusy = true, authorized = stillAuthorized)
-        }
-        return result.fold(onSuccess = { it }, onFailure = { error ->
-            if (error is CancellationException) throw error
-            com.example.security.DiagnosticRedaction.clean(error.message ?: "Coding task outcome unavailable.")
-        })
-    }
+    private fun engineeringReply(command: String, settings: OmegaSettings,
+        @Suppress("UNUSED_PARAMETER") allowed: () -> Boolean,
+        @Suppress("UNUSED_PARAMETER") hasImage: Boolean = false,
+        @Suppress("UNUSED_PARAMETER") fromBackgroundVoice: Boolean = false): String =
+        CodingRequestPolicy.refusal(MasterAiBrain.detectResponseLanguage(command, settings.languageTag))
 
     /** Dedicated confirmed locked-session path; never calls the generic tool executor. */
     internal suspend fun executeLockedHardwareCommand(prompt: String, sessionAllowed: () -> Boolean): BackgroundSearchReply? {
@@ -696,13 +615,13 @@ class PanduAiRepository(
             ))
         }
         if (SelfUpgradeManager.isSourceReviewRequest(prompt)) {
-            return@withContext Result.success(BackgroundSearchReply(reviewOwnSource(prompt, localSettings).replyText))
+            return@withContext Result.success(BackgroundSearchReply(CodingRequestPolicy.refusal(localSettings.languageTag), offlineSpeechOnly = true))
         }
         if (SmartAiTaskRouter.fridayResearchRequest(prompt)) {
             return@withContext fridayResearch(prompt, true).map { BackgroundSearchReply(it.answerText, nativeWebReply = true) }
         }
         if (SelfUpgradeManager.isUpgradeTrigger(prompt)) {
-            return@withContext Result.success(BackgroundSearchReply(SelfUpgradeManager.runtimeReply(prompt)))
+            return@withContext Result.success(BackgroundSearchReply(CodingRequestPolicy.refusal(localSettings.languageTag)))
         }
         if (com.example.autonomous.VoiceUpgradeIntentParser.parse(prompt) != null) {
             return@withContext Result.success(BackgroundSearchReply(SelfUpgradeManager.backgroundUpdateReply(prompt)))
@@ -887,7 +806,7 @@ class PanduAiRepository(
         if (CodingRequestPolicy.isCodingRequest(userMessage) || CodingRequestPolicy.selfCodingAction(userMessage) != null || explicitEvolutionTrigger(userMessage)) {
             lastBrainPlan = null
             lastRouteResult = null
-            onActivityChange(AiActivityState.THINKING, "FRIDAY: routing engineering to the free network")
+            onActivityChange(AiActivityState.THINKING, "Checking local feature availability")
             // The engineering route authenticates the exact high-privilege request
             // independently from ordinary phone-action preferences.
             return@withContext Result.success(AgentReplyResult(
@@ -895,8 +814,8 @@ class PanduAiRepository(
                     com.example.control.AgentHudBus.isAppInForeground.value &&
                         actionExecutor.foregroundActionAllowed()
                 }, hasImage = !attachedImageBase64.isNullOrBlank()),
-                usedModel = "coding-dispatch",
-                providerUsed = "FRIDAY · Free coding network (authorized runner)",
+                usedModel = "local-policy",
+                providerUsed = "Local policy",
                 intelligenceMode = IntelligenceMode.SMART,
                 latencyMs = (System.currentTimeMillis() - started).coerceAtLeast(0L),
                 nativeWebReply = true,
@@ -906,8 +825,7 @@ class PanduAiRepository(
         if (attachedImageBase64.isNullOrBlank() && SelfUpgradeManager.isSourceReviewRequest(userMessage)) {
             lastBrainPlan = null
             lastRouteResult = null
-            onActivityChange(AiActivityState.THINKING, "Reading verified public source")
-            return@withContext Result.success(reviewOwnSource(userMessage, s))
+            return@withContext Result.success(AgentReplyResult(replyText = CodingRequestPolicy.refusal(s.languageTag), usedModel = "local-policy", providerUsed = "Local policy", intelligenceMode = IntelligenceMode.FAST, offlineSpeechOnly = true))
         }
         if (attachedImageBase64.isNullOrBlank() && SmartAiTaskRouter.fridayResearchRequest(userMessage)) {
             return@withContext fridayResearch(userMessage, fastVoice, onActivityChange).map { result ->
@@ -983,7 +901,7 @@ class PanduAiRepository(
         // Source repair is diagnostic-only; the existing signed-release updater is separate.
         if (attachedImageBase64.isNullOrBlank() && SelfUpgradeManager.isUpgradeTrigger(userMessage)) {
             return@withContext Result.success(AgentReplyResult(
-                replyText = SelfUpgradeManager.runtimeReply(userMessage),
+                replyText = CodingRequestPolicy.refusal(s.languageTag),
                 usedModel = "local-diagnostics", providerUsed = "JARVIS Core",
                 domain = plan.domain, intelligenceMode = plan.intelligenceMode
             ))

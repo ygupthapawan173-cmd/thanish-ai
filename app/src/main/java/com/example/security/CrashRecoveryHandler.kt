@@ -78,7 +78,6 @@ object CrashRecoveryHandler {
                     val entry = sanitize(CrashLogEntry(stamp(), thread.name,
                         throwable.javaClass.name + ": " + throwable.message.orEmpty(), throwable.stackTraceToString()))
                     writeFatalSnapshot(ctx, entry)
-                    runCatching { CrashSelfRepairHandler.capture(ctx, throwable) }
                 }
             } catch (_: Throwable) {
                 // Best effort only: never prevent Android's fatal exception handling.

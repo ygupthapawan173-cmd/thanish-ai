@@ -169,8 +169,8 @@ object CodingRequestPolicy {
 
     fun refusal(languageTag: String): String =
         if (languageTag.startsWith("te")) {
-            "కోడింగ్ అభ్యర్థనలు Gemini కు పంపబడవు. అధీకృత ఇంజనీరింగ్ పని ఉచిత కోడింగ్ నెట్‌వర్క్ ద్వారా Evolution వర్క్‌ఫ్లోలో నడుస్తుంది. Settings లో Evolution Actions టోకెన్ ఇవ్వండి; APK లో రిపాజిటరీ రైట్ టోకెన్ నిల్వ ఉండదు."
+            "Self-Upgrade, Self-Coding, Self-Repair, source bug detection, Add Feature వ్యవస్థ తొలగించబడింది. Coding requests Gemini కు పంపబడవు. సాధారణ signed APK update కోసం Settings > App Updates తెరవండి."
         } else {
-            "Coding requests are not sent to Gemini. Authorized engineering runs on the verified free coding network through the Evolution workflow; add the owner Evolution Actions token in Settings to enable submission. No repository write token is stored in the APK."
+            "Self-Upgrade, Self-Coding, Self-Repair, source bug detection and Add Feature automation have been removed. Coding requests are not sent to Gemini. Signed APK updates remain available in Settings > App Updates."
         }
 }

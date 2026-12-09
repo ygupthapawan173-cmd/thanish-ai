@@ -132,7 +132,7 @@ class OmegaPreferences(context: Context) {
     }
 
     init {
-        prefs.edit().remove(KEY_OPENAI_KEY).remove(KEY_LEGACY_OPENROUTER_KEY)
+        prefs.edit().remove("enc_evolution_actions_token").remove(KEY_OPENAI_KEY).remove(KEY_LEGACY_OPENROUTER_KEY)
             .remove(KEY_OPENAI_MODEL).remove(KEY_OPENAI_BASE_URL).remove("openai_live_model")
             .remove(KEY_SARVAM_KEY).remove(KEY_SARVAM_SPEAKER).remove(KEY_SARVAM_MODEL).remove(KEY_TAVILY_SEARCH_KEY).remove(KEY_EXA_SEARCH_KEY)
             .remove("gateway_base_url")
@@ -180,7 +180,7 @@ class OmegaPreferences(context: Context) {
             savedJarvisVoice = prefs.getString("jarvis_voice_before_friday_v115", "").orEmpty(),
             llmGatewayKey = KeystoreCryptoManager.decrypt(prefs.getString("enc_llm_gateway_key", "").orEmpty()),
             llmGatewayEnabled = prefs.getBoolean("llm_gateway_enabled", false),
-            evolutionActionsToken = KeystoreCryptoManager.decrypt(prefs.getString("enc_evolution_actions_token", "").orEmpty()),
+            evolutionActionsToken = "",
             offlineVoicePreferred = prefs.getBoolean("offline_voice_preferred", false),
 
             languageTag = prefs.getString(KEY_LANGUAGE, "auto") ?: "auto",
@@ -232,11 +232,10 @@ class OmegaPreferences(context: Context) {
             freeModelPriority = true, allowPaidModels = false, continuousConversation = false,
             geminiTtsVoice = if (requested.activePersona == com.example.cognitive.AssistantPersonaMode.FRIDAY) "Aoede" else requested.geminiTtsVoice,
             lockedHardwareControlsEnabled = requested.lockedHardwareControlsEnabled && requested.lockedVoiceConversationEnabled && requested.screenLockWakeEnabled,
-            customWakePhrase = "")
+            customWakePhrase = "", evolutionActionsToken = "")
         val geminiEnc = keepOrProtect(u.geminiApiKey, old.geminiApiKey, KEY_GEMINI_KEY)
         val releaseTokEnc = keepOrProtect(u.releaseAuthToken, old.releaseAuthToken, KEY_RELEASE_TOKEN)
         val gatewayEnc = keepOrProtect(u.llmGatewayKey, old.llmGatewayKey, "enc_llm_gateway_key")
-        val evolutionEnc = keepOrProtect(u.evolutionActionsToken, old.evolutionActionsToken, "enc_evolution_actions_token")
 
         val editor = prefs.edit()
             .putString(KEY_USER_NAME, u.userName.trim().ifEmpty { "Boss" })
@@ -244,7 +243,7 @@ class OmegaPreferences(context: Context) {
             .putString(KEY_GEMINI_KEY, geminiEnc)
             .putString("enc_llm_gateway_key", gatewayEnc)
             .putBoolean("llm_gateway_enabled", u.llmGatewayEnabled)
-            .putString("enc_evolution_actions_token", evolutionEnc)
+            .remove("enc_evolution_actions_token")
             .remove(KEY_SARVAM_KEY)
             .remove(KEY_SARVAM_SPEAKER)
             .remove(KEY_SARVAM_MODEL)

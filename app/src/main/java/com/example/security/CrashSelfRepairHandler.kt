@@ -2,7 +2,6 @@ package com.example.security
 
 import android.content.Context
 import android.util.AtomicFile
-import com.example.autonomous.CodingDispatchBridge
 import com.example.data.OmegaSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -92,38 +91,6 @@ internal object CrashSelfRepairHandler {
 
     @Synchronized private fun clearIfUnchanged(context: Context, evidence: String) {
         if (readEvidence(context) == evidence) marker(context).delete()
-    }
-
-    suspend fun submitPending(context: Context, bridge: CodingDispatchBridge, token: String,
-        authorized: () -> Boolean) {
-        if (!authorized() || !OmegaSettings.validEvolutionToken(token)) return
-        val evidence = withContext(Dispatchers.IO) { readEvidence(context) } ?: return
-        if (!attempted.compareAndSet(false, true)) return
-        if (DiagnosticRedaction.clean(evidence) != evidence) return
-        val fingerprint = com.example.autonomous.CodingDispatchPolicy.sha256(evidence)
-        val hint = Regex("""(?m)^Auto repair target: (app/src/main/java/com/example/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.kt):([1-9][0-9]{0,5})$""")
-            .find(evidence)?.takeIf { it.groupValues[1] in automaticTargets }
-        val task = if (hint != null) {
-            com.example.autonomous.CodingDispatchPolicy.FEATURE_EXECUTE_PREFIX +
-                "Investigate runtime-state crash at " + hint.value.substringAfter(": ") +
-                " (fingerprint " + fingerprint + "). " + evidence.lineSequence().first() +
-                ". Repair only a source-evidenced defect; otherwise abstain. Preserve existing behavior and regression checks."
-        } else {
-            "Read-only crash diagnosis (fingerprint " + fingerprint +
-                "). Identify source-evidenced defects and tests; do not modify source. " + evidence
-        }
-        val exactDiagnosis = evidence.lineSequence().firstOrNull { it.startsWith("Read-only source location: ") }
-            ?.substringAfter("Read-only source location: ")?.takeIf(com.example.ai.SelfUpgradeManager::allowedReviewSpec)
-        val source = if (hint != null) "" else exactDiagnosis ?: com.example.autonomous.CodingDispatchPolicy.REPOSITORY_OVERVIEW
-        // An abandoned owner prompt never consumes the crash marker for the whole process.
-        if (hint != null && !com.example.MainActivity.confirmEvolutionAuthorization(task)) {
-            attempted.set(false)
-            return
-        }
-        if (!authorized()) { attempted.set(false); return }
-        // Existing encrypted FIFO handles a busy runner; no duplicate submission on an uncertain result.
-        val result = bridge.submit(token, task, source, queueIfBusy = true, authorized = authorized)
-        if (result.isSuccess) withContext(Dispatchers.IO) { clearIfUnchanged(context, evidence) }
     }
 
     @Synchronized fun clear(context: Context) { marker(context).delete() }

@@ -178,8 +178,6 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = PanduAiRepository({ preferences.settings.value }, slotManager, actionExecutor)
     private val updater = SecureSelfUpdater(appContext, preferences)
     private val evolutionEngine = com.example.autonomous.AutonomousEvolutionEngine(appContext, preferences)
-    private val codingBridge = com.example.autonomous.CodingDispatchBridge(appContext, preferences)
-    internal val codingTaskReceipts = codingBridge.observeReceipt()
     private val haptics = runCatching { HapticFeedbackHelper(appContext) }.getOrNull()
 
     private val ttsController = TeluguTtsController(
@@ -298,22 +296,6 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch(engineHandler) {
             AgentHudBus.isAppInForeground.collectLatest { active ->
-                val settings = preferences.settings.value
-                if (active && settings.automaticDiagnostics && actionExecutor.foregroundActionAllowed()) {
-                    val previousRun = codingBridge.storedReceipt()?.runId
-                    com.example.security.CrashSelfRepairHandler.submitPending(appContext, codingBridge, settings.evolutionActionsToken) {
-                        val current = preferences.settings.value
-                        current.automaticDiagnostics && current.evolutionActionsToken == settings.evolutionActionsToken
-                    }
-                    val newRun = codingBridge.storedReceipt()?.runId
-                    if (newRun != null && newRun != previousRun && preferences.settings.value.evolutionActionsToken == settings.evolutionActionsToken) {
-                        evolutionEngine.reconnect(settings.evolutionActionsToken, autoStageRelease = false)
-                    }
-                }
-            }
-        }
-        viewModelScope.launch(engineHandler) {
-            AgentHudBus.isAppInForeground.collectLatest { active ->
                 if (active) while (AgentHudBus.isAppInForeground.value) {
                     val cm = appContext.getSystemService(ConnectivityManager::class.java)
                     val options = preferences.settings.value
@@ -327,7 +309,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                         testYesBossAck(playAfter = false)
                         if (options.automaticDiagnostics) inspectCoreHealth()
                         if (options.smartOptimization) maintainCacheIfIdle()
-                        if (!maybeCheckEvolutionRelease()) maybeCheckVerifiedUpdates()
+                        maybeCheckVerifiedUpdates()
                     }
                     delay(if (options.smartOptimization) com.example.ai.EnergyThermalPolicy.optionalMaintenanceIntervalMs(budget) else 120_000L)
                 }
@@ -359,13 +341,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch(engineHandler) {
-            var observedEvolutionToken = preferences.settings.value.evolutionActionsToken
             preferences.settings.collect { s ->
                 val previous = _uiState.value.settings
-                if (observedEvolutionToken != s.evolutionActionsToken) {
-                    com.example.autonomous.EvolutionSessionVault.clear(appContext)
-                    observedEvolutionToken = s.evolutionActionsToken
-                }
                 val prepared = preparedAutoVoice
                 val ownAutoChange = prepared != null && s.assistantSelection == com.example.cognitive.AssistantSelection.AUTO &&
                     prepared == (s.activePersona to s.geminiTtsVoice)
@@ -1048,16 +1025,6 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     private var wakeAckInProgress = false
     private var wakeAckGeneration = 0L
 
-    internal fun resumeLockedEvolutionCommand(command: String, tokenDigest: String) {
-        val s = preferences.settings.value
-        if (!AgentHudBus.isAppInForeground.value || !actionExecutor.foregroundActionAllowed() ||
-            !s.lockedVoiceConversationEnabled || !s.screenLockWakeEnabled ||
-            !s.cloudAudioConsentGranted || s.micPrivacyMuted ||
-            com.example.autonomous.CodingDispatchPolicy.sha256(s.evolutionActionsToken) != tokenDigest ||
-            com.example.ai.CodingRequestPolicy.selfCodingAction(command) != com.example.ai.CodingRequestPolicy.SelfCodingAction.SUBMIT) return
-        askAssistant(command, acknowledge = false)
-    }
-
     fun handleInlineWakeCommand(inlineCmd: String, ackAt: Long = android.os.SystemClock.elapsedRealtime()) {
         if (wakeAckInProgress || preferences.settings.value.micPrivacyMuted || !AgentHudBus.isAppInForeground.value) return
         wakeAckInProgress = true
@@ -1581,50 +1548,6 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         if (enabled) maybeCheckVerifiedUpdates()
     }
 
-    private var evolutionReleaseRunId = -1L
-    private var evolutionReleaseAttempts = 0
-    private var lastEvolutionReleaseCheckMs = 0L
-
-    /** An opt-in foreground metadata check prompted by a verified mutation run.
-     * Release publication is separate and may arrive later; never auto-install here.
-     */
-    private suspend fun maybeCheckEvolutionRelease(): Boolean {
-        val settings = preferences.settings.value
-        if (!settings.autoCheckVerifiedUpdates || !AgentHudBus.isAppInForeground.value ||
-            !actionExecutor.foregroundActionAllowed()) return false
-        val state = _uiState.value
-        if (state.isCheckingUpdate || updateDownloadRunning || state.isListening || state.isSpeaking ||
-            state.isThinking || state.liveDuplexState.isConnected || state.liveDuplexState.isConnecting ||
-            AgentHudBus.isMainMicBusy.value || AgentHudBus.isTtsBusy.value || state.availableRelease != null) return false
-        val receipt = codingBridge.storedReceipt() ?: return false
-        if (receipt.readOnly || receipt.phase != com.example.autonomous.CodingRunPhase.VERIFIED) return false
-        if (receipt.runId != evolutionReleaseRunId) {
-            evolutionReleaseRunId = receipt.runId
-            evolutionReleaseAttempts = 0
-            lastEvolutionReleaseCheckMs = 0L
-        }
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (evolutionReleaseAttempts >= 5 || (evolutionReleaseAttempts > 0 &&
-                now - lastEvolutionReleaseCheckMs < 60_000L)) return false
-        val online = runCatching {
-            val cm = appContext.getSystemService(ConnectivityManager::class.java)
-            cm?.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
-        }.getOrDefault(false)
-        if (!online || !evolutionEngine.releaseCheckRequested(receipt.runId)) return false
-        kotlin.coroutines.coroutineContext.ensureActive()
-        val current = _uiState.value
-        if (!preferences.settings.value.autoCheckVerifiedUpdates || !AgentHudBus.isAppInForeground.value ||
-            !actionExecutor.foregroundActionAllowed() || codingBridge.storedReceipt() != receipt ||
-            current.isCheckingUpdate || updateDownloadRunning || current.isListening || current.isSpeaking ||
-            current.isThinking || current.liveDuplexState.isConnected || current.liveDuplexState.isConnecting ||
-            AgentHudBus.isMainMicBusy.value || AgentHudBus.isTtsBusy.value || current.availableRelease != null) return false
-        evolutionReleaseAttempts++
-        lastEvolutionReleaseCheckMs = now
-        lastAutomaticUpdateCheck = now
-        checkSignedUpdates(automatic = true)
-        return true
-    }
-
     fun maybeCheckVerifiedUpdates() {
         if (!AgentHudBus.isAppInForeground.value) return
         val state = _uiState.value
@@ -1655,51 +1578,6 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
 
     suspend fun testLlmGateway(): String = repository.testLlmGateway()
 
-    suspend fun requestEvolutionProposalResult(actionToken: String, task: String, source: String): Result<String> {
-        if (!actionExecutor.foregroundActionAllowed() || preferences.settings.value.evolutionActionsToken != actionToken ||
-            ((source.isBlank() || com.example.ai.CodingRequestPolicy.protectedCoreSource(source.trim())) &&
-                !com.example.MainActivity.confirmEvolutionAuthorization(task))) {
-            return Result.failure(IllegalStateException("Evolution owner authorization required."))
-        }
-        val authorized = { preferences.settings.value.evolutionActionsToken == actionToken }
-        return if (source.isBlank() && task.trim().startsWith(com.example.autonomous.CodingDispatchPolicy.FEATURE_EXECUTE_PREFIX)) {
-            evolutionEngine.executeFeatureUpgrade(actionToken, task.trim(), authorized = authorized)
-        } else codingBridge.submit(actionToken, task, source, queueIfBusy = true, authorized = authorized)
-    }
-
-    suspend fun requestEvolutionProposal(actionToken: String, task: String, source: String): String =
-        requestEvolutionProposalResult(actionToken, task, source).getOrElse {
-            it.message ?: "Coding task was not submitted."
-        }
-
-    /** Reconnects to the tracked cloud run after a restart and reports GitHub's actual state. */
-    suspend fun refreshCodingTask(actionToken: String): String {
-        val authorized = {
-            actionExecutor.foregroundActionAllowed() && preferences.settings.value.evolutionActionsToken == actionToken
-        }
-        val resumed = if (authorized()) {
-            evolutionEngine.reconnect(actionToken)
-            codingBridge.resumePending(actionToken, authorized)
-        } else "Queue not resumed."
-        return codingBridge.refresh(actionToken).getOrElse { it.message ?: "Tracked coding task not readable." } +
-            "\n" + resumed + "\n" + codingBridge.queueSummary()
-    }
-
-    suspend fun cancelCodingTask(actionToken: String): String =
-        codingBridge.cancel(actionToken).getOrElse { it.message ?: "Cancellation was not confirmed." }
-
-    fun trackedCodingTaskSummary(): String = codingBridge.storedReceipt()?.let { receipt ->
-        "#${receipt.runId} · ${receipt.phase.name.lowercase()} · " +
-            (if (receipt.readOnly) "read-only review" else "repair / feature request") +
-            " · " + receipt.branch + " · " + codingBridge.queueSummary()
-    } ?: ("No tracked cloud coding task. " + codingBridge.queueSummary())
-
-    suspend fun requestBuildDiagnosis(actionToken: String, runId: String): String =
-        updater.requestBuildDiagnosis(actionToken, runId)
-
-    suspend fun requestBaselineQa(actionToken: String): String =
-        updater.requestBaselineQa(actionToken)
-
     fun checkSignedUpdates(autoInstallIfNewer: Boolean = false, automatic: Boolean = false) {
         if ((automatic && !preferences.settings.value.autoCheckVerifiedUpdates) || _uiState.value.isCheckingUpdate || updateDownloadRunning) return
         _uiState.update { it.copy(isCheckingUpdate = true, availableRelease = null, updateStatusMessage = "Checking verified release...") }
@@ -1709,13 +1587,9 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             val token = preferences.settings.value.releaseAuthToken
             if (!automatic) {
                 val mainBuild = async { updater.latestWorkflowStatus(repo, "build-apk.yml", token) }
-                val evolution = async { updater.latestWorkflowStatus(repo, "autonomous-self-upgrade.yml", token) }
                 val qaApk = async { updater.latestWorkflowStatus(repo, "build-apk.yml", token, isolatedQa = true) }
-                val qaEvolution = async { updater.latestWorkflowStatus(repo, "autonomous-self-upgrade.yml", token, isolatedQa = true) }
                 val summary = "JARVIS V1000 APK CI: " + (mainBuild.await() ?: "unavailable") +
-                    " • Evolution CI: " + (evolution.await() ?: "no accessible run") +
-                    "\nFRIDAY QA APK (not a signed release): " + (qaApk.await() ?: "unavailable") +
-                    "\nFRIDAY Evolution QA (newest first, up to 5 runs): " + (qaEvolution.await() ?: "no accessible run")
+                    "\nFRIDAY QA APK (not a signed release): " + (qaApk.await() ?: "unavailable")
                 _uiState.update { it.copy(updateBuildSummary = summary) }
             }
             val res = updater.checkLatestRelease(repo, token)
@@ -1727,7 +1601,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         isCheckingUpdate = false,
                         availableRelease = info.takeIf { ready },
-                        statusBanner = if (automatic && ready) "Update metadata available: ${info.tagName}. Open Evolution Hub to download and approve." else it.statusBanner,
+                        statusBanner = if (automatic && ready) "Update metadata available: ${info.tagName}. Open App Updates to download and approve." else it.statusBanner,
                         updateStatusMessage = if (info.isNewerThanInstalled) {
                             if (ready) "Signed ${info.tagName} available; checksum and signer verification required" else "Update blocked: missing verified APK metadata"
                         } else {

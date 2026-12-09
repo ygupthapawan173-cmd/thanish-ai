@@ -185,16 +185,9 @@ class MainActivity : ComponentActivity() {
     private fun handleLaunchIntent(intent: Intent?) {
         if (intent == null) return
 
-        val evolutionNonce = intent.getStringExtra(EXTRA_EVOLUTION_AUTH_NONCE)
-        if (evolutionNonce != null) {
+        // Ignore notifications issued by retired source automation.
+        if (intent.hasExtra(EXTRA_EVOLUTION_AUTH_NONCE)) {
             intent.removeExtra(EXTRA_EVOLUTION_AUTH_NONCE)
-            if (approvalAvailable()) {
-                val pending = takePendingEvolution(evolutionNonce)
-                if (pending != null) {
-                    getSystemService(android.app.NotificationManager::class.java)?.cancel(EVOLUTION_AUTH_NOTIFICATION)
-                    viewModel.resumeLockedEvolutionCommand(pending.command, pending.tokenDigest)
-                }
-            }
             return
         }
 

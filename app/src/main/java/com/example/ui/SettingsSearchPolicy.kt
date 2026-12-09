@@ -25,7 +25,7 @@ internal object SettingsSearchPolicy {
         Destination("Background Service", "Battery and service settings", "battery wake background", JarvisTab.SETTINGS, 3),
         Destination("System Permissions", "Android access", "permission accessibility camera", JarvisTab.SETTINGS, 4),
         Destination("Privacy Shield", "Local privacy and stop control", "privacy security workflow", JarvisTab.SETTINGS, 5),
-        Destination("Evolution Hub", "Builds and signed updates", "github update repair upgrade", JarvisTab.SETTINGS, 6),
+        Destination("App Updates", "Builds and signed updates", "app update release upgrade", JarvisTab.SETTINGS, 6),
         Destination("Wake & Persona", "JARVIS and FRIDAY", "wake friday lock", JarvisTab.SETTINGS, 8),
         Destination("Appearance", "Rendering and animation", "orb quality gpu saver", JarvisTab.SETTINGS, 10),
         Destination("Engine Diagnostics", "Local health evidence", "diagnostic engine crash", JarvisTab.SETTINGS, 11),

@@ -64,10 +64,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import com.example.ai.CodingProviderCatalog
-import com.example.ai.CodingProviderPolicy
-import com.example.data.CodingCredentialStatus
-import com.example.data.CodingKeyStore
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
@@ -96,7 +92,7 @@ private val SETTINGS_SECTIONS = listOf(
     SettingsSectionMeta(3, "Background Service", "Foreground microphone service & battery optimization", "battery background service ram"),
     SettingsSectionMeta(4, "System Permissions", "Microphone, Notifications, Camera, Contacts, Accessibility", "permissions mic notification camera accessibility"),
     SettingsSectionMeta(5, "Privacy & Data Shield", "Privacy, optional biometric lock & secure storage", "privacy security biometric keystore"),
-    SettingsSectionMeta(6, "Autonomous Evolution Hub", "Signed updates · GitHub token · Self-Repair · Add Feature · Task status", "app update release sha256 apk evolution self coding repair feature adding upgrade github token task status"),
+    SettingsSectionMeta(6, "App Updates", "Signed APK updates", "app update release sha256 apk version install"),
     SettingsSectionMeta(7, "About", "Version · Developer · Licenses", "about guptha version developer license"),
     SettingsSectionMeta(8, "JARVIS / FRIDAY & Background", "Offline dual wake · Gemini Live Telugu · screen lock", "wake friday jarvis yes boss listening online background telugu model"),
     SettingsSectionMeta(9, "Voice & Language", "Same voice settings · compatibility navigation", "offline english telugu voice preview"),
@@ -118,7 +114,7 @@ fun SettingsTabScreen(
                 IconButton(onClick = { viewModel.navigateBack() }) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to Settings", tint = OmegaColors.NeonCyan)
                 }
-                Text("Autonomous Evolution Hub", color = OmegaColors.IceWhite, fontSize = 19.sp, fontWeight = FontWeight.Bold,
+                Text("App Updates", color = OmegaColors.IceWhite, fontSize = 19.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f))
             }
             Box(Modifier.weight(1f).fillMaxWidth()) { VerifiedReleaseSection(uiState, viewModel) }
@@ -219,7 +215,7 @@ fun SettingsTabScreen(
             item { CompactSettingsRow("Device Control", Icons.Rounded.Tune) { viewModel.navigateTo(JarvisTab.CONTROL) } }
             item { CompactSettingsRow("Accessibility & Permissions", Icons.Rounded.Notifications) { viewModel.openSettingsPage(4) } }
             item { CompactSettingsRow("Voice & Language", Icons.Rounded.GraphicEq) { viewModel.openSettingsPage(1) } }
-            item { CompactSettingsRow("Autonomous Evolution Hub", Icons.Rounded.Settings) { viewModel.openSettingsPage(SettingsSearchPolicy.UPDATE_PAGE) } }
+            item { CompactSettingsRow("App Updates", Icons.Rounded.Settings) { viewModel.openSettingsPage(SettingsSearchPolicy.UPDATE_PAGE) } }
             item { CompactSettingsRow("Privacy & Security", Icons.Rounded.Tune) { viewModel.openSettingsPage(5) } }
             item { CompactSettingsRow("Market Headlines", Icons.Rounded.Notifications) { viewModel.openSettingsPage(13) } }
             item { CompactSettingsRow("About", Icons.Rounded.Home) { viewModel.openSettingsPage(7) } }
@@ -231,9 +227,6 @@ fun SettingsTabScreen(
             0 -> item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     ApiSlotManagerSection(uiState, viewModel)
-                    var advanced by rememberSaveable { mutableStateOf(false) }
-                    androidx.compose.material3.TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "Hide coding providers" else "Coding providers") }
-                    if (advanced) CodingNetworkSection()
                 }
             }
             1 -> item { VoicePreferencesSection(uiState, viewModel) }
@@ -579,142 +572,6 @@ private fun LlmGatewaySlotSection(uiState: PanduUiState, viewModel: PanduViewMod
 }
 
 @Composable
-private fun CodingNetworkSection() {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val store = remember { CodingKeyStore(context.applicationContext) }
-    val credentials by store.credentials.collectAsState()
-    val keyedProviders = CodingProviderCatalog.keySlots
-    val configured = credentials.count { it.apiKey.isNotBlank() }
-    val verified = credentials.count { it.enabled && it.apiKey.isNotBlank() && it.status == CodingCredentialStatus.VERIFIED }
-    Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("FREE CODING NETWORK", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-        Text("Shared by JARVIS and FRIDAY", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
-        Text("$configured/" + keyedProviders.size + " local credentials stored · $verified enabled catalog connections verified",
-            color = OmegaColors.MutedSlate, fontSize = 12.sp)
-        Text("Catalog verification is not an inference test or GitHub runner verification.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-        keyedProviders.forEach { provider ->
-            androidx.compose.runtime.key(provider.slug) {
-                val saved = credentials.firstOrNull { it.provider.slug == provider.slug }
-                var draft by remember(provider.slug) { mutableStateOf("") }
-                var revealed by remember(provider.slug) { mutableStateOf(false) }
-                var message by remember(provider.slug) { mutableStateOf("") }
-                var testing by remember(provider.slug) { mutableStateOf(false) }
-                var freeModel by remember(provider.slug) { mutableStateOf("") }
-                LaunchedEffect(draft, provider.slug) {
-                    if (draft.isNotBlank() && CodingProviderPolicy.validateKey(draft) == null) {
-                        delay(700)
-                        store.saveKey(provider.slug, draft)
-                            .onSuccess { draft = ""; message = "Saved securely" }
-                            .onFailure { message = it.message ?: "Could not save key" }
-                    }
-                }
-                Column(Modifier.fillMaxWidth().omegaGlassCard(14.dp).padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text(provider.name, color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        Text(
-                            when {
-                                saved != null && !saved.enabled -> "Disabled"
-                                saved == null || saved.apiKey.isBlank() -> if (provider.keyless) "Key optional" else "Not configured"
-                                else -> saved.status.label
-                            },
-                            color = if (saved?.enabled == true && saved.apiKey.isNotBlank() && saved.status == CodingCredentialStatus.VERIFIED)
-                                OmegaColors.EmeraldLive else OmegaColors.MutedSlate,
-                            fontSize = 11.sp
-                        )
-                    }
-                    if (saved != null && saved.apiKey.isNotBlank()) {
-                        Text(if (revealed) saved.apiKey else saved.maskedKey(), color = OmegaColors.MutedSlate, fontSize = 12.sp)
-                        if (saved.lastHttpCode in 100..599 || saved.lastLatencyMs > 0L) {
-                            Text("Last catalog result: " + (saved.lastHttpCode.takeIf { it in 100..599 }?.let { "HTTP $it" } ?: "Unknown") +
-                                " · " + (saved.lastLatencyMs.takeIf { it > 0L }?.let { "$it ms" } ?: "Latency unknown"),
-                                color = OmegaColors.MutedSlate, fontSize = 11.sp)
-                            if (saved.lastDetail.isNotBlank()) Text(DiagnosticRedaction.clean(saved.lastDetail), color = OmegaColors.MutedSlate, fontSize = 11.sp)
-                        }
-                    }
-                    OutlinedTextField(
-                        value = draft,
-                        onValueChange = { draft = it.take(512); message = "" },
-                        label = { Text(when {
-                            saved != null && saved.apiKey.isNotBlank() -> "New key (blank keeps current)"
-                            provider.keyless -> "Optional API key · auto-saves"
-                            else -> "API key · auto-saves"
-                        }) },
-                        singleLine = true,
-                        visualTransformation = if (revealed) VisualTransformation.None else PasswordVisualTransformation(),
-                        colors = omegaTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (CodingProviderPolicy.validateKey(draft) != null && draft.isNotBlank()) {
-                        Text(CodingProviderPolicy.validateKey(draft).orEmpty(), color = OmegaColors.CrimsonErr, fontSize = 11.sp)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedButton(onClick = { revealed = !revealed }, modifier = Modifier.weight(1f)) {
-                            Text(if (revealed) "Hide" else "Show")
-                        }
-                        if (saved != null) {
-                            OutlinedButton(onClick = {
-                                draft = ""
-                                runCatching { store.removeKey(provider.slug) }
-                                    .onSuccess { revealed = false; message = "Removed" }
-                                    .onFailure { message = "Could not remove key securely" }
-                            }, modifier = Modifier.weight(1f)) {
-                                Text("Remove")
-                            }
-                        }
-                    }
-                    if (saved != null && saved.apiKey.isNotBlank()) {
-                        BrainToggleRow("Enabled", saved.enabled) { enabled ->
-                            runCatching { store.setEnabled(provider.slug, enabled) }
-                                .onFailure { message = "Could not save provider setting" }
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            testing = true
-                            scope.launch {
-                                try { message = store.testConnection(provider.slug) }
-                                catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                                catch (_: Exception) { message = "Connection test unavailable" }
-                                finally { testing = false }
-                            }
-                        },
-                        enabled = !testing && draft.isBlank() && saved?.enabled != false &&
-                            (provider.keyless || !saved?.apiKey.isNullOrBlank()),
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text(if (testing) "Testing…" else "Test Connection (catalog)") }
-                    OutlinedTextField(value = freeModel, onValueChange = { freeModel = it.take(160) },
-                        label = { Text("Exact confirmed-free model ID (optional)") }, singleLine = true,
-                        enabled = !testing, colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
-                    Text("Only enter a model you have confirmed is free on this provider account. Blank uses documented free suffixes only.",
-                        color = OmegaColors.MutedSlate, fontSize = 10.sp)
-                    OutlinedButton(onClick = {
-                        testing = true
-                        scope.launch {
-                            try { message = store.testCodingResponse(provider.slug, freeModel) }
-                            catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                            catch (_: Exception) { message = "Phone coding test unavailable" }
-                            finally { testing = false }
-                        }
-                    }, enabled = !testing && draft.isBlank() && saved?.enabled != false &&
-                        (provider.keyless || !saved?.apiKey.isNullOrBlank()), modifier = Modifier.fillMaxWidth()) {
-                        Text("Test Coding Response (phone)")
-                    }
-                    if (provider.keyless) Text("Anonymous access remains supported; a key is optional. Cloud coding uses the separate KILO_API_KEY repository secret.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-                    if (message.isNotBlank()) Text(message, color = OmegaColors.MutedSlate, fontSize = 11.sp)
-                }
-            }
-        }
-        Text(
-            "Phone coding diagnostics and GitHub runner credentials are separate; CI uses offline regression tests.",
-            color = OmegaColors.MutedSlate, fontSize = 11.sp
-        )
-        Text("Local keys are Keystore-encrypted and never logged. Cloud coding uses repository Actions secrets; local keys are not uploaded. Only proven-free models are eligible; paid fallback is disabled.",
-            color = OmegaColors.MutedSlate, fontSize = 11.sp)
-    }
-}
-
-@Composable
 internal fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduViewModel) {
     val s = uiState.settings
     val context = LocalContext.current
@@ -1031,25 +888,12 @@ private fun PrivateVaultDialog(onClose: () -> Unit) {
 
 @Composable
 private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewModel) {
-    val receipt by viewModel.codingTaskReceipts.collectAsState(initial = null)
     var autoOpenVerifiedInstaller by remember { mutableStateOf(false) }
     LaunchedEffect(autoOpenVerifiedInstaller, uiState.availableRelease, uiState.isCheckingUpdate) {
         if (autoOpenVerifiedInstaller && uiState.availableRelease != null && !uiState.isCheckingUpdate) {
             autoOpenVerifiedInstaller = false
             viewModel.downloadVerifyAndInstall()
         }
-    }
-    var notice by remember { mutableStateOf("") }
-    var token by remember(uiState.settings.evolutionActionsToken) { mutableStateOf(uiState.settings.evolutionActionsToken) }
-    var visible by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    LaunchedEffect(token, uiState.settings.evolutionActionsToken) {
-        val entered = token.trim()
-        if (entered == uiState.settings.evolutionActionsToken || !com.example.data.OmegaSettings.validEvolutionToken(entered)) return@LaunchedEffect
-        delay(600L)
-        runCatching { viewModel.updateSettings { it.copy(evolutionActionsToken = entered) } }
-            .onSuccess { notice = "Token saved securely" }.onFailure { notice = "Token save failed" }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1061,31 +905,6 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
             BrainToggleRow("Auto-download & open verified update (once)", autoOpenVerifiedInstaller) { autoOpenVerifiedInstaller = it }
             Text("Android installer confirmation required.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
             uiState.updateStatusMessage?.let { Text(DiagnosticRedaction.clean(it), color = OmegaColors.MutedSlate, fontSize = 11.sp) }
-        }
-        Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp)) {
-            OutlinedTextField(value = token, onValueChange = { token = it.take(512) }, label = { Text("GitHub Actions token · auto-save") }, singleLine = true,
-                visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
-                colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth(), trailingIcon = { Row {
-                    IconButton(onClick = { visible = !visible }) { Icon(if (visible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = if (visible) "Hide token" else "Show token") }
-                    IconButton(onClick = {
-                        runCatching { viewModel.updateSettings { it.copy(evolutionActionsToken = "") } }.onSuccess { token = ""; visible = false; notice = "Token removed" }.onFailure { notice = "Token removal failed" }
-                    }) { Icon(Icons.Rounded.Delete, contentDescription = "Remove token") }
-                } })
-            Text("Repository-scoped Actions access · encrypted", color = OmegaColors.MutedSlate, fontSize = 10.sp)
-            Text("Voice or chat: Self-Upgrade · Self-Repair · Add feature: followed by the requirement.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-        }
-        Column(Modifier.fillMaxWidth().omegaGlassCard(12.dp).padding(10.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("TASK STATUS", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                androidx.compose.material3.TextButton(enabled = !busy, onClick = {
-                    busy = true
-                    scope.launch { try { notice = viewModel.refreshCodingTask(uiState.settings.evolutionActionsToken) } finally { busy = false } }
-                }) { Text("Refresh") }
-            }
-            Text(codingPhaseText(receipt), color = OmegaColors.IceWhite, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Text("Last recorded phase · refresh for current GitHub evidence", color = OmegaColors.MutedSlate, fontSize = 10.sp)
-            Text(viewModel.trackedCodingTaskSummary(), color = OmegaColors.MutedSlate, fontSize = 11.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            if (notice.isNotBlank()) Text(DiagnosticRedaction.clean(notice), color = OmegaColors.MutedSlate, fontSize = 11.sp)
         }
     }
 }

@@ -340,7 +340,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.conversationItems(
 fun DashboardTabScreen(uiState: PanduUiState, viewModel: PanduViewModel, onOpenCamera: () -> Unit) {
     val core by MasterIntelligenceCore.snapshot.collectAsState()
     val scores = com.example.ai.OmegaSupremeOrchestrator.scoreboard(core)
-    val receipt by viewModel.codingTaskReceipts.collectAsState(initial = null)
     var compact by rememberSaveable { mutableStateOf(false) }
     var showRegistry by rememberSaveable { mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(Unit) { viewModel.refreshSystemMetrics() }
@@ -387,7 +386,7 @@ fun DashboardTabScreen(uiState: PanduUiState, viewModel: PanduViewModel, onOpenC
             item { PerformanceAnalyticsCard(core, uiState.telemetry) }
             item { RenderPolicyPanel() }
         }
-        item { CoreDirectoryRow("Evolution progress", codingPhaseText(receipt)) { viewModel.openSettingsPage(6) } }
+        item { CoreDirectoryRow("App Updates", "Signed release check") { viewModel.openSettingsPage(6) } }
         item { CoreDirectoryRow("Coding provider status", "Local credential checks • runner status separate") { viewModel.openSettingsPage(0) } }
         item { CoreDirectoryRow("Engine diagnostics", "Measured health & logs") { viewModel.openSettingsPage(11) } }
         item { CoreDirectoryRow("Model status", "Free models & quota") { viewModel.openSettingsPage(2) } }

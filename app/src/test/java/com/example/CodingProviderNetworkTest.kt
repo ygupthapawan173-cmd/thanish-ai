@@ -302,6 +302,14 @@ class CodingProviderNetworkTest {
     }
 
     @Test
+    fun retiredEngineeringNeverClaimsDispatchAccess() {
+        val message = com.example.ai.JarvisCapabilityManifest.engineeringAnswer("Do you have self-upgrade?", "en-IN")
+        assertNotNull(message)
+        assertTrue(message.orEmpty().contains("have been removed"))
+        assertTrue(message.orEmpty().contains("Signed APK updates remain available"))
+    }
+
+    @Test
     fun `required credentials and optional Kilo key slot are distinct`() {
         // Kilo permits anonymous access but also accepts an optional stored key.
         assertTrue(CodingProviderCatalog.keyed.all { it.requiresKey })

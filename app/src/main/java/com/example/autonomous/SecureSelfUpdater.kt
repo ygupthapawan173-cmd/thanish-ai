@@ -47,45 +47,6 @@ class SecureSelfUpdater(
         .followSslRedirects(false)
         .build()
 
-    /** Owner-initiated proposal only; no patch, push, APK install or release token reuse. */
-    suspend fun requestEvolutionProposal(actionToken: String, task: String, source: String): String =
-        dispatchEvolution(actionToken, evolutionProposalInputs(task, source))
-
-    suspend fun requestBuildDiagnosis(actionToken: String, runId: String): String =
-        dispatchEvolution(actionToken, evolutionDiagnosisInputs(runId))
-
-    suspend fun requestBaselineQa(actionToken: String): String =
-        dispatchEvolution(actionToken, JSONObject().put("patches", "[]"))
-
-    private suspend fun dispatchEvolution(actionToken: String, inputs: JSONObject?): String =
-        withContext(Dispatchers.IO) {
-            val token = actionToken.trim()
-            if (!com.example.data.OmegaSettings.validEvolutionToken(token) || inputs == null) {
-                return@withContext "Invalid Actions token or Evolution inputs."
-            }
-            try {
-                val request = Request.Builder()
-                    .url("https://api.github.com/repos/ygupthapawan173-cmd/thanish-ai/actions/workflows/autonomous-self-upgrade.yml/dispatches")
-                    .addHeader("Accept", "application/vnd.github+json")
-                    .addHeader("Authorization", "Bearer $token")
-                    .post(JSONObject().put("ref", CodingDispatchPolicy.BRANCH).put("inputs", inputs)
-                        .toString().toRequestBody("application/json".toMediaType()))
-                    .build()
-                val proposalClient = client.newBuilder().followRedirects(false)
-                    .followSslRedirects(false).retryOnConnectionFailure(false)
-                    .callTimeout(15, TimeUnit.SECONDS).build()
-                proposalClient.newCall(request).awaitParsed { response ->
-                    when (response.code) {
-                        200, 201, 204 -> "Evolution request accepted by GitHub. Check the actual run result. No candidate patch has been applied."
-                        401, 403, 404 -> "GitHub rejected the request. Check owner authentication, Actions write access and workflow availability."
-                        422 -> "GitHub rejected the workflow inputs or branch."
-                        else -> "GitHub returned HTTP ${response.code}. Check Evolution CI before submitting again."
-                    }
-                }
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { "Request outcome unknown. Check Evolution CI before submitting again." }
-        }
-
     /** Latest observed workflow status, not a prediction and not proof of device behavior. */
     suspend fun latestWorkflowStatus(repoSlug: String, workflow: String, token: String, isolatedQa: Boolean = false): String? =
         withContext(Dispatchers.IO) {
