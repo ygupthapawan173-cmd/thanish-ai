@@ -159,6 +159,8 @@ def candidate_sources(value, sources, allowed_paths=REPAIR_FILES, new_target=Non
         if not isinstance(code, str) or not code.startswith(package) or len(code.encode()) > (24000 if allowed_paths == REPAIR_FILES else 250000) or "\x00" in code or chr(96)*3 in code:
             raise ValueError("Invalid Kotlin source")
         old = sources[path]
+        if not isinstance(old, str) or not old.startswith(package):
+            raise ValueError("Existing source is missing or has an invalid package")
         if SECRET_LIKE.search(code):
             raise ValueError("Sensitive source")
         if re.findall(r"(?m)^\s*import\s+.*$", old) != re.findall(r"(?m)^\s*import\s+.*$", code):

@@ -310,6 +310,16 @@ class RecoveryPolicyTest(unittest.TestCase):
         self.assertIn("--- /dev/null", patch_text)
         with self.assertRaises(ValueError):
             m.candidate_sources({"files": {path: code}}, {path: ""}, frozenset({path}))
+        with tempfile.TemporaryDirectory() as directory:
+            event_file = pathlib.Path(directory) / "event.json"
+            event = {"repository": {"owner": {"login": "owner"}}, "sender": {"login": "owner"},
+                     "ref": "main", "inputs": {"proposal_task": "JARVIS_FEATURE_EXECUTE: " + task}}
+            event_file.write_text(m.json.dumps(event))
+            with patch.dict(m.os.environ, {"JARVIS_AUTOMATIC_SCOPE": "1", "GITHUB_EVENT_PATH": str(event_file)}):
+                self.assertEqual(m.authorized_new_feature(), path)
+                event["sender"]["login"] = "other"
+                event_file.write_text(m.json.dumps(event))
+                self.assertIsNone(m.authorized_new_feature())
         for bad in (code.replace("n * n", "System.getenv(\"KEY\")"), code.replace("OwnerFeatureMath", "Other"),
                     code.replace("n * n", "java.io.File(\"x\")")):
             with self.assertRaises(ValueError):
