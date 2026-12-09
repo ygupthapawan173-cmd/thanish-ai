@@ -97,6 +97,40 @@ class V109WakeSpeedRegressionTest {
     }
 
     @Test
+    fun preconnectPcmDropsRemainingFramesAfterTransportException() {
+        val buffer = com.example.voice.PreconnectPcmBuffer(8)
+        buffer.offer(byteArrayOf(1, 2), 2)
+        buffer.offer(byteArrayOf(3, 4), 2)
+        buffer.offer(byteArrayOf(5, 6), 2)
+        val failure = IllegalStateException("transport failed")
+        assertTrue(runCatching { buffer.drain { throw failure } }.exceptionOrNull() === failure)
+        assertTrue(buffer.drain { error("Stale PCM after failed transport") })
+        buffer.offer(byteArrayOf(7, 8), 2)
+        val sent = mutableListOf<Byte>()
+        assertTrue(buffer.drain { sent.addAll(it.toList()); true })
+        assertEquals(listOf<Byte>(7, 8), sent)
+        buffer.offer(byteArrayOf(9, 10), 2)
+        buffer.offer(byteArrayOf(11, 12), 2)
+        assertFalse(buffer.drain { false })
+        assertTrue(buffer.drain { error("Stale PCM after rejected transport") })
+    }
+
+    @Test
+    fun distinctMicAcquisitionOwnersFenceDelayedRelease() {
+        val lease = MicLease()
+        val previous = Any()
+        val current = Any()
+        assertTrue(lease.acquire(previous))
+        lease.release(previous)
+        assertTrue(lease.acquire(current))
+        lease.release(previous)
+        assertTrue(lease.owns(current))
+        assertFalse(lease.acquire(Any()))
+        lease.release(current)
+        assertFalse(lease.isBusy())
+    }
+
+    @Test
     fun wakeCandidatePrefersFinalInlineCommandAndRejectsExtendingPartial() {
         assertEquals("Hey JARVIS", HandsFreeWakePolicy.wakeCandidate("Hey JARVIS", ""))
         assertEquals("Hey JARVIS open camera", HandsFreeWakePolicy.wakeCandidate("Hey JARVIS", "Hey JARVIS open camera"))

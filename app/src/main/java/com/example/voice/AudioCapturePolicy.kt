@@ -94,18 +94,21 @@ internal class PreconnectPcmBuffer(private val maxBytes: Int) {
     private var bytes = 0
     fun offer(pcm: ByteArray, count: Int) {
         if (!AudioCapturePolicy.validPcmRead(count, pcm.size) || count > maxBytes) return
-        while (bytes + count > maxBytes && frames.isNotEmpty()) bytes -= frames.removeFirst().size
+        while (count > maxBytes - bytes && frames.isNotEmpty()) bytes -= frames.removeFirst().size
         frames.addLast(pcm.copyOf(count))
         bytes += count
     }
     fun clear() { frames.clear(); bytes = 0 }
     fun drain(send: (ByteArray) -> Boolean): Boolean {
-        while (frames.isNotEmpty()) {
-            val frame = frames.removeFirst()
-            bytes -= frame.size
-            if (!send(frame)) { frames.clear(); bytes = 0; return false }
-        }
-        return true
+        // A failed transport must not leave stale frames for a later drain.
+        try {
+            while (frames.isNotEmpty()) {
+                val frame = frames.removeFirst()
+                bytes -= frame.size
+                if (!send(frame)) return false
+            }
+            return true
+        } finally { clear() }
     }
 }
 
