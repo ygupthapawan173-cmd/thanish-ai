@@ -7,6 +7,9 @@ class OmegaApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         CrashRecoveryHandler.install(this)
+        // Synchronous startup migration; no retired token is read into application state.
+        runCatching { com.example.data.OmegaPreferences.purgeRetiredRepositoryCredentials(this) }
+            .onFailure { CrashRecoveryHandler.reportEngineFailure("Retired repository credential cleanup", it) }
         // Durable once-per-day Telugu report delivery through the verified speech pipeline.
         runCatching { com.example.evo.TeluguReportScheduling.schedule(this) }
             .onFailure { CrashRecoveryHandler.reportEngineFailure("Daily Telugu report scheduling", it) }
@@ -50,8 +53,7 @@ class OmegaApplication : Application() {
             }
         }
         attempt {
-            check(getSharedPreferences("omega_pandu_v19_auto_prefs", MODE_PRIVATE)
-                .edit().remove("enc_evolution_actions_token").commit()) { "Retired token cleanup failed" }
+            com.example.data.OmegaPreferences.purgeRetiredRepositoryCredentials(this)
         }
         attempt { android.util.AtomicFile(java.io.File(noBackupFilesDir, "evolution_pending_queue.enc")).delete() }
         attempt { android.util.AtomicFile(java.io.File(filesDir, "jarvis_pending_crash_repair.txt")).delete() }

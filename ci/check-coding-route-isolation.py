@@ -30,6 +30,14 @@ assert "CodingRequestPolicy.refusal" in repo
 assert "GEMINI_CODING_PROHIBITED = true" in policy
 assert "evolutionActionsToken" not in prefs
 assert "GitHub Actions token" not in settings
+assert "Autonomous Evolution Hub" not in settings
+assert "CodingNetworkSection" not in settings and "Coding providers" not in settings
+assert "CI token" not in settings and "Self-Upgrade · Self-Repair" not in settings
+assert "releaseAuthToken:" not in prefs and "releaseTokEnc" not in prefs
+assert "purgeRetiredRepositoryCredentials(store)" in prefs
+assert '"enc_gh_token"' in prefs and '"enc_evolution_actions_token"' in prefs
+assert 'addHeader("Authorization"' not in updater
+assert '"App Updates"' in settings
 assert "autonomous-self-upgrade.yml" not in updater
 assert "workflow_dispatch" in updater
 assert "CHECK FOR UPDATE" in settings

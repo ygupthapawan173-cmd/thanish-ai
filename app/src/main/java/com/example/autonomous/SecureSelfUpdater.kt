@@ -48,7 +48,7 @@ class SecureSelfUpdater(
         .build()
 
     /** Latest observed workflow status, not a prediction and not proof of device behavior. */
-    suspend fun latestWorkflowStatus(repoSlug: String, workflow: String, token: String, isolatedQa: Boolean = false): String? =
+    suspend fun latestWorkflowStatus(repoSlug: String, workflow: String, isolatedQa: Boolean = false): String? =
         withContext(Dispatchers.IO) {
             if (!UpdateTransferPolicy.validRepo(repoSlug) ||
                 workflow != "build-apk.yml") return@withContext null
@@ -59,7 +59,7 @@ class SecureSelfUpdater(
                     val req = Request.Builder()
                         .url("https://api.github.com/repos/$repoSlug/actions/workflows/$workflow/runs$query")
                         .addHeader("Accept", "application/vnd.github+json")
-                        .apply { if (token.isNotBlank()) addHeader("Authorization", "Bearer ${token.trim()}") }.build()
+                        .build()
                     client.newCall(req).awaitParsed { response ->
                         if (!response.isSuccessful) return@awaitParsed null
                         val rows = JSONObject(response.boundedJsonText(2L * 1024L * 1024L))
@@ -115,7 +115,7 @@ class SecureSelfUpdater(
     }
 
     /** Build metadata is informational; only the separately signed V1000 release is installable. */
-    suspend fun latestSuccessfulBuild(repoSlug: String, branch: String, token: String): Int? =
+    suspend fun latestSuccessfulBuild(repoSlug: String, branch: String): Int? =
         withContext(Dispatchers.IO) {
             if (!UpdateTransferPolicy.validRepo(repoSlug) || branch !in setOf("v115-omega-brain", "main"))
                 return@withContext null
@@ -124,7 +124,7 @@ class SecureSelfUpdater(
                     val req = Request.Builder()
                         .url("https://api.github.com/repos/$repoSlug/actions/runs?branch=$branch&status=success&per_page=10")
                         .addHeader("Accept", "application/vnd.github+json")
-                        .apply { if (token.isNotBlank()) addHeader("Authorization", "Bearer ${token.trim()}") }.build()
+                        .build()
                     client.newCall(req).awaitParsed { resp ->
                         if (!resp.isSuccessful) return@awaitParsed null
                         val rows = JSONObject(resp.boundedJsonText(2L * 1024L * 1024L)).optJSONArray("workflow_runs")
@@ -140,13 +140,12 @@ class SecureSelfUpdater(
             }
         }
 
-    suspend fun checkLatestRelease(repoSlug: String, token: String): Result<ReleaseUpdateInfo> = withContext(Dispatchers.IO) {
+    suspend fun checkLatestRelease(repoSlug: String): Result<ReleaseUpdateInfo> = withContext(Dispatchers.IO) {
         if (!UpdateTransferPolicy.validRepo(repoSlug.trim())) return@withContext Result.failure(IllegalArgumentException("Set GitHub Repo (owner/repo) first."))
         runCatching {
             val req = Request.Builder()
                 .url("https://api.github.com/repos/${repoSlug.trim()}/releases?per_page=100")
                 .addHeader("Accept", "application/vnd.github+json")
-                .apply { if (token.isNotBlank()) addHeader("Authorization", "Bearer ${token.trim()}") }
                 .get()
                 .build()
 

@@ -53,7 +53,6 @@ data class OmegaSettings(
     val biometricSafetyLock: Boolean = false,
     val autoCheckVerifiedUpdates: Boolean = false,
     val releaseRepoSlug: String = "ygupthapawan173-cmd/thanish-ai",
-    val releaseAuthToken: String = "",
     val renderQuality: RenderQuality = RenderQuality.ADAPTIVE,
     val voicePlaybackSpeed: Float = 1f,
     val geminiEnabled: Boolean = true,
@@ -109,6 +108,8 @@ data class OmegaSettings(
 class OmegaPreferences(context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).also { store ->
+        // Remove retired repository credentials before loading any settings.
+        purgeRetiredRepositoryCredentials(store)
         // Do not forward credentials from arbitrary former gateways. Only migrate an exact LLM Gateway URL.
         if (store.contains("omniroute_https_v1") || store.contains("enc_omniroute_key")) {
             val oldKey = store.getString("enc_omniroute_key", "").orEmpty()
@@ -202,7 +203,6 @@ class OmegaPreferences(context: Context) {
             biometricSafetyLock = prefs.getBoolean(KEY_BIOMETRIC_LOCK, false),
             autoCheckVerifiedUpdates = prefs.getBoolean("v113_auto_check_verified_updates", false),
             releaseRepoSlug = prefs.getString(KEY_RELEASE_REPO, "ygupthapawan173-cmd/thanish-ai") ?: "ygupthapawan173-cmd/thanish-ai",
-            releaseAuthToken = KeystoreCryptoManager.decrypt(prefs.getString(KEY_RELEASE_TOKEN, "").orEmpty()),
             renderQuality = RenderQuality.fromStored(prefs.getString(KEY_RENDER_QUALITY, null))
         )
     }
@@ -230,7 +230,6 @@ class OmegaPreferences(context: Context) {
             lockedHardwareControlsEnabled = requested.lockedHardwareControlsEnabled && requested.lockedVoiceConversationEnabled && requested.screenLockWakeEnabled,
             customWakePhrase = "")
         val geminiEnc = keepOrProtect(u.geminiApiKey, old.geminiApiKey, KEY_GEMINI_KEY)
-        val releaseTokEnc = keepOrProtect(u.releaseAuthToken, old.releaseAuthToken, KEY_RELEASE_TOKEN)
         val gatewayEnc = keepOrProtect(u.llmGatewayKey, old.llmGatewayKey, "enc_llm_gateway_key")
 
         val editor = prefs.edit()
@@ -240,6 +239,7 @@ class OmegaPreferences(context: Context) {
             .putString("enc_llm_gateway_key", gatewayEnc)
             .putBoolean("llm_gateway_enabled", u.llmGatewayEnabled)
             .remove("enc_evolution_actions_token")
+            .remove("enc_gh_token")
             .remove(KEY_SARVAM_KEY)
             .remove(KEY_SARVAM_SPEAKER)
             .remove(KEY_SARVAM_MODEL)
@@ -286,7 +286,6 @@ class OmegaPreferences(context: Context) {
             .putBoolean(KEY_BIOMETRIC_LOCK, u.biometricSafetyLock)
             .putBoolean("v113_auto_check_verified_updates", u.autoCheckVerifiedUpdates)
             .putString(KEY_RELEASE_REPO, u.releaseRepoSlug.trim().ifEmpty { "ygupthapawan173-cmd/thanish-ai" })
-            .putString(KEY_RELEASE_TOKEN, releaseTokEnc)
             .putString(KEY_RENDER_QUALITY, u.renderQuality.name)
             // Clean deprecated preference keys from earlier versions
             .remove("prefer_offline_speech")
@@ -324,6 +323,23 @@ class OmegaPreferences(context: Context) {
     }
 
     companion object {
+        private val retiredRepositoryCredentialKeys = listOf(
+            "enc_gh_token", "enc_evolution_actions_token", "gh_token", "github_token",
+            "github_actions_token", "enc_github_token", "enc_github_actions_token", "releaseAuthToken"
+        )
+
+        private fun purgeRetiredRepositoryCredentials(store: SharedPreferences) {
+            val present = retiredRepositoryCredentialKeys.filter { store.contains(it) }
+            if (present.isEmpty()) return
+            val editor = store.edit()
+            present.forEach { editor.remove(it) }
+            check(editor.commit()) { "Retired repository credential cleanup failed" }
+        }
+
+        internal fun purgeRetiredRepositoryCredentials(context: Context) {
+            purgeRetiredRepositoryCredentials(context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE))
+        }
+
         fun smartOptimizationEnabled(context: android.content.Context): Boolean =
             context.applicationContext.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
                 .getBoolean("smart_optimization_v113", true)
@@ -361,7 +377,6 @@ class OmegaPreferences(context: Context) {
         private const val KEY_CONFIRM_SENSITIVE = "confirm_notif_reply"
         private const val KEY_BIOMETRIC_LOCK = "biometric_lock"
         private const val KEY_RELEASE_REPO = "gh_repo_slug"
-        private const val KEY_RELEASE_TOKEN = "enc_gh_token"
         private const val KEY_RENDER_QUALITY = "render_quality"
     }
 }

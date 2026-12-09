@@ -1585,15 +1585,14 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(engineHandler) {
             try {
             val repo = "ygupthapawan173-cmd/thanish-ai"
-            val token = preferences.settings.value.releaseAuthToken
             if (!automatic) {
-                val mainBuild = async { updater.latestWorkflowStatus(repo, "build-apk.yml", token) }
-                val qaApk = async { updater.latestWorkflowStatus(repo, "build-apk.yml", token, isolatedQa = true) }
+                val mainBuild = async { updater.latestWorkflowStatus(repo, "build-apk.yml") }
+                val qaApk = async { updater.latestWorkflowStatus(repo, "build-apk.yml", isolatedQa = true) }
                 val summary = "JARVIS V1000 APK CI: " + (mainBuild.await() ?: "unavailable") +
                     "\nFRIDAY QA APK (not a signed release): " + (qaApk.await() ?: "unavailable")
                 _uiState.update { it.copy(updateBuildSummary = summary) }
             }
-            val res = updater.checkLatestRelease(repo, token)
+            val res = updater.checkLatestRelease(repo)
             res.onSuccess { info ->
                 val ready = info.isNewerThanInstalled &&
                     com.example.autonomous.UpdateTransferPolicy.validHash(info.expectedSha256) &&
