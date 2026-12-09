@@ -67,6 +67,11 @@ class V1000MasterPatch02Test {
         assertNull(compiler.topologicalOrder(listOf(join, root)))
         assertNull(compiler.topologicalOrder(listOf(root, root)))
         assertNull(compiler.topologicalOrder(listOf(root.copy(dependsOn = listOf("root")))))
+        assertEquals(listOf("root", "left"), compiler.topologicalOrder(listOf(
+            left.copy(dependsOn = listOf("root", "root")), root)))
+        val long = (1..1000).map { index -> AutomationWorkflowCompiler.CompiledNode(
+            "n$index", action, if (index == 1) emptyList() else listOf("n${index - 1}")) }
+        assertEquals(long.map { it.id }, compiler.topologicalOrder(long.reversed()))
     }
 
     @Test

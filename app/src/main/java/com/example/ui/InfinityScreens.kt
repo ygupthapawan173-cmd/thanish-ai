@@ -619,6 +619,8 @@ private fun CommandCenterBentoCard(
 @Composable
 private fun SerialWorkflowGraph(total: Int, outcomes: Map<Int, Boolean>) {
     val count = total.coerceIn(1, 20)
+    val latest = outcomes.keys.maxOrNull()?.coerceIn(1, total) ?: 1
+    val first = (latest - count / 2).coerceIn(1, (total - count + 1).coerceAtLeast(1))
     Text("Sequential dependency graph · green verified · amber unverified · dark no receipt",
         color = OmegaColors.MutedSlate, fontSize = 10.sp)
     androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(48.dp)) {
@@ -627,14 +629,15 @@ private fun SerialWorkflowGraph(total: Int, outcomes: Map<Int, Boolean>) {
         val radius = minOf(5.dp.toPx(), spacing * 0.28f)
         for (index in 0 until count) {
             val x = spacing * (index + 1)
-            val outcome = outcomes[index + 1]
+            val step = first + index
+            val outcome = outcomes[step]
             val color = when (outcome) {
                 true -> OmegaColors.EmeraldLive
                 false -> androidx.compose.ui.graphics.Color(0xFFFFAB00)
                 null -> OmegaColors.DeepNavy
             }
             if (index > 0) drawLine(
-                if (outcome == true && outcomes[index] == true) OmegaColors.EmeraldLive else OmegaColors.MutedSlate.copy(alpha = 0.35f),
+                if (outcome == true && outcomes[step - 1] == true) OmegaColors.EmeraldLive else OmegaColors.MutedSlate.copy(alpha = 0.35f),
                 androidx.compose.ui.geometry.Offset(x - spacing, y), androidx.compose.ui.geometry.Offset(x, y),
                 strokeWidth = 2.dp.toPx()
             )
@@ -644,7 +647,7 @@ private fun SerialWorkflowGraph(total: Int, outcomes: Map<Int, Boolean>) {
                 style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))
         }
     }
-    if (total > count) Text("Showing first $count of $total steps", color = OmegaColors.MutedSlate, fontSize = 10.sp)
+    if (total > count) Text("Showing steps $first–${first + count - 1} of $total", color = OmegaColors.MutedSlate, fontSize = 10.sp)
 }
 
 /** Radial workspace selector: navigation only, never dispatches a device command. */

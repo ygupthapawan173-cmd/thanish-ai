@@ -63,7 +63,7 @@ concurrency:
 
 jobs:
   free_coding_live_smoke:
-    name: Free coding network (offline regression; optional live diagnostic)
+    name: Free coding network (offline regression and owner live diagnostic)
     if: >-
       github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.verify_live_provider == true))
     runs-on: ubuntu-latest
@@ -79,8 +79,8 @@ jobs:
           python-version: '3.12'
       - name: Offline coding network regression
         run: python3 -m unittest discover -s ci -p 'test_coding_network.py'
-      - name: Optional manual live coding-provider diagnostic
-        if: github.event_name == 'workflow_dispatch' && inputs.verify_live_provider == true
+      - name: Owner live coding-provider diagnostic
+        if: github.actor == github.repository_owner && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.verify_live_provider == true))
         env:
           KILO_API_KEY: ${{ secrets.KILO_API_KEY }}
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}

@@ -106,6 +106,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
     val reduced = LocalReducedRendering.current
+    val navigationShiftPx = with(androidx.compose.ui.platform.LocalDensity.current) { 18.dp.roundToPx() }
     val persona = uiState.settings.activePersona
     val personaAccent = if (persona == com.example.cognitive.AssistantPersonaMode.FRIDAY)
         OmegaColors.FridayGold else OmegaColors.SapphireCyan
@@ -190,7 +191,8 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                 }, label = "Assistant identity") { layout ->
                     val identity = if (reduced) Modifier else Modifier.sharedBounds(
                         rememberSharedContentState(key = "assistant-identity"),
-                        animatedVisibilityScope = this@AnimatedContent
+                        animatedVisibilityScope = this@AnimatedContent,
+                        boundsTransform = { _, _ -> tween(190) }
                     )
                     if (layout == 0) {
                         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -302,8 +304,8 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                 AnimatedContent(targetState = uiState.currentTab, transitionSpec = {
                     val duration = if (reduced) 0 else 190
                     val direction = if (targetState.ordinal >= initialState.ordinal) 1 else -1
-                    (fadeIn(tween(duration)) + slideInHorizontally(tween(duration)) { if (reduced) 0 else direction * 18 })
-                        .togetherWith(fadeOut(tween(duration)) + slideOutHorizontally(tween(duration)) { if (reduced) 0 else -direction * 18 })
+                    (fadeIn(tween(duration)) + slideInHorizontally(tween(duration)) { if (reduced) 0 else direction * navigationShiftPx })
+                        .togetherWith(fadeOut(tween(duration)) + slideOutHorizontally(tween(duration)) { if (reduced) 0 else -direction * navigationShiftPx })
                 }, label = "ELITE navigation") { tab ->
                     tabState.SaveableStateProvider(tab.name) {
                     if (tab == JarvisTab.HOME) HomeTabScreen(uiState = uiState, viewModel = viewModel, onOpenCamera = openCameraSafely)

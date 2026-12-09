@@ -1,0 +1,3 @@
+HSPLcom/example/OmegaApplication;->onCreate()V
+HSPLcom/example/MainActivity;->onCreate(Landroid/os/Bundle;)V
+HSPLcom/example/MainActivity;->onResume()V

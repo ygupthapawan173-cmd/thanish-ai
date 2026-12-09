@@ -341,14 +341,25 @@ internal object AutomationWorkflowCompiler {
         val ids = nodes.map { it.id }.toSet()
         if (ids.size != nodes.size || ids.any { it.isBlank() }) return null
         if (nodes.any { node -> node.dependsOn.any { it !in ids || it == node.id } }) return null
-        val pending = nodes.toMutableList()
-        val visited = linkedSetOf<String>()
-        while (pending.isNotEmpty()) {
-            val next = pending.indexOfFirst { node -> node.dependsOn.all { it in visited } }
-            if (next < 0) return null
-            visited.add(pending.removeAt(next).id)
+        // Kahn traversal with deterministic input-order tie breaking.
+        val order = nodes.mapIndexed { index, node -> node.id to index }.toMap()
+        val indegree = nodes.associate { it.id to it.dependsOn.distinct().size }.toMutableMap()
+        val dependents = mutableMapOf<String, MutableList<String>>()
+        for (node in nodes) for (dep in node.dependsOn.distinct())
+            dependents.getOrPut(dep) { mutableListOf() }.add(node.id)
+        val ready = java.util.PriorityQueue<String>(compareBy { order.getValue(it) })
+        nodes.filter { indegree.getValue(it.id) == 0 }.forEach { ready.add(it.id) }
+        val visited = mutableListOf<String>()
+        while (ready.isNotEmpty()) {
+            val id = ready.remove()
+            visited.add(id)
+            for (child in dependents[id].orEmpty()) {
+                val remaining = indegree.getValue(child) - 1
+                indegree[child] = remaining
+                if (remaining == 0) ready.add(child)
+            }
         }
-        return visited.toList()
+        return visited.takeIf { it.size == nodes.size }
     }
 
     /** ID 183 & ID 184: Evaluate device-state preconditions deterministically. */

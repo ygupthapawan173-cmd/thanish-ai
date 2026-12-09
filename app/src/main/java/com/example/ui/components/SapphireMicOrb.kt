@@ -89,10 +89,13 @@ fun SapphireMicOrb(
     var rendererFailed by remember { androidx.compose.runtime.mutableStateOf(false) }
     val currentClick by rememberUpdatedState(onOrbClick)
     // The locked wake surface keeps its existing renderer and click behavior.
-    val gpuEligible = useNativeLiquidShader(android.os.Build.VERSION.SDK_INT,
-        LocalView.current.isHardwareAccelerated, reduced, pureOrb)
-    val parallax by rememberParallaxOffset(enabled = gpuEligible && foreground && screenInteractive)
     val particleScale = LocalParticleScale.current
+    val pixelLimit = adaptiveOrbPixelLimit(particleScale, frameMs)
+    // Prefer the full native shader at high quality. Under a moderate budget,
+    // use the existing local canvas with a genuinely smaller backing buffer.
+    val gpuEligible = useNativeLiquidShader(android.os.Build.VERSION.SDK_INT,
+        LocalView.current.isHardwareAccelerated, reduced, pureOrb) && pixelLimit >= 2f
+    val parallax by rememberParallaxOffset(enabled = gpuEligible && foreground && screenInteractive)
     val gpuRenderer = remember(gpuEligible) {
         if (gpuEligible && android.os.Build.VERSION.SDK_INT >= 33)
             runCatching { LiquidMetalShader() }.getOrNull() else null
@@ -104,7 +107,7 @@ fun SapphireMicOrb(
             amplitude = amplitude,
             running = foreground && screenInteractive && (isActive || !reduced),
             frameMs = if (isActive) frameMs else maxOf(100L, frameMs),
-            pixelLimit = if (pureOrb) (if (reduced) 1f else 2f) else adaptiveOrbPixelLimit(particleScale, frameMs),
+            pixelLimit = if (pureOrb) (if (reduced) 1f else 2f) else pixelLimit,
             onClick = { currentClick() },
             onFailure = { rendererFailed = true }
         )
