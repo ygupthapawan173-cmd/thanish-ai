@@ -648,38 +648,16 @@ private fun CodingNetworkSection() {
                         OutlinedButton(onClick = { revealed = !revealed }, modifier = Modifier.weight(1f)) {
                             Text(if (revealed) "Hide" else "Show")
                         }
-                        if (saved != null) {
+                        if (draft.isNotBlank()) {
                             OutlinedButton(onClick = {
                                 draft = ""
-                                runCatching { store.removeKey(provider.slug) }
-                                    .onSuccess { revealed = false; message = "Removed" }
-                                    .onFailure { message = "Could not remove key securely" }
+                                revealed = false
+                                message = "Cleared"
                             }, modifier = Modifier.weight(1f)) {
-                                Text("Remove")
+                                Text("Clear")
                             }
                         }
                     }
-                    if (saved != null && saved.apiKey.isNotBlank()) {
-                        BrainToggleRow("Enabled", saved.enabled) { enabled ->
-                            runCatching { store.setEnabled(provider.slug, enabled) }
-                                .onFailure { message = "Could not save provider setting" }
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            testing = true
-                            scope.launch {
-                                try { message = store.testConnection(provider.slug) }
-                                catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                                catch (_: Exception) { message = "Connection test unavailable" }
-                                finally { testing = false }
-                            }
-                        },
-                        enabled = !testing && draft.isBlank() && saved?.enabled != false &&
-                            (provider.keyless || !saved?.apiKey.isNullOrBlank()),
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text(if (testing) "Testing connection…" else "Test Connection") }
-                    if (provider.keyless) Text("Anonymous access remains supported; a key is optional. Cloud coding uses the separate KILO_API_KEY repository secret.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
                     if (message.isNotBlank()) Text(message, color = OmegaColors.MutedSlate, fontSize = 11.sp)
                 }
             }
