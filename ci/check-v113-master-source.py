@@ -183,7 +183,7 @@ assert paths_meta.get(ns + 'resource') == '@xml/file_provider_paths'
 provider_paths = ET.parse(root / 'res/xml/file_provider_paths.xml').getroot()
 assert len(provider_paths) == 2
 assert {(n.tag, n.get('name'), n.get('path')) for n in provider_paths} == {
-    ('cache-path', 'updates', 'updates/'), ('files-path', 'backups', 'backups/')
+    ('files-path', 'updates', 'updates/'), ('files-path', 'backups', 'backups/')
 }, 'FileProvider must expose only the narrow update and encrypted-backup directories'
 assert set(voice_service.get(ns + 'foregroundServiceType', '').split('|')) == {'microphone', 'mediaPlayback'}
 assert voice_service.get(ns + 'stopWithTask') == 'false'

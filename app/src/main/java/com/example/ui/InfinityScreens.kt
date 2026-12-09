@@ -773,6 +773,7 @@ private fun OwnedIrControlCard() {
     var lux by remember { mutableStateOf("20") }
     var timer by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val local = remember(context) { context.getSharedPreferences("owned_ir_scene", android.content.Context.MODE_PRIVATE) }
+    var shutter by remember(local) { mutableStateOf(local.getString("dslr_shutter", "").orEmpty()) }
     Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("IR REMOTE & ROOM SCENE", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
@@ -869,11 +870,10 @@ private fun OwnedIrControlCard() {
             Text("DSLR shutter: save one known compatible IR shutter frame. No camera brand is inferred.",
                 color = OmegaColors.MutedSlate, fontSize = 12.sp)
             OutlinedButton(enabled = !sending && timer == null && com.example.control.IrPulsePolicy.parse(codes)?.size == 1,
-                onClick = { local.edit().putString("dslr_shutter", codes).apply(); result = "Shutter frame saved." }) {
+                onClick = { local.edit().putString("dslr_shutter", codes).apply(); shutter = codes; result = "Shutter frame saved." }) {
                 Text("SAVE DSLR SHUTTER")
             }
-            val shutter = local.getString("dslr_shutter", "").orEmpty()
-            OutlinedButton(enabled = !sending && timer == null && com.example.control.IrPulsePolicy.parse(shutter)?.size == 1,
+             OutlinedButton(enabled = !sending && timer == null && com.example.control.IrPulsePolicy.parse(shutter)?.size == 1,
                 onClick = {
                     val generation = com.example.control.AgentHudBus.currentAbortGeneration()
                     sending = true

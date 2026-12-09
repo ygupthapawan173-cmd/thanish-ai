@@ -135,6 +135,35 @@ class V113UpdateLifecycleTest {
         }
     }
 
+    @Test fun persistentUpdateSurvivesCacheRemovalAndDistinguishesMissingFromUnsafe() {
+        val root = java.nio.file.Files.createTempDirectory("jarvis-private-update").toFile()
+        val policy = com.example.autonomous.UpdateTransferPolicy
+        try {
+            val cache = java.io.File(root, "cache").apply { mkdirs() }
+            val files = java.io.File(root, "files").apply { mkdirs() }
+            val dir = policy.updateDirectory(files)
+            val apk = java.io.File(dir, "infinity-update-ready.apk").apply { writeText("verified bytes") }
+            policy.updateDirectory(cache)
+            cache.deleteRecursively()
+            assertEquals(apk, policy.verifiedApkPath(files, apk))
+            check(apk.delete())
+            try {
+                policy.verifiedApkPath(files, apk)
+                fail("Expected recoverable missing file")
+            } catch (e: com.example.autonomous.UpdateTransferPolicy.MissingUpdateApk) {
+                assertTrue(policy.recoverMissingApk(e, apk))
+            }
+            val outside = java.io.File(root, "infinity-update-outside.apk").apply { writeText("outside") }
+            try {
+                policy.verifiedApkPath(files, outside)
+                fail("Expected path rejection")
+            } catch (e: IllegalArgumentException) {
+                assertFalse(policy.recoverMissingApk(e, outside))
+            }
+            assertFalse(policy.recoverMissingApk(SecurityException("signer mismatch"), apk))
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun onlyOldOwnedUpdateFilesAreEligibleForCleanup() {
         val now = 10L * 24L * 60L * 60L * 1000L
         val policy = com.example.autonomous.UpdateTransferPolicy

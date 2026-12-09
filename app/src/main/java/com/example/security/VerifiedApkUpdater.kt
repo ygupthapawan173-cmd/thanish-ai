@@ -29,7 +29,7 @@ object VerifiedApkUpdater {
     }
 
     fun verifyAndInstall(context: Context, apkFile: File, expectedSha256: String? = null): String {
-        val verifiedFile = com.example.autonomous.UpdateTransferPolicy.verifiedApkPath(context.cacheDir, apkFile)
+        val verifiedFile = com.example.autonomous.UpdateTransferPolicy.verifiedApkPath(context.filesDir, apkFile)
         val originalLength = verifiedFile.length()
         val originalModified = verifiedFile.lastModified()
         require(originalLength in 1L..com.example.autonomous.UpdateTransferPolicy.MAX_APK_BYTES) { "APK size outside supported range" }
@@ -50,7 +50,7 @@ object VerifiedApkUpdater {
         }
         require(pm.canRequestPackageInstalls()) { "Allow installation from this app in Android settings" }
         // The verified private file must remain unchanged while package metadata is read.
-        require(com.example.autonomous.UpdateTransferPolicy.verifiedApkPath(context.cacheDir, apkFile) == verifiedFile &&
+        require(com.example.autonomous.UpdateTransferPolicy.verifiedApkPath(context.filesDir, apkFile) == verifiedFile &&
             verifiedFile.length() == originalLength && verifiedFile.lastModified() == originalModified &&
             sha256OfFile(verifiedFile).equals(expected, ignoreCase = true)) { "APK changed during verification" }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", verifiedFile)
@@ -63,12 +63,13 @@ object VerifiedApkUpdater {
     }
     /** Run off the main thread. Never remove an incoming newer installer. */
     internal fun cleanupInstalledUpdates(context: Context): Int {
-        val root = context.cacheDir.canonicalFile
-        val dir = File(root, "updates")
-        if (!dir.isDirectory || dir.canonicalFile != dir.absoluteFile) return 0
         val pm = context.packageManager
         val installed = version(pm.getPackageInfo(context.packageName, 0))
-        return dir.listFiles().orEmpty().take(256).count { file ->
+        // Clean installed versions from both the legacy cache and persistent staging area.
+        return listOf(context.cacheDir, context.filesDir).map { it.canonicalFile }.distinct().sumOf { root ->
+            val dir = File(root, "updates")
+            if (!dir.isDirectory || dir.canonicalFile != dir.absoluteFile) return@sumOf 0
+            dir.listFiles().orEmpty().take(256).count { file ->
             runCatching {
                 if (!file.isFile || file.canonicalFile != file.absoluteFile ||
                     file.parentFile != dir || !file.name.startsWith("infinity-update-") ||
@@ -76,6 +77,7 @@ object VerifiedApkUpdater {
                 val incoming = pm.getPackageArchiveInfo(file.absolutePath, 0) ?: return@runCatching false
                 incoming.packageName == context.packageName && version(incoming) <= installed && file.delete()
             }.getOrDefault(false)
+            }
         }
     }
 

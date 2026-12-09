@@ -262,7 +262,9 @@ class SecureSelfUpdater(
             if (!isNewer || !context.applicationInfo.splitSourceDirs.isNullOrEmpty()) return@runCatching info
             val installed = File(context.applicationInfo.sourceDir)
             if (!installed.isFile || installed.length() !in 1L..UpdateTransferPolicy.MAX_APK_BYTES) return@runCatching info
-            val baseHash = VerifiedApkUpdater.sha256OfFile(installed)
+            val baseHash = try { VerifiedApkUpdater.sha256OfFile(installed) }
+            catch (e: CancellationException) { throw e }
+            catch (_: IOException) { return@runCatching info }
             val patchName = UpdateTransferPolicy.deltaName(BuildConfig.VERSION_CODE.toLong(), baseHash)
             val patchUrl = valid.singleOrNull { it.first == patchName }?.second ?: return@runCatching info
             val patchChecksumUrl = valid.singleOrNull { it.first == "$patchName.sha256" }?.second ?: return@runCatching info
@@ -272,11 +274,14 @@ class SecureSelfUpdater(
             val patchSize = sizeByName[patchName] ?: return@runCatching info
             val apkSize = sizeByName[apkName] ?: return@runCatching info
             if (patchSize !in 1L..UpdateTransferPolicy.MAX_APK_BYTES || apkSize !in 1L..UpdateTransferPolicy.MAX_APK_BYTES || patchSize >= apkSize) return@runCatching info
-            val patchHash = client.newCall(Request.Builder().url(patchChecksumUrl).get().build()).awaitParsed { sr ->
-                if (!sr.isSuccessful) throw IOException("Delta checksum download HTTP ${sr.code}")
-                UpdateTransferPolicy.checksumFor(sr.boundedJsonText(65_536L), patchName, false)
-                    ?: throw IOException("Missing delta checksum")
-            }
+            val patchHash = try {
+                client.newCall(Request.Builder().url(patchChecksumUrl).get().build()).awaitParsed { sr ->
+                    if (!sr.isSuccessful) throw IOException("Delta checksum download HTTP ${sr.code}")
+                    UpdateTransferPolicy.checksumFor(sr.boundedJsonText(65_536L), patchName, false)
+                        ?: throw IOException("Missing delta checksum")
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: IOException) { return@runCatching info }
             info.copy(deltaDownloadUrl = patchUrl, deltaSha256 = patchHash, deltaBytes = patchSize, deltaBaseSha256 = baseHash)
         }.onFailure { if (it is CancellationException) throw it }
     }
@@ -304,7 +309,8 @@ class SecureSelfUpdater(
                 UpdateTransferPolicy.validHash(release.deltaSha256) && UpdateTransferPolicy.validHash(release.deltaBaseSha256) &&
                 release.deltaBytes in 1L until release.apkBytes &&
                 context.applicationInfo.splitSourceDirs.isNullOrEmpty() && installed.isFile &&
-                VerifiedApkUpdater.sha256OfFile(installed).equals(release.deltaBaseSha256, ignoreCase = true)
+                runCatching { VerifiedApkUpdater.sha256OfFile(installed) }
+                    .getOrNull()?.equals(release.deltaBaseSha256, ignoreCase = true) == true
             // 1. Mandatory pre-update encrypted backup
             onProgress("Creating encrypted pre-update backup...")
             val backupDir = File(context.filesDir, "backups").apply { mkdirs() }
@@ -323,17 +329,15 @@ class SecureSelfUpdater(
             val expectedHash = release.expectedSha256
                 ?: throw SecurityException("Update blocked: Release missing mandatory SHA-256 checksum.")
 
-            // 3. Download a bounded transfer; never skip integrity checks.
-            val size = if (useDelta) release.deltaBytes else release.apkBytes
-            val url = if (useDelta) requireNotNull(deltaUrl) else release.apkDownloadUrl
-            onProgress("Downloading ${release.tagName} ${if (useDelta) "delta" else "signed APK"} (${size / 1024} KiB)...")
-            val updateDir = UpdateTransferPolicy.updateDirectory(context.cacheDir)
+            // 3. Persistent private staging: Android cache eviction must not remove the installer.
+            val updateDir = UpdateTransferPolicy.updateDirectory(context.filesDir)
+            runCatching { UpdateTransferPolicy.pruneStaleUpdates(context.filesDir) }
             runCatching { UpdateTransferPolicy.pruneStaleUpdates(context.cacheDir) }
-            val apkFile = File.createTempFile("infinity-update-", ".apk", updateDir)
-            var handedOff = false
-            var patchFile: File? = null
-            try {
-                val target = if (useDelta) File.createTempFile("infinity-update-", ".jdp.gz", updateDir).also { patchFile = it } else apkFile
+
+            suspend fun download(url: String, size: Long, target: File) {
+                require(UpdateTransferPolicy.allowedAsset(url) && size in 1L..UpdateTransferPolicy.MAX_APK_BYTES) {
+                    "Invalid transfer metadata"
+                }
                 val req = Request.Builder().url(url).get().build()
                 var downloaded = false
                 val transferContext = coroutineContext
@@ -372,48 +376,90 @@ class SecureSelfUpdater(
                     }
                 }
                 check(downloaded) { "Update download incomplete" }
-                if (useDelta) {
-                    require(VerifiedApkUpdater.sha256OfFile(target).equals(release.deltaSha256, ignoreCase = true)) { "Delta SHA-256 mismatch" }
-                    onProgress("Reconstructing signed APK locally...")
-                    val updateContext = coroutineContext
-                    UpdateTransferPolicy.applyDelta(installed, target, apkFile) { updateContext.ensureActive() }
-                    target.delete()
+            }
+
+            suspend fun installAttempt(delta: Boolean): String {
+                coroutineContext.ensureActive()
+                val apkFile = File.createTempFile("infinity-update-", ".apk",
+                    UpdateTransferPolicy.updateDirectory(context.filesDir))
+                var handedOff = false
+                var patchFile: File? = null
+                try {
+                    if (delta) {
+                        val patch = File.createTempFile("infinity-update-", ".jdp.gz", updateDir)
+                        patchFile = patch
+                        // Delta failures are recoverable only by downloading the independent full signed asset.
+                        try {
+                            onProgress("Downloading verified delta...")
+                            download(requireNotNull(deltaUrl), release.deltaBytes, patch)
+                            require(VerifiedApkUpdater.sha256OfFile(patch).equals(release.deltaSha256, ignoreCase = true)) { "Delta SHA-256 mismatch" }
+                            onProgress("Reconstructing signed APK locally...")
+                            val updateContext = coroutineContext
+                            UpdateTransferPolicy.applyDelta(installed, patch, apkFile) { updateContext.ensureActive() }
+                            require(apkFile.length() == release.apkBytes &&
+                                VerifiedApkUpdater.sha256OfFile(apkFile).equals(expectedHash, ignoreCase = true)) { "Reconstructed APK integrity mismatch" }
+                        } catch (e: CancellationException) { throw e }
+                        catch (e: IOException) { throw DeltaTransferFailure(e) }
+                        catch (e: IllegalArgumentException) { throw DeltaTransferFailure(e) }
+                        finally { patch.delete() }
+                    } else {
+                        onProgress("Downloading signed full APK...")
+                        download(release.apkDownloadUrl, release.apkBytes, apkFile)
+                    }
+
+                    // 4. Verify the exact private path and full signed APK bytes independently.
+                    onProgress("Verifying SHA-256 integrity...")
+                    UpdateTransferPolicy.verifiedApkPath(context.filesDir, apkFile)
+                    require(apkFile.length() == release.apkBytes) { "APK size mismatch" }
+                    val actualHash = VerifiedApkUpdater.sha256OfFile(apkFile)
+                    if (!actualHash.equals(expectedHash, ignoreCase = true)) {
+                        throw SecurityException("SHA-256 mismatch! Update rejected.")
+                    }
+
+                    // 5. Mandatory signer, package and release version checks remain independent of transfer type.
+                    onProgress("Verifying APK signing certificate...")
+                    val installedCerts = getInstalledAppCertFingerprints()
+                    val downloadedCerts = getApkArchiveCertFingerprints(apkFile.absolutePath)
+                    UpdateTransferPolicy.verifiedApkPath(context.filesDir, apkFile)
+                    if (installedCerts.isEmpty() || downloadedCerts.isEmpty() || installedCerts != downloadedCerts) {
+                        throw SecurityException("Signing certificate mismatch! APK is not signed with the same certificate as installed app.")
+                    }
+                    val archive = context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
+                        ?: throw SecurityException("Unreadable APK")
+                    @Suppress("DEPRECATION")
+                    val incomingCode = if (Build.VERSION.SDK_INT >= 28) archive.longVersionCode else archive.versionCode.toLong()
+                    require(incomingCode == ReleaseVersionPolicy.omegaBuildCode(release.tagName)) { "Release tag and APK version mismatch" }
+
+                    // 6. No silent install or relaxation of security checks.
+                    onProgress("Verified! Launching user-approved installer...")
+                    coroutineContext.ensureActive()
+                    return VerifiedApkUpdater.verifyAndInstall(context, apkFile, expectedHash).also { handedOff = true }
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    if (!handedOff && UpdateTransferPolicy.recoverMissingApk(e, apkFile)) throw MissingTransferFailure(e)
+                    throw e
+                } finally {
+                    patchFile?.delete()
+                    if (!handedOff) apkFile.delete()
                 }
-
-            // 4. Mandatory SHA-256 verification
-            onProgress("Verifying SHA-256 integrity...")
-            val actualHash = VerifiedApkUpdater.sha256OfFile(apkFile)
-            if (!actualHash.equals(expectedHash, ignoreCase = true)) {
-                apkFile.delete()
-                throw SecurityException("SHA-256 mismatch! Expected ${expectedHash.take(12)}..., got ${actualHash.take(12)}.... Update deleted.")
             }
 
-            // 5. Mandatory APK Signing Certificate verification against currently installed app
-            onProgress("Verifying APK signing certificate...")
-            val installedCerts = getInstalledAppCertFingerprints()
-            val downloadedCerts = getApkArchiveCertFingerprints(apkFile.absolutePath)
-            if (downloadedCerts.isEmpty() || installedCerts != downloadedCerts) {
-                apkFile.delete()
-                throw SecurityException("Signing certificate mismatch! APK is not signed with the same certificate as installed app.")
+            if (useDelta) {
+                try { return@runCatching installAttempt(true) }
+                catch (e: DeltaTransferFailure) { onProgress("Delta failed — downloading complete signed APK...") }
+                catch (e: MissingTransferFailure) { onProgress("Reconstructed APK missing — downloading complete signed APK...") }
             }
-
-            // Reject a signed APK whose declared release code does not match its bytes.
-            val archive = context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
-                ?: throw SecurityException("Unreadable APK")
-            @Suppress("DEPRECATION")
-            val incomingCode = if (Build.VERSION.SDK_INT >= 28) archive.longVersionCode else archive.versionCode.toLong()
-            require(incomingCode == ReleaseVersionPolicy.omegaBuildCode(release.tagName)) { "Release tag and APK version mismatch" }
-
-            // 6. Launch Android OS user-approved installation screen
-            onProgress("Verified! Launching user-approved installer...")
-            coroutineContext.ensureActive()
-            VerifiedApkUpdater.verifyAndInstall(context, apkFile, expectedHash).also { handedOff = true }
-            } finally {
-                patchFile?.delete()
-                if (!handedOff) apkFile.delete()
+            try { installAttempt(false) }
+            catch (e: MissingTransferFailure) {
+                coroutineContext.ensureActive()
+                onProgress("Downloaded APK missing — recovering once with a fresh signed APK...")
+                installAttempt(false)
             }
         }.onFailure { if (it is CancellationException) throw it }
     }
+
+    private class DeltaTransferFailure(cause: Throwable) : IOException("Delta transfer failed", cause)
+    private class MissingTransferFailure(cause: Throwable) : IOException("Downloaded APK missing after transfer", cause)
 
     private fun getInstalledAppCertFingerprints(): Set<String> {
         val pm = context.packageManager

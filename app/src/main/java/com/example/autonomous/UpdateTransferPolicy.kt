@@ -16,6 +16,9 @@ internal object UpdateTransferPolicy {
         return dir
     }
 
+    /** Distinguish a recoverable missing file from a path that must be rejected. */
+    internal class MissingUpdateApk : IllegalArgumentException("Downloaded APK missing; fresh download required")
+
     internal fun verifiedApkPath(cacheDir: java.io.File, candidate: java.io.File): java.io.File {
         val dir = java.io.File(cacheDir.canonicalFile, "updates")
         val supplied = candidate.absoluteFile
@@ -25,11 +28,16 @@ internal object UpdateTransferPolicy {
             "APK outside private update directory"
         }
         val expected = java.io.File(dir, supplied.name)
-        require(supplied.isFile && supplied.canonicalFile == expected && expected.canonicalFile == expected) {
-            "APK file missing or unsafe path"
+        require(supplied.canonicalFile == expected && expected.canonicalFile == expected) {
+            "Unsafe APK path"
         }
+        if (!supplied.exists()) throw MissingUpdateApk()
+        require(supplied.isFile) { "Unsafe APK path: not a regular file" }
         return expected
     }
+    internal fun recoverMissingApk(error: Throwable, candidate: java.io.File): Boolean =
+        error is MissingUpdateApk || (error is java.io.FileNotFoundException && !candidate.exists())
+
     fun staleUpdateFile(name: String, modifiedMs: Long, nowMs: Long): Boolean =
         name.startsWith("infinity-update-") && (name.endsWith(".apk") || name.endsWith(".jdp.gz")) &&
             modifiedMs > 0L && nowMs >= modifiedMs && nowMs - modifiedMs >= STALE_UPDATE_AGE_MS
