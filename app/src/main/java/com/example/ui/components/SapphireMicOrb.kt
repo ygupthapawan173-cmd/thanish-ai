@@ -104,7 +104,7 @@ fun SapphireMicOrb(
             amplitude = amplitude,
             running = foreground && screenInteractive && (isActive || !reduced),
             frameMs = if (isActive) frameMs else maxOf(100L, frameMs),
-            reduced = reduced,
+            pixelLimit = if (pureOrb) (if (reduced) 1f else 2f) else adaptiveOrbPixelLimit(particleScale, frameMs),
             onClick = { currentClick() },
             onFailure = { rendererFailed = true }
         )
@@ -170,6 +170,14 @@ fun SapphireMicOrb(
                 timeSeconds + dragY, dragX, listeningState)
         }
     }
+}
+
+// Bound the WebView canvas backing resolution to the current rendering budget.
+internal fun adaptiveOrbPixelLimit(particleScale: Float, frameMs: Long): Float = when {
+    !particleScale.isFinite() || particleScale <= 0.25f || frameMs >= 50L -> 1f
+    particleScale <= 0.5f || frameMs >= 33L -> 1.25f
+    particleScale <= 0.75f || frameMs >= 25L -> 1.5f
+    else -> 2f
 }
 
 internal fun useNativeLiquidShader(sdk: Int, hardwareAccelerated: Boolean, reduced: Boolean, pureOrb: Boolean): Boolean =
@@ -273,7 +281,7 @@ private fun OriginalEliteOrb(
     amplitude: Float,
     running: Boolean,
     frameMs: Long,
-    reduced: Boolean,
+    pixelLimit: Float,
     onClick: () -> Unit,
     onFailure: () -> Unit
 ) {
@@ -281,7 +289,7 @@ private fun OriginalEliteOrb(
     val fail by rememberUpdatedState(onFailure)
     var ready by remember { androidx.compose.runtime.mutableStateOf(false) }
     val safeAmp = amplitude.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
-    val command = "window.JarvisOrb && window.JarvisOrb.update('$state', $safeAmp, $running, ${frameMs.coerceIn(16L, 100L)}, ${if (reduced) 1 else 2});"
+    val command = "window.JarvisOrb && window.JarvisOrb.update('$state', $safeAmp, $running, ${frameMs.coerceIn(16L, 100L)}, ${pixelLimit});"
     AndroidView(
         modifier = modifier,
         factory = { context ->

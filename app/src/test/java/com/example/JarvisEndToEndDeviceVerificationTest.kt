@@ -66,6 +66,11 @@ class JarvisEndToEndDeviceVerificationTest {
     }
 
     @Test fun sectionTenNativeShaderRequiresApiHardwareAndNormalRendering() {
+        assertEquals(2f, com.example.ui.components.adaptiveOrbPixelLimit(1f, 16L))
+        assertEquals(1.5f, com.example.ui.components.adaptiveOrbPixelLimit(0.8f, 25L))
+        assertEquals(1.25f, com.example.ui.components.adaptiveOrbPixelLimit(0.5f, 33L))
+        assertEquals(1f, com.example.ui.components.adaptiveOrbPixelLimit(Float.NaN, 16L))
+        assertEquals(1f, com.example.ui.components.adaptiveOrbPixelLimit(1f, 66L))
         assertTrue(com.example.ui.components.useNativeLiquidShader(33, true, false, false))
         assertTrue(com.example.ui.components.useNativeLiquidShader(36, true, false, false))
         assertFalse(com.example.ui.components.useNativeLiquidShader(32, true, false, false))

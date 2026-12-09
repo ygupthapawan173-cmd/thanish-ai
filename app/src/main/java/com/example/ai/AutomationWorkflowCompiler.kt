@@ -331,16 +331,24 @@ internal object AutomationWorkflowCompiler {
         return CompiledWorkflow(cleanName, precondition, nodes, offline)
     }
 
-    /** ID 185: Verify DAG has no cycles or unresolved dependencies. */
-    fun isAcyclic(nodes: List<CompiledNode>): Boolean {
+    /** Validate the actual dependency graph, not the order of the input list.
+     * A valid plan is still executed serially: device mutations never run in parallel.
+     */
+    fun isAcyclic(nodes: List<CompiledNode>): Boolean = topologicalOrder(nodes) != null
+
+    internal fun topologicalOrder(nodes: List<CompiledNode>): List<String>? {
+        if (nodes.size > 1000) return null
         val ids = nodes.map { it.id }.toSet()
-        if (ids.size != nodes.size) return false
-        val visited = mutableSetOf<String>()
-        for (node in nodes) {
-            if (node.dependsOn.any { it !in ids || it !in visited }) return false
-            visited.add(node.id)
+        if (ids.size != nodes.size || ids.any { it.isBlank() }) return null
+        if (nodes.any { node -> node.dependsOn.any { it !in ids || it == node.id } }) return null
+        val pending = nodes.toMutableList()
+        val visited = linkedSetOf<String>()
+        while (pending.isNotEmpty()) {
+            val next = pending.indexOfFirst { node -> node.dependsOn.all { it in visited } }
+            if (next < 0) return null
+            visited.add(pending.removeAt(next).id)
         }
-        return true
+        return visited.toList()
     }
 
     /** ID 183 & ID 184: Evaluate device-state preconditions deterministically. */

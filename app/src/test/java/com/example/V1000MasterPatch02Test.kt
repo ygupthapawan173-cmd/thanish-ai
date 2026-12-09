@@ -56,6 +56,20 @@ class V1000MasterPatch02Test {
     }
 
     @Test
+    fun dependencyValidationHandlesUnorderedBranchesWithoutParallelExecution() {
+        val compiler = AutomationWorkflowCompiler
+        val action = DirectDeviceCommand.Action("toggle_flashlight", false)
+        val root = AutomationWorkflowCompiler.CompiledNode("root", action)
+        val left = AutomationWorkflowCompiler.CompiledNode("left", action, listOf("root"))
+        val right = AutomationWorkflowCompiler.CompiledNode("right", action, listOf("root"))
+        val join = AutomationWorkflowCompiler.CompiledNode("join", action, listOf("left", "right"))
+        assertEquals(listOf("root", "left", "right", "join"), compiler.topologicalOrder(listOf(join, left, right, root)))
+        assertNull(compiler.topologicalOrder(listOf(join, root)))
+        assertNull(compiler.topologicalOrder(listOf(root, root)))
+        assertNull(compiler.topologicalOrder(listOf(root.copy(dependsOn = listOf("root")))))
+    }
+
+    @Test
     fun hardwareShortcutPolicyPreventsMicrophoneAndCallConflicts() {
         val p = AutomationWorkflowCompiler.HardwareShortcutPolicy
         fun check(

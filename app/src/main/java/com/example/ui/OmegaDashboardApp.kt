@@ -8,6 +8,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import com.example.R
 import android.content.pm.PackageManager
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -98,7 +100,7 @@ import com.example.ui.theme.OmegaColors
 import com.example.ui.theme.OmegaNavyBackdrop
 import com.example.ui.theme.omegaGlassCard
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalSharedTransitionApi::class)
 @Composable
 fun OmegaDashboardApp(viewModel: PanduViewModel) {
     val uiState by viewModel.uiState.collectAsState()
@@ -177,7 +179,21 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                 .navigationBarsPadding()
                 .imePadding()
         ) {
-            if (uiState.currentTab == JarvisTab.HOME) {
+            val identityLayout = when (uiState.currentTab) {
+                JarvisTab.HOME -> 0
+                JarvisTab.SETTINGS, JarvisTab.AI_BRAIN -> 2
+                else -> 1
+            }
+            SharedTransitionLayout(modifier = Modifier.fillMaxWidth()) {
+                AnimatedContent(targetState = identityLayout, transitionSpec = {
+                    fadeIn(tween(if (reduced) 0 else 190)).togetherWith(fadeOut(tween(if (reduced) 0 else 190)))
+                }, label = "Assistant identity") { layout ->
+                    val identity = if (reduced) Modifier else Modifier.sharedBounds(
+                        rememberSharedContentState(key = "assistant-identity"),
+                        animatedVisibilityScope = this@AnimatedContent
+                    )
+                    if (layout == 0) {
+                        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     text = "JARVIS V1000 • OMEGA CORE",
                     modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp, bottom = 4.dp),
@@ -186,6 +202,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                 Text(
                     text = "${persona.displayName} • ${uiState.settings.assistantSelection.name} MODE",
                     modifier = Modifier.align(Alignment.CenterHorizontally)
+                        .then(identity)
                         .clip(RoundedCornerShape(16.dp))
                         .background(personaAccent.copy(alpha = 0.10f))
                         .border(1.dp, personaAccent.copy(alpha = 0.40f), RoundedCornerShape(16.dp))
@@ -193,7 +210,8 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                     color = personaAccent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
-            } else if (uiState.currentTab != JarvisTab.SETTINGS && uiState.currentTab != JarvisTab.AI_BRAIN) {
+                        }
+                    } else if (layout == 1) {
             // Compact Top Identity Header
             Row(
                 modifier = Modifier
@@ -207,6 +225,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = uiState.settings.activePersona.displayName,
+                        modifier = identity,
                         color = OmegaColors.IceWhite,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
@@ -229,6 +248,8 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                 }
             }
 
+            }
+                }
             }
             if (uiState.currentTab == JarvisTab.DASHBOARD || uiState.currentTab == JarvisTab.CONTROL) {
                 TextButton(onClick = { paletteOpen = true }, modifier = Modifier.align(Alignment.End).padding(end = 12.dp)) {
