@@ -7,10 +7,10 @@ import org.junit.Test
 class V105SmartActionTest {
     @Test fun universalFeedCommandsAreExactAndDoNotClaimContentChanges() {
         val p = com.example.ai.DirectDeviceCommand
-        assertEquals(p.Action("social_feed_control", "next"), p.parse("next reel"))
-        assertEquals(p.Action("social_feed_control", "start"), p.parse("auto scroll"))
-        assertEquals(p.Action("social_feed_control", "stop"), p.parse("ఆటో స్క్రోల్ ఆపు"))
-        assertEquals(p.Action("social_feed_control", "like"), p.parse("like this reel"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("social_feed_control", "next"), p.parse("next reel"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("social_feed_control", "start"), p.parse("auto scroll"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("social_feed_control", "stop"), p.parse("ఆటో స్క్రోల్ ఆపు"))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("social_feed_control", "like"), p.parse("like this reel"))
         assertNull(p.parse("how to auto scroll"))
         assertNull(p.parse("do not like this reel"))
         assertNull(p.lockedHardwareAction("next reel"))

@@ -82,14 +82,14 @@ class PanduAccessibilityService : AccessibilityService() {
                 feedPackage = pkg
                 feedJob = serviceScope.launch {
                     try {
-                        repeat(6) {
+                        while (true) {
                             delay(10_000L)
                             if (!feedAllowed(pkg) || generation != AgentHudBus.currentAbortGeneration()) return@launch
                             if (!feedSwipe(pkg) { generation == AgentHudBus.currentAbortGeneration() }.startsWith("Feed swipe completed")) return@launch
                         }
                     } finally { if (feedJob === coroutineContext[kotlinx.coroutines.Job]) { feedPackage = null; feedJob = null } }
                 }
-                "Auto scroll started; six swipes maximum over one minute."
+                "Auto scroll started; continues until stopped or the active app changes."
             }
             else -> "Invalid feed action."
         }
@@ -116,6 +116,7 @@ class PanduAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        stopFeed()
         runCatching { serviceScope.cancel() }
         serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         instance = this
