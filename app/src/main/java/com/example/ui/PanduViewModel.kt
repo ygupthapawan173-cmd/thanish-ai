@@ -213,8 +213,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         owner = "foreground-main",
         geminiKeyProvider = { slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty() },
         cloudConsentProvider = { preferences.settings.value.cloudAudioConsentGranted && !preferences.settings.value.micPrivacyMuted },
-        lockContinuityAllowed = { foregroundLockContinuityActive() },
-        localConsentProvider = { !preferences.settings.value.micPrivacyMuted }
+        lockContinuityAllowed = { foregroundLockContinuityActive() }
     ) { spokenText ->
         val command = com.example.voice.HandsFreeWakePolicy.commandAfterWake(spokenText)
         val afterWake = wakeCommandPending
