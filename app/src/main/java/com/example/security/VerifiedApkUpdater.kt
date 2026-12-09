@@ -54,8 +54,14 @@ object VerifiedApkUpdater {
             verifiedFile.length() == originalLength && verifiedFile.lastModified() == originalModified &&
             sha256OfFile(verifiedFile).equals(expected, ignoreCase = true)) { "APK changed during verification" }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", verifiedFile)
+        // Confirm that the same content URI handed to the installer is readable.
+        // ClipData preserves the read grant on Android/OEM intent hand-offs.
+        context.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
+            require(descriptor.statSize == originalLength) { "Installer URI size mismatch" }
+        } ?: throw java.io.FileNotFoundException("Installer URI unavailable")
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
+            clipData = android.content.ClipData.newRawUri("Verified JARVIS update", uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)

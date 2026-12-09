@@ -164,6 +164,25 @@ class V113UpdateLifecycleTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun removedPrivateUpdateDirectoryCanBeRecreatedWithoutTrustingOutsidePaths() {
+        val root = java.nio.file.Files.createTempDirectory("jarvis-update-recovery").toFile()
+        val policy = com.example.autonomous.UpdateTransferPolicy
+        try {
+            val dir = policy.updateDirectory(root)
+            val apk = java.io.File(dir, "infinity-update-recovery.apk")
+            check(dir.delete())
+            val error = runCatching { policy.verifiedApkPath(root, apk) }.exceptionOrNull()
+            assertTrue(error is com.example.autonomous.UpdateTransferPolicy.MissingUpdateApk)
+            assertTrue(policy.recoverMissingApk(requireNotNull(error), apk))
+            val outside = java.io.File(root, apk.name)
+            val outsideError = runCatching { policy.verifiedApkPath(root, outside) }.exceptionOrNull()
+            assertFalse(policy.recoverMissingApk(requireNotNull(outsideError), outside))
+            assertEquals(dir, policy.updateDirectory(root))
+            apk.writeText("new verified transfer")
+            assertEquals(apk, policy.verifiedApkPath(root, apk))
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun onlyOldOwnedUpdateFilesAreEligibleForCleanup() {
         val now = 10L * 24L * 60L * 60L * 1000L
         val policy = com.example.autonomous.UpdateTransferPolicy

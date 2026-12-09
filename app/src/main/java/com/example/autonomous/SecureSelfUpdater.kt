@@ -330,7 +330,7 @@ class SecureSelfUpdater(
                 ?: throw SecurityException("Update blocked: Release missing mandatory SHA-256 checksum.")
 
             // 3. Persistent private staging: Android cache eviction must not remove the installer.
-            val updateDir = UpdateTransferPolicy.updateDirectory(context.filesDir)
+            UpdateTransferPolicy.updateDirectory(context.filesDir)
             runCatching { UpdateTransferPolicy.pruneStaleUpdates(context.filesDir) }
             runCatching { UpdateTransferPolicy.pruneStaleUpdates(context.cacheDir) }
 
@@ -344,6 +344,10 @@ class SecureSelfUpdater(
                 for (attempt in 1..3) {
                     coroutineContext.ensureActive()
                     try {
+                        val dir = UpdateTransferPolicy.updateDirectory(context.filesDir)
+                        require(target.parentFile == dir && target.canonicalFile == target.absoluteFile) {
+                            "Unsafe update target"
+                        }
                         client.newCall(req).awaitParsed { resp ->
                             if (!resp.isSuccessful) throw IOException("Update download failed HTTP ${resp.code}")
                             val body = resp.body ?: throw IOException("Empty update stream")
@@ -370,7 +374,7 @@ class SecureSelfUpdater(
                     } catch (e: IOException) {
                         coroutineContext.ensureActive()
                         if (attempt == 3) throw e
-                        target.outputStream().use { }
+                        // Recreate private staging on the next attempt rather than truncating an absent file.
                         onProgress("Download interrupted — retrying (" + (attempt + 1) + "/3)")
                         kotlinx.coroutines.delay(750L * attempt)
                     }
@@ -386,7 +390,8 @@ class SecureSelfUpdater(
                 var patchFile: File? = null
                 try {
                     if (delta) {
-                        val patch = File.createTempFile("infinity-update-", ".jdp.gz", updateDir)
+                        val patch = File.createTempFile("infinity-update-", ".jdp.gz",
+                            UpdateTransferPolicy.updateDirectory(context.filesDir))
                         patchFile = patch
                         // Delta failures are recoverable only by downloading the independent full signed asset.
                         try {

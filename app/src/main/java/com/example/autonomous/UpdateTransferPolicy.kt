@@ -22,7 +22,7 @@ internal object UpdateTransferPolicy {
     internal fun verifiedApkPath(cacheDir: java.io.File, candidate: java.io.File): java.io.File {
         val dir = java.io.File(cacheDir.canonicalFile, "updates")
         val supplied = candidate.absoluteFile
-        require(dir.isDirectory && dir.canonicalFile == dir &&
+        require(dir.canonicalFile == dir &&
             (supplied.parentFile == dir || supplied.parentFile == java.io.File(cacheDir.absoluteFile, "updates")) &&
             supplied.name.startsWith("infinity-update-") && supplied.name.endsWith(".apk")) {
             "APK outside private update directory"
@@ -31,8 +31,8 @@ internal object UpdateTransferPolicy {
         require(supplied.canonicalFile == expected && expected.canonicalFile == expected) {
             "Unsafe APK path"
         }
-        if (!supplied.exists()) throw MissingUpdateApk()
-        require(supplied.isFile) { "Unsafe APK path: not a regular file" }
+        if (!dir.exists() || !supplied.exists()) throw MissingUpdateApk()
+        require(dir.isDirectory && supplied.isFile) { "Unsafe APK path: not a regular file" }
         return expected
     }
     internal fun recoverMissingApk(error: Throwable, candidate: java.io.File): Boolean =
