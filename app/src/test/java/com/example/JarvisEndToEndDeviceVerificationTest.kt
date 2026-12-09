@@ -28,6 +28,10 @@ class JarvisEndToEndDeviceVerificationTest {
         assertEquals("రేపు రావద్దు", draft.message)
         assertTrue(draft.explicitSend)
         assertNull(DirectDeviceCommand.parse("don't send whatsapp message to Ravi: hello"))
+        assertNull(DirectDeviceCommand.parse("రమేష్ కి వాట్సాప్ మెసేజ్ పంపు వద్దు"))
+        assertNull(DirectDeviceCommand.parse("రమేష్ కి వాట్సాప్ మెసేజ్ పంపు చెయ్యకు"))
+        assertNull(DirectDeviceCommand.parse("Ravi కి sms పంపు వద్దు"))
+        assertNull(DirectDeviceCommand.parse("send whatsapp message to Ravi: don't send"))
         assertFalse((requireNotNull(DirectDeviceCommand.parse("whatsapp message to Ravi: Hello")).argument as DirectDeviceCommand.Draft).explicitSend)
         assertEquals("pending_confirmation", AgentExecutionPolicy.resultStatus("whatsapp_draft",
             "WhatsApp draft requested; automatic sending requires enabled Accessibility. Check the chat and tap Send."))

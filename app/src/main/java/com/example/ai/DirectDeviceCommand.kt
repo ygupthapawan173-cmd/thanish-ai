@@ -493,10 +493,12 @@ internal object DirectDeviceCommand {
         val regionalMessage = Regex(
             """^([\p{L}\p{M}\p{N}+ ._-]{1,80}?)\s*(?:కి|కు| ki)\s+(?:whatsapp|వాట్సాప్)(?:లో| lo)?\s+(?:message|మెసేజ్|మెసేజి)\s+(?:పంపు|పంపించు|పంపేయ్|pampu)\s*[:,-]?\s+(.{1,300})$""",
             RegexOption.IGNORE_CASE).matchEntire(original)
-        if (regionalMessage != null)
+        if (regionalMessage != null) {
+            if (isBareSendCancellation(regionalMessage.groupValues[2])) return null
             return Action("whatsapp_draft", Draft(
                 regionalMessage.groupValues[1].trim(),
                 regionalMessage.groupValues[2].trim(), explicitSend = true))
+        }
 
         val regionalCall = Regex(
             """^([\p{L}\p{M}\p{N}+ ._-]{1,80}?) (?:కి|కు|ki) (?:whatsapp|వాట్సాప్) (video|voice|వీడియో|వాయిస్) (?:call chey|call cheyyi|కాల్ చేయి|కాల్ చెయ్)$""",
@@ -516,6 +518,7 @@ internal object DirectDeviceCommand {
                 .containsMatchIn(original) ||
                 Regex("""^[\p{L}\p{M}\p{N}+_-]{1,80} ko whatsapp (?:message|msg)?\s*(?:bhejo|bhej do)\s+""", RegexOption.IGNORE_CASE)
                     .containsMatchIn(original)
+            if (send && isBareSendCancellation(msg.groupValues[2])) return null
             return Action("whatsapp_draft", Draft(msg.groupValues[1].trim(), msg.groupValues[2].trim(),
                 typingOnly = !send, explicitSend = send))
         }
@@ -588,6 +591,16 @@ internal object DirectDeviceCommand {
         }.getOrNull()
     }
 
+    // A bare cancellation after a send verb is not an unambiguous message body.
+    private fun isBareSendCancellation(body: String): Boolean {
+        val normalized = body.lowercase(java.util.Locale.ROOT)
+            .replace(Regex("[\\u200C\\u200D]"), "").trim().trimEnd('.', '!', '?', ',', ';').trim()
+            .replace(Regex("\\s+"), " ")
+        return normalized in setOf("వద్దు", "చేయకు", "చెయ్యకు", "పంపవద్దు", "పంపకు",
+            "పంపించవద్దు", "vaddu", "vaddhu", "don't", "dont", "do not", "never",
+            "don't send", "dont send", "do not send")
+    }
+
     // Explicit message grammar separates a verified recipient from the opaque body.
     private fun parseExplicitWhatsAppSend(original: String): Action? {
         val match = Regex("""^(?:send (?:a )?whatsapp message to|send whatsapp to)\s+([^:\r\n]{1,80}?)(?:\s*:\s*|\s+saying\s+)(.{1,300})$""", RegexOption.IGNORE_CASE).matchEntire(original)
@@ -596,7 +609,7 @@ internal object DirectDeviceCommand {
         val target = match.groupValues[1].trim()
         val message = match.groupValues[2].trim()
         if (!SmartActionPolicy.permits(target) || target.any { it.isISOControl() } ||
-            message.isBlank() || message.any { it.isISOControl() } ||
+            message.isBlank() || message.any { it.isISOControl() } || isBareSendCancellation(message) ||
             target.lowercase(java.util.Locale.ROOT) in setOf("him", "her", "them", "someone", "anyone")) return null
         return Action("whatsapp_draft", Draft(target, message, explicitSend = true))
     }
@@ -612,7 +625,7 @@ internal object DirectDeviceCommand {
         val target = match.groupValues[1].trim()
         val message = match.groupValues[2].trim()
         if (target.isBlank() || message.isBlank() || target.any { it.isISOControl() } || message.any { it.isISOControl() } ||
-            !SmartActionPolicy.permits(target)) return null
+            !SmartActionPolicy.permits(target) || isBareSendCancellation(message)) return null
         if (target.lowercase(java.util.Locale.ROOT) in setOf("him", "her", "them", "someone", "anyone")) return null
         return Action("send_sms", Sms(target, message))
     }
