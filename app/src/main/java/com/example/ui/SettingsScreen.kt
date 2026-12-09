@@ -644,9 +644,6 @@ private fun CodingNetworkSection() {
                         colors = omegaTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
-                    if (CodingProviderPolicy.validateKey(draft) != null && draft.isNotBlank()) {
-                        Text(CodingProviderPolicy.validateKey(draft).orEmpty(), color = OmegaColors.CrimsonErr, fontSize = 11.sp)
-                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedButton(onClick = { revealed = !revealed }, modifier = Modifier.weight(1f)) {
                             Text(if (revealed) "Hide" else "Show")
@@ -1013,7 +1010,6 @@ private fun PrivateVaultDialog(onClose: () -> Unit) {
 
 @Composable
 private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewModel) {
-    val receipt by viewModel.codingTaskReceipts.collectAsState(initial = null)
     var autoOpenVerifiedInstaller by remember { mutableStateOf(false) }
     LaunchedEffect(autoOpenVerifiedInstaller, uiState.availableRelease, uiState.isCheckingUpdate) {
         if (autoOpenVerifiedInstaller && uiState.availableRelease != null && !uiState.isCheckingUpdate) {
@@ -1022,17 +1018,9 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
         }
     }
     var notice by remember { mutableStateOf("") }
-    var token by remember(uiState.settings.evolutionActionsToken) { mutableStateOf(uiState.settings.evolutionActionsToken) }
+    var token by remember { mutableStateOf("") }
     var visible by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(token, uiState.settings.evolutionActionsToken) {
-        val entered = token.trim()
-        if (entered == uiState.settings.evolutionActionsToken || !com.example.data.OmegaSettings.validEvolutionToken(entered)) return@LaunchedEffect
-        delay(600L)
-        runCatching { viewModel.updateSettings { it.copy(evolutionActionsToken = entered) } }
-            .onSuccess { notice = "Token saved securely" }.onFailure { notice = "Token save failed" }
-    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("JARVIS " + BuildConfig.VERSION_NAME + " • " + BuildConfig.VERSION_CODE, color = OmegaColors.NeonCyan, fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -1049,24 +1037,10 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
                 visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
                 colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth(), trailingIcon = { Row {
                     IconButton(onClick = { visible = !visible }) { Icon(if (visible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = if (visible) "Hide token" else "Show token") }
-                    IconButton(onClick = {
-                        runCatching { viewModel.updateSettings { it.copy(evolutionActionsToken = "") } }.onSuccess { token = ""; visible = false; notice = "Token removed" }.onFailure { notice = "Token removal failed" }
-                    }) { Icon(Icons.Rounded.Delete, contentDescription = "Remove token") }
+                    IconButton(onClick = { token = ""; visible = false; notice = "Token cleared" }) { Icon(Icons.Rounded.Delete, contentDescription = "Remove token") }
                 } })
             Text("Repository-scoped Actions access · encrypted", color = OmegaColors.MutedSlate, fontSize = 10.sp)
             Text("Voice or chat: Self-Upgrade · Self-Repair · Add feature: followed by the requirement.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-        }
-        Column(Modifier.fillMaxWidth().omegaGlassCard(12.dp).padding(10.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("TASK STATUS", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                androidx.compose.material3.TextButton(enabled = !busy, onClick = {
-                    busy = true
-                    scope.launch { try { notice = viewModel.refreshCodingTask(uiState.settings.evolutionActionsToken) } finally { busy = false } }
-                }) { Text("Refresh") }
-            }
-            Text(codingPhaseText(receipt), color = OmegaColors.IceWhite, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Text("Last recorded phase · refresh for current GitHub evidence", color = OmegaColors.MutedSlate, fontSize = 10.sp)
-            Text(viewModel.trackedCodingTaskSummary(), color = OmegaColors.MutedSlate, fontSize = 11.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
             if (notice.isNotBlank()) Text(DiagnosticRedaction.clean(notice), color = OmegaColors.MutedSlate, fontSize = 11.sp)
         }
     }
