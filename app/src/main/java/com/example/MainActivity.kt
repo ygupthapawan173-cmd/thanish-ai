@@ -156,7 +156,9 @@ class MainActivity : ComponentActivity() {
             com.example.omega.OnlineBackgroundVoiceService.foregroundVoiceContinues()
         } else {
             com.example.voice.VoiceLockContinuity.end()
-            viewModel.releaseForegroundVoice()
+            // Stop microphone/playback normally. Preserve only the pending command's
+            // speech-generation token while its original native permission request is active.
+            viewModel.releaseForegroundVoice(preservePendingPermissionReply = runtimePermissionResult?.isActive == true)
             com.example.omega.OnlineBackgroundVoiceService.foregroundReleased()
         }
         super.onPause()

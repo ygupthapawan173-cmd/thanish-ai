@@ -118,8 +118,11 @@ class VoiceInputController(
             }
 
             if (preferOffline || (owner == "foreground-main" && !hasValidatedInternet())) {
-                if (localCaptureAllowed() && language != "te-IN") startOfflineCommands()
-                else finishError(12, "Offline Telugu recognition unavailable; type a local command or reconnect")
+                when {
+                    !localCaptureAllowed() -> finishError(8, "Offline commands require an unlocked foreground session and microphone permission")
+                    language == "te-IN" -> finishError(12, "Offline Telugu recognition unavailable; type a local command or reconnect")
+                    else -> startOfflineCommands()
+                }
             } else tryNextCloudEngine()
         }
     }

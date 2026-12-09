@@ -218,11 +218,8 @@ class SecureSelfUpdater(
             val obj = client.newCall(req).awaitParsed { resp ->
                 if (!resp.isSuccessful) throw IOException("Release check HTTP ${resp.code}")
                 val releases = org.json.JSONArray(resp.boundedJsonText(8L * 1024L * 1024L))
-                (0 until releases.length()).mapNotNull { i -> releases.optJSONObject(i) }
-                    .filter { !it.optBoolean("draft") && !it.optBoolean("prerelease") &&
-                        ReleaseVersionPolicy.omegaBuildCode(it.optString("tag_name")) != null }
-                    .maxByOrNull { ReleaseVersionPolicy.omegaBuildCode(it.optString("tag_name")) ?: 0L }
-                    ?: throw IOException("No signed V1000 release published yet")
+                UpdateTransferPolicy.newestCompleteRelease(releases, repoSlug.trim())
+                    ?: throw IOException("No complete signed V1000 APK release available yet")
             }
             val tag = obj.optString("tag_name", "unknown")
             val body = obj.optString("body", "No changelog provided.")
@@ -254,6 +251,7 @@ class SecureSelfUpdater(
             } else {
                 Regex("""(?im)^SHA256:\s*([a-fA-F0-9]{64})\s*$""").findAll(body).map { it.groupValues[1].lowercase(java.util.Locale.ROOT) }.toSet().singleOrNull()
             }
+            require(UpdateTransferPolicy.validHash(expectedSha)) { "Missing or invalid release checksum" }
             val isNewer = ReleaseVersionPolicy.newerBuild(tag, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE.toLong())
             val fullBytes = (0 until (assets?.length() ?: 0)).mapNotNull { i -> assets?.optJSONObject(i) }
                 .singleOrNull { it.optString("name") == apkName }?.optLong("size", -1L) ?: -1L

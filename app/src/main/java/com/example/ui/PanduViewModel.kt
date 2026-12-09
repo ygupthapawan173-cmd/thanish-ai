@@ -837,7 +837,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         voiceInputController.stopListening()
         val speechToken = ++querySpeechGeneration
         val ackReady = CompletableDeferred<Unit>()
-        val canSpeak = { speechToken == querySpeechGeneration && foregroundScreensReady() &&
+        val canSpeak = { speechToken == querySpeechGeneration && foregroundLockContinuityActive() &&
             !preferences.settings.value.micPrivacyMuted && preferences.settings.value.autoSpeak &&
             !AgentHudBus.isMainMicBusy.value }
         if (voiceTurn && acknowledge && canSpeak() && !AgentHudBus.isMainMicBusy.value && !AgentHudBus.isTtsBusy.value) {
@@ -1064,7 +1064,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         val ackGeneration = ++wakeAckGeneration
         _uiState.update { it.copy(aiActivityState = AiActivityState.SPEAKING, statusBanner = null) }
         val settings = preferences.settings.value
-        if (settings.useLiveSessionAudio && settings.autoSpeak && settings.cloudAudioConsentGranted && !settings.micPrivacyMuted) {
+        if (_uiState.value.internetValidated && settings.useLiveSessionAudio && settings.autoSpeak &&
+            settings.cloudAudioConsentGranted && !settings.micPrivacyMuted) {
             geminiLiveEngine.prewarmCatalog(effectiveGeminiKey())
         }
         PreloadedAckPlayer.playImmediateAck(appContext, preferences.settings.value.languageTag, ackAt) {
@@ -1255,13 +1256,13 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun releaseForegroundVoice() {
+    fun releaseForegroundVoice(preservePendingPermissionReply: Boolean = false) {
         ackPrepareJob?.cancel()
         ackPrepareJob = null
         ++wakeAckGeneration
         wakeAckInProgress = false
         wakeCommandPending = false
-        ++querySpeechGeneration
+        if (!preservePendingPermissionReply) ++querySpeechGeneration
         clearFollowUp()
         voiceInputController.stopListening()
         geminiLiveEngine.disconnect()

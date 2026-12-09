@@ -93,8 +93,19 @@ fun SapphireMicOrb(
     val pixelLimit = adaptiveOrbPixelLimit(particleScale, frameMs)
     // Prefer the full native shader at high quality. Under a moderate budget,
     // use the existing local canvas with a genuinely smaller backing buffer.
-    val gpuEligible = useNativeLiquidShader(android.os.Build.VERSION.SDK_INT,
-        LocalView.current.isHardwareAccelerated, reduced, pureOrb) && pixelLimit >= 2f
+    val nativeSupported = useNativeLiquidShader(android.os.Build.VERSION.SDK_INT,
+        LocalView.current.isHardwareAccelerated, reduced, pureOrb)
+    // Debounce moderate budget fluctuations to avoid destroying/recreating the orb
+    // surface during a voice turn. Severe reduction still takes effect immediately.
+    var highQuality by remember { androidx.compose.runtime.mutableStateOf(pixelLimit >= 2f) }
+    LaunchedEffect(pixelLimit, isActive, reduced) {
+        if (reduced) highQuality = false
+        else if (!isActive) {
+            kotlinx.coroutines.delay(450L)
+            highQuality = pixelLimit >= 2f
+        }
+    }
+    val gpuEligible = nativeSupported && highQuality
     val parallax by rememberParallaxOffset(enabled = gpuEligible && foreground && screenInteractive)
     val gpuRenderer = remember(gpuEligible) {
         if (gpuEligible && android.os.Build.VERSION.SDK_INT >= 33)

@@ -9,6 +9,8 @@ import com.example.ai.boundedJsonText
 import kotlinx.coroutines.CancellationException
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.TimeUnit
 import com.example.security.KeystoreCryptoManager
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -148,6 +150,47 @@ class CodingKeyStore(context: Context) {
         }
     }
 
+    /** Explicit phone-only diagnostic. Never sends personal prompts or GitHub credentials. */
+    suspend fun testCodingResponse(slug: String, ownerFreeModel: String = ""): String {
+        val provider = CodingProviderCatalog.bySlug(slug) ?: return "Unknown provider"
+        if (!provider.automated) return "No supported coding API"
+        val saved = credentialFor(slug)
+        val key = saved?.apiKey.orEmpty()
+        if (saved?.enabled == false) return "Provider disabled locally"
+        if (provider.requiresKey && key.isBlank()) return "Save an API key first"
+        val started = android.os.SystemClock.elapsedRealtime()
+        fun request(path: String): Request.Builder = Request.Builder().url(provider.baseUrl.trimEnd('/') + path)
+            .apply { if (key.isNotBlank()) header("Authorization", "Bearer $key") }
+        return try {
+            val catalog = inferenceClient.newCall(request("/models").get().build()).awaitParsed { response ->
+                if (!response.isSuccessful) return@awaitParsed response.code to emptyList<String>()
+                val rows = JSONObject(response.boundedJsonText(2L * 1024 * 1024)).optJSONArray("data")
+                response.code to (0 until (rows?.length() ?: 0)).mapNotNull { i ->
+                    rows?.optJSONObject(i)?.optString("id")?.takeIf { it.isNotBlank() }
+                }
+            }
+            if (catalog.first !in 200..299) return "Model catalog HTTP ${catalog.first}; inference not sent"
+            val model = CodingProviderPolicy.phoneProbeModel(provider, catalog.second, ownerFreeModel)
+                ?: return "No eligible free model. Enter an exact owner-confirmed free catalog ID; no inference sent."
+            if (credentialFor(slug) != saved) return "Credential changed; test again"
+            val payload = JSONObject().put("model", model).put("temperature", 0)
+                .put("max_tokens", 256).put("stream", false)
+                .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content",
+                    "Return only Python source for def add(a, b): followed by an indented return a + b. No other code or prose.")))
+            val outcome = inferenceClient.newCall(request("/chat/completions")
+                .post(payload.toString().toRequestBody("application/json".toMediaType())).build()).awaitParsed { response ->
+                if (!response.isSuccessful) return@awaitParsed "Coding inference HTTP ${response.code}"
+                val content = JSONObject(response.boundedJsonText(512L * 1024)).optJSONArray("choices")
+                    ?.optJSONObject(0)?.optJSONObject("message")?.optString("content").orEmpty()
+                if (CodingProviderPolicy.phoneProbePassed(content))
+                    "Phone coding response PASS • $model • ${android.os.SystemClock.elapsedRealtime() - started}ms"
+                else "Coding response received; fixed source check FAILED"
+            }
+            if (credentialFor(slug) == saved) outcome else "Credential changed; test result discarded"
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { "Phone coding inference unavailable or timed out" }
+    }
+
     @Synchronized fun clearAll() = persist(emptyList())
 
     private fun upsert(credential: CodingCredential, encrypted: String) {
@@ -224,6 +267,8 @@ class CodingKeyStore(context: Context) {
             .connectTimeout(10, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS)
             .callTimeout(20, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false)
             .retryOnConnectionFailure(false).build()
+        private val inferenceClient = connectionClient.newBuilder()
+            .readTimeout(40, TimeUnit.SECONDS).callTimeout(45, TimeUnit.SECONDS).build()
         private const val PREFS_NAME = "jarvis_coding_network_v1"
         private const val KEY_CREDENTIALS = "credentials_json"
     }

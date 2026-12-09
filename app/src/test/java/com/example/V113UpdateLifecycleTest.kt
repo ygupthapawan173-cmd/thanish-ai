@@ -135,6 +135,25 @@ class V113UpdateLifecycleTest {
         }
     }
 
+    @Test fun newestCompleteReleaseSkipsUnfinishedAssetsButNotDraftsOrInvalidUrls() {
+        val repo = "owner/repo"
+        val apk = "JARVIS-V1000-OMEGA-CORE.apk"
+        fun release(version: Int, state: String, draft: Boolean = false): org.json.JSONObject {
+            val tag = "v1000-build-$version"
+            fun asset(name: String, uploadState: String, bytes: Long) = org.json.JSONObject()
+                .put("name", name).put("state", uploadState).put("size", bytes)
+                .put("browser_download_url", "https://github.com/$repo/releases/download/$tag/$name")
+            return org.json.JSONObject().put("tag_name", tag).put("draft", draft)
+                .put("assets", org.json.JSONArray().put(asset(apk, state, 100L))
+                    .put(asset("$apk.sha256", "uploaded", 90L)))
+        }
+        val releases = org.json.JSONArray().put(release(1702, "starter"))
+            .put(release(1703, "uploaded", true)).put(release(1701, "uploaded"))
+        assertEquals("v1000-build-1701", com.example.autonomous.UpdateTransferPolicy
+            .newestCompleteRelease(releases, repo)?.optString("tag_name"))
+        assertNull(com.example.autonomous.UpdateTransferPolicy.newestCompleteRelease(releases, "other/repo"))
+    }
+
     @Test fun persistentUpdateSurvivesCacheRemovalAndDistinguishesMissingFromUnsafe() {
         val root = java.nio.file.Files.createTempDirectory("jarvis-private-update").toFile()
         val policy = com.example.autonomous.UpdateTransferPolicy

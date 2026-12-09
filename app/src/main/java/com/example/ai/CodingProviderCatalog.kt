@@ -90,6 +90,25 @@ object CodingProviderPolicy {
         allowlist: Map<String, Set<String>> = emptyMap()
     ): List<String> = models.filter { isFreeModel(provider, it, allowlist) }.distinct()
 
+    /** Phone diagnostics use only documented free suffixes or an exact owner-confirmed free model ID.
+     * Catalog membership is mandatory; no guessed model, no automatic paid fallback.
+     */
+    internal fun phoneProbeModel(provider: CodingProvider, ids: List<String>, ownerFreeModel: String): String? {
+        val selected = ownerFreeModel.trim()
+        if (selected.isNotEmpty()) {
+            if (selected.length > 160 || selected.any { it.isWhitespace() || it.isISOControl() }) return null
+            return selected.takeIf { it in ids && isFreeModel(provider, it, mapOf(provider.slug to setOf(it))) }
+        }
+        return freeModels(provider, ids).firstOrNull()
+    }
+
+    /** Fixed code-shape check, never execute provider-authored source. */
+    internal fun phoneProbePassed(raw: String): Boolean {
+        if (raw.length > 2000) return false
+        val text = raw.trim().removePrefix("\u0060\u0060\u0060python").removeSuffix("\u0060\u0060\u0060").trim()
+        return Regex("""def\s+add\s*\(\s*a\s*,\s*b\s*\)\s*:\s*\n[ \t]+return\s+a\s*\+\s*b\s*""").matches(text)
+    }
+
     /** Null means eligible; otherwise a short human-readable blocking reason. */
     fun blockedReason(
         provider: CodingProvider,

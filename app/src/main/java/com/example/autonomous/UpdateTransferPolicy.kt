@@ -202,6 +202,31 @@ internal object UpdateTransferPolicy {
         }
     }
 
+    /** Skip unpublished/incomplete metadata only. Actual checksum/signature failures remain fatal. */
+    internal fun newestCompleteRelease(releases: org.json.JSONArray, repo: String): org.json.JSONObject? {
+        val apkName = "JARVIS-V1000-OMEGA-CORE.apk"
+        val checksumNames = setOf("$apkName.sha256", apkName.removeSuffix(".apk") + ".sha256", "SHA256SUMS.txt")
+        return (0 until releases.length()).mapNotNull { releases.optJSONObject(it) }
+            .filter { release ->
+                val tag = release.optString("tag_name")
+                if (release.optBoolean("draft") || release.optBoolean("prerelease") ||
+                    ReleaseVersionPolicy.omegaBuildCode(tag) == null) return@filter false
+                val assets = release.optJSONArray("assets") ?: return@filter false
+                if (assets.length() > 1000) return@filter false
+                val uploaded = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
+                    .filter { asset ->
+                        asset.optString("state") == "uploaded" &&
+                            asset.optLong("size", -1L) > 0L &&
+                            belongsTo(asset.optString("browser_download_url"), repo, tag, asset.optString("name"))
+                    }
+                val apk = uploaded.filter { it.optString("name").endsWith(".apk", true) }.singleOrNull()
+                    ?: return@filter false
+                apk.optString("name") == apkName && apk.optLong("size", -1L) in 1L..MAX_APK_BYTES &&
+                    (uploaded.any { it.optString("name") in checksumNames && it.optLong("size") in 1L..65_536L } ||
+                        Regex("""(?im)^SHA256:\s*([a-fA-F0-9]{64})\s*$""").containsMatchIn(release.optString("body")))
+            }.maxByOrNull { ReleaseVersionPolicy.omegaBuildCode(it.optString("tag_name")) ?: 0L }
+    }
+
     fun validRepo(repo: String): Boolean = Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").matches(repo.trim())
     fun validHash(hash: String?) = hash != null && Regex("[0-9a-fA-F]{64}").matches(hash)
     fun allowedAsset(url: String): Boolean = runCatching {

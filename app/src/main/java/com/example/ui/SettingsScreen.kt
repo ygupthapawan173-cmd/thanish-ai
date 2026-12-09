@@ -600,6 +600,7 @@ private fun CodingNetworkSection() {
                 var revealed by remember(provider.slug) { mutableStateOf(false) }
                 var message by remember(provider.slug) { mutableStateOf("") }
                 var testing by remember(provider.slug) { mutableStateOf(false) }
+                var freeModel by remember(provider.slug) { mutableStateOf("") }
                 LaunchedEffect(draft, provider.slug) {
                     if (draft.isNotBlank() && CodingProviderPolicy.validateKey(draft) == null) {
                         delay(700)
@@ -681,14 +682,31 @@ private fun CodingNetworkSection() {
                         enabled = !testing && draft.isBlank() && saved?.enabled != false &&
                             (provider.keyless || !saved?.apiKey.isNullOrBlank()),
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text(if (testing) "Testing connection…" else "Test Connection") }
+                    ) { Text(if (testing) "Testing…" else "Test Connection (catalog)") }
+                    OutlinedTextField(value = freeModel, onValueChange = { freeModel = it.take(160) },
+                        label = { Text("Exact confirmed-free model ID (optional)") }, singleLine = true,
+                        enabled = !testing, colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth())
+                    Text("Only enter a model you have confirmed is free on this provider account. Blank uses documented free suffixes only.",
+                        color = OmegaColors.MutedSlate, fontSize = 10.sp)
+                    OutlinedButton(onClick = {
+                        testing = true
+                        scope.launch {
+                            try { message = store.testCodingResponse(provider.slug, freeModel) }
+                            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (_: Exception) { message = "Phone coding test unavailable" }
+                            finally { testing = false }
+                        }
+                    }, enabled = !testing && draft.isBlank() && saved?.enabled != false &&
+                        (provider.keyless || !saved?.apiKey.isNullOrBlank()), modifier = Modifier.fillMaxWidth()) {
+                        Text("Test Coding Response (phone)")
+                    }
                     if (provider.keyless) Text("Anonymous access remains supported; a key is optional. Cloud coding uses the separate KILO_API_KEY repository secret.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
                     if (message.isNotBlank()) Text(message, color = OmegaColors.MutedSlate, fontSize = 11.sp)
                 }
             }
         }
         Text(
-            "Kilo, NVIDIA NIM and AIHubMix: cloud availability is verified by the GitHub runner.",
+            "Phone coding diagnostics and GitHub runner credentials are separate; CI uses offline regression tests.",
             color = OmegaColors.MutedSlate, fontSize = 11.sp
         )
         Text("Local keys are Keystore-encrypted and never logged. Cloud coding uses repository Actions secrets; local keys are not uploaded. Only proven-free models are eligible; paid fallback is disabled.",

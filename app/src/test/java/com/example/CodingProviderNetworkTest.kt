@@ -66,6 +66,20 @@ class CodingProviderNetworkTest {
     }
 
     @Test
+    fun phoneProbeRequiresCatalogMembershipAndChecksInertSource() {
+        val kilo = CodingProviderCatalog.bySlug("kilo")!!
+        val nim = CodingProviderCatalog.bySlug("nvidia_nim")!!
+        assertEquals("example:free", CodingProviderPolicy.phoneProbeModel(kilo, listOf("paid", "example:free"), ""))
+        assertNull(CodingProviderPolicy.phoneProbeModel(nim, listOf("unknown"), ""))
+        assertNull(CodingProviderPolicy.phoneProbeModel(nim, listOf("unknown"), "missing"))
+        assertEquals("unknown", CodingProviderPolicy.phoneProbeModel(nim, listOf("unknown"), "unknown"))
+        assertNull(CodingProviderPolicy.phoneProbeModel(kilo, listOf("gemini:free"), "gemini:free"))
+        assertTrue(CodingProviderPolicy.phoneProbePassed("def add(a, b):\n    return a + b"))
+        assertFalse(CodingProviderPolicy.phoneProbePassed("def add(a, b):\n    return a - b"))
+        assertFalse(CodingProviderPolicy.phoneProbePassed("import os\ndef add(a,b):\n    return a+b"))
+    }
+
+    @Test
     fun `key masking never reveals a short secret`() {
         assertEquals("No key", CodingProviderPolicy.maskedKey(""))
         assertEquals("****", CodingProviderPolicy.maskedKey("abc"))
