@@ -210,3 +210,20 @@ assert 'replyDeadline == 0L && !prefs.settings.value.continuousConversation' not
 orb_source = (root / 'assets/orb.html').read_text()
 assert 'window.JarvisOrb' in orb_source and 'document.hidden' in orb_source
 print('PASS: JARVIS V1000 OMEGA CORE source audit passed')
+
+# Local device integration: preserve priority, OS permissions and secure lock restrictions.
+_control_root = root / "java/com/example"
+_local_parser = (_control_root / "ai/DirectDeviceCommand.kt").read_text()
+_local_route = (_control_root / "ai/SmartAiTaskRouter.kt").read_text()
+_local_repo = (_control_root / "ai/PanduAiRepository.kt").read_text()
+_local_args = (_control_root / "ai/LocalCommandRouter.kt").read_text()
+_access = (_control_root / "control/PanduAccessibilityService.kt").read_text()
+_phone = (_control_root / "control/PhoneControlManager.kt").read_text()
+assert "DirectDeviceCommand.priorityLocalCommand(raw)" in _local_route
+assert "if (DirectDeviceCommand.priorityLocalCommand(prompt)) return true" in _local_repo
+assert _local_parser.index('"stop auto scroll"') < _local_parser.index('"auto scroll", "auto scrolling"')
+assert '"social_feed_control" -> put("action", action.argument as String)' in _local_args
+assert "AccessibilityNodeInfo.ACTION_SCROLL_FORWARD" in _access
+assert "pkg != packageName" in _access and "rootInActiveWindow?.packageName?.toString() == pkg" in _access
+assert "Device locked; app launch blocked." in _phone
+print("PASS: local device command wiring source checks")

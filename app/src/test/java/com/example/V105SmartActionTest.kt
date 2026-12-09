@@ -18,6 +18,10 @@ class V105SmartActionTest {
         assertNull(p.lockedHardwareAction("auto scroll"))
         assertFalse(p.priorityLocalCommand("do not open youtube"))
         assertFalse(p.priorityLocalCommand("how to turn on flashlight"))
+        assertTrue(com.example.ai.SmartAiTaskRouter.requiresPriorityLocalRoute("stop auto scrolling"))
+        assertTrue(com.example.ai.SmartAiTaskRouter.requiresPriorityLocalRoute("వాట్సాప్ ఓపెన్ చేయి"))
+        assertEquals("stop", com.example.ai.LocalCommandRouter.arguments(requireNotNull(p.parse("stop auto scrolling"))).optString("action"))
+        assertFalse(com.example.voice.HandsFreeWakePolicy.localActionAllowed(false, true, false))
     }
     @Test fun universalFeedCommandsAreExactAndDoNotClaimContentChanges() {
         val p = com.example.ai.DirectDeviceCommand

@@ -429,6 +429,7 @@ class PanduAiRepository(
     }
 
     internal fun requiresCommandRouting(prompt: String, @Suppress("UNUSED_PARAMETER") preferNativeSearch: Boolean = false): Boolean {
+        if (DirectDeviceCommand.priorityLocalCommand(prompt)) return true
         if (JarvisCapabilityManifest.engineeringAnswer(prompt, settingsProvider().languageTag) != null) return true
         if (CodingRequestPolicy.isCodingRequest(prompt) || CodingRequestPolicy.selfCodingAction(prompt) != null) return true
         if (SmartAiTaskRouter.fridayResearchRequest(prompt) ||
@@ -603,6 +604,7 @@ class PanduAiRepository(
     suspend fun answerBackgroundQuestion(prompt: String, allowExplicitLocal: () -> Boolean = { false }, onSpeechPartial: (String) -> Unit = {}): Result<BackgroundSearchReply> = withContext(Dispatchers.IO) {
         val localSettings = settingsProvider()
         if (DirectDeviceCommand.priorityLocalCommand(prompt)) {
+            if (!localSettings.nativeLiveDeviceControl) return@withContext Result.success(BackgroundSearchReply("Native Live Device Control is OFF. Enable it in Settings."))
             if (!allowExplicitLocal()) return@withContext Result.success(BackgroundSearchReply("Unlock and open JARVIS for this command."))
             coroutineContext.ensureActive()
             return@withContext runCatching {
@@ -787,6 +789,9 @@ class PanduAiRepository(
         val s = settingsProvider()
         val started = System.currentTimeMillis()
         if (attachedImageBase64.isNullOrBlank() && DirectDeviceCommand.priorityLocalCommand(userMessage)) {
+            if (fastVoice && !s.nativeLiveDeviceControl) return@withContext Result.success(AgentReplyResult(
+                replyText = "Native Live Device Control is OFF. Enable it in Settings.",
+                usedModel = "android-direct", providerUsed = "Android Direct Control", intelligenceMode = IntelligenceMode.FAST))
             lastBrainPlan = null
             lastRouteResult = null
             coroutineContext.ensureActive()

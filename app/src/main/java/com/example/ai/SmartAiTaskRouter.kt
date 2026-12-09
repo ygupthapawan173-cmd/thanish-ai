@@ -200,7 +200,7 @@ object SmartAiTaskRouter {
 
     /** Confirmed local phone commands and engineering requests take precedence over Live model replies. */
     internal fun requiresPriorityLocalRoute(raw: String): Boolean =
-        isEngineeringCommand(raw) || JarvisCapabilityManifest.isEngineeringCapabilityQuestion(raw) ||
+        DirectDeviceCommand.priorityLocalCommand(raw) || isEngineeringCommand(raw) || JarvisCapabilityManifest.isEngineeringCapabilityQuestion(raw) ||
             JarvisCapabilityManifest.isDeviceRegistryRequest(raw) ||
             PhoneHealthQuery.parse(raw) != null || SelfUpgradeManager.isSourceReviewRequest(raw) || DirectDeviceCommand.parsePlan(raw)?.let { plan ->
             plan.isNotEmpty() && plan.all { it.tool in DirectDeviceCommand.liveHardwareTools ||

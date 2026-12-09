@@ -793,8 +793,13 @@ class PhoneControlManager(private val context: Context) {
         val launch = context.packageManager.getLaunchIntentForPackage(match.packageId)
             ?: return@withContext "Unable to launch '${match.label}'."
         val svc = PanduAccessibilityService.instance
-        val launchedByService = svc?.launchResolvedApp(match.packageId) == true
-        if (!launchedByService) try {
+        if (svc?.foregroundPackageMatches(match.packageId) == true) return@withContext "App foreground verified: ${match.label}."
+        // Prefer the visible activity route when JARVIS is foreground; otherwise use the enabled service.
+        val launchedFromForeground = AgentHudBus.isAppInForeground.value && startNative(launch)
+        val launchedByService = !launchedFromForeground && svc?.launchResolvedApp(match.packageId) == true
+        if (!launchedFromForeground && !launchedByService) try {
+            if (context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked != false)
+                return@withContext "Device locked; app launch blocked."
             context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: SecurityException) {
             return@withContext "Unable to launch ${match.label}: Android restricted the activity start."
@@ -802,8 +807,11 @@ class PhoneControlManager(private val context: Context) {
             return@withContext "Unable to launch ${match.label}: activity not found."
         }
         if (svc == null) return@withContext "App launch requested: ${match.label}; foreground not verified. Android may restrict background starts; open JARVIS or enable Accessibility manually if needed."
-        val observed = withTimeoutOrNull(1_800L) {
-            while (!svc.foregroundPackageMatches(match.packageId)) kotlinx.coroutines.delay(100L)
+        val observed = withTimeoutOrNull(3_000L) {
+            while (!svc.foregroundPackageMatches(match.packageId)) {
+                if (context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked != false) return@withTimeoutOrNull false
+                kotlinx.coroutines.delay(100L)
+            }
             true
         } == true
         if (observed) "App foreground verified: ${match.label}."

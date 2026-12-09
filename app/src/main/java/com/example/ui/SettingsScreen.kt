@@ -193,6 +193,15 @@ fun SettingsTabScreen(
                         dismissButton = { androidx.compose.material3.TextButton(onClick = { wakeConsent = false }) { Text("Cancel") } }
                     )
                     var lockedConsent by rememberSaveable { mutableStateOf(false) }
+                    val controlContext = LocalContext.current
+                    val controlPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+                        viewModel.refreshSystemMetrics()
+                        val current = viewModel.uiState.value.settings
+                        if (current.lockedVoiceConversationEnabled && current.onlineWakePriority &&
+                            androidx.core.content.ContextCompat.checkSelfPermission(controlContext, Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                            viewModel.toggleBackgroundWake(true)
+                        }
+                    }
                     BrainToggleRow("Lock-Screen Voice + Torch & Volume", s.lockedVoiceConversationEnabled && s.screenLockWakeEnabled && s.lockedHardwareControlsEnabled && s.nativeLiveDeviceControl) { enabled ->
                         if (enabled) lockedConsent = true
                         else viewModel.updateSettings { it.copy(lockedVoiceConversationEnabled = false, screenLockWakeEnabled = false) }
@@ -204,7 +213,11 @@ fun SettingsTabScreen(
                         confirmButton = { Button(onClick = {
                             lockedConsent = false
                             viewModel.updateSettings { it.copy(lockedVoiceConversationEnabled = true, screenLockWakeEnabled = true, cloudAudioConsentGranted = true, onlineWakePriority = true, lockedHardwareControlsEnabled = true, nativeLiveDeviceControl = true) }
-                            viewModel.toggleBackgroundWake(true)
+                            val needed = listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA).filter {
+                                androidx.core.content.ContextCompat.checkSelfPermission(controlContext, it) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                            }
+                            if (needed.isEmpty()) viewModel.toggleBackgroundWake(true)
+                            else controlPermissions.launch(needed.toTypedArray())
                         }) { Text("Allow") } },
                         dismissButton = { androidx.compose.material3.TextButton(onClick = { lockedConsent = false }) { Text("Cancel") } }
                     )

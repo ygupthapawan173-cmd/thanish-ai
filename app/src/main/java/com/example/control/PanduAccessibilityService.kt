@@ -47,8 +47,9 @@ class PanduAccessibilityService : AccessibilityService() {
         feedPackage = null
     }
 
-    private fun feedAllowed(pkg: String): Boolean = available() && pkg in feedPackages &&
+    private fun feedAllowed(pkg: String): Boolean = available() && pkg.isNotBlank() && pkg != packageName &&
         runCatching { rootInActiveWindow?.packageName?.toString() == pkg &&
+            packageManager.getLaunchIntentForPackage(pkg) != null &&
             getSystemService(android.os.PowerManager::class.java)?.isInteractive == true }.getOrDefault(false)
 
     /** Explicit feed actions only. Never operate in a different app or a locked window. */
@@ -59,7 +60,7 @@ class PanduAccessibilityService : AccessibilityService() {
             return@withContext "Auto scroll stopped."
         }
         val pkg = rootInActiveWindow?.packageName?.toString().orEmpty()
-        if (!feedAllowed(pkg)) return@withContext "Feed action blocked: open Instagram or YouTube first."
+        if (!feedAllowed(pkg)) return@withContext "Feed action blocked: open an unlocked, launcher-visible app first."
         when (action) {
             "next" -> {
                 stopFeed()
@@ -67,6 +68,7 @@ class PanduAccessibilityService : AccessibilityService() {
             }
             "like" -> {
                 stopFeed()
+                if (pkg !in feedPackages) return@withContext "Feed action blocked: Like is supported only in YouTube or Instagram."
                 if (pkg == "com.google.android.youtube") return@withContext youtubeAccessibilityAction("like")
                 val root = rootInActiveWindow ?: return@withContext "Feed action blocked: no active window."
                 val already = nodeMatching(root, listOf("unlike"), emptyList()) != null
@@ -97,6 +99,18 @@ class PanduAccessibilityService : AccessibilityService() {
 
     private suspend fun feedSwipe(pkg: String, authorized: () -> Boolean): String {
         if (!feedAllowed(pkg) || !authorized()) return "Feed action blocked: context changed."
+        if (pkg !in feedPackages) {
+            // For other apps use a real scrollable accessibility node, never blind tapping.
+            val root = rootInActiveWindow ?: return "Feed action blocked: no active window."
+            val target = findBounded(root) { node ->
+                node.packageName?.toString() == pkg && node.isVisibleToUser && node.isEnabled &&
+                    !node.isPassword && node.isScrollable &&
+                    node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }
+            } ?: return "Scroll unavailable: no visible scrollable content."
+            if (!feedAllowed(pkg) || !authorized()) return "Feed action blocked: context changed."
+            return if (runCatching { target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) }.getOrDefault(false))
+                "Feed swipe completed; content change not verified." else "Scroll cancelled."
+        }
         val m = resources.displayMetrics
         if (m.widthPixels <= 0 || m.heightPixels <= 0) return "Scroll unavailable: invalid display."
         val path = Path().apply { moveTo(m.widthPixels * 0.5f, m.heightPixels * 0.78f); lineTo(m.widthPixels * 0.5f, m.heightPixels * 0.22f) }
