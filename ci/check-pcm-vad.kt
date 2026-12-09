@@ -63,5 +63,54 @@ fun main() {
     verify(!AudioCapturePolicy.acceptsFridayWake(false, "hey friday", friday))
     verify(!AudioCapturePolicy.acceptsFridayWake(true, "hey jarvis", jarvis))
     verify(!AudioCapturePolicy.acceptsEliteWake(true, "hey jarvis", listOf("hey" to 0.9, "jarvis" to 0.69)))
-    println("PASS: $checks PCM, wake-confidence and mic-ownership checks; JVM only, no Android execution")
+    verifyRuntimePolicies(::verify)
+    println("PASS: $checks PCM, wake, mic, retry, lock, release and scheduling policy checks; JVM only, no Android execution")
+}
+
+private fun verifyRuntimePolicies(verify: (Boolean) -> Unit) {
+    val lock = VoiceLockContinuity
+    lock.end()
+    verify(!lock.active(1_000L))
+    lock.begin(1_000L)
+    verify(lock.active(1_000L))
+    verify(lock.active(1_000L + lock.MAX_CONTINUATION_MS))
+    verify(!lock.active(1_001L + lock.MAX_CONTINUATION_MS))
+    verify(!lock.isArmed())
+    lock.begin(2_000L)
+    verify(!lock.active(1_999L))
+    verify(!lock.active(2_000L))
+    lock.begin(3_000L)
+    lock.end()
+    verify(!lock.active(3_000L))
+    for (requested in listOf(false, true)) for (locked in listOf(false, true)) {
+        verify(VoiceSessionPolicy.localOnly(requested, locked) == (requested || locked))
+    }
+    verify(VoiceSessionPolicy.ttsTimeoutMs(0) == 20_000L)
+    verify(VoiceSessionPolicy.ttsTimeoutMs(100) == 55_000L)
+    verify(VoiceSessionPolicy.ttsTimeoutMs(Int.MAX_VALUE) == 600_000L)
+    val retry = com.example.ai.LiveRetryPolicy
+    for (reason in listOf("HTTP 401", "HTTP 403", "HTTP 429", "quota exhausted", "consent revoked", "device locked", "cancelled", "Live server closing (1008)", "Microphone recovery exhausted (-3)", "Microphone recreation failed")) {
+        verify(!retry.mayRetry(reason, 0, "a", "b"))
+    }
+    verify(retry.mayRetry("HTTP 503", 0, "a", "b"))
+    verify(!retry.mayRetry("HTTP 503", 2, "a", "b"))
+    verify(retry.mayRetry("HTTP 404", 0, "a", "b"))
+    verify(!retry.mayRetry("HTTP 404", 0, "models/a", "a"))
+    verify(!retry.mayRetry("HTTP 404", 1, "a", "b"))
+    val release = com.example.autonomous.ReleaseVersionPolicy
+    verify(release.omegaBuildCode("v1000-build-1640") == 1640L)
+    verify(release.newerBuild("v1000-build-1641", "V1000.640", 1640L))
+    for (tag in listOf("v1000-build-1639", "v1000-build-1640", "v113-build-9999", "v1000-build-02100", "v1000-build-2100000001", "v1000-build-1641-beta")) {
+        verify(!release.newerBuild(tag, "V1000.640", 1640L))
+    }
+    val schedule = com.example.omega.DailySchedulePolicy
+    val zone = java.time.ZoneId.of("Asia/Kolkata")
+    val now = java.time.Instant.parse("2026-12-09T02:00:00Z").toEpochMilli()
+    verify(schedule.nextMillis(now, 8, 0, zone) == now + 1_800_000L)
+    verify(schedule.nextMillis(now, 7, 30, zone) == now + 86_400_000L)
+    verify(schedule.eligible("toggle_flashlight", true))
+    verify(schedule.eligible("set_media_volume", 100))
+    verify(!schedule.eligible("set_media_volume", 101))
+    verify(!schedule.eligible("send_sms", "hello"))
+    verify(schedule.fingerprint("torch on") != schedule.fingerprint("torch off"))
 }
