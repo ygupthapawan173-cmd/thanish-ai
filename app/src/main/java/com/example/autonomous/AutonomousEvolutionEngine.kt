@@ -59,13 +59,12 @@ class AutonomousEvolutionEngine(
                         ?: CodingDispatchPolicy.REPOSITORY_OVERVIEW
                     return@withLock submitDiagnosticReview(actionToken, brief, source, authorized)
                 }
-                val evidence = DiagnosticRedaction.clean(buildString {
-                    append("Investigate recorded runtime issue ").append(category).append(". ")
-                    append("Source hints: ").append(signal.candidates.joinToString(", ")).append(". ")
-                    append("Frames: ").append(signal.frames.joinToString(", ") { "${it.first}:${it.second}" }).append(". ")
-                    append(brief)
-                    append(". Repair only an evidenced defect, preserve existing security and voice contracts.")
-                })
+                val target = com.example.security.CrashSelfRepairHandler.repairTargetFromStack(crash.stackTrace)
+                    ?: return@withLock submitDiagnosticReview(actionToken, brief,
+                        CodingDispatchPolicy.REPOSITORY_OVERVIEW, authorized)
+                val evidence = DiagnosticRedaction.clean(
+                    "Investigate runtime-state failure at $target. Repair only a source-evidenced defect; " +
+                        "otherwise abstain. Preserve existing behavior and regression checks.")
                 val fingerprint = CodingDispatchPolicy.sha256(crash.timestamp + "\n" + evidence)
                 if (history.getString("last_dispatched_issue", null) == fingerprint) {
                     return@withLock failure("This runtime issue already has a submitted repair request.")

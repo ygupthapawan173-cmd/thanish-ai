@@ -51,6 +51,10 @@ def reviewed_feature_sources(task: str, repo_root: Path, *, automatic_paths: Opt
     root = repo_root.resolve()
     names = re.findall(r"(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*\.kt)\b", task)
     allowed = {Path(rel).name: rel for rel in REVIEWED_FEATURE_PATHS}
+    # A supplied path is an exact target, not merely a basename alias.
+    explicit = re.findall(r"(?<![A-Za-z0-9_./])((?:app/src/|\.{1,2}/|/)[A-Za-z0-9_./-]+\.kt)\b", task)
+    if any(path not in REVIEWED_FEATURE_PATHS for path in explicit):
+        raise ValueError("Explicit source path is outside approved reviewed scope")
     if any(name not in allowed for name in names):
         raise ValueError("Requested source requires separate manual review")
     selected = {allowed[name] for name in names}

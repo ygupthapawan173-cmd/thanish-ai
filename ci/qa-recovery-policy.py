@@ -52,6 +52,8 @@ REVIEWED_FEATURE_PATHS = frozenset({
     "app/src/main/java/com/example/ui/OmegaDashboardApp.kt",
     "app/src/main/java/com/example/ui/components/OmegaLiveCameraPreview.kt",
     "app/src/main/java/com/example/evo/TeluguReportScheduling.kt",
+    "app/src/main/java/com/example/ai/BoundedResponse.kt",
+    "app/src/main/java/com/example/evo/TeluguReportGate.kt",
     "app/src/main/java/com/example/evo/TeluguReportStore.kt",
 })
 

@@ -600,7 +600,7 @@ class PanduAiRepository(
             "Coding task rejected because it may contain private data or credentials.", "ప్రైవేట్ సమాచారం లేదా టోకెన్ ఉండవచ్చు; పని పంపలేదు.")
         val reviewSource = CodingRequestPolicy.sourceAnalysisTarget(command)
         val mutation = action != CodingRequestPolicy.SelfCodingAction.STATUS && reviewSource == null &&
-            !(draft && command.trimEnd().endsWith('?'))
+            !(action == null && draft)
         if (!actionExecutor.foregroundActionAllowed() || !allowed()) {
             val current = settingsProvider()
             if (fromBackgroundVoice && action == CodingRequestPolicy.SelfCodingAction.SUBMIT && mutation &&
@@ -645,10 +645,9 @@ class PanduAiRepository(
                     resumed + "\n" + codingDispatch.queueSummary())
             }
             CodingRequestPolicy.SelfCodingAction.CANCEL -> codingDispatch.cancel(token)
-            null -> if (command.trimEnd().endsWith('?')) codingDispatch.submit(token,
-                "Provide a code explanation and suggested tests. Request: " + command,
+            null -> codingDispatch.submit(token,
+                "Provide an inert complete source draft, suggested repository path and tests. No file creation or execution authorized. Request: " + command,
                 com.example.autonomous.CodingDispatchPolicy.CODE_DRAFT, queueIfBusy = true, authorized = stillAuthorized)
-            else evolutionEngine.executeFeatureUpgrade(token, command, authorized = stillAuthorized)
         }
         return result.fold(onSuccess = { it }, onFailure = { error ->
             if (error is CancellationException) throw error

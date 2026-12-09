@@ -129,6 +129,17 @@ class CodingDispatchPolicyTest {
         assertNull(handler.automaticTarget("com.example.ai.OfflineUnitConverter", "SourceFile", 42, true))
     }
 
+    @Test fun runtimeRepairUsesFirstApplicationFrameNotLaterUtilityFrame() {
+        val handler = com.example.security.CrashSelfRepairHandler
+        val utility = "at com.example.ai.OfflineUnitConverter.convert(OfflineUnitConverter.kt:42)"
+        val protected = "at com.example.omega.OnlineBackgroundVoiceService.run(OnlineBackgroundVoiceService.kt:30)"
+        assertEquals("app/src/main/java/com/example/ai/OfflineUnitConverter.kt:42",
+            handler.repairTargetFromStack(utility))
+        assertNull(handler.repairTargetFromStack(protected + "\n" + utility))
+        assertNull(handler.repairTargetFromStack("at other.App.run(App.kt:12)"))
+        assertTrue(com.example.ai.CodingRequestPolicy.codeDraftAllowed("Create a Kotlin class for an offline calculator"))
+    }
+
     @Test fun onlyTerminalPhasesPermitNextQueuedCodingTaskWithoutRefresh() {
         CodingRunPhase.entries.forEach { phase ->
             assertEquals(phase !in setOf(CodingRunPhase.VERIFIED, CodingRunPhase.FAILED, CodingRunPhase.CANCELLED),

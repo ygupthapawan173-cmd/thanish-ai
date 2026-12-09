@@ -132,6 +132,28 @@ class RecoveryPolicyTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 m.candidate_sources({'files': {rel: new}}, sources)
 
+    def test_exact_paths_cannot_alias_reviewed_basename(self):
+        from tools.evo.future_intelligence import reviewed_feature_sources
+        from tools.evo.repair_engine import REPAIR_PATHS, REVIEWED_FEATURE_PATHS
+        rel = "app/src/main/java/com/example/ai/OfflineUnitConverter.kt"
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            path = root / rel
+            path.parent.mkdir(parents=True)
+            path.write_text("package com.example.ai\n", encoding="utf-8")
+            self.assertEqual(set(reviewed_feature_sources("Fix " + rel + ":12", root,
+                             automatic_paths=m.AUTOMATIC_FEATURE_PATHS)), {rel})
+            for bad in ("app/src/main/java/com/example/security/OfflineUnitConverter.kt",
+                        "../OfflineUnitConverter.kt", "/tmp/OfflineUnitConverter.kt"):
+                with self.assertRaises(ValueError):
+                    reviewed_feature_sources("Fix " + bad, root, automatic_paths=m.AUTOMATIC_FEATURE_PATHS)
+        for name in ("ai/BoundedResponse.kt", "evo/TeluguReportGate.kt"):
+            path = "app/src/main/java/com/example/" + name
+            self.assertIn(path, m.REVIEWED_FEATURE_PATHS)
+            self.assertIn(path, REVIEWED_FEATURE_PATHS)
+            self.assertNotIn(path, m.AUTOMATIC_FEATURE_PATHS)
+            self.assertNotIn(path, REPAIR_PATHS)
+
     def test_discovery_restricts_models_and_generation_methods(self):
         catalog = {"models": [
             {"name": "models/gemini-2.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},

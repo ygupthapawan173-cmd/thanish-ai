@@ -46,6 +46,13 @@ internal object CrashSelfRepairHandler {
         val target = diagnosticTarget(className, fileName, line) ?: return null
         return target.takeIf { it.substringBefore(':') in automaticTargets }
     }
+    /** Only the first real application frame can authorize a bounded repair target. */
+    internal fun repairTargetFromStack(stack: String): String? {
+        val frame = Regex("""\bat (com\.example\.[A-Za-z0-9_.$]+)\.([A-Za-z0-9_$<>]+)\(([A-Za-z0-9_]+\.kt):([1-9][0-9]{0,5})\)""")
+            .find(stack.take(16384)) ?: return null
+        return automaticTarget(frame.groupValues[1], frame.groupValues[3], frame.groupValues[4].toInt(), true)
+    }
+
     private fun marker(context: Context) = AtomicFile(File(context.filesDir, "jarvis_pending_crash_repair.txt"))
 
     @Synchronized fun capture(context: Context, error: Throwable) {
