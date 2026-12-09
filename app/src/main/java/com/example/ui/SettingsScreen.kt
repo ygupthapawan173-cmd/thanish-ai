@@ -580,14 +580,9 @@ private fun LlmGatewaySlotSection(uiState: PanduUiState, viewModel: PanduViewMod
 
 @Composable
 private fun CodingNetworkSection() {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val store = remember { CodingKeyStore(context.applicationContext) }
-    val credentials by store.credentials.collectAsState()
-    val keyedProviders = CodingProviderCatalog.keySlots
-    val configured = credentials.count { it.apiKey.isNotBlank() }
-    val verified = credentials.count { it.enabled && it.apiKey.isNotBlank() && it.status == CodingCredentialStatus.VERIFIED }
-    Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        var draft by remember { mutableStateOf("") }
+        var revealed by remember { mutableStateOf(false) }
+        var message by remember { mutableStateOf("") }
         Column(Modifier.fillMaxWidth().omegaGlassCard(14.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Cloud & Local Coding Providers", color = OmegaColors.NeonCyan, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             OutlinedTextField(
