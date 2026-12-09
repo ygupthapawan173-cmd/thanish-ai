@@ -90,6 +90,10 @@ jobs:
           python3 -m unittest discover -s ci -p 'test_*.py'
       - name: Verify voice regression policies
         run: bash ci/check-pcm-vad.sh
+      - name: Verify release and free-credit policies
+        run: |
+          bash ci/check-release-policy.sh
+          bash ci/check-budget-dependency.sh
       - name: Build APK
         shell: bash
         env:

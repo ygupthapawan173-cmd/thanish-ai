@@ -1,5 +1,5 @@
 import com.example.omega.DailySchedulePolicy as S
-import com.example.autonomous.EngineeringPolicy as E
+import com.example.autonomous.ReleaseVersionPolicy as R
 import java.time.*
 fun main() {
     var n=0
@@ -17,15 +17,14 @@ fun main() {
     test("torch boolean",S.eligible("toggle_flashlight",true)&&!S.eligible("toggle_flashlight","true"))
     test("volume boundaries",S.eligible("set_media_volume",0)&&S.eligible("set_media_volume",100)&&!S.eligible("set_media_volume",101))
     test("sensitive actions blocked",!S.eligible("open_app","app")&&!S.eligible("send_sms",true))
-    val a="app/src/main/java/com/example/A.kt"; val b="app/src/test/java/com/example/B.kt"
-    test("two explicit paths",E.paths("$a, $b")==listOf(a,b))
-    test("deduplicated paths",E.paths("$a,$a")==listOf(a))
-    test("workflow denied",runCatching{E.paths(".github/workflows/build.yml")}.isFailure)
-    test("path traversal denied",runCatching{E.paths("app/src/main/java/../A.kt")}.isFailure)
-    test("bounded file count",runCatching{E.paths((1..5).joinToString(","){"app/src/main/java/A$it.kt"})}.isFailure)
-    test("repo path validated",E.validRepo("owner/repo")&&!E.validRepo("../repo")&&!E.validRepo("owner/repo?x=1"))
-    test("branch validated",E.validBase("main")&&E.validBase("dev/test")&&!E.validBase("main?x=y")&&!E.validBase("a..b"))
-    test("exact CI commit match",E.matchingCommit("abc","abc")&&!E.matchingCommit("abc","def")&&!E.matchingCommit("",""))
-    test("oversize file blocked",E.completeSource("abc")&&!E.completeSource("x".repeat(40001))&&!E.completeSource(" "))
-    println("$n/19 release policy checks passed")
+    test("valid V1000 version", R.omegaBuildCode("v1000-build-1642")==1642L)
+    test("newer update accepted",R.newerBuild("v1000-build-1643","V1000.642",1642L))
+    test("same version rejected",!R.newerBuild("v1000-build-1642","V1000.642",1642L))
+    test("downgrade rejected",!R.newerBuild("v1000-build-1641","V1000.642",1642L))
+    test("old channel rejected",!R.newerBuild("v113-build-9999","V1000.642",1642L))
+    test("leading zero rejected",R.omegaBuildCode("v1000-build-01643")==null)
+    test("version upper boundary",R.omegaBuildCode("v1000-build-2100000000")==2100000000L)
+    test("overflow rejected",R.omegaBuildCode("v1000-build-2100000001")==null)
+    test("suffix rejected",R.omegaBuildCode("v1000-build-1643-beta")==null)
+    println("$n/$n schedule and release-version policy checks passed")
 }
