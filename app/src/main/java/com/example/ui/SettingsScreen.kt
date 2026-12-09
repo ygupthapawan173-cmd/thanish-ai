@@ -576,30 +576,11 @@ private fun LlmGatewaySlotSection(uiState: PanduUiState, viewModel: PanduViewMod
 
 @Composable
 private fun CodingNetworkSection() {
-        var draft by remember { mutableStateOf("") }
-        var revealed by remember { mutableStateOf(false) }
-        var message by remember { mutableStateOf("") }
-        Column(Modifier.fillMaxWidth().omegaGlassCard(14.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Cloud & Local Coding Providers", color = OmegaColors.NeonCyan, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            OutlinedTextField(
-                value = draft,
-                onValueChange = { draft = it; message = "" },
-                label = { Text("API Key / Endpoint Token") },
-                singleLine = true,
-                visualTransformation = if (revealed) VisualTransformation.None else PasswordVisualTransformation(),
-                colors = omegaTextFieldColors(),
-                modifier = Modifier.fillMaxWidth()
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedButton(onClick = { revealed = !revealed }, modifier = Modifier.weight(1f)) {
-                    Text(if (revealed) "Hide" else "Show")
-                }
-                if (draft.isNotBlank()) {
-                    OutlinedButton(onClick = {
-                        draft = ""
-        var draft by remember { mutableStateOf("") }
-        var revealed by remember { mutableStateOf(false) }
-        var message by remember { mutableStateOf("") }
+    var draft by remember { mutableStateOf("") }
+    var revealed by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("CODING & PROVIDER NETWORK", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold)
         Column(Modifier.fillMaxWidth().omegaGlassCard(14.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Cloud & Local Coding Providers", color = OmegaColors.NeonCyan, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             OutlinedTextField(
@@ -631,8 +612,10 @@ private fun CodingNetworkSection() {
             "Kilo, NVIDIA NIM and AIHubMix: cloud availability is verified by the GitHub runner.",
             color = OmegaColors.MutedSlate, fontSize = 11.sp
         )
-        Text("Local keys are Keystore-encrypted and never logged. Cloud coding uses repository Actions secrets; local keys are not uploaded. Only proven-free models are eligible; paid fallback is disabled.",
-            color = OmegaColors.MutedSlate, fontSize = 11.sp)
+        Text(
+            "Local keys are Keystore-encrypted and never logged. Cloud coding uses repository Actions secrets; local keys are not uploaded. Only proven-free models are eligible; paid fallback is disabled.",
+            color = OmegaColors.MutedSlate, fontSize = 11.sp
+        )
     }
 }
 
