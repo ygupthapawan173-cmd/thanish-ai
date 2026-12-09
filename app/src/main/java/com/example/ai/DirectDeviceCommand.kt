@@ -237,7 +237,7 @@ internal object DirectDeviceCommand {
     }
     val explicitCommunicationTools = setOf("dial_contact", "send_sms", "whatsapp_draft", "whatsapp_call")
     val sensitiveTools = explicitCommunicationTools + setOf("whatsapp_delete", "reply_notification", "run_routine")
-    val foregroundScreenTools = setOf("click_ui_element", "type_text", "task_completed", "youtube_accessibility_action", "app_management", "open_app_deep_link", "get_app_components")
+    val foregroundScreenTools = setOf("click_ui_element", "type_text", "task_completed", "youtube_accessibility_action", "app_management", "open_app_deep_link", "get_app_components", "edit_focused_text", "workflow_control")
     val explicitAllowedTools = ordinaryTools + sensitiveTools + foregroundScreenTools
     data class Sms(val target: String, val message: String)
     data class Alarm(val hour24: Int, val minute: Int, val tomorrow: Boolean = false)
@@ -490,14 +490,6 @@ internal object DirectDeviceCommand {
         if (typingMessage != null) return Action("whatsapp_draft", Draft(
             typingMessage.groupValues[1].trim(), typingMessage.groupValues[2].trim(), typingOnly = true))
 
-        val regionalMessage = Regex(
-            """^([\p{L}\p{M}\p{N}+ ._-]{1,80}?)\s*(?:కి|కు| ki)\s+(?:whatsapp|వాట్సాప్)(?:లో| lo)?\s+(?:message|మెసేజ్|మెసేజి)\s+(?:పంపు|పంపించు|పంపేయ్|pampu)\s*[:,-]?\s+(.{1,300})$""",
-            RegexOption.IGNORE_CASE).matchEntire(original)
-        if (regionalMessage != null)
-            return Action("whatsapp_draft", Draft(
-                regionalMessage.groupValues[1].trim(),
-                regionalMessage.groupValues[2].trim(), explicitSend = true))
-
         val regionalCall = Regex(
             """^([\p{L}\p{M}\p{N}+ ._-]{1,80}?) (?:కి|కు|ki) (?:whatsapp|వాట్సాప్) (video|voice|వీడియో|వాయిస్) (?:call chey|call cheyyi|కాల్ చేయి|కాల్ చెయ్)$""",
             RegexOption.IGNORE_CASE).matchEntire(original)
@@ -516,6 +508,7 @@ internal object DirectDeviceCommand {
                 .containsMatchIn(original) ||
                 Regex("""^[\p{L}\p{M}\p{N}+_-]{1,80} ko whatsapp (?:message|msg)?\s*(?:bhejo|bhej do)\s+""", RegexOption.IGNORE_CASE)
                     .containsMatchIn(original)
+            if (send && !validExplicitMessage(msg.groupValues[1], msg.groupValues[2], 500)) return null
             return Action("whatsapp_draft", Draft(msg.groupValues[1].trim(), msg.groupValues[2].trim(),
                 typingOnly = !send, explicitSend = send))
         }
@@ -588,19 +581,51 @@ internal object DirectDeviceCommand {
         }.getOrNull()
     }
 
+    // Separate a strictly parsed user command envelope from literal message data.
+    // Recipient resolution, device unlock, runtime permissions and send checks remain in the executor.
+    private fun validExplicitMessage(target: String, message: String, maximum: Int): Boolean {
+        val recipient = target.trim()
+        val body = message.trim()
+        val lower = body.lowercase(java.util.Locale.ROOT)
+        if (recipient.length !in 1..80 || body.length !in 1..maximum ||
+            recipient.any { it.isISOControl() } || body.any { it.isISOControl() } ||
+            !SmartActionPolicy.permits(recipient) ||
+            !Regex("""[\p{L}\p{M}\p{N}+ ._()-]+""").matches(recipient) ||
+            recipient.lowercase(java.util.Locale.ROOT) in setOf("him", "her", "them", "someone", "anyone") ||
+            Regex("""(?i)\b(and|then|or|after|before|if)\b""").containsMatchIn(recipient) ||
+            lower.contains("action_v1")) return false
+        val cancel = lower.trimEnd('.', '!', '?', ' ', ':', ';')
+        if (cancel in setOf("no", "stop", "cancel", "don't", "dont", "do not", "never",
+                "వద్దు", "చేయకు", "చెయకు", "చెయ్యకు", "పంపకు", "పంపించకు", "ఆపు", "క్యాన్సిల్", "vaddu", "oddu") ||
+            Regex("""^(?:please\s+)?(?:don't|dont|do not|never)\s+(?:send|message|text|sms|execute|do it)\b""").containsMatchIn(cancel) ||
+            Regex("""^(?:వద్దు|పంపకు|పంపించకు|చేయకు|చెయ్యకు)(?:\s|$)""").containsMatchIn(cancel)) return false
+        return true
+    }
+
     private fun parseExplicitSms(raw: String): Action? {
         val text = raw.trim()
             .replace(Regex("^(?:(?:hey|hi|hello|ok|okay) )?(?:jarvis|jervis|friday)[, :]+|^service[, :]+", RegexOption.IGNORE_CASE), "")
             .replace(Regex("^(?:(?:హే|హేయ్|ఏ) )?(?:జార్విస్|జెర్విస్|ఫ్రైడే)[ ,:]+"), "")
             .replace(Regex("^(?:(?:can|could|would) you |please |just )+", RegexOption.IGNORE_CASE), "")
         val match = Regex("""^(?:send (?:an? )?sms to)\s+([^:\r\n]{1,80}):\s*(.{1,300})$""", RegexOption.IGNORE_CASE).matchEntire(text)
-            ?: Regex("""^([^:\r\n]{1,80}?)\s+(?:ki|కి|కు)\s+(?:sms|ఎస్ఎంఎస్|ఎస్‌ఎంఎస్)\s+(?:pampu|పంపు|పంపించు)\s*:\s*(.{1,300})$""", RegexOption.IGNORE_CASE).matchEntire(text)
+            ?: Regex("""^(?:send (?:an? )?sms to)\s+([\p{L}\p{M}\p{N}+ ._()-]{1,80}?)\s+saying\s+(.{1,300})$""", RegexOption.IGNORE_CASE).matchEntire(text)
+            ?: Regex("""^([\p{L}\p{M}\p{N}+ ._()-]{1,80}?)\s+(?:ki|కి|కు)\s+(?:sms|ఎస్ఎంఎస్|ఎస్‌ఎంఎస్)\s+(?:pampu|పంపు|పంపించు)(?:\s*:\s*|\s+)(.{1,300})$""", RegexOption.IGNORE_CASE).matchEntire(text)
             ?: return null
         val target = match.groupValues[1].trim()
         val message = match.groupValues[2].trim()
-        if (target.isBlank() || message.isBlank() || target.any { it.isISOControl() } || message.any { it.isISOControl() }) return null
-        if (target.lowercase(java.util.Locale.ROOT) in setOf("him", "her", "them", "someone", "anyone")) return null
+        if (!validExplicitMessage(target, message, 300)) return null
         return Action("send_sms", Sms(target, message))
+    }
+
+    private fun parseExplicitWhatsApp(text: String): Action? {
+        val match = Regex("""^([\p{L}\p{M}\p{N}+ ._()-]{1,80}?)\s*(?:కి|కు| ki)\s+(?:whatsapp|వాట్సాప్)(?:\s*లో| lo)?\s+(?:message|మెసేజ్|మెసేజి)\s+(?:పంపు|పంపించు|పంపేయ్|pampu)(?:\s*[:,-]\s*|\s+)(.{1,300})$""",
+            RegexOption.IGNORE_CASE).matchEntire(text)
+            ?: Regex("""^(?:send (?:a )?whatsapp message to|send whatsapp to)\s+([^:\r\n]{1,80}):\s*(.{1,500})$""", RegexOption.IGNORE_CASE).matchEntire(text)
+            ?: return null
+        val target = match.groupValues[1].trim()
+        val message = match.groupValues[2].trim()
+        if (!validExplicitMessage(target, message, 500)) return null
+        return Action("whatsapp_draft", Draft(target, message, explicitSend = true))
     }
 
     /** Exact mixed-language time request. Do not translate arbitrary commands or discard dates. */
@@ -658,6 +683,9 @@ internal object DirectDeviceCommand {
             "open dnd access settings", "launch dnd access settings" ->
                 return Action("open_system_settings", "do not disturb access")
         }
+        // Only these exact message grammars can treat negation inside the body as literal data.
+        parseExplicitSms(raw)?.let { return it }
+        parseExplicitWhatsApp(original)?.let { return it }
         if (!SmartActionPolicy.permits(core)) return null
         // Stop must be checked before start. Only exact user utterances are accepted.
         when (core) {
@@ -666,6 +694,21 @@ internal object DirectDeviceCommand {
             "next reel", "next short", "నెక్స్ట్ రీల్", "నెక్స్ట్ షార్ట్" -> return Action("social_feed_control", "next")
             "like this reel", "like this short", "ఈ రీల్ లైక్ చేయి", "ఈ షార్ట్ లైక్ చేయి" -> return Action("social_feed_control", "like")
             "close current app", "close this app", "exit current app", "ఈ యాప్ క్లోజ్ చేయి", "యాప్ క్లోజ్ చెయ్", "యాప్ క్లోజ్ చేయి" -> return Action("navigate_device", "home")
+        }
+        // Foreground-only text editing and workflow controls use the existing executor.
+        val edit = Regex("""^replace text (.{1,200}?) with (.{1,200})$""", RegexOption.IGNORE_CASE).matchEntire(original)
+        if (edit != null) {
+            val from = edit.groupValues[1].trim()
+            val to = edit.groupValues[2].trim()
+            if (from.isBlank() || to.isBlank() || "->" in from || "->" in to ||
+                from.any { it.isISOControl() } || to.any { it.isISOControl() }) return null
+            return Action("edit_focused_text", "replace" to "$from->$to")
+        }
+        when (core) {
+            "pause workflow" -> return Action("workflow_control", "pause")
+            "resume workflow" -> return Action("workflow_control", "resume")
+            "workflow status" -> return Action("workflow_control", "status")
+            "take over workflow", "stop workflow" -> return Action("workflow_control", "takeover")
         }
         // Bounded media-session operations, no inferred track selection or private metadata.
         if (core in setOf("media queue status", "playback queue status", "మీడియా క్యూ స్టేటస్"))
@@ -774,7 +817,7 @@ internal object DirectDeviceCommand {
             "app standby bucket", "app standby status", "యాప్ స్టాండ్బై స్టేటస్" -> return Action("get_app_standby_status")
             "thermal throttling status", "thermal status", "థర్మల్ స్టేటస్" -> return Action("get_thermal_status")
             "network metering status", "metered network status", "మీటర్డ్ నెట్వర్క్ స్టేటస్" -> return Action("get_network_metering_status")
-            "jarvis notification readiness", "jarvis notification permission status", "జార్విస్ నోటిఫికేషన్ స్టేటస్" -> return Action("get_notification_readiness")
+            "jarvis notification readiness", "jarvis notification permission status", "notification readiness", "notification permission status", "జార్విస్ నోటిఫికేషన్ స్టేటస్" -> return Action("get_notification_readiness")
             "wifi status", "wi-fi status", "airplane mode status", "radio status",
             "mobile data status", "వైఫై స్టేటస్", "ఎయిర్‌ప్లేన్ మోడ్ స్టేటస్".replace("\u200C", "") ->
                 return Action("get_radio_status")
@@ -825,7 +868,6 @@ internal object DirectDeviceCommand {
         val timeout = Regex("""^(?:set )?screen timeout (?:to )?(15|30|60|120) seconds?$""").matchEntire(core)
             ?: Regex("""^స్క్రీన్ టైమౌట్ (15|30|60|120) సెకన్లు (?:పెట్టు|చేయి|చెయ్)$""").matchEntire(core)
         if (timeout != null) return Action("set_screen_timeout", timeout.groupValues[1].toInt())
-        parseExplicitSms(raw)?.let { return it }
         parseExplicitAlarm(core)?.let { return it }
         // Explicit notification replies bind both the recipient and the body to this utterance.
         val reply = Regex("""^(?:reply to notification from|reply to notification by|notification reply to) (.{1,80}?):\s*(.{1,300})$""",

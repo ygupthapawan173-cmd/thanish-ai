@@ -94,22 +94,22 @@ jobs:
         run: |
           bash ci/check-release-policy.sh
           bash ci/check-budget-dependency.sh
-      - name: Full Gradle JUnit diagnostic (not a release gate)
+      - name: Full Gradle JUnit release gate
         id: full_junit
-        continue-on-error: true
         timeout-minutes: 20
         run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
-      - name: Report full JUnit diagnostic outcome
+      - name: Report full JUnit gate outcome
+        if: ${{ !cancelled() && (steps.full_junit.outcome == 'success' || steps.full_junit.outcome == 'failure') }}
         env:
           JUNIT_OUTCOME: ${{ steps.full_junit.outcome }}
         shell: bash
         run: |
           set -euo pipefail
           if [[ "$JUNIT_OUTCOME" == success ]]; then
-            echo 'Full Gradle JUnit diagnostic: PASS' >> "$GITHUB_STEP_SUMMARY"
+            echo 'Full Gradle JUnit gate: PASS' >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "::warning::Full Gradle JUnit diagnostic outcome: $JUNIT_OUTCOME. Historical suite is not qualified; see diagnostic logs."
-            echo "Full Gradle JUnit diagnostic: $JUNIT_OUTCOME (NOT qualified; inspect logs)" >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::Full Gradle JUnit gate outcome: $JUNIT_OUTCOME. Release is blocked; inspect test logs."
+            echo "Full Gradle JUnit gate: $JUNIT_OUTCOME (NOT qualified; inspect logs)" >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Upload JUnit diagnostic reports
         if: ${{ !cancelled() && (steps.full_junit.outcome == 'success' || steps.full_junit.outcome == 'failure') }}

@@ -35,6 +35,10 @@ class JarvisEndToEndDeviceVerificationTest {
         assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("send sms to Ravi: hello"))
         assertNull(DirectDeviceCommand.parse("don't send sms to Ravi: hello"))
         assertNull(DirectDeviceCommand.parse("send sms to someone: hello"))
+        assertNull(DirectDeviceCommand.parse("send sms to Ravi: don\'t send"))
+        assertNull(DirectDeviceCommand.parse("do not send sms to Ravi saying hello"))
+        assertNull(DirectDeviceCommand.parse("Ravi కి sms పంపు వద్దు"))
+        assertNull(DirectDeviceCommand.lockedHardwareAction("send sms to Ravi: hello"))
         assertEquals("failed", AgentExecutionPolicy.resultStatus("send_sms", "Android SMS permission is not granted."))
     }
 
@@ -49,6 +53,8 @@ class JarvisEndToEndDeviceVerificationTest {
         assertNull(DirectDeviceCommand.parse("రమేష్ కి వాట్సాప్ మెసేజ్ పంపు చెయ్యకు"))
         assertNull(DirectDeviceCommand.parse("Ravi కి sms పంపు వద్దు"))
         assertNull(DirectDeviceCommand.parse("send whatsapp message to Ravi: don't send"))
+        assertNull(DirectDeviceCommand.parse("send whatsapp message to someone: hello"))
+        assertNull(DirectDeviceCommand.lockedHardwareAction("send whatsapp message to Ravi: hello"))
         assertFalse((requireNotNull(DirectDeviceCommand.parse("whatsapp message to Ravi: Hello")).argument as DirectDeviceCommand.Draft).explicitSend)
         assertEquals("pending_confirmation", AgentExecutionPolicy.resultStatus("whatsapp_draft",
             "WhatsApp draft requested; automatic sending requires enabled Accessibility. Check the chat and tap Send."))
@@ -158,10 +164,10 @@ class JarvisEndToEndDeviceVerificationTest {
             assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute(command))
             assertNull(DirectDeviceCommand.lockedHardwareAction(command))
         }
-        action("turn on bluetooth", "request_bluetooth_enable", null)
+        action("turn on bluetooth", "open_system_settings", "bluetooth")
         assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("turn on bluetooth"))
         assertNull(DirectDeviceCommand.lockedHardwareAction("turn on bluetooth"))
-        assertEquals("dispatched_unverified", AgentExecutionPolicy.resultStatus("request_bluetooth_enable", "Bluetooth enable consent requested; state not verified."))
+        assertEquals("dispatched_unverified", AgentExecutionPolicy.resultStatus("open_system_settings", "Requested bluetooth settings; no setting changed."))
         assertNull(DirectDeviceCommand.parsePlan("do not turn on bluetooth"))
         for (command in listOf("wifi status", "radio status", "airplane mode status", "mobile data status")) {
             action(command, "get_radio_status", null)

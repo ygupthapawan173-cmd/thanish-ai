@@ -192,6 +192,10 @@ class LocalCommandRouter(
                     }
                     put("action", mapped)
                 }
+                "edit_focused_text" -> (action.argument as Pair<*, *>).let {
+                    put("operation", it.first as String); put("argument", it.second as String)
+                }
+                "workflow_control" -> put("command", action.argument as String)
                 "press_key" -> put("key", action.argument as String)
                 "inspect_screen", "task_completed" -> Unit
                 else -> Unit

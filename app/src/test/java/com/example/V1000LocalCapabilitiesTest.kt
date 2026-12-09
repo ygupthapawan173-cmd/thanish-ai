@@ -76,17 +76,17 @@ class V1000LocalCapabilitiesTest {
         assertEquals(10, manifest.modules.size)
         assertEquals(JarvisCapabilityManifest.Status.IMPLEMENTED, manifest.modules.flatMap { it.capabilities }.single { it.name == "Offline QR/barcode decoding" }.status)
         assertFalse(manifest.modules.flatMap { it.capabilities }.any { it.name.contains("Sarvam", ignoreCase = true) })
-        assertEquals(listOf(12, 12, 11, 11, 10, 11, 13, 11, 14, 11), manifest.modules.map { it.capabilities.size })
+        assertEquals(listOf(12, 12, 11, 11, 10, 11, 11, 11, 6, 11), manifest.modules.map { it.capabilities.size })
         val all = manifest.modules.flatMap { it.capabilities }
-        assertEquals(116, all.size)
-        assertEquals(38, all.count { it.status == JarvisCapabilityManifest.Status.IMPLEMENTED })
-        assertEquals(68, all.count { it.status == JarvisCapabilityManifest.Status.CONDITIONAL })
-        assertEquals(JarvisCapabilityManifest.Status.CONDITIONAL,
-            all.single { it.name == "Public source index and read-only voice review" }.status)
-        listOf("Owner-authorized feature execution queue", "Bounded core-module repair", "Local daily Telugu reports").forEach { name ->
-            assertEquals(name, JarvisCapabilityManifest.Status.CONDITIONAL, all.single { it.name == name }.status)
+        assertEquals(106, all.size)
+        assertEquals(37, all.count { it.status == JarvisCapabilityManifest.Status.IMPLEMENTED })
+        assertEquals(60, all.count { it.status == JarvisCapabilityManifest.Status.CONDITIONAL })
+        for (retired in listOf("Public source index and read-only voice review", "Owner-authorized feature execution queue", "Bounded core-module repair")) {
+            assertFalse(retired, all.any { it.name == retired })
         }
-        assertEquals(10, all.count { it.status == JarvisCapabilityManifest.Status.PLANNED })
+        assertEquals(JarvisCapabilityManifest.Status.CONDITIONAL,
+            all.single { it.name == "Local daily Telugu reports" }.status)
+        assertEquals(9, all.count { it.status == JarvisCapabilityManifest.Status.PLANNED })
         listOf("what features do you have", "list your capabilities", "నీలో ఏమేమి ఫీచర్లు ఉన్నాయి",
             "నువ్వు ఏమేమి చేయగలవు", "Hey Jarvis, what can you do?", "Hey Friday, what can you do?", "ఫ్రైడే నీ ఫీచర్లు చెప్పు", "nee features cheppu").forEach {
             assertTrue(it, manifest.isRequest(it))
