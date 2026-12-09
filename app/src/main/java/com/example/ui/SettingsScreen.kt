@@ -574,7 +574,6 @@ private fun LlmGatewaySlotSection(uiState: PanduUiState, viewModel: PanduViewMod
 }
 
 @Composable
-@Composable
 private fun CodingNetworkSection() {
     var draft by remember { mutableStateOf("") }
     var revealed by remember { mutableStateOf(false) }
