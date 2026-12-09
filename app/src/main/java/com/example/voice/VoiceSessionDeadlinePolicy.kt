@@ -7,6 +7,22 @@ internal object VoiceSessionDeadlinePolicy {
     const val END_SILENCE_MS = 2_200L
     fun remaining(deadlineMs: Long, nowMs: Long): Long =
         if (nowMs < 0L || deadlineMs <= nowMs) 0L else deadlineMs - nowMs
+    val offlineCommands = listOf("torch on", "torch off", "volume up", "volume down", "battery level")
+
+    fun confirmOfflineCommand(json: org.json.JSONObject): String? {
+        val command = json.optString("text").trim().lowercase(java.util.Locale.ROOT)
+        if (command !in offlineCommands) return null
+        val words = json.optJSONArray("result") ?: return null
+        val expected = command.split(' ')
+        if (words.length() != expected.size) return null
+        for (i in expected.indices) {
+            val word = words.optJSONObject(i) ?: return null
+            val confidence = word.optDouble("conf", Double.NaN)
+            if (word.optString("word") != expected[i] || !confidence.isFinite() || confidence !in 0.85..1.0) return null
+        }
+        return command
+    }
+
     fun acceptFinal(callbackGeneration: Long, activeGeneration: Long, deadlineMs: Long, nowMs: Long): Boolean =
         callbackGeneration == activeGeneration && remaining(deadlineMs, nowMs) > 0L
 

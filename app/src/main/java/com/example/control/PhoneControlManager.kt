@@ -874,6 +874,7 @@ class PhoneControlManager(private val context: Context) {
             val token = app.packageName + ".SMS_SENT." + java.util.UUID.randomUUID().toString()
             val deliveryToken = "$token.DELIVERY"
             val results = Channel<Triple<Int, Int, Boolean>>(parts.size * 2)
+            val received = mutableSetOf<Pair<Int, Boolean>>()
             val receiver = object : android.content.BroadcastReceiver() {
                 override fun onReceive(context: Context?, intent: Intent?) {
                     val action = intent?.action ?: return
@@ -882,7 +883,7 @@ class PhoneControlManager(private val context: Context) {
                     val index = action.removePrefix("$prefix.").toIntOrNull() ?: return
                     if (index !in parts.indices || action != "$prefix.$index") return
                     if (!delivery) {
-                        results.trySend(Triple(index, resultCode, false))
+                        if (received.add(index to false)) results.trySend(Triple(index, resultCode, false))
                         return
                     }
                     // An accepted send is not a delivery receipt. Verify only a successful
@@ -891,7 +892,7 @@ class PhoneControlManager(private val context: Context) {
                     if (pdu.size !in 1..1024 || intent.getStringExtra("format") != "3gpp" ||
                         resultCode != android.app.Activity.RESULT_OK) return
                     val report = runCatching { android.telephony.SmsMessage.createFromPdu(pdu, "3gpp") }.getOrNull()
-                    if (report?.isStatusReportMessage == true && report.status == 0)
+                    if (report?.isStatusReportMessage == true && report.status == 0 && received.add(index to true))
                         results.trySend(Triple(index, android.app.Activity.RESULT_OK, true))
                 }
             }

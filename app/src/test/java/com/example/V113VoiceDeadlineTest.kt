@@ -101,6 +101,19 @@ class V113VoiceDeadlineTest {
         assertFalse(P.acceptFinal(7L, 7L, 0L, 1L))
     }
 
+    @Test fun offlineCommandRequiresExactHighConfidenceFinalWords() {
+        fun result(text: String, confidence: Double): org.json.JSONObject {
+            val words = org.json.JSONArray()
+            text.split(' ').forEach { words.put(org.json.JSONObject().put("word", it).put("conf", confidence)) }
+            return org.json.JSONObject().put("text", text).put("result", words)
+        }
+        assertEquals("torch on", P.confirmOfflineCommand(result("torch on", 0.95)))
+        assertNull(P.confirmOfflineCommand(result("torch on", 0.84)))
+        assertNull(P.confirmOfflineCommand(result("call Ravi", 0.99)))
+        assertNull(P.confirmOfflineCommand(result("torch on [unk]", 0.99)))
+        assertNull(P.confirmOfflineCommand(org.json.JSONObject().put("text", "torch off")))
+    }
+
     @Test fun retryConsumesOriginalMonotonicBudget() {
         assertEquals(15000L, P.remaining(20000L, 5000L))
         assertEquals(600L, P.remaining(20000L, 19400L))

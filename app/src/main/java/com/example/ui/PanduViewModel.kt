@@ -215,7 +215,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         owner = "foreground-main",
         geminiKeyProvider = { slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty() },
         cloudConsentProvider = { preferences.settings.value.cloudAudioConsentGranted && !preferences.settings.value.micPrivacyMuted },
-        lockContinuityAllowed = { foregroundLockContinuityActive() }
+        lockContinuityAllowed = { foregroundLockContinuityActive() },
+        localConsentProvider = { !preferences.settings.value.micPrivacyMuted }
     ) { spokenText ->
         val command = com.example.voice.HandsFreeWakePolicy.commandAfterWake(spokenText)
         val afterWake = wakeCommandPending
@@ -990,7 +991,11 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun startVoiceListening(afterWake: Boolean, allowNativeAudio: Boolean = true) {
         val s = preferences.settings.value
-        if (allowNativeAudio && s.useLiveSessionAudio && s.autoSpeak &&
+        val validated = runCatching {
+            val cm = appContext.getSystemService(ConnectivityManager::class.java)
+            cm?.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        }.getOrDefault(false)
+        if (validated && allowNativeAudio && s.useLiveSessionAudio && s.autoSpeak &&
             s.cloudAudioConsentGranted && !s.micPrivacyMuted &&
             AgentHudBus.isAppInForeground.value && effectiveGeminiKey().isNotBlank()) {
             wakeCommandPending = false

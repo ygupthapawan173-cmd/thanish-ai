@@ -343,6 +343,9 @@ class MainActivity : ComponentActivity() {
             withContext(Dispatchers.Main.immediate) {
                     val host = activeHost?.get() ?: return@withContext false
                 if (permission !in runtimePermissionAllowlist || !host.permissionHostReady()) return@withContext false
+                if (androidx.core.content.ContextCompat.checkSelfPermission(host, permission) ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED) return@withContext true
+                if (!host.hasWindowFocus()) return@withContext false
                 val result = kotlinx.coroutines.CompletableDeferred<Boolean>()
                 if (!host.launchRuntimePermission(permission, result)) return@withContext false
                 try {

@@ -234,7 +234,8 @@ class SecureSelfUpdater(
                 val a = assets?.optJSONObject(i) ?: return@mapNotNull null
                 val name = a.optString("name")
                 val url = a.optString("browser_download_url")
-                if (UpdateTransferPolicy.belongsTo(url, repoSlug.trim(), tag, name)) name to url else null
+                if (a.optString("state") == "uploaded" && a.optLong("size", -1L) > 0L &&
+                    UpdateTransferPolicy.belongsTo(url, repoSlug.trim(), tag, name)) name to url else null
             }
             val apks = valid.filter { it.first.endsWith(".apk", ignoreCase = true) }
             val apk = apks.singleOrNull() ?: throw IOException("Release must contain exactly one eligible APK; ambiguous or missing APK blocked")
