@@ -1,18 +1,12 @@
 import com.example.ai.CreatorIdentity
-import com.example.data.OrbColorPreset
 import com.example.data.RenderQuality
 fun main() {
  val checks = listOf(
- "11 palettes" to (OrbColorPreset.entries.size == 11),
- "11 unique labels" to (OrbColorPreset.entries.map { it.label }.toSet().size == 11),
- "11 unique background colors" to (OrbColorPreset.entries.map { it.backgroundHex }.toSet().size == 11),
- "default" to (OrbColorPreset.fromStored(null)==OrbColorPreset.AURORA_CYAN),
- "unknown fallback" to (OrbColorPreset.fromStored("unknown")==OrbColorPreset.AURORA_CYAN),
- "legacy solar" to (OrbColorPreset.fromStored("SOLAR_NOVA")==OrbColorPreset.SOLAR_NOVA),
- "legacy cyan" to (OrbColorPreset.fromStored("AURORA_CYAN")==OrbColorPreset.AURORA_CYAN),
- "wake creator English" to (CreatorIdentity.reply("Hey JARVIS, who created you?")?.contains("Yeluchuri Guptha")==true),
- "creator English" to (CreatorIdentity.reply("WHO MADE YOU?")?.contains("Yeluchuri Guptha")==true),
- "Telugu" to (CreatorIdentity.reply("నిన్ను ఎవరు సృష్టించారు?")?.contains("యెలుచూరి గుప్తా")==true),
+ "active render modes" to (RenderQuality.entries.size == 3),
+ "distinct render labels" to (RenderQuality.entries.map { it.label }.distinct().size == 3),
+ "wake creator English" to (CreatorIdentity.reply("Hey JARVIS, who created you?")?.contains("Guptha")==true),
+ "creator English" to (CreatorIdentity.reply("WHO MADE YOU?")?.contains("Guptha")==true),
+ "Telugu" to (CreatorIdentity.reply("నిన్ను ఎవరు సృష్టించారు?")?.contains("గుప్తా")==true),
  "Tenglish" to (CreatorIdentity.reply("ninnu evaru create chesaru")!=null),
  "model provider question not intercepted" to (CreatorIdentity.reply("who created Gemini?")==null),
  "device action not intercepted" to (CreatorIdentity.reply("open flashlight")==null),

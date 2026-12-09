@@ -6,4 +6,4 @@ Physical-device testing is separate. Use a ten-minute stability check on the act
 
 Cloud audio requires user permission and consent. Do not inject API keys into an APK or disable quota and lock-screen protections. No physical-device test is implied by CI success.
 
-The full Gradle JUnit suite is not yet a release gate; tests referencing retired features need reconciliation. Focused CI checks do not exercise Android microphone hardware, cloud recognition or lock-screen behavior.
+The full Gradle JUnit suite now runs as a non-gating diagnostic. Check its explicit outcome and test reports before claiming full software qualification. Any diagnostic failure remains unresolved. Focused CI checks do not exercise Android microphone hardware, cloud recognition or lock-screen behavior.

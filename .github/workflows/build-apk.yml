@@ -94,6 +94,32 @@ jobs:
         run: |
           bash ci/check-release-policy.sh
           bash ci/check-budget-dependency.sh
+      - name: Full Gradle JUnit diagnostic (not a release gate)
+        id: full_junit
+        continue-on-error: true
+        timeout-minutes: 20
+        run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
+      - name: Report full JUnit diagnostic outcome
+        env:
+          JUNIT_OUTCOME: ${{ steps.full_junit.outcome }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$JUNIT_OUTCOME" == success ]]; then
+            echo 'Full Gradle JUnit diagnostic: PASS' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::Full Gradle JUnit diagnostic outcome: $JUNIT_OUTCOME. Historical suite is not qualified; see diagnostic logs."
+            echo "Full Gradle JUnit diagnostic: $JUNIT_OUTCOME (NOT qualified; inspect logs)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload JUnit diagnostic reports
+        if: ${{ !cancelled() && (steps.full_junit.outcome == 'success' || steps.full_junit.outcome == 'failure') }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: JARVIS-JUNIT-DIAGNOSTIC
+          path: |
+            app/build/test-results/testDebugUnitTest/
+            app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
       - name: Build APK
         shell: bash
         env:
