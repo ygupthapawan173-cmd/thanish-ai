@@ -52,6 +52,13 @@ bluetooth_device_control_lines = {
         'context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED)',
         '!ensureRuntimePermission(android.Manifest.permission.BLUETOOTH_CONNECT))',
         '!ensureRuntimePermission(android.Manifest.permission.BLUETOOTH_CONNECT))',
+        'ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED)',
+        'ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED)',
+        'ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED)',
+    ],
+    'java/com/example/ui/components/MicPermissionSetup.kt': [
+        'if (Build.VERSION.SDK_INT >= 31) add(Manifest.permission.BLUETOOTH_CONNECT)',
+        'Manifest.permission.BLUETOOTH_CONNECT to "Nearby devices · Bluetooth",',
     ],
 }
 
