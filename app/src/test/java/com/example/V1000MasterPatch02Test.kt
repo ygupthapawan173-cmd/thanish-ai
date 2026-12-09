@@ -172,6 +172,9 @@ class V1000MasterPatch02Test {
             assertTrue(compiler.stateFlow.value.lastCheckpointJson.contains("\"completed\":1"))
             compiler.recordRoutineStep(2, false)
             assertEquals(1, compiler.currentState().completedSteps)
+            assertEquals(mapOf(1 to true, 2 to false), compiler.currentState().stepOutcomes)
+            compiler.recordRoutineStep(3, true)
+            assertEquals(mapOf(1 to true, 2 to false), compiler.currentState().stepOutcomes)
             compiler.triggerHumanTakeover("test")
             assertTrue(compiler.routineTakenOver())
         } finally {

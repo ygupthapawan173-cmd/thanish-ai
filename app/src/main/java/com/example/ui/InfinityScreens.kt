@@ -479,7 +479,7 @@ private fun CommandCenterBentoCard(
                 Text("Verified workflow steps: $completed / $total", color = OmegaColors.MutedSlate, fontSize = 11.sp)
                 androidx.compose.material3.LinearProgressIndicator(progress = { completed.toFloat() / total },
                     modifier = Modifier.fillMaxWidth(), color = OmegaColors.NeonCyan)
-                SerialWorkflowGraph(total = total, completed = completed)
+                SerialWorkflowGraph(total = total, outcomes = commandState.stepOutcomes)
                 commandState.auditTrail.takeLast(3).forEach { entry ->
                     Text(entry, color = OmegaColors.MutedSlate, fontSize = 10.sp)
                 }
@@ -617,22 +617,28 @@ private fun CommandCenterBentoCard(
 
 /** Current compiler and saved-routine executors run a linear DAG, one step after another. */
 @Composable
-private fun SerialWorkflowGraph(total: Int, completed: Int) {
+private fun SerialWorkflowGraph(total: Int, outcomes: Map<Int, Boolean>) {
     val count = total.coerceIn(1, 20)
-    Text("Sequential dependency graph", color = OmegaColors.MutedSlate, fontSize = 10.sp)
+    Text("Sequential dependency graph · green verified · amber unverified · dark no receipt",
+        color = OmegaColors.MutedSlate, fontSize = 10.sp)
     androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(48.dp)) {
         val spacing = size.width / (count + 1)
         val y = size.height / 2f
         val radius = minOf(5.dp.toPx(), spacing * 0.28f)
         for (index in 0 until count) {
             val x = spacing * (index + 1)
-            val verified = index < completed
+            val outcome = outcomes[index + 1]
+            val color = when (outcome) {
+                true -> OmegaColors.EmeraldLive
+                false -> androidx.compose.ui.graphics.Color(0xFFFFAB00)
+                null -> OmegaColors.DeepNavy
+            }
             if (index > 0) drawLine(
-                if (verified) OmegaColors.EmeraldLive else OmegaColors.MutedSlate.copy(alpha = 0.35f),
+                if (outcome == true && outcomes[index] == true) OmegaColors.EmeraldLive else OmegaColors.MutedSlate.copy(alpha = 0.35f),
                 androidx.compose.ui.geometry.Offset(x - spacing, y), androidx.compose.ui.geometry.Offset(x, y),
                 strokeWidth = 2.dp.toPx()
             )
-            drawCircle(if (verified) OmegaColors.EmeraldLive else OmegaColors.DeepNavy, radius,
+            drawCircle(color, radius,
                 androidx.compose.ui.geometry.Offset(x, y))
             drawCircle(OmegaColors.NeonCyan, radius, androidx.compose.ui.geometry.Offset(x, y),
                 style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))

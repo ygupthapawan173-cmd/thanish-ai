@@ -16,6 +16,16 @@ class JarvisEndToEndDeviceVerificationTest {
             "SMS error: Android reported a failed part; delivery unknown. No automatic retry."))
     }
 
+    @Test fun smsDeliveryRequiresEveryPartAndDoesNotClaimReadStatus() {
+        val policy = AgentExecutionPolicy
+        val delivered = policy.smsReceiptMessage(2, 2, false, 2)
+        assertEquals("verified", policy.resultStatus("send_sms", delivered))
+        assertTrue(delivered.contains("read status unknown"))
+        assertEquals("dispatched_unverified", policy.resultStatus("send_sms", policy.smsReceiptMessage(2, 2, false, 1)))
+        assertEquals("dispatched_unverified", policy.resultStatus("send_sms", policy.smsReceiptMessage(2, 1, false, 2)))
+        assertEquals("failed", policy.resultStatus("send_sms", policy.smsReceiptMessage(2, 2, true, 2)))
+    }
+
     @Test fun explicitSmsVoiceGrammarKeepsMessageBodyAndPriority() {
         val sms = requireNotNull(DirectDeviceCommand.parse("Ravi కి sms పంపు రేపు రావద్దు"))
         assertEquals("send_sms", sms.tool)

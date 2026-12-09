@@ -192,11 +192,23 @@ object AgentExecutionPolicy {
             }
             "set_timer", "set_alarm" -> if (m.startsWith("timer requested for ") || m.startsWith("alarm requested for "))
                 "dispatched_unverified" else "pending_confirmation"
-            "send_sms" -> if (m.startsWith("sms send requested;") || m.startsWith("sms sent confirmed by android;")) "dispatched_unverified" else "unverified"
+            "send_sms" -> when {
+                m == "sms delivery verified by carrier for every part; recipient read status unknown." -> "verified"
+                m.startsWith("sms send requested;") || m.startsWith("sms sent confirmed by android;") -> "dispatched_unverified"
+                else -> "unverified"
+            }
             "create_calendar_event" -> "pending_confirmation"
             else -> "dispatched_unverified"
         }
     }
+    internal fun smsReceiptMessage(parts: Int, sent: Int, failed: Boolean, delivered: Int): String = when {
+        failed -> "SMS error: Android reported a failed part; delivery unknown. No automatic retry."
+        parts in 1..6 && sent == parts && delivered == parts ->
+            "SMS delivery verified by carrier for every part; recipient read status unknown."
+        parts in 1..6 && sent == parts -> "SMS sent confirmed by Android; recipient delivery not verified."
+        else -> "SMS send requested; delivery not verified."
+    }
+
     fun isScreenMutation(tool: String): Boolean = tool in setOf(
         "open_app", "tap_ui_text", "tap_screen_coordinates", "type_screen_text",
         "scroll_screen", "navigate_device", "open_system_settings", "execute_approved_chain",

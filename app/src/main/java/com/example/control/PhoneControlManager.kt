@@ -872,16 +872,34 @@ class PhoneControlManager(private val context: Context) {
             if (parts.isEmpty() || parts.size > 6) return "Invalid SMS length."
             val app = context.applicationContext
             val token = app.packageName + ".SMS_SENT." + java.util.UUID.randomUUID().toString()
-            val results = Channel<Pair<Int, Int>>(Channel.UNLIMITED)
+            val deliveryToken = "$token.DELIVERY"
+            val results = Channel<Triple<Int, Int, Boolean>>(parts.size * 2)
             val receiver = object : android.content.BroadcastReceiver() {
                 override fun onReceive(context: Context?, intent: Intent?) {
-                    val index = intent?.action?.removePrefix("$token.")?.toIntOrNull() ?: return
-                    if (index in parts.indices && intent.action == "$token.$index")
-                        results.trySend(index to resultCode)
+                    val action = intent?.action ?: return
+                    val delivery = action.startsWith("$deliveryToken.")
+                    val prefix = if (delivery) deliveryToken else token
+                    val index = action.removePrefix("$prefix.").toIntOrNull() ?: return
+                    if (index !in parts.indices || action != "$prefix.$index") return
+                    if (!delivery) {
+                        results.trySend(Triple(index, resultCode, false))
+                        return
+                    }
+                    // An accepted send is not a delivery receipt. Verify only a successful
+                    // 3GPP status report; unsupported or absent reports remain unknown.
+                    val pdu = intent.getByteArrayExtra("pdu") ?: return
+                    if (pdu.size !in 1..1024 || intent.getStringExtra("format") != "3gpp" ||
+                        resultCode != android.app.Activity.RESULT_OK) return
+                    val report = runCatching { android.telephony.SmsMessage.createFromPdu(pdu, "3gpp") }.getOrNull()
+                    if (report?.isStatusReportMessage == true && report.status == 0)
+                        results.trySend(Triple(index, android.app.Activity.RESULT_OK, true))
                 }
             }
-            val filter = android.content.IntentFilter().apply { parts.indices.forEach { addAction("$token.$it") } }
+            val filter = android.content.IntentFilter().apply {
+                parts.indices.forEach { addAction("$token.$it"); addAction("$deliveryToken.$it") }
+            }
             val sent = ArrayList<android.app.PendingIntent>(parts.size)
+            val deliveries = ArrayList<android.app.PendingIntent>(parts.size)
             var registered = false
             try {
                 ContextCompat.registerReceiver(app, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -890,31 +908,39 @@ class PhoneControlManager(private val context: Context) {
                     sent.add(android.app.PendingIntent.getBroadcast(app, index,
                         Intent("$token.$index").setPackage(app.packageName),
                         android.app.PendingIntent.FLAG_ONE_SHOT or android.app.PendingIntent.FLAG_IMMUTABLE))
+                    // The carrier needs to attach its status-report PDU. Scope the mutable
+                    // one-shot intent to our own package and unique private broadcast action.
+                    val deliveryFlags = android.app.PendingIntent.FLAG_ONE_SHOT or
+                        (if (android.os.Build.VERSION.SDK_INT >= 31) android.app.PendingIntent.FLAG_MUTABLE else 0)
+                    deliveries.add(android.app.PendingIntent.getBroadcast(app, index,
+                        Intent("$deliveryToken.$index").setPackage(app.packageName), deliveryFlags))
                 }
                 kotlin.coroutines.coroutineContext.ensureActive()
                 if (!authorized() || runCatching { context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked != false }.getOrDefault(true))
                     return "Device action authorization expired; SMS not dispatched."
                 if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED)
                     return "SMS permission not granted."
-                if (parts.size == 1) manager.sendTextMessage(number, null, message, sent.single(), null)
-                else manager.sendMultipartTextMessage(number, null, parts, sent, null)
+                if (parts.size == 1) manager.sendTextMessage(number, null, message, sent.single(), deliveries.single())
+                else manager.sendMultipartTextMessage(number, null, parts, sent, deliveries)
                 val observed = mutableMapOf<Int, Int>()
-                val allSent = withTimeoutOrNull(4_000L) {
-                    while (observed.size < parts.size) {
-                        val (index, code) = results.receive()
-                        observed[index] = code
+                val delivered = mutableSetOf<Int>()
+                // No extra wait beyond the existing four-second command deadline.
+                withTimeoutOrNull(4_000L) {
+                    while (observed.size < parts.size || delivered.size < parts.size) {
+                        val (index, code, isDelivery) = results.receive()
+                        if (isDelivery) delivered.add(index) else {
+                            observed[index] = code
+                            if (code != android.app.Activity.RESULT_OK) break
+                        }
                     }
-                    observed.values.all { it == android.app.Activity.RESULT_OK }
                 }
-                when {
-                    allSent == true -> "SMS sent confirmed by Android; recipient delivery not verified."
-                    observed.values.any { it != android.app.Activity.RESULT_OK } ->
-                        "SMS error: Android reported a failed part; delivery unknown. No automatic retry."
-                    else -> "SMS send requested; delivery not verified."
-                }
+                com.example.ai.AgentExecutionPolicy.smsReceiptMessage(
+                    parts.size, observed.size,
+                    observed.values.any { it != android.app.Activity.RESULT_OK }, delivered.size)
+
             } finally {
                 if (registered) runCatching { app.unregisterReceiver(receiver) }
-                sent.forEach { runCatching { it.cancel() } }
+                (sent + deliveries).forEach { runCatching { it.cancel() } }
                 results.close()
             }
         } catch (e: CancellationException) { throw e }

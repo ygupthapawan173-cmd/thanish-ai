@@ -49,7 +49,8 @@ internal object AutomationWorkflowCompiler {
         val completedSteps: Int = 0,
         val totalSteps: Int = 0,
         val lastCheckpointJson: String = "",
-        val auditTrail: List<String> = emptyList()
+        val auditTrail: List<String> = emptyList(),
+        val stepOutcomes: Map<Int, Boolean> = emptyMap()
     )
 
     /**
@@ -197,12 +198,14 @@ internal object AutomationWorkflowCompiler {
 
     fun recordRoutineStep(completed: Int, verified: Boolean) {
         state.update { current ->
+            if (completed !in 1..current.totalSteps) return@update current
+            val outcomes = current.stepOutcomes + (completed to verified)
             val detail = "Step $completed: ${if (verified) "verified" else "unverified"}"
-            val verifiedSteps = if (verified) completed.coerceIn(0, current.totalSteps) else current.completedSteps
+            val verifiedSteps = outcomes.values.count { it }
             val checkpoint = JSONObject().put("skill", current.activeSkill)
                 .put("completed", verifiedSteps).put("total", current.totalSteps).toString()
             current.copy(completedSteps = verifiedSteps, lastCheckpointJson = checkpoint,
-                auditTrail = (current.auditTrail + detail).takeLast(32))
+                auditTrail = (current.auditTrail + detail).takeLast(32), stepOutcomes = outcomes)
         }
     }
 
@@ -380,6 +383,7 @@ internal object AutomationWorkflowCompiler {
                 completedSteps = completed,
                 totalSteps = workflow.nodes.size,
                 lastCheckpointJson = payload,
+                stepOutcomes = if (current.activeSkill == workflow.skillName) current.stepOutcomes else emptyMap(),
                 auditTrail = (current.auditTrail + "${workflow.skillName}[$completed/${workflow.nodes.size}]: $stepDetail").takeLast(32)
             )
         }
