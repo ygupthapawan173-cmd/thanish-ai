@@ -4,107 +4,6 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class V1000LocalCapabilitiesTest {
-    @Test fun managedDeviceRoutesRequireExplicitCommands() {
-        val cases = mapOf("managed wifi on" to "wifi_on", "managed wifi off" to "wifi_off",
-            "managed bluetooth on" to "bluetooth_on", "managed bluetooth off" to "bluetooth_off",
-            "managed private dns automatic" to "dns_auto", "managed suspend app org.example.demo" to "suspend:org.example.demo",
-            "managed resume app org.example.demo" to "resume:org.example.demo")
-        for ((phrase, operation) in cases) {
-            val action = requireNotNull(DirectDeviceCommand.parsePlan(phrase)).single()
-            assertEquals("managed_device_action", action.tool)
-            assertEquals(operation, action.argument)
-            assertEquals(operation, com.example.ai.LocalCommandRouter.arguments(action).optString("operation"))
-            assertTrue(phrase, SmartAiTaskRouter.requiresPriorityLocalRoute(phrase))
-            assertNull(DirectDeviceCommand.lockedHardwareAction(phrase))
-        }
-        assertNull(DirectDeviceCommand.parsePlan("do not managed wifi on"))
-        assertNull(DirectDeviceCommand.parsePlan("do not managed suspend app org.example.demo"))
-        assertNull(DirectDeviceCommand.parsePlan("managed resume app org.example.demo then delete files"))
-        assertNull(DirectDeviceCommand.parsePlan("example managed suspend app org.example.demo"))
-        assertEquals("unverified", AgentExecutionPolicy.resultStatus("managed_device_action", "Device Owner provisioning required; no change made."))
-    }
-    @Test fun authorizedBackendDiagnosticsAreExplicitAndNotLockScreenCommands() {
-        for ((phrase, kind) in mapOf("bluetooth status" to "bluetooth", "vpn status" to "network",
-            "private dns status" to "network", "appops diagnostics" to "appops", "jarvis data usage" to "traffic")) {
-            val action = requireNotNull(DirectDeviceCommand.parsePlan(phrase)).single()
-            assertEquals("get_backend_status", action.tool)
-            assertEquals(kind, action.argument)
-            assertTrue(phrase, SmartAiTaskRouter.requiresPriorityLocalRoute(phrase))
-            assertEquals(action, DirectDeviceCommand.parsePlan("Hey JARVIS, $phrase")?.single())
-            assertNull(DirectDeviceCommand.parsePlan("do not $phrase"))
-            assertNull(DirectDeviceCommand.lockedHardwareAction(phrase))
-        }
-        assertEquals("request_bluetooth_enable", DirectDeviceCommand.parsePlan("turn on bluetooth")?.single()?.tool)
-        assertNull(DirectDeviceCommand.parsePlan("do not enable bluetooth"))
-        assertNull(DirectDeviceCommand.lockedHardwareAction("turn on bluetooth"))
-        assertEquals("unverified", AgentExecutionPolicy.resultStatus("set_dnd_mode", "JARVIS DND rule requested; global DND state not verified."))
-    }
-    @Test fun patch01SystemAudioLockAndDiagnosticsRoutesAreBounded() {
-        val ringer = requireNotNull(DirectDeviceCommand.parsePlan("set ringer vibrate")).single()
-        assertEquals("set_ringer_mode", ringer.tool)
-        assertEquals("vibrate", ringer.argument)
-        assertEquals("verified", AgentExecutionPolicy.resultStatus("set_ringer_mode", "Ringer mode set to vibrate; verified."))
-
-        val dndShort = requireNotNull(DirectDeviceCommand.parsePlan("enable dnd")).single()
-        assertEquals("set_dnd_mode", dndShort.tool)
-        assertEquals(true, dndShort.argument)
-        val dndFullOn = requireNotNull(DirectDeviceCommand.parsePlan("enable do not disturb")).single()
-        assertEquals("set_dnd_mode", dndFullOn.tool)
-        assertEquals(true, dndFullOn.argument)
-        val dndFullOff = requireNotNull(DirectDeviceCommand.parsePlan("disable do not disturb")).single()
-        assertEquals("set_dnd_mode", dndFullOff.tool)
-        assertEquals(false, dndFullOff.argument)
-        assertNull(DirectDeviceCommand.parsePlan("do not enable dnd"))
-        assertEquals("verified", AgentExecutionPolicy.resultStatus("set_dnd_mode", "Do Not Disturb enabled; verified."))
-
-        val speaker = requireNotNull(DirectDeviceCommand.parsePlan("speakerphone on")).single()
-        assertEquals("set_call_audio_route", speaker.tool)
-        assertEquals("speaker", speaker.argument)
-
-        val queue = requireNotNull(DirectDeviceCommand.parsePlan("play queue item 2")).single()
-        assertEquals("skip_media_queue", queue.tool)
-        assertEquals(1, queue.argument)
-
-        val latency = requireNotNull(DirectDeviceCommand.parsePlan("measure network latency")).single()
-        assertEquals("measure_network_latency", latency.tool)
-        assertEquals("verified", AgentExecutionPolicy.resultStatus("measure_network_latency", "Network latency observed: DNS=12ms (2 records), HTTPS HEAD=48ms (HTTP 204)."))
-
-        val lock = requireNotNull(DirectDeviceCommand.parsePlan("lock screen")).single()
-        assertEquals("navigate_device", lock.tool)
-        assertEquals("lock_screen", lock.argument)
-
-        val pinch = requireNotNull(DirectDeviceCommand.parsePlan("zoom in")).single()
-        assertEquals("pinch_zoom_screen", pinch.tool)
-        assertEquals(true, pinch.argument)
-
-        val longPress = requireNotNull(DirectDeviceCommand.parsePlan("long press 500 500")).single()
-        assertEquals("long_press_screen", longPress.tool)
-        assertEquals(500 to 500, longPress.argument)
-
-        val intents = requireNotNull(DirectDeviceCommand.parsePlan("installed app intents of Chrome")).single()
-        assertEquals("inspect_app_intents", intents.tool)
-
-        val rollback = requireNotNull(DirectDeviceCommand.parsePlan("rollback last setting")).single()
-        assertEquals("rollback_last_setting", rollback.tool)
-
-        assertNull(DirectDeviceCommand.lockedHardwareAction("lock screen"))
-        assertNull(DirectDeviceCommand.lockedHardwareAction("enable dnd"))
-        assertNull(DirectDeviceCommand.lockedHardwareAction("enable do not disturb"))
-
-        val gateway = com.example.control.SystemBackendGateway
-        assertEquals(
-            com.example.control.SystemBackendGateway.ExecutionBackend.NATIVE_DIRECT,
-            gateway.resolveBackend("display_setting", canWriteSettings = true, accessibilityConnected = false, notificationPolicyGranted = false).primary
-        )
-        assertEquals(
-            com.example.control.SystemBackendGateway.ExecutionBackend.SYSTEM_SETTINGS_HANDOFF,
-            gateway.resolveBackend("display_setting", canWriteSettings = false, accessibilityConnected = false, notificationPolicyGranted = false).primary
-        )
-        gateway.recordPreviousSetting("media_volume", 7, 1000L)
-        assertEquals(7, gateway.consumeLastReversibleSetting()?.previousIntValue)
-        assertNull(gateway.consumeLastReversibleSetting())
-    }
-
     @Test fun sensorSamplesAndUsbUseExplicitRoutes() {
         val cases = mapOf("accelerometer reading" to "accelerometer", "gyroscope reading" to "gyroscope",
             "proximity sensor reading" to "proximity", "ambient light reading" to "light")
@@ -177,17 +76,17 @@ class V1000LocalCapabilitiesTest {
         assertEquals(10, manifest.modules.size)
         assertEquals(JarvisCapabilityManifest.Status.IMPLEMENTED, manifest.modules.flatMap { it.capabilities }.single { it.name == "Offline QR/barcode decoding" }.status)
         assertFalse(manifest.modules.flatMap { it.capabilities }.any { it.name.contains("Sarvam", ignoreCase = true) })
-        assertEquals(listOf(12, 12, 11, 11, 10, 11, 11, 11, 6, 11), manifest.modules.map { it.capabilities.size })
+        assertEquals(listOf(12, 12, 11, 11, 10, 11, 13, 11, 14, 11), manifest.modules.map { it.capabilities.size })
         val all = manifest.modules.flatMap { it.capabilities }
-        assertEquals(106, all.size)
-        assertEquals(37, all.count { it.status == JarvisCapabilityManifest.Status.IMPLEMENTED })
-        assertEquals(60, all.count { it.status == JarvisCapabilityManifest.Status.CONDITIONAL })
-        assertTrue(all.none { it.name in setOf("Public source index and read-only voice review",
-            "Owner-authorized feature execution queue", "Bounded core-module repair", "Evolution progress sync", "Evolution timeline") })
-        listOf("Signed update check", "Verified install", "Local daily Telugu reports").forEach { name ->
+        assertEquals(116, all.size)
+        assertEquals(38, all.count { it.status == JarvisCapabilityManifest.Status.IMPLEMENTED })
+        assertEquals(68, all.count { it.status == JarvisCapabilityManifest.Status.CONDITIONAL })
+        assertEquals(JarvisCapabilityManifest.Status.CONDITIONAL,
+            all.single { it.name == "Public source index and read-only voice review" }.status)
+        listOf("Owner-authorized feature execution queue", "Bounded core-module repair", "Local daily Telugu reports").forEach { name ->
             assertEquals(name, JarvisCapabilityManifest.Status.CONDITIONAL, all.single { it.name == name }.status)
         }
-        assertEquals(9, all.count { it.status == JarvisCapabilityManifest.Status.PLANNED })
+        assertEquals(10, all.count { it.status == JarvisCapabilityManifest.Status.PLANNED })
         listOf("what features do you have", "list your capabilities", "నీలో ఏమేమి ఫీచర్లు ఉన్నాయి",
             "నువ్వు ఏమేమి చేయగలవు", "Hey Jarvis, what can you do?", "Hey Friday, what can you do?", "ఫ్రైడే నీ ఫీచర్లు చెప్పు", "nee features cheppu").forEach {
             assertTrue(it, manifest.isRequest(it))

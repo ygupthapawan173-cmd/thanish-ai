@@ -129,26 +129,7 @@ class LocalCommandRouter(
                 "toggle_flashlight", "set_auto_rotation", "set_adaptive_brightness" -> put("enabled", action.argument as Boolean)
                 "get_display_status", "get_radio_status", "get_oem_restriction_status",
                 "get_doze_status", "get_app_standby_status", "get_thermal_status", "get_network_metering_status",
-                "get_notification_readiness", "get_usb_host_status", "screen_wake_on",
-                "measure_network_latency", "inspect_multi_window", "rollback_last_setting", "request_bluetooth_enable" -> Unit
-                "managed_device_action" -> put("operation", action.argument as String)
-                "get_backend_status" -> put("kind", action.argument as String)
-                "set_dnd_mode", "pinch_zoom_screen" -> put("enabled", action.argument as Boolean)
-                "set_ringer_mode" -> put("mode", action.argument as String)
-                "set_call_audio_route" -> put("route", action.argument as String)
-                "skip_media_queue" -> put("index", action.argument as Int)
-                "long_press_screen" -> (action.argument as? Pair<*, *>)?.let {
-                    put("x_norm", it.first as Int); put("y_norm", it.second as Int)
-                }
-                "edit_focused_text" -> (action.argument as? Pair<*, *>)?.let {
-                    put("operation", it.first as String); put("argument", it.second as String)
-                }
-                "workflow_control" -> put("command", action.argument as String)
-                "social_feed_control" -> put("action", action.argument as String)
-                "inspect_app_intents" -> put("app_name", action.argument as String)
-                "verify_app_integrity" -> (action.argument as? Pair<*, *>)?.let {
-                    put("app_name", it.first as String); put("sha256", it.second as String)
-                }
+                "get_notification_readiness", "get_usb_host_status" -> Unit
                 "get_sensor_sample" -> put("kind", action.argument as String)
                 "set_screen_timeout", "seek_media" -> put("seconds", action.argument as Int)
                 "vibrate_once" -> put("milliseconds", action.argument as Int)
@@ -219,25 +200,6 @@ class LocalCommandRouter(
     }
 
     /** Shared foreground explicit direct command path; no model output executes here. */
-    /** Single claim path for foreground text, confirmed voice and local follow-ups. */
-    internal suspend fun executeUnified(rawPrompt: String, allowed: () -> Boolean): LocalRouteResult? {
-        // Preserve the existing contact selection lifecycle, including cancellation.
-        if (handlesFollowUp(rawPrompt)) return executeExplicit(rawPrompt, allowed)
-        var localResult: LocalRouteResult? = null
-        return when (val result = com.example.control.DeviceControlEngine.tryExecute(rawPrompt, allowed) { command, permitted ->
-            executeExplicit(command, permitted)?.also { localResult = it }?.let { hit ->
-                com.example.control.DeviceControlEngine.ControlResult.Handled(
-                    hit.replyText, hit.executedTool.ifBlank { "device_control" }, hit.verified && hit.status == "verified",
-                    status = hit.status
-                )
-            }
-        }) {
-            is com.example.control.DeviceControlEngine.ControlResult.Handled ->
-                localResult ?: LocalRouteResult(result.reply, result.tool, verified = result.verified, status = result.status)
-            com.example.control.DeviceControlEngine.ControlResult.PassThrough -> executeExplicit(rawPrompt, allowed)
-        }
-    }
-
     suspend fun executeExplicit(rawPrompt: String, allowed: () -> Boolean = { true }): LocalRouteResult? {
         val contact = pendingContact.getAndSet(null)
         if (contact != null && android.os.SystemClock.elapsedRealtime() < contact.expiresAt && allowed()) {
@@ -263,27 +225,16 @@ class LocalCommandRouter(
         val sequence = plan.size > 1
         val generation = AgentHudBus.currentAbortGeneration()
         val evidence = mutableListOf<StepReceipt>()
-        if (sequence) executor.workflowPreconditionFailure()?.let {
-            return LocalRouteResult(it, "device_control", status = "blocked")
-        }
         if (sequence && !sequenceLease.tryLock())
             return LocalRouteResult("Another multi-step workflow is active; repeat after it finishes.", "device_control", status = "blocked")
-        val workflow = AutomationWorkflowCompiler
-        if (sequence && !workflow.beginRoutine("Manual command sequence", plan.size)) {
-            sequenceLease.unlock()
-            return LocalRouteResult("Another workflow is active.", "device_control", status = "blocked")
-        }
-        if (sequence) workflow.persistProgress(executor.webSearchContext)
         val stepAllowed: () -> Boolean = {
-            allowed() && (!sequence || (!workflow.routineTakenOver() &&
-                sequenceAuthorized(generation, AgentHudBus.currentAbortGeneration(), true)))
+            allowed() && (!sequence || sequenceAuthorized(generation, AgentHudBus.currentAbortGeneration(), true))
         }
         try {
-        for ((index, action) in plan.withIndex()) {
+        for (action in plan) {
             coroutineContext.ensureActive()
-            while (sequence && workflow.routinePaused() && stepAllowed()) kotlinx.coroutines.delay(150L)
             if (!stepAllowed()) {
-                status = if (sequence && (workflow.routineTakenOver() || generation != AgentHudBus.currentAbortGeneration())) "cancelled" else "blocked"
+                status = if (sequence && generation != AgentHudBus.currentAbortGeneration()) "cancelled" else "blocked"
                 messages.add(if (status == "cancelled") "Remaining actions cancelled by owner; completed actions were not undone."
                     else "Device action no longer authorized.")
                 break
@@ -321,25 +272,13 @@ class LocalCommandRouter(
                     return choicePrompt(choice)
                 }
             }
-            if (sequence) {
-                val failure = executor.workflowPreconditionFailure()
-                if (failure != null) {
-                    status = "blocked"
-                    messages.add(failure)
-                    break
-                }
-            }
             val args = arguments(action)
             val out = executor.executeExplicitTool(action.tool, args, stepAllowed)
             status = out.responseJson.optString("status", "unverified")
             executed.add(action.tool)
             val reply = out.responseJson.optString("result")
             val verified = out.responseJson.optBoolean("verified")
-            if (sequence) {
-                evidence.add(StepReceipt(action.tool, status, verified))
-                workflow.recordRoutineStep(index + 1, verified)
-                workflow.persistProgress(executor.webSearchContext)
-            }
+            if (sequence) evidence.add(StepReceipt(action.tool, status, verified))
             val telugu = com.example.voice.VoiceSpeechPolicy.recognizedLocale(rawPrompt) == "te-IN"
             messages.add(if (verified && telugu && action.tool == "toggle_flashlight") {
                 if (action.argument == true) "Boss, టార్చ్ ఆన్ అయింది." else "Boss, టార్చ్ ఆఫ్ అయింది."
@@ -355,10 +294,6 @@ class LocalCommandRouter(
                 break
             }
             verifiedCount++
-            if (sequence && index < plan.lastIndex) {
-                val pacing = executor.workflowStepDelayMs()
-                if (pacing > 0L) kotlinx.coroutines.delay(pacing)
-            }
         }
         } catch (e: CancellationException) {
             status = "cancelled"
@@ -371,10 +306,7 @@ class LocalCommandRouter(
                 try {
                     recordWorkflowReceipt(WorkflowReceipt(plan.size, evidence.toList(),
                         if (verifiedCount == plan.size) "verified" else status))
-                } finally {
-                    try { workflow.finishRoutine(verifiedCount == plan.size, executor.webSearchContext) }
-                    finally { sequenceLease.unlock() }
-                }
+                } finally { sequenceLease.unlock() }
             }
         }
         return LocalRouteResult(messages.joinToString(" "), executed.firstOrNull().orEmpty(), executed.toList(), verifiedCount == plan.size, if (verifiedCount == plan.size) "verified" else status)

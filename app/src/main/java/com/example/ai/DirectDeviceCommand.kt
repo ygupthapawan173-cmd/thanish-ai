@@ -212,15 +212,12 @@ internal object DirectDeviceCommand {
         "set_fixed_rotation", "vibrate_once", "get_vibrator_status",
         "get_ringer_status", "get_dnd_status", "get_communication_audio", "get_display_status", "get_radio_status", "get_oem_restriction_status",
         "get_doze_status", "get_app_standby_status", "get_thermal_status", "get_network_metering_status", "get_notification_readiness",
-        "get_sensor_sample", "get_usb_host_status", "screen_wake_on", "set_ringer_mode", "set_dnd_mode",
-        "skip_media_queue", "measure_network_latency", "rollback_last_setting")
+        "get_sensor_sample", "get_usb_host_status")
     val liveForegroundTools = setOf("open_app", "set_alarm", "set_timer", "open_system_settings", "open_website",
         "browser_search", "youtube_search", "youtube_play", "youtube_fullscreen", "go_background", "navigate_device",
         "scroll_screen", "open_app_instance", "youtube_subscribe", "youtube_first_result", "youtube_like",
         "youtube_skip_ad", "youtube_open_channel", "inspect_screen", "press_key", "open_app_info", "get_app_version",
-        "get_app_package", "get_app_permissions", "get_app_install_details", "get_app_signing_certificate", "get_app_splits",
-        "inspect_app_intents", "verify_app_integrity", "inspect_multi_window", "set_call_audio_route",
-        "get_backend_status", "request_bluetooth_enable", "managed_device_action")
+        "get_app_package", "get_app_permissions", "get_app_install_details", "get_app_signing_certificate", "get_app_splits")
     val ordinaryTools = liveHardwareTools + liveForegroundTools
 
     /** No app launch, screen access, private data, communications or model-proposed tool calls. */
@@ -235,9 +232,7 @@ internal object DirectDeviceCommand {
     }
     val explicitCommunicationTools = setOf("dial_contact", "send_sms", "whatsapp_draft", "whatsapp_call")
     val sensitiveTools = explicitCommunicationTools + setOf("whatsapp_delete", "reply_notification", "run_routine")
-    val foregroundScreenTools = setOf("click_ui_element", "type_text", "task_completed", "youtube_accessibility_action",
-        "app_management", "open_app_deep_link", "get_app_components", "long_press_screen", "pinch_zoom_screen",
-        "edit_focused_text", "workflow_control", "social_feed_control")
+    val foregroundScreenTools = setOf("click_ui_element", "type_text", "task_completed", "youtube_accessibility_action", "app_management", "open_app_deep_link", "get_app_components")
     val explicitAllowedTools = ordinaryTools + sensitiveTools + foregroundScreenTools
     data class Sms(val target: String, val message: String)
     data class Alarm(val hour24: Int, val minute: Int, val tomorrow: Boolean = false)
@@ -493,12 +488,10 @@ internal object DirectDeviceCommand {
         val regionalMessage = Regex(
             """^([\p{L}\p{M}\p{N}+ ._-]{1,80}?)\s*(?:కి|కు| ki)\s+(?:whatsapp|వాట్సాప్)(?:లో| lo)?\s+(?:message|మెసేజ్|మెసేజి)\s+(?:పంపు|పంపించు|పంపేయ్|pampu)\s*[:,-]?\s+(.{1,300})$""",
             RegexOption.IGNORE_CASE).matchEntire(original)
-        if (regionalMessage != null) {
-            if (isBareSendCancellation(regionalMessage.groupValues[2])) return null
+        if (regionalMessage != null)
             return Action("whatsapp_draft", Draft(
                 regionalMessage.groupValues[1].trim(),
                 regionalMessage.groupValues[2].trim(), explicitSend = true))
-        }
 
         val regionalCall = Regex(
             """^([\p{L}\p{M}\p{N}+ ._-]{1,80}?) (?:కి|కు|ki) (?:whatsapp|వాట్సాప్) (video|voice|వీడియో|వాయిస్) (?:call chey|call cheyyi|కాల్ చేయి|కాల్ చెయ్)$""",
@@ -518,7 +511,6 @@ internal object DirectDeviceCommand {
                 .containsMatchIn(original) ||
                 Regex("""^[\p{L}\p{M}\p{N}+_-]{1,80} ko whatsapp (?:message|msg)?\s*(?:bhejo|bhej do)\s+""", RegexOption.IGNORE_CASE)
                     .containsMatchIn(original)
-            if (send && isBareSendCancellation(msg.groupValues[2])) return null
             return Action("whatsapp_draft", Draft(msg.groupValues[1].trim(), msg.groupValues[2].trim(),
                 typingOnly = !send, explicitSend = send))
         }
@@ -591,41 +583,17 @@ internal object DirectDeviceCommand {
         }.getOrNull()
     }
 
-    // A bare cancellation after a send verb is not an unambiguous message body.
-    private fun isBareSendCancellation(body: String): Boolean {
-        val normalized = body.lowercase(java.util.Locale.ROOT)
-            .replace(Regex("[\\u200C\\u200D]"), "").trim().trimEnd('.', '!', '?', ',', ';').trim()
-            .replace(Regex("\\s+"), " ")
-        return normalized in setOf("వద్దు", "చేయకు", "చెయ్యకు", "పంపవద్దు", "పంపకు",
-            "పంపించవద్దు", "vaddu", "vaddhu", "don't", "dont", "do not", "never",
-            "don't send", "dont send", "do not send")
-    }
-
-    // Explicit message grammar separates a verified recipient from the opaque body.
-    private fun parseExplicitWhatsAppSend(original: String): Action? {
-        val match = Regex("""^(?:send (?:a )?whatsapp message to|send whatsapp to)\s+([^:\r\n]{1,80}?)(?:\s*:\s*|\s+saying\s+)(.{1,300})$""", RegexOption.IGNORE_CASE).matchEntire(original)
-            ?: Regex("""^([\p{L}\p{M}\p{N}+ ._-]{1,80}?)\s*(?:కి|కు|\bki)\s+(?:whatsapp|వాట్సాప్)(?:\s*లో| lo)?\s+(?:message|msg|మెసేజ్|మెసేజి|మెసేజ్‌)\s+(?:పంపించు|పంపేయ్|పంపు|pampu|పంపించేయ్)(?:\s*:\s*|\s+)(.{1,300})$""", RegexOption.IGNORE_CASE).matchEntire(original)
-            ?: return null
-        val target = match.groupValues[1].trim()
-        val message = match.groupValues[2].trim()
-        if (!SmartActionPolicy.permits(target) || target.any { it.isISOControl() } ||
-            message.isBlank() || message.any { it.isISOControl() } || isBareSendCancellation(message) ||
-            target.lowercase(java.util.Locale.ROOT) in setOf("him", "her", "them", "someone", "anyone")) return null
-        return Action("whatsapp_draft", Draft(target, message, explicitSend = true))
-    }
-
     private fun parseExplicitSms(raw: String): Action? {
         val text = raw.trim()
             .replace(Regex("^(?:(?:hey|hi|hello|ok|okay) )?(?:jarvis|jervis|friday)[, :]+|^service[, :]+", RegexOption.IGNORE_CASE), "")
             .replace(Regex("^(?:(?:హే|హేయ్|ఏ) )?(?:జార్విస్|జెర్విస్|ఫ్రైడే)[ ,:]+"), "")
             .replace(Regex("^(?:(?:can|could|would) you |please |just )+", RegexOption.IGNORE_CASE), "")
-        val match = Regex("""^(?:send (?:an? )?sms to)\s+([^:\r\n]{1,80}?)(?:\s*:\s*|\s+(?:saying|message)\s+)(.{1,300})$""", RegexOption.IGNORE_CASE).matchEntire(text)
-            ?: Regex("""^([^:\r\n]{1,80}?)\s*(?:\bki|కి|కు)\s+(?:sms|ఎస్ఎంఎస్|ఎస్‌ఎంఎస్)\s+(?:pampu|పంపించు|పంపు|పంపేయ్)(?:\s*:\s*|\s+)(.{1,300})$""", RegexOption.IGNORE_CASE).matchEntire(text)
+        val match = Regex("""^(?:send (?:an? )?sms to)\s+([^:\r\n]{1,80}):\s*(.{1,300})$""", RegexOption.IGNORE_CASE).matchEntire(text)
+            ?: Regex("""^([^:\r\n]{1,80}?)\s+(?:ki|కి|కు)\s+(?:sms|ఎస్ఎంఎస్|ఎస్‌ఎంఎస్)\s+(?:pampu|పంపు|పంపించు)\s*:\s*(.{1,300})$""", RegexOption.IGNORE_CASE).matchEntire(text)
             ?: return null
         val target = match.groupValues[1].trim()
         val message = match.groupValues[2].trim()
-        if (target.isBlank() || message.isBlank() || target.any { it.isISOControl() } || message.any { it.isISOControl() } ||
-            !SmartActionPolicy.permits(target) || isBareSendCancellation(message)) return null
+        if (target.isBlank() || message.isBlank() || target.any { it.isISOControl() } || message.any { it.isISOControl() }) return null
         if (target.lowercase(java.util.Locale.ROOT) in setOf("him", "her", "them", "someone", "anyone")) return null
         return Action("send_sms", Sms(target, message))
     }
@@ -681,28 +649,11 @@ internal object DirectDeviceCommand {
         // Accept only these whole normalized commands; the general negation guard stays intact.
         when (core) {
             "do not disturb status" -> return Action("get_dnd_status")
-            "enable do not disturb", "turn on do not disturb" -> return Action("set_dnd_mode", true)
-            "disable do not disturb", "turn off do not disturb" -> return Action("set_dnd_mode", false)
             "open do not disturb access settings", "launch do not disturb access settings",
             "open dnd access settings", "launch dnd access settings" ->
                 return Action("open_system_settings", "do not disturb access")
         }
-        // A fully matched package identifier is data, not a natural-language
-        // instruction (e.g. org.example.demo). Keep the negation/protocol guard
-        // for every other command; this narrow grammar cannot accept a suffix.
-        val managedPackage = Regex("""^managed (suspend|resume) app ([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z0-9_]*)+)$""").matchEntire(original)
-        if (managedPackage != null) return Action("managed_device_action",
-            managedPackage.groupValues[1] + ":" + managedPackage.groupValues[2])
-        // Only a complete explicit SMS grammar may treat message text as data.
-        parseExplicitSms(raw)?.let { return it }
-        parseExplicitWhatsAppSend(original)?.let { return it }
         if (!SmartActionPolicy.permits(core)) return null
-        when (core) {
-            "next reel", "next short", "next reels", "next video reel", "నెక్స్ట్ రీల్", "తర్వాత రీల్", "next reel chey" -> return Action("social_feed_control", "next")
-            "like this reel", "like reel", "ఈ రీల్ లైక్ చేయి", "reel like chey" -> return Action("social_feed_control", "like")
-            "start auto scroll", "auto scroll", "start auto scrolling", "ఆటో స్క్రోల్", "ఆటో స్క్రోల్ చేయి" -> return Action("social_feed_control", "start")
-            "stop auto scroll", "stop auto scrolling", "ఆటో స్క్రోల్ ఆపు" -> return Action("social_feed_control", "stop")
-        }
         // Bounded media-session operations, no inferred track selection or private metadata.
         if (core in setOf("media queue status", "playback queue status", "మీడియా క్యూ స్టేటస్"))
             return Action("get_media_queue")
@@ -711,72 +662,9 @@ internal object DirectDeviceCommand {
         val seek = Regex("""^seek media to (\d{1,5}) seconds?$""").matchEntire(core)
             ?: Regex("""^మీడియా (\d{1,5}) సెకన్లకు జరుపు$""").matchEntire(core)
         if (seek != null) return seek.groupValues[1].toIntOrNull()?.takeIf { it in 0..86400 }?.let { Action("seek_media", it) }
-        // Local audio policy observations and authorized explicit controls.
+        // Local audio policy observations; do not change DND, calls, or routes.
         if (core in setOf("ringer mode status", "ringer status", "రింగ్ మోడ్ స్టేటస్"))
             return Action("get_ringer_status")
-        if (core in setOf("wake screen", "turn screen on", "screen on", "స్క్రీన్ ఆన్ చేయి"))
-            return Action("screen_wake_on")
-        if (core in setOf("lock screen", "lock device", "instant lock", "స్క్రీన్ లాక్ చేయి"))
-            return Action("navigate_device", "lock_screen")
-        if (core in setOf("network latency", "measure network latency", "dns latency", "నెట్‌వర్క్ లేటెన్సీ".replace("\u200C", "")))
-            return Action("measure_network_latency")
-        if (core in setOf("multi window status", "inspect windows", "మల్టీ విండో స్టేటస్"))
-            return Action("inspect_multi_window")
-        if (core in setOf("rollback last setting", "undo last setting", "చివరి సెట్టింగ్ వెనక్కి మార్చు"))
-            return Action("rollback_last_setting")
-        if (core in setOf("pinch in", "zoom out", "జూమ్ అవుట్")) return Action("pinch_zoom_screen", false)
-        if (core in setOf("pinch out", "zoom in", "జూమ్ ఇన్")) return Action("pinch_zoom_screen", true)
-        when (core) {
-            "cursor start", "move cursor to start" -> return Action("edit_focused_text", "cursor_start" to "")
-            "cursor end", "move cursor to end" -> return Action("edit_focused_text", "cursor_end" to "")
-            "select all text" -> return Action("edit_focused_text", "select_all" to "")
-            "delete last word" -> return Action("edit_focused_text", "delete_last_word" to "")
-            "clear text field" -> return Action("edit_focused_text", "clear" to "")
-            "format title case" -> return Action("edit_focused_text", "title_case" to "")
-            "format bullet list" -> return Action("edit_focused_text", "bullet_list" to "")
-            "summarize text field" -> return Action("edit_focused_text", "summarize_local" to "")
-            "pause workflow" -> return Action("workflow_control", "pause")
-            "resume workflow" -> return Action("workflow_control", "resume")
-            "cancel workflow", "human takeover" -> return Action("workflow_control", "takeover")
-            "workflow status" -> return Action("workflow_control", "status")
-        }
-        val findReplace = Regex("""^replace text (.{1,120}) with (.{1,120})$""", RegexOption.IGNORE_CASE).matchEntire(original)
-        if (findReplace != null) {
-            return Action("edit_focused_text", "replace" to "${findReplace.groupValues[1].trim()}->${findReplace.groupValues[2].trim()}")
-        }
-        val longPressCoords = Regex("""^long press (\d{1,4}) (\d{1,4})$""").matchEntire(core)
-        if (longPressCoords != null) {
-            val x = longPressCoords.groupValues[1].toIntOrNull()
-            val y = longPressCoords.groupValues[2].toIntOrNull()
-            if (x != null && y != null && x in 0..1000 && y in 0..1000) return Action("long_press_screen", x to y)
-        }
-        when (core) {
-            "set ringer normal", "ringer mode normal", "ring mode normal" -> return Action("set_ringer_mode", "normal")
-            "set ringer vibrate", "ringer mode vibrate", "vibrate mode" -> return Action("set_ringer_mode", "vibrate")
-            "set ringer silent", "ringer mode silent", "silent mode" -> return Action("set_ringer_mode", "silent")
-            "enable dnd", "turn on dnd" -> return Action("set_dnd_mode", true)
-            "disable dnd", "turn off dnd" -> return Action("set_dnd_mode", false)
-            "speakerphone on", "call audio speaker" -> return Action("set_call_audio_route", "speaker")
-            "speakerphone off", "call audio earpiece" -> return Action("set_call_audio_route", "earpiece")
-            "call audio bluetooth" -> return Action("set_call_audio_route", "bluetooth")
-            "mute call mic", "mute call microphone" -> return Action("set_call_audio_route", "mute")
-            "unmute call mic", "unmute call microphone" -> return Action("set_call_audio_route", "unmute")
-        }
-        when (core) {
-            "managed device status", "device owner status" -> return Action("get_backend_status", "device_owner")
-            "managed wifi on" -> return Action("managed_device_action", "wifi_on")
-            "managed wifi off" -> return Action("managed_device_action", "wifi_off")
-            "managed bluetooth on" -> return Action("managed_device_action", "bluetooth_on")
-            "managed bluetooth off" -> return Action("managed_device_action", "bluetooth_off")
-            "managed private dns automatic" -> return Action("managed_device_action", "dns_auto")
-            "bluetooth status", "paired bluetooth count", "బ్లూటూత్ స్టేటస్" -> return Action("get_backend_status", "bluetooth")
-            "vpn status", "private dns status", "వీపీఎన్ స్టేటస్" -> return Action("get_backend_status", "network")
-            "jarvis appops status", "appops status", "appops diagnostics" -> return Action("get_backend_status", "appops")
-            "jarvis network usage", "jarvis data usage", "network usage", "data usage" -> return Action("get_backend_status", "traffic")
-            "request bluetooth enable", "turn on bluetooth", "enable bluetooth", "bluetooth on", "బ్లూటూత్ ఆన్ చేయి" -> return Action("request_bluetooth_enable")
-        }
-        val queueSkip = Regex("""^play queue item ([1-9][0-9]?)$""").matchEntire(core)
-        if (queueSkip != null) return Action("skip_media_queue", queueSkip.groupValues[1].toInt() - 1)
         if (core in setOf("dnd status", "డీఎన్డీ స్టేటస్"))
             return Action("get_dnd_status")
         if (core in setOf("communication audio status", "call audio route status", "కాల్ ఆడియో స్టేటస్"))
@@ -821,14 +709,7 @@ internal object DirectDeviceCommand {
             ?: Regex("^$appInfoTarget యాప్ వివరాలు చెప్పు$").matchEntire(core)
         val certificate = Regex("^installed app signing certificate of $appInfoTarget$").matchEntire(core)
         val splits = Regex("^installed app splits of $appInfoTarget$").matchEntire(core)
-        val integrity = Regex("^verify installed app integrity of $appInfoTarget sha256 ([0-9a-f]{64})$").matchEntire(core)
-        if (integrity != null) {
-            val target = integrity.groupValues[1].trim()
-            if (target.length in 1..80 && SmartActionPolicy.permits(target))
-                return Action("verify_app_integrity", SmartActionPolicy.canonicalAppLabel(target) to integrity.groupValues[2])
-        }
-        val intents = Regex("^installed app intents of $appInfoTarget$").matchEntire(core)
-        val inspection = info ?: version ?: packageName ?: permissions ?: installation ?: certificate ?: splits ?: components ?: intents
+        val inspection = info ?: version ?: packageName ?: permissions ?: installation ?: certificate ?: splits ?: components
         if (inspection != null) {
             val target = inspection.groupValues[1].trim()
             if (Regex("""\b(and|then|or|not|after|before|if|delete|send|pay)\b""").containsMatchIn(target) ||
@@ -841,7 +722,6 @@ internal object DirectDeviceCommand {
                 certificate != null -> "get_app_signing_certificate"
                 splits != null -> "get_app_splits"
                 components != null -> "get_app_components"
-                intents != null -> "inspect_app_intents"
                 else -> "get_app_install_details"
             }
             return Action(tool, SmartActionPolicy.canonicalAppLabel(target))
@@ -881,7 +761,7 @@ internal object DirectDeviceCommand {
             "app standby bucket", "app standby status", "యాప్ స్టాండ్బై స్టేటస్" -> return Action("get_app_standby_status")
             "thermal throttling status", "thermal status", "థర్మల్ స్టేటస్" -> return Action("get_thermal_status")
             "network metering status", "metered network status", "మీటర్డ్ నెట్వర్క్ స్టేటస్" -> return Action("get_network_metering_status")
-            "jarvis notification readiness", "notification readiness", "jarvis notification permission status", "notification permission status", "జార్విస్ నోటిఫికేషన్ స్టేటస్" -> return Action("get_notification_readiness")
+            "jarvis notification readiness", "jarvis notification permission status", "జార్విస్ నోటిఫికేషన్ స్టేటస్" -> return Action("get_notification_readiness")
             "wifi status", "wi-fi status", "airplane mode status", "radio status",
             "mobile data status", "వైఫై స్టేటస్", "ఎయిర్‌ప్లేన్ మోడ్ స్టేటస్".replace("\u200C", "") ->
                 return Action("get_radio_status")
@@ -890,9 +770,9 @@ internal object DirectDeviceCommand {
                 return Action("open_system_settings", "wifi")
             "open saved wifi settings", "manage saved wifi networks", "open saved wi-fi settings" ->
                 return Action("open_system_settings", "wifi")
-            "turn off bluetooth", "disable bluetooth",
-            "bluetooth off", "connect bluetooth device", "disconnect bluetooth device",
-            "pair bluetooth device", "బ్లూటూత్ ఆఫ్ చేయి" ->
+            "turn on bluetooth", "turn off bluetooth", "enable bluetooth", "disable bluetooth",
+            "bluetooth on", "bluetooth off", "connect bluetooth device", "disconnect bluetooth device",
+            "pair bluetooth device", "బ్లూటూత్ ఆన్ చేయి", "బ్లూటూత్ ఆఫ్ చేయి" ->
                 return Action("open_system_settings", "bluetooth")
             "turn on mobile data", "turn off mobile data", "mobile data on", "mobile data off",
             "మొబైల్ డేటా ఆన్ చేయి", "మొబైల్ డేటా ఆఫ్ చేయి" ->
@@ -932,6 +812,7 @@ internal object DirectDeviceCommand {
         val timeout = Regex("""^(?:set )?screen timeout (?:to )?(15|30|60|120) seconds?$""").matchEntire(core)
             ?: Regex("""^స్క్రీన్ టైమౌట్ (15|30|60|120) సెకన్లు (?:పెట్టు|చేయి|చెయ్)$""").matchEntire(core)
         if (timeout != null) return Action("set_screen_timeout", timeout.groupValues[1].toInt())
+        parseExplicitSms(raw)?.let { return it }
         parseExplicitAlarm(core)?.let { return it }
         // Explicit notification replies bind both the recipient and the body to this utterance.
         val reply = Regex("""^(?:reply to notification from|reply to notification by|notification reply to) (.{1,80}?):\s*(.{1,300})$""",
