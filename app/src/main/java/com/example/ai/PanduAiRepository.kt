@@ -466,8 +466,6 @@ class PanduAiRepository(
         val foregroundRequired = plan.any { it.tool in DirectDeviceCommand.sensitiveTools }
         fun permitted(): Boolean = settingsProvider().nativeLiveDeviceControl && allowed() &&
             (!foregroundRequired || com.example.control.AgentHudBus.isAppInForeground.value)
-        if (!permitted()) return LocalRouteResult("Open JARVIS to use this command.", "", status = "blocked")
-        return localRouter.executeUnified(command, ::permitted)
     }
 
     /** Original ELITE CAM Live function-call route (tool name + arguments). */
@@ -716,7 +714,6 @@ class PanduAiRepository(
                 rememberSessionTurn(prompt, reply)
                 return@withContext Result.success(BackgroundSearchReply(reply))
             }
-            if (slots.isEmpty()) return@withContext gateway.map { BackgroundSearchReply(it.replyText) }
         }
         if (slots.isEmpty() && !plan.requiresWebSearch) return@withContext Result.failure(IllegalStateException("Configure an eligible Gemini API key first."))
 
@@ -752,7 +749,6 @@ class PanduAiRepository(
                 throw failure
             }
         }.recoverCatching { error ->
-            if (!gatewayFirst && gatewayEligible && gatewayFallbackAllowed(error)) BackgroundSearchReply(gatewayTextReply(s, prompt, plan, true).getOrThrow().replyText)
             else throw error
         }.onFailure { if (it is CancellationException) throw it }
             .onSuccess { rememberSessionTurn(prompt, it.text) }
@@ -952,10 +948,8 @@ class PanduAiRepository(
 
         // 3. Direct Android Device Control fast-path (no AI roundtrip latency)
         if (attachedImageBase64.isNullOrBlank()) {
-            localRouter.executeUnified(userMessage, actionExecutor::foregroundActionAllowed)?.let { hit ->
                 coroutineContext.ensureActive()
                 onActivityChange(AiActivityState.EXECUTING, "Device command: ${hit.status}")
-                if (hit.executedTool !in DirectDeviceCommand.sensitiveTools) rememberSessionTurn(userMessage, hit.replyText)
                 return@withContext Result.success(
                     AgentReplyResult(
                         replyText = hit.replyText,
@@ -1102,7 +1096,6 @@ class PanduAiRepository(
                 MasterIntelligenceCore.recordVerified(EngineId.AI_BRAIN)
                 MasterIntelligenceCore.recordVerified(EngineId.API)
                 slotManager.recordOutcome(slot.id, 200, System.currentTimeMillis() - slotStarted, null)
-                if (attachedImageBase64.isNullOrBlank()) rememberSessionTurn(userMessage, out.replyText)
                 return@withContext Result.success(out)
             }
             val err = attempt.exceptionOrNull() as? Exception
@@ -1542,7 +1535,6 @@ class PanduAiRepository(
         val compatible = if (!imageBase64.isNullOrBlank()) available.filterNot { it.startsWith("gemma-") } else available
         val chain = GeminiModelSelectionPolicy.rankForTask(plan, compatible)
         if (chain.isEmpty()) throw IOException("No discovered compatible Gemini text models available")
-        val executedTools = mutableListOf<String>()
         val completedActionCalls = mutableSetOf<String>()
         val collectedSources = mutableListOf<WebSourceReference>()
         var activeModel = chain.first()
@@ -1595,7 +1587,6 @@ class PanduAiRepository(
             }
 
             if (imageOnly) throw IOException("Unexpected tool request during read-only image analysis")
-            if (!AgentExecutionPolicy.batchAllowed(executedTools.size, calls.size)) {
                 finalText = "Action batch limit reached safely."
                 break
             }
@@ -2021,7 +2012,6 @@ class PanduAiRepository(
 
     private fun geminiHttpError(code: Int, raw: String, retryAfter: String?): IOException {
         val error = runCatching { JSONObject(raw).optJSONObject("error") }.getOrNull()
-        val status = error?.optString("status").orEmpty()
         val text = error?.optString("message").orEmpty()
         val details = error?.optJSONArray("details")?.toString().orEmpty()
         // Keep quota evidence for cooldown decisions, but never expose raw provider bodies.
