@@ -576,6 +576,30 @@ class PanduAiRepository(
         @Suppress("UNUSED_PARAMETER") fromBackgroundVoice: Boolean = false): String =
         CodingRequestPolicy.refusal(MasterAiBrain.detectResponseLanguage(command, settings.languageTag))
 
+    /** Exact Vosk allowlist only; no pending-contact handling, model or network route. */
+    internal suspend fun executeOfflineHardwareCommand(command: String, allowed: () -> Boolean): String? {
+        if (command !in com.example.voice.VoiceSessionDeadlinePolicy.offlineCommands) return null
+        fun permitted(): Boolean {
+            val settings = settingsProvider()
+            return allowed() && settings.nativeLiveDeviceControl && !settings.micPrivacyMuted &&
+                !settings.biometricSafetyLock
+        }
+        if (!permitted()) return null
+        coroutineContext.ensureActive()
+        val phone = actionExecutor.phoneControl
+        return try {
+            when (command) {
+                "torch on", "torch off" -> phone.setFlashlightVerified(command == "torch on",
+                    allowPermissionRequest = false, authorized = ::permitted)
+                "volume up", "volume down" -> if (permitted())
+                    phone.adjustMediaVolume(command.substringAfter(' '), showSystemUi = false) else null
+                "battery level" -> if (permitted()) phone.getBatterySummary() else null
+                else -> null
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { null }
+    }
+
     /** Dedicated confirmed locked-session path; never calls the generic tool executor. */
     internal suspend fun executeLockedHardwareCommand(prompt: String, sessionAllowed: () -> Boolean): BackgroundSearchReply? {
         val action = DirectDeviceCommand.lockedHardwareAction(prompt) ?: return null

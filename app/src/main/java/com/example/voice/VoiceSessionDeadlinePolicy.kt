@@ -9,6 +9,13 @@ internal object VoiceSessionDeadlinePolicy {
         if (nowMs < 0L || deadlineMs <= nowMs) 0L else deadlineMs - nowMs
     val offlineCommands = listOf("torch on", "torch off", "volume up", "volume down", "battery level")
 
+    /** No new locked capture, cloud fallback, or generic action on an offline wake. */
+    fun backgroundOfflineAllowed(wakeAuthorized: Boolean, unlockedInteractive: Boolean,
+        appForeground: Boolean, internetValidated: Boolean, hardwareEnabled: Boolean,
+        biometricRequired: Boolean, language: String): Boolean =
+        wakeAuthorized && unlockedInteractive && !appForeground && !internetValidated &&
+            hardwareEnabled && !biometricRequired && language != "te-IN"
+
     fun confirmOfflineCommand(json: org.json.JSONObject): String? {
         val command = json.optString("text").trim().lowercase(java.util.Locale.ROOT)
         if (command !in offlineCommands) return null

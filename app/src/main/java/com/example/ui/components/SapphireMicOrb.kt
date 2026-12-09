@@ -91,21 +91,10 @@ fun SapphireMicOrb(
     // The locked wake surface keeps its existing renderer and click behavior.
     val particleScale = LocalParticleScale.current
     val pixelLimit = adaptiveOrbPixelLimit(particleScale, frameMs)
-    // Prefer the full native shader at high quality. Under a moderate budget,
-    // use the existing local canvas with a genuinely smaller backing buffer.
-    val nativeSupported = useNativeLiquidShader(android.os.Build.VERSION.SDK_INT,
+    // Keep the native renderer across moderate budget changes; render into a
+    // bounded intermediate layer instead of swapping to WebView mid-turn.
+    val gpuEligible = useNativeLiquidShader(android.os.Build.VERSION.SDK_INT,
         LocalView.current.isHardwareAccelerated, reduced, pureOrb)
-    // Debounce moderate budget fluctuations to avoid destroying/recreating the orb
-    // surface during a voice turn. Severe reduction still takes effect immediately.
-    var highQuality by remember { androidx.compose.runtime.mutableStateOf(pixelLimit >= 2f) }
-    LaunchedEffect(pixelLimit, isActive, reduced) {
-        if (reduced) highQuality = false
-        else if (!isActive) {
-            kotlinx.coroutines.delay(450L)
-            highQuality = pixelLimit >= 2f
-        }
-    }
-    val gpuEligible = nativeSupported && highQuality
     val parallax by rememberParallaxOffset(enabled = gpuEligible && foreground && screenInteractive)
     val gpuRenderer = remember(gpuEligible) {
         if (gpuEligible && android.os.Build.VERSION.SDK_INT >= 33)
@@ -176,7 +165,7 @@ fun SapphireMicOrb(
                 drawIntoCanvas { canvas ->
                     drawn = gpuRenderer.draw(canvas.nativeCanvas, size.width, size.height,
                         amplitude, timeSeconds + dragY, dragX, listeningState,
-                         parallax.x / 12f, parallax.y / 12f, particleScale, fridayIdentity)
+                         parallax.x / 12f, parallax.y / 12f, particleScale, fridayIdentity, pixelLimit)
                 }
                 drawn
             } else false
@@ -192,6 +181,12 @@ internal fun adaptiveOrbPixelLimit(particleScale: Float, frameMs: Long): Float =
     particleScale <= 0.5f || frameMs >= 33L -> 1.25f
     particleScale <= 0.75f || frameMs >= 25L -> 1.5f
     else -> 2f
+}
+
+internal fun nativeOrbRasterSize(pixels: Float, pixelLimit: Float): Int {
+    if (!pixels.isFinite() || pixels <= 0f) return 1
+    val scale = (pixelLimit.takeIf { it.isFinite() } ?: 1f).coerceIn(1f, 2f) / 2f
+    return kotlin.math.ceil(pixels * scale).toInt().coerceIn(1, 2048)
 }
 
 internal fun useNativeLiquidShader(sdk: Int, hardwareAccelerated: Boolean, reduced: Boolean, pureOrb: Boolean): Boolean =
@@ -259,10 +254,13 @@ private class LiquidMetalShader {
         this.shader = this@LiquidMetalShader.shader
     }
     private var failed = false
+    private val layer = android.graphics.RenderNode("JARVIS-Liquid-Orb").apply {
+        setUseCompositingLayer(true, null)
+    }
 
     fun draw(canvas: android.graphics.Canvas, width: Float, height: Float, amplitude: Float,
              time: Float, tilt: Float, state: AiActivityState,
-              parallaxX: Float, parallaxY: Float, particleScale: Float, fridayIdentity: Boolean): Boolean {
+              parallaxX: Float, parallaxY: Float, particleScale: Float, fridayIdentity: Boolean, pixelLimit: Float): Boolean {
         if (failed || !canvas.isHardwareAccelerated || width <= 0f || height <= 0f) return false
         return runCatching {
             val accent = if (fridayIdentity) floatArrayOf(1f, 0.60f, 0.16f) else when (state) {
@@ -270,14 +268,28 @@ private class LiquidMetalShader {
                 AiActivityState.SPEAKING -> floatArrayOf(0.14f, 0.90f, 0.70f)
                 else -> floatArrayOf(0.15f, 0.76f, 1f)
             }
-            shader.setFloatUniform("resolution", width, height)
+            val rw = nativeOrbRasterSize(width, pixelLimit)
+            val rh = nativeOrbRasterSize(height, pixelLimit)
+            shader.setFloatUniform("resolution", rw.toFloat(), rh.toFloat())
             shader.setFloatUniform("phase", time)
             shader.setFloatUniform("energy", amplitude.coerceIn(0f, 1f))
             shader.setFloatUniform("tilt", tilt)
             shader.setFloatUniform("accent", accent)
             shader.setFloatUniform("parallax", parallaxX.coerceIn(-1f, 1f), parallaxY.coerceIn(-1f, 1f))
             shader.setFloatUniform("particleBudget", particleScale.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f)
-            canvas.drawRect(0f, 0f, width, height, paint)
+            if (rw.toFloat() == width && rh.toFloat() == height) {
+                canvas.drawRect(0f, 0f, width, height, paint)
+            } else {
+                layer.setPosition(0, 0, rw, rh)
+                val target = layer.beginRecording(rw, rh)
+                try { target.drawRect(0f, 0f, rw.toFloat(), rh.toFloat(), paint) }
+                finally { layer.endRecording() }
+                val saved = canvas.save()
+                try {
+                    canvas.scale(width / rw, height / rh)
+                    canvas.drawRenderNode(layer)
+                } finally { canvas.restoreToCount(saved) }
+            }
             true
         }.getOrElse {
             failed = true

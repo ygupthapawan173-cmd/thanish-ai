@@ -104,6 +104,7 @@ class OnlineBackgroundVoiceService : Service() {
     private var liveVoiceAtStart = ""
     @Volatile private var ackPlaying = false
     @Volatile private var lockedVoiceSession = false
+    @Volatile private var offlineCommandTurn = false
 
     private var offlineWake: OfflineWakeSession? = null
     private val wakeModelBank by lazy { OfflineWakeSession.ModelBank(applicationContext) }
@@ -200,6 +201,16 @@ class OnlineBackgroundVoiceService : Service() {
             HandsFreeWakePolicy.onlineConversationAllowed(screenReady(), lockedVoiceSession, lockedConversationAllowed())) &&
         prefs.settings.value.geminiEnabled && prefs.settings.value.cloudAudioConsentGranted && hasValidatedInternet()
 
+    private fun backgroundOfflineCommandAllowed(): Boolean {
+        val settings = prefs.settings.value
+        val audioMode = runCatching { getSystemService(AudioManager::class.java)?.mode }.getOrNull()
+        return !continuityOnly && audioMode == AudioManager.MODE_NORMAL &&
+            com.example.voice.VoiceSessionDeadlinePolicy.backgroundOfflineAllowed(
+                wakeAllowed() && wakeMode, screenReady(), AgentHudBus.isAppInForeground.value,
+                hasValidatedInternet(), settings.nativeLiveDeviceControl,
+                settings.biometricSafetyLock, com.example.voice.VoiceSpeechPolicy.mode(settings.languageTag))
+    }
+
     private fun offlineWakeAllowed(): Boolean {
         val s = prefs.settings.value
         return wakeAllowed() && wakeMode && HandsFreeWakePolicy.offlineCaptureAllowed(
@@ -295,6 +306,7 @@ class OnlineBackgroundVoiceService : Service() {
         if (!started || closed || phase == "Releasing") return
         // Suppress reentrant state collectors until turn teardown completes.
         phase = "Releasing"
+        offlineCommandTurn = false
         lockedVoiceSession = false
         forceTranscriptionAfterAck = false
         ackPlaying = false
@@ -460,7 +472,8 @@ class OnlineBackgroundVoiceService : Service() {
                     "Locked acknowledgement" -> returnToWake("Listening for Hey JARVIS")
                     "Acknowledging" -> {
                         if (!allowedOnlineAction()) {
-                            returnToWake("Local wake acknowledged — online voice requires internet and consent")
+                            if (backgroundOfflineCommandAllowed()) listenOfflineCommand()
+                            else returnToWake("Local wake acknowledged — online voice requires internet and consent")
                         } else if (inlineCommand.isNotBlank()) accept(inlineCommand) else listen(forceTranscriptionAfterAck)
                     }
                 }
@@ -531,8 +544,9 @@ class OnlineBackgroundVoiceService : Service() {
             owner = "background-capture",
             geminiKeyProvider = { slotManager.getOrderedChatSlots().firstOrNull()?.apiKey.orEmpty() },
             cloudConsentProvider = { prefs.settings.value.cloudAudioConsentGranted && !prefs.settings.value.micPrivacyMuted },
-            lockedSessionAllowed = { lockedVoiceSession && allowedOnlineAction() }
-        ) { text -> accept(text) }
+            lockedSessionAllowed = { lockedVoiceSession && allowedOnlineAction() },
+            localConsentProvider = { offlineCommandTurn && phase == "Listening" && backgroundOfflineCommandAllowed() }
+        ) { text -> if (offlineCommandTurn) acceptOfflineCommand(text) else accept(text) }
 
         tts = TeluguTtsController(
             context = this,
@@ -549,6 +563,8 @@ class OnlineBackgroundVoiceService : Service() {
                 if (awaitingFinalReply && !tts.lastSpeechSucceeded) {
                     phase = "Thinking"
                     publish("Voice stream interrupted — waiting for final reply")
+                } else if (offlineCommandTurn) {
+                    returnToWake("Offline command finished — wake rearmed")
                 } else if (tts.lastSpeechSucceeded && !awaitingFinalReply && wakeMode && allowedOnlineAction()) {
                     // Routed search/device replies temporarily leave Live. Reopen only
                     // after playback has finished and its echo window has elapsed.
@@ -756,7 +772,10 @@ class OnlineBackgroundVoiceService : Service() {
                 if (phase == "Live" && (!allowedOnlineAction() || !prefs.settings.value.useLiveSessionAudio || !prefs.settings.value.autoSpeak ||
                     prefs.settings.value.languageTag != liveLanguageAtStart || prefs.settings.value.geminiTtsVoice != liveVoiceAtStart))
                     returnToWake("Live audio paused")
-                if (!prefs.settings.value.geminiEnabled && phase in listOf("Listening", "Thinking", "Speaking", "Live")) returnToWake("Gemini disabled — offline wake standby")
+                if (offlineCommandTurn && !backgroundOfflineCommandAllowed())
+                    returnToWake("Offline command authorization changed — wake rearmed")
+                if (!offlineCommandTurn && !prefs.settings.value.geminiEnabled && phase in listOf("Listening", "Thinking", "Speaking", "Live"))
+                    returnToWake("Gemini disabled — offline wake standby")
                 if (phase in listOf("Thinking", "Speaking") && replyDeadline != 0L && now >= replyDeadline) {
                     voiceFailure("Reply deadline exceeded during " + phase)
                     returnToWake("Reply timed out — rearming wake")
@@ -889,6 +908,52 @@ class OnlineBackgroundVoiceService : Service() {
             liveKey = ""
             voiceStage("Live recovery: switching to verified command transcription")
             if (!ackPlaying) listen(forceTranscription = true)
+        }
+    }
+
+    private fun listenOfflineCommand() {
+        if (!backgroundOfflineCommandAllowed()) {
+            returnToWake("Offline command unavailable — wake rearmed")
+            return
+        }
+        releaseWake(keepCpuAwake = true)
+        input.stopListening()
+        offlineCommandTurn = true
+        phase = "Listening"
+        listenDeadline = SystemClock.elapsedRealtime() + HandsFreeWakePolicy.BACKGROUND_COMMAND_DEADLINE_MS
+        publish("Listening for command...")
+        input.startListening(prefs.settings.value.languageTag, preferOffline = true,
+            timeoutMs = HandsFreeWakePolicy.BACKGROUND_COMMAND_CAPTURE_MS)
+    }
+
+    private fun acceptOfflineCommand(command: String) {
+        if (!offlineCommandTurn || phase != "Listening" || !backgroundOfflineCommandAllowed() ||
+            command !in com.example.voice.VoiceSessionDeadlinePolicy.offlineCommands) {
+            returnToWake("Offline command rejected — wake rearmed")
+            return
+        }
+        listenDeadline = 0L
+        phase = "Thinking"
+        replyDeadline = SystemClock.elapsedRealtime() + 10_000L
+        val token = ++responseGeneration
+        responseJob = scope.launch {
+            val job = coroutineContext[Job]
+            val reply = withTimeoutOrNull(8_000L) {
+                repository.executeOfflineHardwareCommand(command) {
+                    job?.isActive == true && token == responseGeneration && offlineCommandTurn &&
+                        phase == "Thinking" && backgroundOfflineCommandAllowed()
+                }
+            }
+            if (token != responseGeneration) return@launch
+            if (reply.isNullOrBlank() || !backgroundOfflineCommandAllowed() || !prefs.settings.value.autoSpeak) {
+                returnToWake("Offline command finished — wake rearmed")
+                return@launch
+            }
+            phase = "Speaking"
+            replyDeadline = SystemClock.elapsedRealtime() + HandsFreeWakePolicy.REPLY_DEADLINE_MS
+            publish("Speaking Telugu/English reply")
+            tts.configure("en-IN")
+            tts.speak(reply, offlinePreview = true)
         }
     }
 

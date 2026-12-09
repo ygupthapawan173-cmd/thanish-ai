@@ -119,7 +119,7 @@ class VoiceInputController(
 
             if (preferOffline || (owner == "foreground-main" && !hasValidatedInternet())) {
                 when {
-                    !localCaptureAllowed() -> finishError(8, "Offline commands require an unlocked foreground session and microphone permission")
+                    !localCaptureAllowed() -> finishError(8, "Offline commands require an authorized unlocked session and microphone permission")
                     language == "te-IN" -> finishError(12, "Offline Telugu recognition unavailable; type a local command or reconnect")
                     else -> startOfflineCommands()
                 }
@@ -128,14 +128,16 @@ class VoiceInputController(
     }
 
     private fun localCaptureAllowed(): Boolean =
-        !released && owner == "foreground-main" && AgentHudBus.isAppInForeground.value &&
+        !released && ((owner == "foreground-main" && AgentHudBus.isAppInForeground.value) ||
+            (owner == "background-capture" && !AgentHudBus.isAppInForeground.value)) &&
             runCatching { localConsentProvider() }.getOrDefault(false) &&
             !runCatching { appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked ||
                 !appContext.getSystemService(PowerManager::class.java).isInteractive }.getOrDefault(true) &&
             ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
-    /** Restricted foreground English commands using the already installed wake model.
-     * No cloud upload, no Android recognizer, no new wake service or microphone owner.
+    /** Restricted English commands using the already installed wake model.
+     * A background session additionally requires the service's explicit local policy.
+     * No cloud upload, Android recognizer or parallel microphone capture.
      */
     @android.annotation.SuppressLint("MissingPermission")
     private fun startOfflineCommands() {
@@ -154,7 +156,7 @@ class VoiceInputController(
                     val waitUntil = minOf(deadline, SystemClock.elapsedRealtime() + 1500L)
                     while (allowed() && VoiceMic.lease.isBusy() && SystemClock.elapsedRealtime() < waitUntil)
                         kotlinx.coroutines.delay(50L)
-                    check(allowed() && VoiceMic.lease.acquire(leaseOwner, "Foreground offline command")) { "Microphone unavailable" }
+                    check(allowed() && VoiceMic.lease.acquire(leaseOwner, "Offline command ($owner)")) { "Microphone unavailable" }
                     try {
                         val model = org.vosk.Model(modelDir.absolutePath)
                         try {

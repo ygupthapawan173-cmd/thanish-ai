@@ -101,6 +101,26 @@ class V113VoiceDeadlineTest {
         assertFalse(P.acceptFinal(7L, 7L, 0L, 1L))
     }
 
+    @Test fun offlineBackgroundCommandsRequireUnlockedLocalConsentAndNoInternet() {
+        assertTrue(P.backgroundOfflineAllowed(true, true, false, false, true, false, "en-IN"))
+        assertFalse(P.backgroundOfflineAllowed(false, true, false, false, true, false, "en-IN"))
+        assertFalse(P.backgroundOfflineAllowed(true, false, false, false, true, false, "en-IN"))
+        assertFalse(P.backgroundOfflineAllowed(true, true, true, false, true, false, "en-IN"))
+        assertFalse(P.backgroundOfflineAllowed(true, true, false, true, true, false, "en-IN"))
+        assertFalse(P.backgroundOfflineAllowed(true, true, false, false, false, false, "en-IN"))
+        assertFalse(P.backgroundOfflineAllowed(true, true, false, false, true, true, "en-IN"))
+        assertFalse(P.backgroundOfflineAllowed(true, true, false, false, true, false, "te-IN"))
+    }
+
+    @Test fun nativeOrbRasterRespectsBoundedPixelBudget() {
+        fun size(pixels: Float, limit: Float) = com.example.ui.components.nativeOrbRasterSize(pixels, limit)
+        assertEquals(400, size(400f, 2f))
+        assertEquals(300, size(400f, 1.5f))
+        assertEquals(200, size(400f, 1f))
+        assertEquals(2048, size(10000f, 2f))
+        assertEquals(1, size(Float.NaN, 2f))
+    }
+
     @Test fun offlineCommandRequiresExactHighConfidenceFinalWords() {
         fun result(text: String, confidence: Double): org.json.JSONObject {
             val words = org.json.JSONArray()
