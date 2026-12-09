@@ -5,33 +5,17 @@ import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
-import androidx.work.BackoffPolicy
-import androidx.work.Constraints
 import androidx.work.CoroutineWorker
-import androidx.work.ExistingWorkPolicy
-import androidx.work.NetworkType
-import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.WorkInfo
-import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import androidx.work.workDataOf
-import com.example.ai.SelfUpgradeManager
 import com.example.data.OmegaPreferences
-import com.example.data.OmegaSettings
-import com.example.security.CrashRecoveryHandler
-import com.example.security.DiagnosticRedaction
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.concurrent.TimeUnit
 
-/** Owner-initiated dispatch and credential-free durable tracking metadata. */
+/** Signed release installation and local post-update health only. No source automation. */
 class AutonomousEvolutionEngine(
     context: Context,
     private val preferences: OmegaPreferences

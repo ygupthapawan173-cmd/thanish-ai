@@ -124,7 +124,7 @@ class V108UltimateMasterTest {
     }
 
     @Test
-    fun ownSourceReadingIsExplicitReadOnlyAndBounded() {
+    fun retiredSourceCommandsAreRecognizedWithoutSourceAccess() {
         val manager = com.example.ai.SelfUpgradeManager
         assertTrue(manager.isSourceReviewRequest("Hey JARVIS, read your own code"))
         assertTrue(manager.isSourceReviewRequest("నీ కోడ్ ని రీడ్ చేసి ప్రాబ్లమ్స్ ఏమన్నా చూడండి"))
@@ -143,78 +143,12 @@ class V108UltimateMasterTest {
         assertFalse(manager.allowedSourcePath("app/src/main/java/com/example/../Secret.kt"))
         val path = "app/src/main/java/com/example/voice/MicLease.kt"
         assertTrue(manager.allowedSourcePath(path))
-        val files = listOf(com.example.ai.SelfUpgradeManager.SourceFile(path, "a".repeat(40)),
-            com.example.ai.SelfUpgradeManager.SourceFile("app/src/main/java/com/example/ai/PanduAiRepository.kt", "b".repeat(40)),
-            com.example.ai.SelfUpgradeManager.SourceFile("private.txt", "c".repeat(40)))
-        assertEquals(path, manager.chooseSourceFiles("review your code MicLease.kt", files).first().path)
-        val code = (1..200).joinToString("\n") { "fun item" + it + "() = Unit" }
-        val excerpt = manager.excerpt(path, code, "read your code MicLease.kt:150")
-        assertTrue(excerpt.first <= 150 && excerpt.last >= 150)
-        assertTrue(excerpt.code.length <= 6000)
-        assertTrue(excerpt.last - excerpt.first < 90)
-        assertEquals(200, excerpt.total)
-    }
-
-    @Test
-    fun sourceArchitectureFactsAreBoundedAndTraceable() {
-        val manager = com.example.ai.SelfUpgradeManager
-        val root = "app/src/main/java/com/example/"
-        val mic = root + "voice/MicLease.kt"
-        val core = root + "ai/PanduAiRepository.kt"
-        val index = listOf(
-            com.example.ai.SelfUpgradeManager.SourceFile(mic, "a".repeat(40)),
-            com.example.ai.SelfUpgradeManager.SourceFile(core, "b".repeat(40)),
-            com.example.ai.SelfUpgradeManager.SourceFile(root + "MainActivity.kt", "c".repeat(40)),
-            com.example.ai.SelfUpgradeManager.SourceFile("private.kt", "d".repeat(40)))
-        assertEquals(mapOf("com.example" to 1, "com.example.ai" to 1, "com.example.voice" to 1),
-            manager.packageInventory(index))
-        val code = "package com.example.ai\nimport com.example.voice.MicLease\nimport com.example.voice.Unknown\nimport java.io.File\n"
-        assertEquals(listOf(mic), manager.relatedSourceFiles(code, index).map { it.path })
-        val links = manager.sourceFacts(core, code, index)
-        assertEquals(1, links.size)
-        assertEquals(2, links.single().line)
-        assertTrue(links.single().value.endsWith(mic))
-        val gradle = "compileSdk = 36\nimplementation(\"com.squareup.okhttp3:okhttp:4.12.0\")\nimplementation(\"com.alphacephei:vosk-android:0.3.75@aar\")\n"
-        val deps = manager.sourceFacts("app/build.gradle.kts", gradle, index)
-        assertEquals(3, deps.size)
-        assertEquals("compileSdk=36", deps.first().value)
-        assertTrue(deps[1].value.endsWith("com.squareup.okhttp3:okhttp:4.12.0"))
-        assertTrue(deps[2].value.endsWith("0.3.75@aar"))
-        assertEquals("kotlin=2.0.21", manager.sourceFacts("gradle/libs.versions.toml", "kotlin = \"2.0.21\"", index).single().value)
-        assertTrue(manager.sourceFacts("app/build.gradle.kts", gradle.repeat(40), index).size <= 32)
-    }
-
-    @Test
-    fun sourceDiagnosisCorrelatesHistoricalSignalsWithoutExposingLogs() {
-        val manager = com.example.ai.SelfUpgradeManager
-        val root = "app/src/main/java/com/example/"
-        val search = root + "ai/WebResearchClient.kt"
-        val brain = root + "ai/PanduAiRepository.kt"
-        val index = listOf(
-            com.example.ai.SelfUpgradeManager.SourceFile(search, "a".repeat(40)),
-            com.example.ai.SelfUpgradeManager.SourceFile(brain, "b".repeat(40)))
+        assertTrue(manager.sourcePathGuardText("Read $path").contains("source-file"))
+        assertTrue(com.example.ai.CodingRequestPolicy.refusal("en-IN").contains("have been removed"))
         assertTrue(manager.isDiagnosticReview("Hey JARVIS, detect your bugs"))
         assertTrue(manager.isDiagnosticReview("నీ సమస్యలు గుర్తించు"))
         assertFalse(manager.isDiagnosticReview("read your own code"))
         assertFalse(manager.isSourceReviewRequest("do not detect your bugs"))
-        val log = com.example.security.CrashLogEntry("old", "Google News RSS",
-            "HTTP 302 search provider failed: private value", "at com.example.ai.WebResearchClient.search(WebResearchClient.kt:302)")
-        val signal = manager.runtimeSignal(log)!!
-        assertEquals("SEARCH_REDIRECT", signal.category)
-        assertEquals(listOf("WebResearchClient.kt" to 302), signal.frames)
-        assertFalse(signal.toString().contains("private value"))
-        assertEquals(search, manager.chooseSourceFiles("detect your bugs", index, signal).first().path)
-        assertEquals("LIVE_POLICY_CLOSE", manager.runtimeSignal(log.copy(threadName = "Gemini Live",
-            summary = "Live server closing (1008)", stackTrace = ""))!!.category)
-        assertEquals("TRANSCRIPTION_TIMEOUT", manager.runtimeSignal(log.copy(threadName = "Online STT",
-            summary = "Transcription final result timed out", stackTrace = ""))!!.category)
-        assertNull(manager.runtimeSignal(null))
-        val code = "// GlobalScope.launch\nval value = item!!.name\nrunBlocking { work() }\ncatch (e: Exception) { }\n"
-        val hints = manager.sourceRiskHints(brain, code)
-        assertEquals(listOf(2, 3, 4), hints.map { it.line })
-        assertTrue(hints.all { it.priority == "REVIEW" })
-        assertTrue(manager.sourceRiskHints(brain, code.repeat(50)).size <= 16)
-        assertTrue(manager.sourceRiskHints("../private.kt", code).isEmpty())
     }
 
     @Test

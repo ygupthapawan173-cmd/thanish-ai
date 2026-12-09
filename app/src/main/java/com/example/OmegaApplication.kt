@@ -7,26 +7,13 @@ class OmegaApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         CrashRecoveryHandler.install(this)
-        // Remove only retired coding credentials and queued source jobs. Keep voice,
-        // signing, signed-update preferences and ordinary crash diagnostics intact.
-        runCatching {
-            getSharedPreferences("jarvis_coding_network_v1", MODE_PRIVATE).edit().clear().commit()
-            deleteSharedPreferences("jarvis_coding_network_v1")
-            getSharedPreferences("coding_dispatch_v1", MODE_PRIVATE).edit().clear().commit()
-            deleteSharedPreferences("coding_dispatch_v1")
-            getSharedPreferences("evolution_orchestrator_v1", MODE_PRIVATE).edit().clear().commit()
-            deleteSharedPreferences("evolution_orchestrator_v1")
-            android.util.AtomicFile(java.io.File(noBackupFilesDir, "evolution_pending_queue.enc")).delete()
-            android.util.AtomicFile(java.io.File(filesDir, "jarvis_pending_crash_repair.txt")).delete()
-            androidx.work.WorkManager.getInstance(this).cancelUniqueWork("jarvis_evolution_pending_queue")
-            getSystemService(android.app.NotificationManager::class.java)?.cancel(79103)
-        }.onFailure { CrashRecoveryHandler.reportEngineFailure("Retired coding data cleanup", it) }
         // Durable once-per-day Telugu report delivery through the verified speech pipeline.
         runCatching { com.example.evo.TeluguReportScheduling.schedule(this) }
             .onFailure { CrashRecoveryHandler.reportEngineFailure("Daily Telugu report scheduling", it) }
         com.example.data.ApiQuotaTracker.attach(com.example.data.PersistentApiTelemetry(this))
         com.example.data.ApiQuotaTracker.attachModelBudget(this)
         Thread({
+            cleanupRetiredCodingData()
             runCatching {
                 // Only the retired coding integration's own credential storage.
                 if (!getSharedPreferences("jarvis_chatgpt_connection", MODE_PRIVATE).edit().clear().commit()) {
@@ -45,6 +32,41 @@ class OmegaApplication : Application() {
                     .onFailure { CrashRecoveryHandler.reportEngineFailure("Cache maintenance", it) }
             }
         }, "jarvis-cache-maintenance").apply { isDaemon = true; start() }
+    }
+
+    /** Idempotent migration of retired source-automation data; never clear shared keys or all jobs. */
+    private fun cleanupRetiredCodingData() {
+        fun attempt(action: () -> Unit) {
+            runCatching(action).onFailure {
+                CrashRecoveryHandler.reportEngineFailure("Retired coding data cleanup", it)
+            }
+        }
+        for (name in listOf("jarvis_coding_network_v1", "coding_dispatch_v1", "evolution_orchestrator_v1")) {
+            attempt {
+                check(getSharedPreferences(name, MODE_PRIVATE).edit().clear().commit()) {
+                    "Retired preference cleanup failed"
+                }
+                deleteSharedPreferences(name)
+            }
+        }
+        attempt {
+            check(getSharedPreferences("omega_pandu_v19_auto_prefs", MODE_PRIVATE)
+                .edit().remove("enc_evolution_actions_token").commit()) { "Retired token cleanup failed" }
+        }
+        attempt { android.util.AtomicFile(java.io.File(noBackupFilesDir, "evolution_pending_queue.enc")).delete() }
+        attempt { android.util.AtomicFile(java.io.File(filesDir, "jarvis_pending_crash_repair.txt")).delete() }
+        attempt {
+            val work = androidx.work.WorkManager.getInstance(this)
+            work.cancelUniqueWork("jarvis_evolution_pending_queue").result.get(5, java.util.concurrent.TimeUnit.SECONDS)
+            work.cancelAllWorkByTag("com.example.autonomous.EvolutionQueueWorker").result.get(5, java.util.concurrent.TimeUnit.SECONDS)
+            work.cancelAllWorkByTag("com.example.autonomous.EvolutionSyncWorker").result.get(5, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        attempt {
+            getSystemService(android.app.NotificationManager::class.java)?.apply {
+                cancel(79103)
+                if (android.os.Build.VERSION.SDK_INT >= 26) deleteNotificationChannel("evolution_owner_authorization")
+            }
+        }
     }
 
     @Suppress("DEPRECATION")

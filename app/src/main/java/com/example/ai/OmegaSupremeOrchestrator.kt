@@ -10,7 +10,7 @@ internal object OmegaSupremeOrchestrator {
     enum class Pillar(val label: String, val engines: List<EngineId>) {
         COGNITIVE("Cognitive & Finance", listOf(EngineId.AI_BRAIN)),
         OMNI_WEB("Omni-Web Swarm", listOf(EngineId.INTERNET_SEARCH)),
-        EVOLUTION("Autonomous Evolution", listOf(EngineId.TESTING)),
+        EVOLUTION("App Updates", listOf(EngineId.TESTING)),
         CYBER("Cyber-Shield & Survival", listOf(EngineId.SECURITY, EngineId.API, EngineId.RECOVERY, EngineId.BATTERY, EngineId.PERFORMANCE)),
         SENSORY("Neural-Sensory & Control", listOf(EngineId.VOICE, EngineId.SPEECH_RECOGNITION, EngineId.MOBILE_CONTROL, EngineId.VISION, EngineId.UI_RENDERING, EngineId.BACKGROUND, EngineId.AUTOMATION))
     }

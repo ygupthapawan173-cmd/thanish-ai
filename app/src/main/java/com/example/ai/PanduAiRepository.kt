@@ -897,7 +897,7 @@ class PanduAiRepository(
             isDirectCommand = isDirect
         )
 
-        // Source repair is diagnostic-only; the existing signed-release updater is separate.
+        // Retired source commands must not reach the signed-release updater.
         if (attachedImageBase64.isNullOrBlank() && SelfUpgradeManager.isUpgradeTrigger(userMessage)) {
             return@withContext Result.success(AgentReplyResult(
                 replyText = CodingRequestPolicy.refusal(s.languageTag),
@@ -905,18 +905,18 @@ class PanduAiRepository(
                 domain = plan.domain, intelligenceMode = plan.intelligenceMode
             ))
         }
-        // 1. Self-upgrade / Release Update voice commands (Section 15)
+        // Signed APK update voice commands
         if (attachedImageBase64.isNullOrBlank() && plan.releaseAction != null) {
             val reply = when (plan.releaseAction) {
-                ReleaseVoiceAction.CHECK_FOR_UPDATES -> "Checking verified release updates in Self-Upgrade Center."
+                ReleaseVoiceAction.CHECK_FOR_UPDATES -> "Checking signed release updates in App Updates."
                 ReleaseVoiceAction.UPGRADE_SELF -> "Checking and verifying the latest signed release for upgrade."
             }
             return@withContext Result.success(
                 AgentReplyResult(
                     replyText = reply,
                     latencyMs = 1L,
-                    usedModel = "local-self-upgrade",
-                    providerUsed = "JARVIS Self-Upgrade",
+                    usedModel = "local-signed-update",
+                    providerUsed = "JARVIS App Updates",
                     domain = plan.domain,
                     intelligenceMode = plan.intelligenceMode,
                     releaseAction = plan.releaseAction

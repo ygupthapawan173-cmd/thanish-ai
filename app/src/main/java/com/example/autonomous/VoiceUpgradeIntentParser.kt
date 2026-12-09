@@ -33,7 +33,7 @@ object VoiceUpgradeIntentParser {
         if (clean.isBlank() || clean.length > 300) return null
         val lower = clean.lowercase(Locale.ROOT)
         if (!com.example.ai.SmartActionPolicy.permits(lower)) return null
-        // Explicit engineering commands belong to CodingDispatchBridge, never the APK installer.
+        // Retired engineering commands are blocked locally, never passed to the APK installer.
         if (com.example.ai.CodingRequestPolicy.selfCodingAction(clean) != null) return null
         val command = com.example.voice.HandsFreeWakePolicy.commandAfterWake(lower)
             .replace(Regex("^(?:jarvis(?:\\s+infinity)?|friday|జార్విస్|ఫ్రైడే)[,:\\s]+", RegexOption.IGNORE_CASE), "")

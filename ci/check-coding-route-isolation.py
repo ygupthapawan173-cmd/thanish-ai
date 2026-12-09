@@ -34,4 +34,12 @@ assert "autonomous-self-upgrade.yml" not in updater
 assert "workflow_dispatch" in updater
 assert "CHECK FOR UPDATE" in settings
 assert "downloadVerifyAndPromptInstall" in updater
+legacy = (main / "ai/SelfUpgradeManager.kt").read_text()
+persona = (main / "cognitive/AssistantPersonaMode.kt").read_text()
+assert "readOwnSource(" not in legacy
+assert "SourceReview(" not in legacy
+assert "chooseSourceFiles(" not in legacy
+assert "readOwnSource(" not in repo
+assert "authorized free coding dispatch" not in persona
+assert "api.github.com" not in legacy and "raw.githubusercontent.com" not in legacy
 print("Retired source automation absent; signed update and coding isolation preserved.")
