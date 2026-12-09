@@ -1,6 +1,5 @@
 package com.example.ai
 
-import com.example.security.CrashRecoveryHandler
 import com.example.security.CrashLogEntry
 import com.example.voice.HandsFreeWakePolicy
 import com.example.voice.VoiceSpeechPolicy
@@ -56,7 +55,7 @@ object SelfUpgradeManager {
     internal fun allowedSourcePath(path: String): Boolean = path.length <= 240 &&
         (sourcePath.matches(path) || engineeringSourcePath.matches(path) || path in configPaths)
 
-    /** Read-only review scope, including an optional exact positive line anchor. */
+    /** Recognize legacy source-path syntax only; this never grants source access. */
     internal fun allowedReviewSpec(spec: String): Boolean {
         if (spec.length !in 1..250) return false
         val path = spec.substringBefore(':')
@@ -131,12 +130,6 @@ object SelfUpgradeManager {
         return "Runtime diagnosis: $category; priority: $severity; locations: " +
             frames.ifEmpty { listOf("unavailable") }.joinToString(", ") +
             ". Suggested check: $next Root cause not confirmed; no patch applied."
-    }
-
-    fun runtimeReply(command: String): String {
-        val issue = CrashRecoveryHandler.lastException.value
-        return diagnosticReply(issue != null, VoiceSpeechPolicy.recognizedLocale(command) == "te-IN") +
-            if (issue == null) "" else "\n" + diagnosticBrief(issue)
     }
 
     fun backgroundUpdateReply(command: String): String =

@@ -6,7 +6,7 @@ import java.time.OffsetDateTime
 import java.time.ZoneId
 
 /**
- * A single daily Telugu report produced by the V1000 autonomous evolution engine.
+ * A single daily Telugu status report; no source modification or coding dispatch.
  *
  * The parser is deliberately strict: an unparseable, blank, wrong-date or
  * wrong-route payload is rejected rather than spoken, so the device never invents

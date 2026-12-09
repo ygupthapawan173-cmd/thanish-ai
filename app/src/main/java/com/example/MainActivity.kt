@@ -217,8 +217,10 @@ class MainActivity : ComponentActivity() {
             intent.removeExtra(EXTRA_OPEN_CAMERA)
         }
 
-        if (intent.getBooleanExtra(EXTRA_OPEN_EVOLUTION, false)) {
-            intent.removeExtra(EXTRA_OPEN_EVOLUTION)
+        // Retired notification extras never authorize source automation.
+        intent.removeExtra("extra_open_evolution")
+        if (intent.getBooleanExtra(EXTRA_OPEN_APP_UPDATES, false)) {
+            intent.removeExtra(EXTRA_OPEN_APP_UPDATES)
             viewModel.openSettingsPage(com.example.ui.SettingsSearchPolicy.UPDATE_PAGE)
         }
 
@@ -322,6 +324,6 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_WAKE_COMMAND = "extra_wake_command"
         const val EXTRA_OPEN_CAMERA = "extra_open_camera"
         const val EXTRA_OPEN_DASHBOARD = "extra_open_dashboard"
-        const val EXTRA_OPEN_EVOLUTION = "extra_open_evolution"
+        const val EXTRA_OPEN_APP_UPDATES = "extra_open_app_updates"
     }
 }

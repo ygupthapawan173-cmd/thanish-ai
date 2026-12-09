@@ -177,7 +177,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     private val actionExecutor = DeviceActionExecutor(appContext, database, preferences)
     private val repository = PanduAiRepository({ preferences.settings.value }, slotManager, actionExecutor)
     private val updater = SecureSelfUpdater(appContext, preferences)
-    private val evolutionEngine = com.example.autonomous.AutonomousEvolutionEngine(appContext, preferences)
+    private val signedUpdateEngine = com.example.autonomous.AutonomousEvolutionEngine(appContext, preferences)
     private val haptics = runCatching { HapticFeedbackHelper(appContext) }.getOrNull()
 
     private val ttsController = TeluguTtsController(
@@ -289,7 +289,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         slotManager.syncPrimarySettingsToSlots()
         refreshLocalAck()
         viewModelScope.launch(engineHandler) {
-            val health = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { evolutionEngine.postUpdateHealth() }
+            val health = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { signedUpdateEngine.postUpdateHealth() }
             if (health.suspectedCrashLoop) {
                 _uiState.update { it.copy(statusBanner = "Post-update crash loop suspected (" + health.fatalExitCount + " fatal exits). Review Diagnostics before installing another update.") }
             }
@@ -1632,7 +1632,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(isCheckingUpdate = true) }
         viewModelScope.launch(engineHandler) {
             try {
-            evolutionEngine.installSelectedRelease(host, rel) { progress ->
+            signedUpdateEngine.installSelectedRelease(host, rel) { progress ->
                 _uiState.update { it.copy(updateStatusMessage = progress) }
             }.onSuccess { msg ->
                 _uiState.update { it.copy(updateStatusMessage = msg) }

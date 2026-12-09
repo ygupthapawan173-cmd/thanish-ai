@@ -42,4 +42,11 @@ assert "chooseSourceFiles(" not in legacy
 assert "readOwnSource(" not in repo
 assert "authorized free coding dispatch" not in persona
 assert "api.github.com" not in legacy and "raw.githubusercontent.com" not in legacy
+service = (main / "omega/OnlineBackgroundVoiceService.kt").read_text()
+activity = (main / "MainActivity.kt").read_text()
+assert '"Evolution Hub"' not in service
+assert 'EXTRA_OPEN_EVOLUTION' not in service
+assert '"App Updates", appUpdates' in service
+assert 'EXTRA_OPEN_APP_UPDATES' in activity
+assert 'SettingsSearchPolicy.UPDATE_PAGE' in activity
 print("Retired source automation absent; signed update and coding isolation preserved.")

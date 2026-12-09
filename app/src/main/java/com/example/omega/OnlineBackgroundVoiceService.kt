@@ -1061,10 +1061,10 @@ class OnlineBackgroundVoiceService : Service() {
                 .putExtra(MainActivity.EXTRA_START_LISTENING, true),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val evolution = PendingIntent.getActivity(
+        val appUpdates = PendingIntent.getActivity(
             this, 1074, Intent(this, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                .putExtra(MainActivity.EXTRA_OPEN_EVOLUTION, true),
+                .putExtra(MainActivity.EXTRA_OPEN_APP_UPDATES, true),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         @Suppress("DEPRECATION")
@@ -1094,7 +1094,7 @@ class OnlineBackgroundVoiceService : Service() {
             .setOnlyAlertOnce(true)
             .setContentIntent(open)
             .addAction(Notification.Action.Builder(null, "Ask Now", ask).build())
-            .addAction(Notification.Action.Builder(null, "Evolution Hub", evolution).build())
+            .addAction(Notification.Action.Builder(null, "App Updates", appUpdates).build())
             .build()
     }
 
