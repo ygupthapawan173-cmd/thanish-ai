@@ -52,7 +52,7 @@ class AutonomousEvolutionEngine(
             return failure("Open JARVIS in the foreground to install the verified update.")
         }
         if (!UpdateTransferPolicy.validHash(release.expectedSha256) ||
-            !UpdateTransferPolicy.belongsTo(release.apkDownloadUrl, CodingDispatchPolicy.REPO,
+            !UpdateTransferPolicy.belongsTo(release.apkDownloadUrl, "ygupthapawan173-cmd/thanish-ai",
                 release.tagName, "JARVIS-V1000-OMEGA-CORE.apk")) {
             return failure("Selected release metadata is invalid.")
         }
@@ -93,23 +93,6 @@ class AutonomousEvolutionEngine(
         return Result.failure(IllegalStateException(message))
     }
 
-    companion object {
-
-        internal fun isBareRepairRequest(raw: String): Boolean {
-            val command = com.example.voice.HandsFreeWakePolicy.commandAfterWake(raw)
-                .lowercase(java.util.Locale.ROOT).trim().trimEnd('.', '!').trim()
-                .replace(Regex("^(?:jarvis|friday|జార్విస్|ఫ్రైడే)[,:\\s]+"), "")
-                .removePrefix("please ").removeSuffix(" please").replace(Regex("\\s+"), " ")
-            return command in setOf("self repair", "self-repair", "start self repair", "repair yourself",
-                "repair your code", "repair your detected bugs", "fix your own code", "fix your code", "fix yourself",
-                "automatic bug repair", "auto repair your code", "self repair chey", "సెల్ఫ్ రిపేర్", "సెల్ఫ్ రిపేర్ చేయి",
-                "కోడ్ ఫిక్స్ చేయి", "నీ కోడ్ ఫిక్స్ చేసుకో", "నీ కోడ్ ని ఫిక్స్ చేసుకో", "నిన్ను నువ్వు ఫిక్స్ చేసుకో",
-                "self repair cheyi", "నీ కోడ్ లో బగ్స్ గుర్తించి ఫిక్స్ చేసుకో",
-                "నీ కోడ్‌లో బగ్స్ గుర్తించి ఫిక్స్ చేసుకో", "find and fix bugs in your code")
-        }
-        private val TARGET_PATH = Regex("app/src/main/java/com/example/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\\.kt")
-        private val RUN_ID = Regex("Coding task #([1-9][0-9]{0,19}) submitted")
-    }
 }
 
 data class PostUpdateHealth(val evidenceAvailable: Boolean, val fatalExitCount: Int,

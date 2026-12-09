@@ -1,10 +1,6 @@
 package com.example
 
-import com.example.ai.CodingAccess
-import com.example.ai.CodingProviderCatalog
-import com.example.ai.CodingProviderPolicy
 import com.example.ai.CodingRequestPolicy
-import com.example.ai.CodingSupport
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -13,87 +9,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CodingProviderNetworkTest {
-
-    @Test
-    fun `three cloud engines are registered once`() {
-        assertEquals(3, CodingProviderCatalog.all.size)
-        assertEquals(setOf("kilo", "nvidia_nim", "aihubmix"), CodingProviderCatalog.all.map { it.slug }.toSet())
-        assertEquals(CodingProviderCatalog.all, CodingProviderCatalog.automated)
-        assertTrue(CodingProviderCatalog.all.all { it.support == CodingSupport.DOCUMENTED })
-        assertTrue(CodingProviderCatalog.manualOnly.isEmpty())
-    }
-
-    @Test
-    fun `gemini is never a coding candidate`() {
-        assertTrue(CodingProviderPolicy.isForbiddenModel("gemini-2.5-flash"))
-        val kilo = CodingProviderCatalog.bySlug("kilo")!!
-        assertFalse(CodingProviderPolicy.isFreeModel(kilo, "google/gemini-3-flash:free"))
-    }
-
-    @Test
-    fun `free status requires suffix or explicit allowlist`() {
-        val kilo = CodingProviderCatalog.bySlug("kilo")!!
-        val aihubmix = CodingProviderCatalog.bySlug("aihubmix")!!
-        assertTrue(CodingProviderPolicy.isFreeModel(kilo, "z-ai/glm-5:free"))
-        assertFalse(CodingProviderPolicy.isFreeModel(kilo, "z-ai/glm-5"))
-        assertFalse(CodingProviderPolicy.isFreeModel(aihubmix, "gpt-5"))
-        assertTrue(CodingProviderPolicy.isFreeModel(aihubmix, "deepseek-v3", mapOf("aihubmix" to setOf("deepseek-v3"))))
-    }
-
-    @Test
-    fun `paid or unknown model blocks the provider`() {
-        val aihubmix = CodingProviderCatalog.bySlug("aihubmix")!!
-        assertNull(CodingProviderPolicy.blockedReason(aihubmix, true, listOf("deepseek-v3")))
-        assertEquals("No proven-free model", CodingProviderPolicy.blockedReason(aihubmix, true, emptyList()))
-    }
-
-    @Test
-    fun `eligibility reflects credentials quota and circuits`() {
-        val nim = CodingProviderCatalog.bySlug("nvidia_nim")!!
-        val models = listOf("meta/llama-free")
-        assertEquals("No credential", CodingProviderPolicy.blockedReason(nim, false, models))
-        assertEquals("Circuit open", CodingProviderPolicy.blockedReason(nim, true, models, circuitOpen = true))
-        assertEquals("Quota exhausted", CodingProviderPolicy.blockedReason(nim, true, models, quotaRemaining = 0))
-        assertTrue(CodingProviderPolicy.eligible(nim, true, models, quotaRemaining = 5))
-    }
-
-    @Test
-    fun `nvidia prototype requires explicit free allowlist`() {
-        val nim = CodingProviderCatalog.bySlug("nvidia_nim")!!
-        val model = "z-ai/glm-5.3-flash"
-        assertFalse(CodingProviderPolicy.isFreeModel(nim, model))
-        assertTrue(CodingProviderPolicy.isFreeModel(nim, model, mapOf(nim.slug to setOf(model))))
-    }
-
-    @Test
-    fun phoneProbeRequiresCatalogMembershipAndChecksInertSource() {
-        val kilo = CodingProviderCatalog.bySlug("kilo")!!
-        val nim = CodingProviderCatalog.bySlug("nvidia_nim")!!
-        assertEquals("example:free", CodingProviderPolicy.phoneProbeModel(kilo, listOf("paid", "example:free"), ""))
-        assertNull(CodingProviderPolicy.phoneProbeModel(nim, listOf("unknown"), ""))
-        assertNull(CodingProviderPolicy.phoneProbeModel(nim, listOf("unknown"), "missing"))
-        assertEquals("unknown", CodingProviderPolicy.phoneProbeModel(nim, listOf("unknown"), "unknown"))
-        assertNull(CodingProviderPolicy.phoneProbeModel(kilo, listOf("gemini:free"), "gemini:free"))
-        assertTrue(CodingProviderPolicy.phoneProbePassed("def add(a, b):\n    return a + b"))
-        assertFalse(CodingProviderPolicy.phoneProbePassed("def add(a, b):\n    return a - b"))
-        assertFalse(CodingProviderPolicy.phoneProbePassed("import os\ndef add(a,b):\n    return a+b"))
-    }
-
-    @Test
-    fun `key masking never reveals a short secret`() {
-        assertEquals("No key", CodingProviderPolicy.maskedKey(""))
-        assertEquals("****", CodingProviderPolicy.maskedKey("abc"))
-        assertEquals("abcd…wxyz", CodingProviderPolicy.maskedKey("abcdefghijklwxyz"))
-    }
-
-    @Test
-    fun `key validation rejects blanks whitespace and oversized keys`() {
-        assertNotNull(CodingProviderPolicy.validateKey(""))
-        assertNotNull(CodingProviderPolicy.validateKey("short"))
-        assertNotNull(CodingProviderPolicy.validateKey("has space in key"))
-        assertNotNull(CodingProviderPolicy.validateKey("k".repeat(513)))
-        assertNull(CodingProviderPolicy.validateKey("sk-valid-key-123456"))
-    }
 
     @Test
     fun `coding generation is blocked from the Gemini conversation path`() {
@@ -166,7 +81,7 @@ class CodingProviderNetworkTest {
         // Bug detection now dispatches only an explicit read-only source review.
         val detection = "Detect bugs in your code."
         assertEquals(CodingRequestPolicy.SelfCodingAction.SUBMIT, CodingRequestPolicy.selfCodingAction(detection))
-        assertEquals(com.example.autonomous.CodingDispatchPolicy.REPOSITORY_OVERVIEW,
+        assertEquals("repository-overview",
             CodingRequestPolicy.sourceAnalysisTarget(detection))
         assertNull(CodingRequestPolicy.featureProposalRequest(detection))
         assertFalse(CodingRequestPolicy.codeDraftAllowed(detection))
@@ -177,7 +92,7 @@ class CodingProviderNetworkTest {
         assertNull(CodingRequestPolicy.selfCodingAction("నీ కోడ్ ని నువ్వే చూసుకో"))
         assertFalse(com.example.ai.SelfUpgradeManager.isSourceReviewRequest("నీ కోడ్ చదవద్దు"))
         assertEquals(CodingRequestPolicy.SelfCodingAction.SUBMIT, CodingRequestPolicy.selfCodingAction("AI review your code"))
-        assertEquals(com.example.autonomous.CodingDispatchPolicy.REPOSITORY_OVERVIEW, CodingRequestPolicy.sourceAnalysisTarget("AI review your code"))
+        assertEquals("repository-overview", CodingRequestPolicy.sourceAnalysisTarget("AI review your code"))
         assertTrue(CodingRequestPolicy.codeDraftAllowed("write a kotlin function"))
         assertFalse(CodingRequestPolicy.codeDraftAllowed("fix your own code"))
         assertFalse(CodingRequestPolicy.codeDraftAllowed("do not write code"))
@@ -309,17 +224,4 @@ class CodingProviderNetworkTest {
         assertTrue(message.orEmpty().contains("Signed APK updates remain available"))
     }
 
-    @Test
-    fun `required credentials and optional Kilo key slot are distinct`() {
-        // Kilo permits anonymous access but also accepts an optional stored key.
-        assertTrue(CodingProviderCatalog.keyed.all { it.requiresKey })
-        assertEquals(setOf("nvidia_nim", "aihubmix"), CodingProviderCatalog.keyed.map { it.slug }.toSet())
-        val kilo = CodingProviderCatalog.bySlug("kilo")!!
-        assertFalse(kilo.requiresKey)
-        assertTrue(kilo.supportsKeySlot)
-        assertEquals(setOf("kilo", "nvidia_nim", "aihubmix"), CodingProviderCatalog.keySlots.map { it.slug }.toSet())
-        assertTrue(CodingProviderCatalog.manualOnly.none { it.supportsKeySlot })
-        assertTrue(CodingProviderPolicy.eligible(kilo, false, listOf("test:free")))
-        assertTrue(CodingProviderCatalog.all.none { it.slug == "gemini" })
-    }
 }

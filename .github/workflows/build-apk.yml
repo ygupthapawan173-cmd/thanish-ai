@@ -80,6 +80,7 @@ jobs:
         run: |
           python3 ci/check-v113-master-source.py
           python3 ci/check-level6-sql.py
+          python3 ci/check-coding-route-isolation.py
           python3 -m unittest discover -s ci -p 'test_*.py'
       - name: Build APK
         shell: bash

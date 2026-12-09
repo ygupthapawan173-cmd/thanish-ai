@@ -151,47 +151,6 @@ def resolve_base(root: Path, explicit: str) -> str:
     return ""
 
 
-def check_providers(root: Path, report: Report) -> None:
-    sys.path.insert(0, str(root))
-    try:
-        from tools.evo import coding_network
-    except Exception as exc:  # noqa: BLE001 - the gate must report import failure
-        report.check("coding_network_import", False, f"{type(exc).__name__}: {exc}")
-        return
-    slugs = {p.slug for p in coding_network.PROVIDERS}
-    report.check("python_provider_registry", slugs == REQUIRED_SLUGS,
-                 f"{len(slugs)} providers")
-    automated = {p.slug for p in coding_network.PROVIDERS if p.automated}
-    report.check("automated_provider_set",
-                 automated == REQUIRED_SLUGS,
-                 ", ".join(sorted(automated)))
-    report.check("three_automated_engines", len(coding_network.PROVIDERS) == 3 and all(p.automated for p in coding_network.PROVIDERS),
-                 "3 audited cloud engines")
-
-    kotlin = read(root, "app/src/main/java/com/example/ai/CodingProviderCatalog.kt")
-    kotlin_slugs = set(re.findall(r'slug = "([a-z0-9_]+)"', kotlin))
-    report.check("kotlin_provider_registry", kotlin_slugs == REQUIRED_SLUGS,
-                 f"{len(kotlin_slugs)} providers")
-    report.check("registries_in_sync", kotlin_slugs == slugs)
-
-
-def check_gemini_coding(root: Path, report: Report) -> None:
-    for module in CODING_MODULES:
-        source = read(root, module)
-        report.check(f"{Path(module).stem}_uses_coding_network",
-                     "coding_network" in source, "coding network import")
-        report.check(f"{Path(module).stem}_no_gemini_coding",
-                     "GeminiCodingAdapter" not in source and "ai_adapter" not in source,
-                     "Gemini must stay conversation-only")
-    network = read(root, "tools/evo/coding_network.py")
-    report.check("gemini_coding_disabled", '"gemini"' in network and "FORBIDDEN_MODEL_MARKERS" in network,
-                 "Gemini model ids are rejected")
-    report.check("paid_fallback_disabled", '"paid_fallback_enabled": False' in network)
-    report.check("legacy_gemini_coding_adapter_removed",
-                 not (root / "tools/evo/ai_adapter.py").exists(),
-                 "engineering routes must not ship a Gemini coding adapter")
-
-
 def check_protected(root: Path, report: Report, base: str) -> None:
     if not base:
         report.checks["protected_voice_diff"] = {"ok": True, "detail": "no git base available; skipped"}
@@ -235,38 +194,15 @@ def check_hardening(root: Path, report: Report) -> None:
                  and not (root / "app/src/main/java/com/example/ai/JarvisAiRepository.kt").exists(),
                  "one repository serves both personas")
 
-    workflow = read(root, ".github/workflows/autonomous-evolution.yml")
-    report.check("gemini_coding_probe_removed", "ai_adapter --probe" not in workflow,
-                 "Gemini probe must not gate coding CI")
-    report.check("free_provider_probe_wired", "coding_network --probe-all" in workflow,
-                 "authorized free-provider probes")
-
-    network = read(root, "tools/evo/coding_network.py")
-    report.check("quota_tracking",
-                 all(token in network for token in ("class QuotaLedger", "observe_retry_after", "can_spend", "window_day")),
-                 "quota, reset and cooldown tracking")
-    report.check("probe_all_available", "def probe_all" in network)
-
-    settings = read(root, "app/src/main/java/com/example/ui/SettingsScreen.kt")
-    report.check("automatic_encrypted_save",
-                 "store.saveKey(provider.slug, draft)" in settings and "LaunchedEffect(draft" in settings,
-                 "debounced auto-save without a Save button")
-
-
 def check_credentials(root: Path, report: Report) -> None:
-    store = read(root, "app/src/main/java/com/example/data/CodingKeyStore.kt")
-    report.check("keystore_encryption",
-                 "KeystoreCryptoManager.encrypt" in store and "KeystoreCryptoManager.decrypt" in store)
-    report.check("no_plaintext_pref_key",
-                 'putString(KEY_CREDENTIALS' in store and 'putString("key"' not in store)
     report.check("no_buildconfig_secret",
                  not re.search(r"buildConfigField\([^)]*API_KEY", read(root, "app/build.gradle.kts")),
                  "no API keys in BuildConfig")
 
     scanned = [
-        "tools/evo/coding_network.py",
-        "app/src/main/java/com/example/ai/CodingProviderCatalog.kt",
-        "app/src/main/java/com/example/data/CodingKeyStore.kt",
+        "app/src/main/java/com/example/data/OmegaPreferences.kt",
+        "app/src/main/java/com/example/ui/SettingsScreen.kt",
+        "app/build.gradle.kts",
     ]
     leaked = []
     for relative in scanned:
@@ -287,29 +223,12 @@ def check_version(root: Path, report: Report) -> None:
 
 
 def check_workflow(root: Path, report: Report) -> None:
-    try:
-        import yaml
-    except ImportError:
-        report.checks["workflow_yaml"] = {"ok": True, "detail": "PyYAML unavailable; skipped"}
-        return
-    path = root / ".github/workflows/autonomous-evolution.yml"
-    if not path.exists():
-        report.check("workflow_yaml", False, "autonomous-evolution workflow missing")
-        return
-    try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except yaml.YAMLError as exc:
-        report.check("workflow_yaml", False, f"{exc}")
-        return
-    on = data.get(True) or data.get("on") or {}
-    branches = ((on.get("push") or {}).get("branches") or [])
-    report.check("workflow_candidate_branch", "v113-omega-singularity" in branches, ", ".join(branches))
-    jobs = data.get("jobs", {})
-    report.check("workflow_jobs_intact", {"source-and-security-guard", "evo-module-self-test", "build-and-unit-test"} <= set(jobs))
-    build = jobs.get("build-and-unit-test", {})
-    report.check("build_depends_on_gates",
-                 set(build.get("needs", [])) == {"source-and-security-guard", "evo-module-self-test"})
-    report.check("stable_branch_not_triggered", "v113-final-master-single-phase" not in branches)
+    retired = root / ".github/workflows/autonomous-self-upgrade.yml"
+    daily = read(root, ".github/workflows/autonomous-evolution.yml")
+    report.check("source_automation_removed", not retired.exists() and
+                 "coding_network" not in daily and "git push" not in daily)
+    report.check("signed_apk_build_retained", (root / ".github/workflows/build-apk.yml").exists())
+    report.check("daily_telugu_report_retained", "tools.evo.daily_telugu_report" in daily)
 
 
 def main() -> int:
@@ -321,8 +240,6 @@ def main() -> int:
 
     root = Path(args.repo_root).resolve()
     report = Report()
-    check_providers(root, report)
-    check_gemini_coding(root, report)
     check_hardening(root, report)
     check_protected(root, report, resolve_base(root, args.base))
     check_credentials(root, report)

@@ -1539,7 +1539,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // ---- Self-Upgrade Center (Section 15) ----
+    // ---- Signed APK updates ----
     private var lastAutomaticUpdateCheck: Long? = null
     private var updateDownloadRunning = false
 
@@ -1807,7 +1807,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             DashboardIndicator("17", "Smart Notifications", if (cur.notificationListenerConnected) "${cur.unreadNotifCount} captured" else if (cur.notificationAccessGranted) "Disconnected" else "Permission Needed", if (cur.notificationListenerConnected) "Reader connected" else if (cur.notificationAccessGranted) "Reconnect notification access" else "Tap to grant listener", cur.notificationListenerConnected, JarvisTab.CONTROL),
             DashboardIndicator("18", "Scheduled Automation", "$armedSchedules armed", "${cur.routines.size} saved routines", cur.routines.isNotEmpty(), JarvisTab.CONTROL),
             DashboardIndicator("19", "Permissions Health", "$permsReadyCount/5 Ready", if (cur.micPermGranted) "Mic granted" else "Mic permission needed", cur.micPermGranted && cur.notifPermGranted, JarvisTab.SETTINGS, 4),
-            DashboardIndicator("20", "Self-Upgrade Build", BuildConfig.VERSION_NAME, cur.availableRelease?.let { if (it.isNewerThanInstalled) "Update ${it.tagName} ready" else "Signed v${BuildConfig.VERSION_CODE}" } ?: "Build #${BuildConfig.VERSION_CODE}", true, JarvisTab.SETTINGS, 6)
+            DashboardIndicator("20", "Signed APK Build", BuildConfig.VERSION_NAME, cur.availableRelease?.let { if (it.isNewerThanInstalled) "Update ${it.tagName} ready" else "Signed v${BuildConfig.VERSION_CODE}" } ?: "Build #${BuildConfig.VERSION_CODE}", true, JarvisTab.SETTINGS, 6)
         )
 
         _uiState.update {

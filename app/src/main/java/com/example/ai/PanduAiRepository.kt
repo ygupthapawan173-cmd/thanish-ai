@@ -802,13 +802,12 @@ class PanduAiRepository(
                     intelligenceMode = IntelligenceMode.SMART, nativeWebReply = true, offlineSpeechOnly = true))
             }
         }
-        // Coding must be routed before read-only source review, research and Gemini.
+        // Retired coding commands are answered locally, never forwarded to a model.
         if (CodingRequestPolicy.isCodingRequest(userMessage) || CodingRequestPolicy.selfCodingAction(userMessage) != null || explicitEvolutionTrigger(userMessage)) {
             lastBrainPlan = null
             lastRouteResult = null
             onActivityChange(AiActivityState.THINKING, "Checking local feature availability")
-            // The engineering route authenticates the exact high-privilege request
-            // independently from ordinary phone-action preferences.
+            // Retired engineering actions are not dispatched.
             return@withContext Result.success(AgentReplyResult(
                 replyText = engineeringReply(userMessage, s, {
                     com.example.control.AgentHudBus.isAppInForeground.value &&
@@ -1848,73 +1847,6 @@ class PanduAiRepository(
         } else {
             if (telugu) "Feedback ఇవ్వడానికి ఇటీవలి పూర్తి FRIDAY panel లేదు." else "No recent completed, unrated FRIDAY panel is available for feedback."
         }
-    }
-
-    /** Fixed public repository read; no Actions token, tools, conversation history or source writes. */
-    private suspend fun reviewOwnSource(command: String, settings: OmegaSettings): AgentReplyResult {
-        val te = MasterAiBrain.detectResponseLanguage(command, settings.languageTag) == "te-IN"
-        fun reply(text: String, sources: List<WebSourceReference> = emptyList(), model: String = "local-source-reader") =
-            AgentReplyResult(replyText = text, sources = sources, usedModel = model,
-                providerUsed = "GitHub read-only source", intelligenceMode = IntelligenceMode.DEEP)
-        val diagnostic = SelfUpgradeManager.isDiagnosticReview(command)
-        val historicalIssue = if (diagnostic) com.example.security.CrashRecoveryHandler.lastException.value else null
-        var failure = "review deadline exceeded"
-        val report = try {
-            kotlinx.coroutines.withTimeoutOrNull(30_000L) { SelfUpgradeManager.readOwnSource(command, historicalIssue, settings.evolutionActionsToken) }
-        } catch (e: CancellationException) { throw e }
-        catch (e: Exception) {
-            failure = Regex("""^GitHub source HTTP ([1-5][0-9]{2})$""").matchEntire(e.message.orEmpty())
-                ?.let { "GitHub HTTP " + it.groupValues[1] }
-                ?: when (e) {
-                    is java.net.SocketTimeoutException -> "network timeout"
-                    is java.net.UnknownHostException -> "DNS lookup failed"
-                    is java.io.IOException -> "source network or response error"
-                    is IllegalArgumentException -> "source identity or scope validation failed"
-                    else -> "source review failed"
-                }
-            null
-        }
-        if (report == null) return reply(if (te)
-            "GitHub సోర్స్ చదవడం విఫలమైంది ($failure). సోర్స్ రీడర్ ఉంది; ఈసారి రివ్యూ పూర్తి కాలేదు."
-            else "GitHub source reading failed ($failure). The source reader is available; no source audit was completed this time.")
-        val revision = if (report.installed) (if (te) "ఇన్‌స్టాల్ అయిన build సోర్స్" else "Installed build source")
-            else if (te) "GitHub branch సోర్స్; ఇన్‌స్టాల్ అయిన APKతో సమానం అని నిర్ధారణ లేదు"
-            else "GitHub branch source; not verified as the installed APK revision"
-        val summary = revision + " " + report.commit.take(7) + ". " +
-            (if (te) "ఇండెక్స్‌లో " else "Indexed ") + report.fileCount +
-            (if (te) " సోర్స్ ఫైళ్లు; పరిశీలించినవి " else " source/config files; inspected ") +
-            report.excerpts.size + ". " + report.excerpts.joinToString("; ") {
-                it.path.substringAfterLast('/') + ":" + it.first + "-" + it.last
-            }
-        val refs = report.references()
-        val scope = if (report.unavailable.isEmpty()) "" else "\n" +
-            (if (te) "చదవలేకపోయిన ఫైళ్లు: " else "Unavailable files: ") +
-            report.unavailable.joinToString(", ") { it.substringAfterLast('/') }
-        val packageSummary = "\n" + (if (te) "ఫోల్డర్ ఆధారిత ప్యాకేజీ మ్యాప్: " else "Path-based package map: ") +
-            report.packageCounts.entries.take(12).joinToString(", ") { it.key.removePrefix("com.example.") + "=" + it.value }
-        val factSummary = if (report.facts.isEmpty()) "" else "\n" + report.facts.take(8).joinToString("\n") {
-            it.path.substringAfterLast('/') + ":" + it.line + " — " + it.kind + ": " + it.value
-        }
-        val diagnosticSummary = if (!diagnostic) "" else {
-            val runtime = report.runtime
-            val observed = if (runtime == null) {
-                if (te) "\nనమోదైన చివరి runtime exception లేదు; ఇది bug-free అని నిర్ధారణ కాదు."
-                else "\nNo last runtime exception recorded; this does not establish a bug-free build."
-            } else "\n" + (if (te) "గత runtime సంకేతం: " else "Historical runtime signal: ") +
-                runtime.category + " / " + runtime.priority + ". " +
-                (if (te) "ఈ buildలో root cause నిర్ధారణ కాలేదు." else "Root cause and log revision are not confirmed.")
-            val hints = if (report.risks.isEmpty()) "" else "\n" +
-                (if (te) "పరిశీలించాల్సిన source సంకేతాలు (నిర్ధారిత bugs కాదు): " else "Lexical review cues (not confirmed bugs): ") +
-                report.risks.take(5).joinToString("; ") { it.path + ":" + it.line + " " + it.kind + " — " + it.check }
-            observed + hints
-        }
-        val local = summary + scope + diagnosticSummary + packageSummary + factSummary + "\n" + report.excerpts.joinToString("\n") {
-            it.path.substringAfterLast('/') + " — " + it.symbols.take(6).joinToString(", ")
-        } + "\n" + (if (te) "ఇది పరిమిత సోర్స్ రీడింగ్ మాత్రమే. AI విశ్లేషణ పూర్తికాలేదు; లోపాలు లేవని నిర్ధారణ కాదు."
-            else "This is bounded source reading only; AI analysis was not completed and no bug-free claim is made.") +
-            "\n" + (if (te) "AI విశ్లేషణ కోసం అన్‌లాక్ చేసి AI review your code అని చెప్పండి; Actions token అవసరం."
-            else "For an authorized read-only AI review, unlock and say AI review your code; an Actions token is required.")
-        return reply(local, refs)
     }
 
     /** Explicit read-only panel. All generation attempts use the shared free-model transport. */

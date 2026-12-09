@@ -1,1 +1,1 @@
-"""JARVIS V1000 Autonomous Evolution Engine package."""
+"""Independent security, measured performance and Telugu reporting utilities."""

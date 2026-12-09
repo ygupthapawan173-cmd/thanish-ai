@@ -247,7 +247,6 @@ object CrashRecoveryHandler {
         File(ctx.filesDir, LOG_FILE).delete()
         AtomicFile(File(ctx.filesDir, LAST_FILE)).delete()
         AtomicFile(File(ctx.filesDir, FATAL_FILE)).delete()
-        CrashSelfRepairHandler.clear(ctx)
         ctx.getSharedPreferences("diagnostic_exit_cursor", Context.MODE_PRIVATE).edit()
             .putLong("timestamp", System.currentTimeMillis()).apply()
         _attempts.value = emptyList()

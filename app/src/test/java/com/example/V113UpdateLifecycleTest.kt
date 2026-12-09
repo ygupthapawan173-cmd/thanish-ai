@@ -31,49 +31,18 @@ class V113UpdateLifecycleTest {
         assertTrue(eligible("build-apk.yml", "main", "workflow_dispatch"))
         assertFalse(eligible("build-apk.yml", "v115-omega-brain", "push"))
         assertFalse(eligible("build-apk.yml", "friday-ultimate-integration-398", "push"))
-        assertTrue(eligible("autonomous-self-upgrade.yml", "main", "repository_dispatch"))
-        assertTrue(eligible("autonomous-self-upgrade.yml", "main", "workflow_dispatch"))
+        assertFalse(eligible("autonomous-self-upgrade.yml", "main", "repository_dispatch"))
+        assertFalse(eligible("autonomous-self-upgrade.yml", "main", "workflow_dispatch"))
         assertFalse(eligible("autonomous-self-upgrade.yml", "v115-omega-brain", "workflow_dispatch"))
         assertFalse(eligible("autonomous-self-upgrade.yml", "friday-ultimate-integration-398", "push"))
         assertFalse(eligible("autonomous-self-upgrade.yml", "v115-omega-brain", "push"))
         assertFalse(eligible("other.yml", "main", "workflow_dispatch"))
     }
 
-    @Test fun inAppEvolutionCanOnlyRequestProposalOrReadOnlyReview() {
-        val input = com.example.autonomous.SecureSelfUpdater.Companion::evolutionProposalInputs
-        val proposal = input("Fix calculator rounding", "")!!
-        assertEquals("Fix calculator rounding", proposal.getString("proposal_task"))
-        assertEquals("", proposal.getString("review_source"))
-        assertFalse(proposal.has("patches"))
-        assertFalse(proposal.has("reviewed_base"))
-        val path = "app/src/main/java/com/example/voice/MicLease.kt:42"
-        assertEquals(path, input("Review null handling", path)!!.getString("review_source"))
-        assertNull(input("Review", "../secret.kt"))
-        val workflow = ".github/workflows/build-apk.yml"
-        assertEquals(workflow, input("Review", workflow)!!.getString("review_source"))
-        assertNull(input("Review", ".github/secrets.yml"))
-        assertNull(input("Review", path + ":1"))
-        assertNull(input("", ""))
-        assertNull(input("AIza" + "A".repeat(35), ""))
-        val longRequest = "x".repeat(15_000)
-        assertEquals(longRequest, input(longRequest, "")!!.getString("proposal_task"))
-        assertNull(input("x".repeat(16_001), ""))
-    }
-
-    @Test fun diagnosticDispatchOnlyAcceptsNumericRunIds() {
-        val input = com.example.autonomous.SecureSelfUpdater.Companion::evolutionDiagnosisInputs
-        assertEquals("47346922567", input("47346922567")!!.getString("failed_run_id"))
-        assertFalse(input("47346922567")!!.has("patches"))
-        assertNull(input("0"))
-        assertNull(input("1/../../"))
-        assertNull(input("a".repeat(20)))
-        assertNull(input("1".repeat(21)))
-    }
-
     @Test fun isolatedQaStatusIsSeparateFromReleaseStatus() {
         val eligible = com.example.autonomous.SecureSelfUpdater.Companion::qaWorkflowRunEligible
         assertTrue(eligible("build-apk.yml", "friday-ultimate-integration-398", "push"))
-        assertTrue(eligible("autonomous-self-upgrade.yml", "friday-ultimate-integration-398", "workflow_dispatch"))
+        assertFalse(eligible("autonomous-self-upgrade.yml", "friday-ultimate-integration-398", "workflow_dispatch"))
         assertFalse(eligible("build-apk.yml", "v115-omega-brain", "push"))
         assertFalse(eligible("autonomous-self-upgrade.yml", "main", "repository_dispatch"))
         assertFalse(eligible("other.yml", "friday-ultimate-integration-398", "push"))

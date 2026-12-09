@@ -723,23 +723,6 @@ private fun RenderPolicyPanel() {
     }
 }
 
-/** Show only persisted run evidence, never a fabricated percentage or APK completion. */
-internal fun codingPhaseText(receipt: com.example.autonomous.CodingRunReceipt?): String {
-    if (receipt == null) return "No tracked coding run"
-    val phase = when (receipt.phase) {
-        com.example.autonomous.CodingRunPhase.NONE -> "Not started"
-        com.example.autonomous.CodingRunPhase.SUBMITTED -> "Submitted"
-        com.example.autonomous.CodingRunPhase.QUEUED -> "Queued"
-        com.example.autonomous.CodingRunPhase.RUNNING -> "Running"
-        com.example.autonomous.CodingRunPhase.VERIFYING -> "Verifying"
-        com.example.autonomous.CodingRunPhase.VERIFIED -> "Run verified; signed APK is separate"
-        com.example.autonomous.CodingRunPhase.FAILED -> "Failed; review CI"
-        com.example.autonomous.CodingRunPhase.CANCELLED -> "Cancelled; check publication"
-        com.example.autonomous.CodingRunPhase.UNKNOWN -> "Status unconfirmed"
-    }
-    return "Run #" + receipt.runId + " · " + phase
-}
-
 internal fun measuredLatencyLabel(sample: com.example.ai.MeasuredLatencyDistribution): String {
     if (sample.samples <= 0 || sample.p50Ms == null || sample.p95Ms == null) return "Not measured"
     return "p50 " + sample.p50Ms + " ms · p95 " + sample.p95Ms + " ms · n=" + sample.samples

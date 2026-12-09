@@ -194,7 +194,7 @@ object SmartAiTaskRouter {
         }
     }
 
-    /** Engineering commands must enter the owner-authorized bridge, never speculative model routing. */
+    /** Retired engineering commands are intercepted locally, never speculative model routing. */
     internal fun isEngineeringCommand(raw: String): Boolean =
         CodingRequestPolicy.selfCodingAction(raw) != null || CodingRequestPolicy.isCodingRequest(raw)
 

@@ -70,8 +70,7 @@ data class OmegaSettings(
     val activePersona: com.example.cognitive.AssistantPersonaMode = com.example.cognitive.AssistantPersonaMode.JARVIS,
     val savedJarvisVoice: String = "",
     val llmGatewayKey: String = "",
-    val llmGatewayEnabled: Boolean = false,
-    val evolutionActionsToken: String = ""
+    val llmGatewayEnabled: Boolean = false
 ) {
     fun selectAssistant(selection: com.example.cognitive.AssistantSelection): OmegaSettings {
         val target = when (selection) {
@@ -100,8 +99,6 @@ data class OmegaSettings(
         const val LLM_GATEWAY_BASE = "https://api.llmgateway.io/v1"
         fun validGatewayKey(key: String): Boolean =
             key.length in 16..512 && key.all { it.code in 33..126 }
-        fun validEvolutionToken(token: String): Boolean =
-            token.length in 20..512 && token.all { it.code in 33..126 }
     }
 
     fun effectiveGeminiKey(): String = if (geminiEnabled) geminiApiKey.trim() else ""
@@ -180,7 +177,6 @@ class OmegaPreferences(context: Context) {
             savedJarvisVoice = prefs.getString("jarvis_voice_before_friday_v115", "").orEmpty(),
             llmGatewayKey = KeystoreCryptoManager.decrypt(prefs.getString("enc_llm_gateway_key", "").orEmpty()),
             llmGatewayEnabled = prefs.getBoolean("llm_gateway_enabled", false),
-            evolutionActionsToken = "",
             offlineVoicePreferred = prefs.getBoolean("offline_voice_preferred", false),
 
             languageTag = prefs.getString(KEY_LANGUAGE, "auto") ?: "auto",
@@ -232,7 +228,7 @@ class OmegaPreferences(context: Context) {
             freeModelPriority = true, allowPaidModels = false, continuousConversation = false,
             geminiTtsVoice = if (requested.activePersona == com.example.cognitive.AssistantPersonaMode.FRIDAY) "Aoede" else requested.geminiTtsVoice,
             lockedHardwareControlsEnabled = requested.lockedHardwareControlsEnabled && requested.lockedVoiceConversationEnabled && requested.screenLockWakeEnabled,
-            customWakePhrase = "", evolutionActionsToken = "")
+            customWakePhrase = "")
         val geminiEnc = keepOrProtect(u.geminiApiKey, old.geminiApiKey, KEY_GEMINI_KEY)
         val releaseTokEnc = keepOrProtect(u.releaseAuthToken, old.releaseAuthToken, KEY_RELEASE_TOKEN)
         val gatewayEnc = keepOrProtect(u.llmGatewayKey, old.llmGatewayKey, "enc_llm_gateway_key")

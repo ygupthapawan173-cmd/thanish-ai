@@ -6,7 +6,7 @@ Native Android (Kotlin / Jetpack Compose), compile/target SDK 36.
 - JARVIS / FRIDAY / AUTO modes, shared AI routing and bounded expert analysis.
 - Fixed offline Hey JARVIS wake with cached acknowledgement; retired follow-up preference is forced off. Background voice lifecycle remains device-test dependent.
 - Google News RSS public headlines, explicit browser search and supported Gemini routes where eligible. No automated Google result scraping or alternate search provider. Headline excerpts are not verified live quotes.
-- Local utilities, device control, optional automation, privacy protections and owner-reviewed Evolution CI.
+- Local utilities, device control, optional phone automation, privacy protections and local diagnostics. Repository self-modification and dedicated coding-provider credentials are not supported.
 - Android offline speech fallback depends on installed voice data. Verified signed APK updates retain installer approval.
 
 Build using GitHub Actions. Green QA verifies source guards, unit tests and APK assembly, not physical-device performance. Production publishing requires the existing owner signing certificate. See ANDROID16-RUNTIME-QUALIFICATION.md.

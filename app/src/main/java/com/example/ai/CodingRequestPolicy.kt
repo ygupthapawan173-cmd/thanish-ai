@@ -45,7 +45,7 @@ object CodingRequestPolicy {
             "app/src/main/java/com/example/ai/GeminiLiveDuplexEngine.kt",
             "app/src/main/java/com/example/WakeOrbActivity.kt")
 
-    /** Explicit owner-approved protected-core proposal: review only, no privileged write grant. */
+    /** Recognize retired protected-core review commands; never grant source access. */
     internal fun protectedCoreReviewTarget(raw: String): String? {
         if (raw.length !in 1..400 || raw.any { it.isISOControl() }) return null
         val command = com.example.voice.HandsFreeWakePolicy.commandAfterWake(raw)
@@ -55,7 +55,7 @@ object CodingRequestPolicy {
         return target.takeIf(::protectedCoreSource)
     }
 
-    /** Explicit read-only AI analysis uses the existing reviewed workflow, never a write proposal. */
+    /** Recognize retired source analysis requests locally. */
     internal fun sourceAnalysisTarget(raw: String): String? {
         protectedCoreReviewTarget(raw)?.let { return it }
         if (raw.length !in 1..400 || raw.any { it.isISOControl() }) return null
@@ -69,7 +69,7 @@ object CodingRequestPolicy {
                 "full source audit", "scan all source files", "audit all source files", "మొత్తం సోర్స్ కోడ్ ఆడిట్ చేయి",
                 "detect issues in jarvis", "నీ సమస్యలు గుర్తించు", "నీ కోడ్ లో బగ్స్ గుర్తించు",
                 "నీ కోడ్‌లో బగ్స్ గుర్తించు", "సెల్ఫ్ బగ్ డిటెక్షన్"))
-            return com.example.autonomous.CodingDispatchPolicy.REPOSITORY_OVERVIEW
+            return "repository-overview"
         val match = Regex("(?i)^(?:self code analysis|ai source review|సెల్ఫ్ కోడ్ విశ్లేషణ)\\s*:\\s*(.+)$")
             .matchEntire(command) ?: return null
         // The exact allowlisted prefix is a command, not the path. The generic
@@ -79,7 +79,7 @@ object CodingRequestPolicy {
         return path.takeIf(SelfUpgradeManager::allowedReviewSpec)
     }
 
-    /** Explicit owner feature requests enter the verified engineering execution queue.
+    /** Recognize legacy feature requests so they are not misrouted.
      * A capability question, hypothetical request or negation cannot submit a task. */
     internal fun featureProposalRequest(raw: String): String? {
         if (raw.length !in 1..(MAX_REQUEST_CHARS + 128) ||

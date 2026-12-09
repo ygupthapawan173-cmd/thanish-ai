@@ -5,19 +5,9 @@ import com.example.security.CrashLogEntry
 import com.example.voice.HandsFreeWakePolicy
 import com.example.voice.VoiceSpeechPolicy
 import java.util.Locale
-import com.example.BuildConfig
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import org.json.JSONObject
-import java.io.IOException
-import java.util.concurrent.TimeUnit
 
 /**
- * Source repair and signed release installation are distinct capabilities.
- * APKs have no source checkout or repository write credential. Source repair
- * uses a separate owner-reviewed Evolution workflow; explicit authorized voice requests can submit proposals.
+ * Legacy utterance recognition and local diagnostics only. No repository transport or source execution.
  */
 object SelfUpgradeManager {
     private const val REPO = "ygupthapawan173-cmd/thanish-ai"
@@ -38,14 +28,7 @@ object SelfUpgradeManager {
     /** Only exact repository source paths are data, not instructions to the phone-action guard. */
     internal fun sourcePathGuardText(raw: String): String =
         explicitSourcePaths(raw).fold(raw) { text, path -> text.replace(path, "source-file") }
-    private val http by lazy {
-        OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS)
-            .callTimeout(10, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false)
-            .retryOnConnectionFailure(false).build()
-    }
-    private val sourceMutex = Mutex()
     internal data class SourceFile(val path: String, val blob: String)
-    private data class Snapshot(val commit: String, val files: List<SourceFile>, val checkedAt: Long)
     internal data class Excerpt(val path: String, val first: Int, val last: Int, val total: Int,
         val code: String, val symbols: List<String>, val imports: List<String>)
     internal data class SourceFact(val path: String, val line: Int, val kind: String, val value: String)
@@ -71,10 +54,6 @@ object SelfUpgradeManager {
             }).distinctBy { it.url }
         }
     }
-    private var installedSnapshot: Snapshot? = null
-    private var latestSnapshot: Snapshot? = null
-    private val codeCache = LinkedHashMap<String, String>(8, 0.75f, true)
-
     private fun normalizedReview(raw: String): String = HandsFreeWakePolicy.commandAfterWake(raw)
         .lowercase(Locale.ROOT).replace(Regex("[\\u200C\\u200D]"), "").trim()
         .replace(Regex("^(?:jarvis|friday|జార్విస్|ఫ్రైడే)[,:\\s]+"), "")
@@ -199,74 +178,6 @@ object SelfUpgradeManager {
         return result
     }
 
-    private class SourceHttpException(val status: Int) : IOException("GitHub source HTTP " + status)
-
-    private suspend fun readPublic(url: String, limit: Long, actionToken: String = ""): String {
-        suspend fun fetch(token: String?): String =
-            http.newCall(Request.Builder().url(url).header("User-Agent", "JARVIS-ReadOnly-Source")
-                .header("Accept", "*/*").apply {
-                    if (token != null) header("Authorization", "Bearer " + token)
-                }.get().build()).awaitParsed { response ->
-                    if (!response.isSuccessful) throw SourceHttpException(response.code)
-                    response.boundedJsonText(limit)
-                }
-        return try {
-            fetch(null)
-        } catch (e: SourceHttpException) {
-            val token = actionToken.trim()
-            // The existing repository-scoped credential is never sent to raw or third-party URLs.
-            if (e.status !in setOf(403, 429) || !url.startsWith("https://api.github.com/repos/" + REPO + "/") ||
-                !com.example.data.OmegaSettings.validEvolutionToken(token)) throw e
-            fetch(token)
-        }
-    }
-
-    private suspend fun snapshot(latest: Boolean, actionToken: String): Snapshot {
-        val pinned = BuildConfig.SOURCE_COMMIT.takeIf { shaPattern.matches(it) }
-        val useLatest = latest || pinned == null
-        val cached = if (useLatest) latestSnapshot else installedSnapshot
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (cached != null && (!useLatest || now - cached.checkedAt in 0L..300_000L)) return cached
-        val api = "https://api.github.com/repos/" + REPO
-        val revision = if (useLatest) BRANCH else requireNotNull(pinned)
-        val commit = JSONObject(readPublic(api + "/commits/" + revision, 1_048_576L, actionToken))
-        val id = commit.optString("sha")
-        val tree = commit.optJSONObject("commit")?.optJSONObject("tree")?.optString("sha").orEmpty()
-        require(shaPattern.matches(id) && shaPattern.matches(tree) && (useLatest || id == pinned))
-        val body = JSONObject(readPublic(api + "/git/trees/" + tree + "?recursive=1", 1_048_576L, actionToken))
-        require(!body.optBoolean("truncated", true))
-        val rows = body.getJSONArray("tree")
-        require(rows.length() <= 4000)
-        val files = (0 until rows.length()).mapNotNull { n ->
-            val row = rows.optJSONObject(n) ?: return@mapNotNull null
-            val path = row.optString("path")
-            val blob = row.optString("sha")
-            if (row.optString("type") == "blob" && row.optString("mode") in setOf("100644", "100755") &&
-                allowedSourcePath(path) && shaPattern.matches(blob) && row.optLong("size", -1L) in 1L..262_144L)
-                SourceFile(path, blob) else null
-        }
-        require(files.isNotEmpty())
-        return Snapshot(id, files, now).also {
-            if (useLatest) latestSnapshot = it else installedSnapshot = it
-        }
-    }
-
-    private suspend fun source(snapshot: Snapshot, file: SourceFile): String {
-        val cacheKey = snapshot.commit + ":" + file.path
-        codeCache[cacheKey]?.let { return it }
-        val value = readPublic("https://raw.githubusercontent.com/" + REPO + "/" + snapshot.commit + "/" + file.path, 262_144L)
-        val bytes = value.toByteArray(Charsets.UTF_8)
-        val digest = java.security.MessageDigest.getInstance("SHA-1")
-        digest.update(("blob " + bytes.size + "\u0000").toByteArray(Charsets.UTF_8))
-        val hash = digest.digest(bytes).joinToString("") { "%02x".format(it) }
-        require(hash == file.blob) { "Source blob identity mismatch" }
-        // Source is public but do not pass credential-like literals to the model.
-        require(!Regex("AIza[0-9A-Za-z_-]{30,}|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----").containsMatchIn(value))
-        codeCache[cacheKey] = value
-        while (codeCache.size > 6) codeCache.remove(codeCache.keys.first())
-        return value
-    }
-
     internal fun excerpt(path: String, code: String, command: String): Excerpt {
         val lines = code.lines()
         val anchor = Regex("(?i)\\b" + Regex.escape(path.substringAfterLast('/')) + ":([1-9][0-9]{0,5})")
@@ -358,60 +269,6 @@ object SelfUpgradeManager {
         return hints
     }
 
-    internal suspend fun readOwnSource(command: String, entry: CrashLogEntry? = null,
-        actionToken: String = ""): SourceReview = sourceMutex.withLock {
-        require(isSourceReviewRequest(command))
-        val q = normalizedReview(command)
-        val latest = listOf("latest", "current branch", "లేటెస్ట్", "తాజా").any { q.contains(it) }
-        val state = snapshot(latest, actionToken)
-        val runtime = if (isDiagnosticReview(command)) runtimeSignal(entry) else null
-        val selected = chooseSourceFiles(command, state.files, runtime)
-        val risks = mutableListOf<RiskHint>()
-        val excerpts = mutableListOf<Excerpt>()
-        val facts = mutableListOf<SourceFact>()
-        val unavailable = mutableListOf<String>()
-        val attempted = mutableSetOf<String>()
-        val related = mutableListOf<SourceFile>()
-        suspend fun inspect(file: SourceFile) {
-            if (!attempted.add(file.path)) return
-            val code = try {
-                kotlinx.coroutines.withTimeoutOrNull(5_000L) { source(state, file) }
-            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (_: Exception) { null }
-            if (code == null) {
-                unavailable.add(file.path)
-                return
-            }
-            // Stack frame locations are historical: use only an in-range line hint on a matching file.
-            val runtimeLine = runtime?.frames?.firstOrNull { it.first == file.path.substringAfterLast('/') }?.second
-                ?.takeIf { it in 1..code.lines().size }
-            val hasExplicitAnchor = Regex(":[1-9][0-9]{0,5}").containsMatchIn(command)
-            val anchorCommand = if (!hasExplicitAnchor && runtimeLine != null)
-                command + " " + file.path.substringAfterLast('/') + ":" + runtimeLine else command
-            val part = excerpt(file.path, code, anchorCommand)
-            if (part.code.isBlank()) {
-                unavailable.add(file.path)
-                return
-            }
-            excerpts.add(part)
-            facts.addAll(sourceFacts(file.path, code, state.files))
-            if (isDiagnosticReview(command)) risks.addAll(sourceRiskHints(file.path, code))
-            related.addAll(relatedSourceFiles(code, state.files))
-        }
-        // Prefer the two most relevant roots; for architecture requests follow one actual import.
-        for (file in selected.take(2)) inspect(file)
-        val followImports = listOf("architecture", "relationship", "connections", "dependencies", "dependency", "ఆర్కిటెక్చర్", "సంబంధం", "డిపెండెన్సీ", "డిపెండెన్సీలు").any { q.contains(it) }
-        val explicitlyNamed = selected.drop(2).firstOrNull { q.contains(it.path.substringAfterLast('/').lowercase(Locale.ROOT)) }
-        val next = explicitlyNamed ?: (if (followImports) related.firstOrNull { it.path !in attempted } else null)
-            ?: selected.firstOrNull { it.path !in attempted }
-        if (next != null) inspect(next)
-        require(excerpts.isNotEmpty())
-        val counts = packageInventory(state.files)
-        SourceReview(state.commit, state.commit == BuildConfig.SOURCE_COMMIT, latest, state.files.size,
-            counts.keys.toList(), excerpts, counts, facts.distinct().take(64), unavailable,
-            risks.distinctBy { Triple(it.path, it.line, it.kind) }.take(24), runtime)
-    }
-
     fun isUpgradeTrigger(text: String): Boolean {
         if (!SmartActionPolicy.permits(text)) return false
         if (CodingRequestPolicy.selfCodingAction(text) != null) return true
@@ -438,11 +295,11 @@ object SelfUpgradeManager {
         return if (telugu) {
             val evidence = if (hasRecordedIssue) "డయాగ్నస్టిక్స్‌లో గతంలో నమోదైన సమస్య ఉంది. " else
                 "చివరి exception నమోదు కాలేదు; అన్ని సమస్యలు పరిష్కారమయ్యాయని దీని అర్థం కాదు. "
-            evidence + "ఇది స్థానిక డయాగ్నస్టిక్ ఫలితం మాత్రమే; Evolution అభ్యర్థన ఇంకా పంపలేదు. Self repair: అని సమస్య చెప్పండి లేదా Self upgrade అని చెప్పండి. అధీకృత Evolution pipeline పని స్వీకరించినప్పుడు run IDతో చెబుతుంది; review, compile, tests తర్వాతే publish."
+            evidence + "ఇది స్థానిక డయాగ్నస్టిక్ ఫలితం మాత్రమే. సోర్స్ ఆటోమేషన్ తొలగించబడింది. నమోదైన సమస్యలకు Diagnostics చూడండి."
         } else {
             val evidence = if (hasRecordedIssue) "Diagnostics contains a previously recorded issue. " else
                 "No last exception is recorded; this does not prove the app is bug-free. "
-            evidence + "No Evolution task has been submitted by this diagnostic reply. Say Self repair: followed by the issue, or Self upgrade, to submit an authorized engineering request. The Evolution pipeline reports the run ID after acceptance; review, compilation and regression checks remain required before publication."
+            evidence + "No Evolution task has been submitted. Source automation has been removed. Review local Diagnostics for recorded errors."
         }
     }
 

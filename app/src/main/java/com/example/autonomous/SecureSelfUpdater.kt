@@ -51,14 +51,11 @@ class SecureSelfUpdater(
     suspend fun latestWorkflowStatus(repoSlug: String, workflow: String, token: String, isolatedQa: Boolean = false): String? =
         withContext(Dispatchers.IO) {
             if (!UpdateTransferPolicy.validRepo(repoSlug) ||
-                workflow !in setOf("build-apk.yml", "autonomous-self-upgrade.yml")) return@withContext null
+                workflow != "build-apk.yml") return@withContext null
             kotlinx.coroutines.withTimeoutOrNull(5_000L) {
                 try {
-                    val query = when {
-                        isolatedQa -> "?branch=friday-ultimate-integration-398&per_page=20"
-                        workflow == "build-apk.yml" -> "?branch=${CodingDispatchPolicy.BRANCH}&per_page=10"
-                        else -> "?branch=${CodingDispatchPolicy.BRANCH}&per_page=20"
-                    }
+                    val query = if (isolatedQa) "?branch=friday-ultimate-integration-398&per_page=20"
+                        else "?branch=main&per_page=10"
                     val req = Request.Builder()
                         .url("https://api.github.com/repos/$repoSlug/actions/workflows/$workflow/runs$query")
                         .addHeader("Accept", "application/vnd.github+json")
@@ -76,7 +73,7 @@ class SecureSelfUpdater(
                                 if (isolatedQa) qaWorkflowRunEligible(workflow, branch, event)
                                 else workflowRunEligible(workflow, branch, event)
                             }
-                            .take(if (isolatedQa && workflow == "autonomous-self-upgrade.yml") 5 else 1)
+                            .take(1)
                             .toList()
                         if (row.isEmpty()) return@awaitParsed null
                         // Do not skip a malformed newest result and present an older green as current.
@@ -94,35 +91,12 @@ class SecureSelfUpdater(
         }
 
     companion object {
-        internal fun evolutionDiagnosisInputs(raw: String): JSONObject? {
-            val id = raw.trim()
-            if (!id.matches(Regex("[1-9][0-9]{0,19}"))) return null
-            return JSONObject().put("failed_run_id", id)
-        }
-
-        internal fun evolutionProposalInputs(task: String, source: String): JSONObject? {
-            val cleanTask = task.trim()
-            val cleanSource = source.trim()
-            val secretLike = Regex("""AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[0-9A-Za-z]{20,}|github_pat_[0-9A-Za-z_]{20,}|-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----""")
-            if (cleanTask.length !in 1..CodingDispatchPolicy.MAX_TASK_CHARS || cleanTask.any { it.isISOControl() && it != '\n' && it != '\t' } ||
-                secretLike.containsMatchIn(cleanTask) ||
-                cleanSource.length > 250 || (cleanSource.isNotEmpty() && !com.example.ai.SelfUpgradeManager.allowedReviewSpec(cleanSource) &&
-                    cleanSource !in setOf(CodingDispatchPolicy.REPOSITORY_OVERVIEW, CodingDispatchPolicy.CODE_DRAFT))) return null
-            return JSONObject().put("proposal_task", cleanTask).put("review_source", cleanSource)
-        }
-
         internal fun workflowRunEligible(workflow: String, branch: String, event: String): Boolean =
-            when (workflow) {
-                "build-apk.yml" -> branch == CodingDispatchPolicy.BRANCH && event in setOf("push", "workflow_dispatch")
-                "autonomous-self-upgrade.yml" -> branch == CodingDispatchPolicy.BRANCH &&
-                    event in setOf("workflow_dispatch", "repository_dispatch")
-                else -> false
-            }
+            workflow == "build-apk.yml" && branch == "main" && event in setOf("push", "workflow_dispatch")
 
         internal fun qaWorkflowRunEligible(workflow: String, branch: String, event: String): Boolean =
             branch == "friday-ultimate-integration-398" &&
-                workflow in setOf("build-apk.yml", "autonomous-self-upgrade.yml") &&
-                event in setOf("push", "workflow_dispatch")
+                workflow == "build-apk.yml" && event in setOf("push", "workflow_dispatch")
 
         internal fun workflowRunSummary(number: Int, status: String, conclusion: String): String? {
             if (number <= 0) return null
