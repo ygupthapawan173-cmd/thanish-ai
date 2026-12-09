@@ -588,79 +588,32 @@ private fun CodingNetworkSection() {
     val configured = credentials.count { it.apiKey.isNotBlank() }
     val verified = credentials.count { it.enabled && it.apiKey.isNotBlank() && it.status == CodingCredentialStatus.VERIFIED }
     Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("FREE CODING NETWORK", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-        Text("Shared by JARVIS and FRIDAY", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
-        Text("$configured/" + keyedProviders.size + " local credentials stored · $verified enabled catalog connections verified",
-            color = OmegaColors.MutedSlate, fontSize = 12.sp)
-        Text("Catalog verification is not an inference test or GitHub runner verification.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
-        keyedProviders.forEach { provider ->
-            androidx.compose.runtime.key(provider.slug) {
-                val saved = credentials.firstOrNull { it.provider.slug == provider.slug }
-                var draft by remember(provider.slug) { mutableStateOf("") }
-                var revealed by remember(provider.slug) { mutableStateOf(false) }
-                var message by remember(provider.slug) { mutableStateOf("") }
-                var testing by remember(provider.slug) { mutableStateOf(false) }
-                LaunchedEffect(draft, provider.slug) {
-                    if (draft.isNotBlank() && CodingProviderPolicy.validateKey(draft) == null) {
-                        delay(700)
-                        store.saveKey(provider.slug, draft)
-                            .onSuccess { draft = ""; message = "Saved securely" }
-                            .onFailure { message = it.message ?: "Could not save key" }
-                    }
+        Column(Modifier.fillMaxWidth().omegaGlassCard(14.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Cloud & Local Coding Providers", color = OmegaColors.NeonCyan, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it; message = "" },
+                label = { Text("API Key / Endpoint Token") },
+                singleLine = true,
+                visualTransformation = if (revealed) VisualTransformation.None else PasswordVisualTransformation(),
+                colors = omegaTextFieldColors(),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(onClick = { revealed = !revealed }, modifier = Modifier.weight(1f)) {
+                    Text(if (revealed) "Hide" else "Show")
                 }
-                Column(Modifier.fillMaxWidth().omegaGlassCard(14.dp).padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text(provider.name, color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        Text(
-                            when {
-                                saved != null && !saved.enabled -> "Disabled"
-                                saved == null || saved.apiKey.isBlank() -> if (provider.keyless) "Key optional" else "Not configured"
-                                else -> saved.status.label
-                            },
-                            color = if (saved?.enabled == true && saved.apiKey.isNotBlank() && saved.status == CodingCredentialStatus.VERIFIED)
-                                OmegaColors.EmeraldLive else OmegaColors.MutedSlate,
-                            fontSize = 11.sp
-                        )
+                if (draft.isNotBlank()) {
+                    OutlinedButton(onClick = {
+                        draft = ""
+                        revealed = false
+                        message = "Cleared"
+                    }, modifier = Modifier.weight(1f)) {
+                        Text("Clear")
                     }
-                    if (saved != null && saved.apiKey.isNotBlank()) {
-                        Text(if (revealed) saved.apiKey else saved.maskedKey(), color = OmegaColors.MutedSlate, fontSize = 12.sp)
-                        if (saved.lastHttpCode in 100..599 || saved.lastLatencyMs > 0L) {
-                            Text("Last catalog result: " + (saved.lastHttpCode.takeIf { it in 100..599 }?.let { "HTTP $it" } ?: "Unknown") +
-                                " · " + (saved.lastLatencyMs.takeIf { it > 0L }?.let { "$it ms" } ?: "Latency unknown"),
-                                color = OmegaColors.MutedSlate, fontSize = 11.sp)
-                            if (saved.lastDetail.isNotBlank()) Text(DiagnosticRedaction.clean(saved.lastDetail), color = OmegaColors.MutedSlate, fontSize = 11.sp)
-                        }
-                    }
-                    OutlinedTextField(
-                        value = draft,
-                        onValueChange = { draft = it.take(512); message = "" },
-                        label = { Text(when {
-                            saved != null && saved.apiKey.isNotBlank() -> "New key (blank keeps current)"
-                            provider.keyless -> "Optional API key · auto-saves"
-                            else -> "API key · auto-saves"
-                        }) },
-                        singleLine = true,
-                        visualTransformation = if (revealed) VisualTransformation.None else PasswordVisualTransformation(),
-                        colors = omegaTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedButton(onClick = { revealed = !revealed }, modifier = Modifier.weight(1f)) {
-                            Text(if (revealed) "Hide" else "Show")
-                        }
-                        if (draft.isNotBlank()) {
-                            OutlinedButton(onClick = {
-                                draft = ""
-                                revealed = false
-                                message = "Cleared"
-                            }, modifier = Modifier.weight(1f)) {
-                                Text("Clear")
-                            }
-                        }
-                    }
-                    if (message.isNotBlank()) Text(message, color = OmegaColors.MutedSlate, fontSize = 11.sp)
                 }
             }
+            if (message.isNotBlank()) Text(message, color = OmegaColors.MutedSlate, fontSize = 11.sp)
         }
         Text(
             "Kilo, NVIDIA NIM and AIHubMix: cloud availability is verified by the GitHub runner.",
