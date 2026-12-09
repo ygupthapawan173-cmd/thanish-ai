@@ -63,3 +63,9 @@ assert "Signed APK updates remain available" in policy
 assert 'EXTRA_OPEN_APP_UPDATES' in activity
 assert 'SettingsSearchPolicy.UPDATE_PAGE' in activity
 print("Retired source automation absent; signed update and coding isolation preserved.")
+
+# Retired source automation must not be exposed as active features or restored.
+assert not (main / "autonomous/AutonomousEvolutionEngine.kt").exists()
+assert "codeDraftAllowed" not in policy
+assert "explicitEvolutionTrigger" not in repo
+assert (main / "autonomous/SignedApkUpdateEngine.kt").exists()

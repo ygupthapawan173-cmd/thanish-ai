@@ -84,7 +84,6 @@ class CodingProviderNetworkTest {
         assertEquals("repository-overview",
             CodingRequestPolicy.sourceAnalysisTarget(detection))
         assertNull(CodingRequestPolicy.featureProposalRequest(detection))
-        assertFalse(CodingRequestPolicy.codeDraftAllowed(detection))
         val negatedDetection = "Do not detect bugs in your code."
         assertFalse(com.example.ai.SelfUpgradeManager.isSourceReviewRequest(negatedDetection))
         assertNull(CodingRequestPolicy.sourceAnalysisTarget(negatedDetection))
@@ -93,9 +92,7 @@ class CodingProviderNetworkTest {
         assertFalse(com.example.ai.SelfUpgradeManager.isSourceReviewRequest("నీ కోడ్ చదవద్దు"))
         assertEquals(CodingRequestPolicy.SelfCodingAction.SUBMIT, CodingRequestPolicy.selfCodingAction("AI review your code"))
         assertEquals("repository-overview", CodingRequestPolicy.sourceAnalysisTarget("AI review your code"))
-        assertTrue(CodingRequestPolicy.codeDraftAllowed("write a kotlin function"))
-        assertFalse(CodingRequestPolicy.codeDraftAllowed("fix your own code"))
-        assertFalse(CodingRequestPolicy.codeDraftAllowed("do not write code"))
+        assertTrue(CodingRequestPolicy.isCodingRequest("write a kotlin function"))
         val path = "app/src/main/java/com/example/ai/SelfUpgradeManager.kt:70"
         assertEquals(path, CodingRequestPolicy.sourceAnalysisTarget("self code analysis: $path"))
         assertEquals(CodingRequestPolicy.SelfCodingAction.SUBMIT, CodingRequestPolicy.selfCodingAction("self code analysis: $path"))
@@ -147,7 +144,6 @@ class CodingProviderNetworkTest {
         for (q in commands) {
             assertNotNull(q, CodingRequestPolicy.featureProposalRequest(q))
             assertEquals(CodingRequestPolicy.SelfCodingAction.SUBMIT, CodingRequestPolicy.selfCodingAction(q))
-            assertFalse(CodingRequestPolicy.codeDraftAllowed(q))
             assertTrue(com.example.ai.SelfUpgradeManager.isUpgradeTrigger(q))
         }
         assertEquals(CodingRequestPolicy.SelfCodingAction.SUBMIT, CodingRequestPolicy.selfCodingAction("self-repair"))
@@ -167,7 +163,6 @@ class CodingProviderNetworkTest {
             "self-repair: fix utility conversion", "Add-feature: offline calculator", "సెల్ఫ్ అప్‌గ్రేడ్ కోడ్")) {
             assertEquals(q, submit, CodingRequestPolicy.selfCodingAction(q))
             assertTrue(com.example.ai.SmartAiTaskRouter.isEngineeringCommand(q))
-            assertFalse(CodingRequestPolicy.codeDraftAllowed(q))
         }
         assertEquals("offline calculator", CodingRequestPolicy.featureProposalRequest("Add-feature: offline calculator"))
         assertEquals(CodingRequestPolicy.SelfCodingAction.STATUS, CodingRequestPolicy.selfCodingAction("self-upgrade status"))
@@ -201,7 +196,7 @@ class CodingProviderNetworkTest {
         assertEquals(CodingRequestPolicy.SelfCodingAction.SUBMIT, CodingRequestPolicy.selfCodingAction("Add feature: " + body))
         assertNull(CodingRequestPolicy.featureProposalRequest("Add feature: " + "x".repeat(15_001)))
         assertNull(CodingRequestPolicy.featureProposalRequest("do not add feature: report"))
-        assertTrue(CodingRequestPolicy.codeDraftAllowed("write a kotlin function " + "x".repeat(14_000)))
+        assertTrue(CodingRequestPolicy.isCodingRequest("write a kotlin function " + "x".repeat(14_000)))
     }
 
     @Test

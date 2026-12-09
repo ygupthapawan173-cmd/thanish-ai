@@ -177,7 +177,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
     private val actionExecutor = DeviceActionExecutor(appContext, database, preferences)
     private val repository = PanduAiRepository({ preferences.settings.value }, slotManager, actionExecutor)
     private val updater = SecureSelfUpdater(appContext, preferences)
-    private val signedUpdateEngine = com.example.autonomous.AutonomousEvolutionEngine(appContext, preferences)
+    private val signedUpdateEngine = com.example.autonomous.SignedApkUpdateEngine(appContext, preferences)
     private val haptics = runCatching { HapticFeedbackHelper(appContext) }.getOrNull()
 
     private val ttsController = TeluguTtsController(

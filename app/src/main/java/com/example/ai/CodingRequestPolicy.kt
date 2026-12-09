@@ -35,6 +35,7 @@ object CodingRequestPolicy {
     private val teluguGeneration = Regex("(రాయి|రాయండి|రాయాలి|రాసి|సృష్టించు|సృష్టించండి|మార్చు|మార్చండి|ఫిక్స్|బాగుచేయి|ఇంప్లిమెంట్|జనరేట్)")
     private val teluguSubject = Regex("(కోడ్|కోడింగ్|ఫంక్షన్|ప్రోగ్రామ్|బగ్|టెస్ట్|క్లాస్|మాడ్యూల్|స్క్రిప్ట్)")
 
+    /** Classification only, never a task or permission to execute. */
     enum class SelfCodingAction { SUBMIT, STATUS, CANCEL }
 
     internal fun protectedCoreSource(spec: String): Boolean =
@@ -100,11 +101,6 @@ object CodingRequestPolicy {
         val telugu = Regex("""^(?:నీ యాప్‌లో|నీ యాప్లో|నీ యాప్ లో|నీలో|నీ కోడ్‌లో|నీ కోడ్లో|నీ కోడ్ లో)\s+(.{3,15000}?)\s+(?:(?:ఫీచర్|ఫ్యూచర్|ఫీచర్స్|ఫ్యూచర్స్)\s+)?(?:(?:యాడ్|ఆడ్|అడ్|ఇంప్లిమెంట్)\s+(?:చేయి|చెయ్|చేయండి|చేసుకో|చేసుకోండి)|జోడించు|చేర్చుకో)$""").matchEntire(q)
         return telugu?.groupValues?.get(1)?.trim()
     }
-
-    /** General coding produces inert text only; it never edits the repository. */
-    internal fun codeDraftAllowed(raw: String): Boolean = raw.length in 1..MAX_REQUEST_CHARS &&
-        SmartActionPolicy.permitsEngineering(SelfUpgradeManager.sourcePathGuardText(raw)) && isCodingRequest(raw) &&
-        com.example.security.DiagnosticRedaction.clean(raw) == raw && selfCodingAction(raw) == null
 
     internal fun isUndescribedFeatureRequest(raw: String): Boolean {
         val q = com.example.voice.HandsFreeWakePolicy.commandAfterWake(raw)

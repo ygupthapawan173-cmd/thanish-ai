@@ -97,7 +97,7 @@ object SelfUpgradeManager {
         } else {
             val evidence = if (hasRecordedIssue) "Diagnostics contains a previously recorded issue. " else
                 "No last exception is recorded; this does not prove the app is bug-free. "
-            evidence + "No Evolution task has been submitted. Source automation has been removed. Review local Diagnostics for recorded errors."
+            evidence + "No repository task was created. Source automation has been removed. Review local Diagnostics for recorded errors."
         }
     }
 

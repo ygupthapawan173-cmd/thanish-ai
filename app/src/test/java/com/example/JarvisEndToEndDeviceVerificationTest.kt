@@ -692,7 +692,7 @@ class JarvisEndToEndDeviceVerificationTest {
             assertFalse(query, SelfUpgradeManager.isUpgradeTrigger(query))
         }
         assertTrue(SelfUpgradeManager.diagnosticReply(true, false).contains("previously recorded issue"))
-        assertTrue(SelfUpgradeManager.diagnosticReply(false, false).contains("No Evolution task has been submitted"))
+        assertTrue(SelfUpgradeManager.diagnosticReply(false, false).contains("No repository task was created"))
         assertNull(com.example.autonomous.VoiceUpgradeIntentParser.parse("self upgrade code"))
         assertNull(com.example.autonomous.VoiceUpgradeIntentParser.parse("don't upgrade yourself"))
         assertEquals(com.example.autonomous.ReleaseVoiceAction.UPGRADE_SELF,

@@ -224,7 +224,7 @@ def check_version(root: Path, report: Report) -> None:
 
 def check_workflow(root: Path, report: Report) -> None:
     retired = root / ".github/workflows/autonomous-self-upgrade.yml"
-    daily = read(root, ".github/workflows/autonomous-evolution.yml")
+    daily = read(root, ".github/workflows/daily-telugu-report.yml")
     report.check("source_automation_removed", not retired.exists() and
                  "coding_network" not in daily and "git push" not in daily)
     report.check("signed_apk_build_retained", (root / ".github/workflows/build-apk.yml").exists())

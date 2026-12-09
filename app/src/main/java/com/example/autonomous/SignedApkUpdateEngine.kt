@@ -16,7 +16,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /** Signed release installation and local post-update health only. No source automation. */
-class AutonomousEvolutionEngine(
+class SignedApkUpdateEngine(
     context: Context,
     private val preferences: OmegaPreferences
 ) {
@@ -69,8 +69,6 @@ class AutonomousEvolutionEngine(
             PostUpdateHealth(true, crashes.size, loop, backup)
         }.getOrDefault(PostUpdateHealth(false, 0, false, null))
     }
-
-    fun verifyPostUpdateHealth(): File? = postUpdateHealth().settingsBackup
 
     private fun failure(message: String): Result<String> {
         _liveState.value = message

@@ -566,15 +566,8 @@ class PanduAiRepository(
             evidenceSufficient = rows.all { it.second?.evidenceSufficient == true }))
     }
 
-    private fun explicitEvolutionTrigger(command: String): Boolean =
-        SelfUpgradeManager.isUpgradeTrigger(command) && !SelfUpgradeManager.isSourceReviewRequest(command) &&
-            !command.trimEnd().endsWith('?')
-
-    /** Only the confirmed user command may dispatch a bounded owner-reviewed proposal. */
-    private fun engineeringReply(command: String, settings: OmegaSettings,
-        @Suppress("UNUSED_PARAMETER") allowed: () -> Boolean,
-        @Suppress("UNUSED_PARAMETER") hasImage: Boolean = false,
-        @Suppress("UNUSED_PARAMETER") fromBackgroundVoice: Boolean = false): String =
+    /** Local refusal only. Never dispatch, authorize or create a repository task. */
+    private fun retiredEngineeringReply(command: String, settings: OmegaSettings): String =
         CodingRequestPolicy.refusal(MasterAiBrain.detectResponseLanguage(command, settings.languageTag))
 
     /** Dedicated confirmed locked-session path; never calls the generic tool executor. */
@@ -617,21 +610,15 @@ class PanduAiRepository(
             return@withContext Result.success(BackgroundSearchReply(it, nativeWebReply = true, offlineSpeechOnly = true))
         }
         // Background voice uses the same hard coding ban as foreground and Live routes.
-        if (CodingRequestPolicy.isCodingRequest(prompt) || CodingRequestPolicy.selfCodingAction(prompt) != null || explicitEvolutionTrigger(prompt)) {
+        if (CodingRequestPolicy.isCodingRequest(prompt) || SelfUpgradeManager.isUpgradeTrigger(prompt) || SelfUpgradeManager.isSourceReviewRequest(prompt)) {
             return@withContext Result.success(BackgroundSearchReply(
-                text = engineeringReply(prompt, localSettings, allowExplicitLocal, fromBackgroundVoice = true),
+                text = retiredEngineeringReply(prompt, localSettings),
                 nativeWebReply = true,
                 offlineSpeechOnly = true
             ))
         }
-        if (SelfUpgradeManager.isSourceReviewRequest(prompt)) {
-            return@withContext Result.success(BackgroundSearchReply(CodingRequestPolicy.refusal(localSettings.languageTag), offlineSpeechOnly = true))
-        }
         if (SmartAiTaskRouter.fridayResearchRequest(prompt)) {
             return@withContext fridayResearch(prompt, true).map { BackgroundSearchReply(it.answerText, nativeWebReply = true) }
-        }
-        if (SelfUpgradeManager.isUpgradeTrigger(prompt)) {
-            return@withContext Result.success(BackgroundSearchReply(CodingRequestPolicy.refusal(localSettings.languageTag)))
         }
         if (com.example.autonomous.VoiceUpgradeIntentParser.parse(prompt) != null) {
             return@withContext Result.success(BackgroundSearchReply(SelfUpgradeManager.backgroundUpdateReply(prompt)))
@@ -806,7 +793,8 @@ class PanduAiRepository(
         }
         if (!attachedImageBase64.isNullOrBlank() &&
             com.example.control.VisionEncodingPolicy.task(userMessage) == com.example.control.VisionEncodingPolicy.Task.CODE &&
-            !SmartAiTaskRouter.isEngineeringCommand(userMessage) && !explicitEvolutionTrigger(userMessage)) {
+            !SmartAiTaskRouter.isEngineeringCommand(userMessage) && !SelfUpgradeManager.isUpgradeTrigger(userMessage) &&
+            !SelfUpgradeManager.isSourceReviewRequest(userMessage)) {
             lastBrainPlan = null
             lastRouteResult = null
             val decoded = com.example.control.VisionHelper.decodeAttachedCode(attachedImageBase64)
@@ -829,16 +817,13 @@ class PanduAiRepository(
             }
         }
         // Retired coding commands are answered locally, never forwarded to a model.
-        if (CodingRequestPolicy.isCodingRequest(userMessage) || CodingRequestPolicy.selfCodingAction(userMessage) != null || explicitEvolutionTrigger(userMessage)) {
+        if (CodingRequestPolicy.isCodingRequest(userMessage) || SelfUpgradeManager.isUpgradeTrigger(userMessage) || SelfUpgradeManager.isSourceReviewRequest(userMessage)) {
             lastBrainPlan = null
             lastRouteResult = null
             onActivityChange(AiActivityState.THINKING, "Checking local feature availability")
             // Retired engineering actions are not dispatched.
             return@withContext Result.success(AgentReplyResult(
-                replyText = engineeringReply(userMessage, s, {
-                    com.example.control.AgentHudBus.isAppInForeground.value &&
-                        actionExecutor.foregroundActionAllowed()
-                }, hasImage = !attachedImageBase64.isNullOrBlank()),
+                replyText = retiredEngineeringReply(userMessage, s),
                 usedModel = "local-policy",
                 providerUsed = "Local policy",
                 intelligenceMode = IntelligenceMode.SMART,
@@ -846,11 +831,6 @@ class PanduAiRepository(
                 nativeWebReply = true,
                 offlineSpeechOnly = true
             ))
-        }
-        if (attachedImageBase64.isNullOrBlank() && SelfUpgradeManager.isSourceReviewRequest(userMessage)) {
-            lastBrainPlan = null
-            lastRouteResult = null
-            return@withContext Result.success(AgentReplyResult(replyText = CodingRequestPolicy.refusal(s.languageTag), usedModel = "local-policy", providerUsed = "Local policy", intelligenceMode = IntelligenceMode.FAST, offlineSpeechOnly = true))
         }
         if (attachedImageBase64.isNullOrBlank() && SmartAiTaskRouter.fridayResearchRequest(userMessage)) {
             return@withContext fridayResearch(userMessage, fastVoice, onActivityChange).map { result ->
@@ -923,14 +903,6 @@ class PanduAiRepository(
             isDirectCommand = isDirect
         )
 
-        // Retired source commands must not reach the signed-release updater.
-        if (attachedImageBase64.isNullOrBlank() && SelfUpgradeManager.isUpgradeTrigger(userMessage)) {
-            return@withContext Result.success(AgentReplyResult(
-                replyText = CodingRequestPolicy.refusal(s.languageTag),
-                usedModel = "local-diagnostics", providerUsed = "JARVIS Core",
-                domain = plan.domain, intelligenceMode = plan.intelligenceMode
-            ))
-        }
         // Signed APK update voice commands
         if (attachedImageBase64.isNullOrBlank() && plan.releaseAction != null) {
             val reply = when (plan.releaseAction) {

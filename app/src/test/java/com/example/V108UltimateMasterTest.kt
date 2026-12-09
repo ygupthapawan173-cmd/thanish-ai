@@ -120,7 +120,7 @@ class V108UltimateMasterTest {
         assertEquals(com.example.ai.CodingRequestPolicy.SelfCodingAction.SUBMIT,
             com.example.ai.CodingRequestPolicy.selfCodingAction("upgrade yourself"))
         assertNull(VoiceUpgradeIntentParser.parse("Hey FRIDAY, self upgrade code"))
-        assertEquals(true, manager.diagnosticReply(false, false).contains("No Evolution task has been submitted"))
+        assertEquals(true, manager.diagnosticReply(false, false).contains("No repository task was created"))
     }
 
     @Test
