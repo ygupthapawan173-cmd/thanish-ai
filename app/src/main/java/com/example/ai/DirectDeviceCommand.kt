@@ -237,7 +237,7 @@ internal object DirectDeviceCommand {
     val sensitiveTools = explicitCommunicationTools + setOf("whatsapp_delete", "reply_notification", "run_routine")
     val foregroundScreenTools = setOf("click_ui_element", "type_text", "task_completed", "youtube_accessibility_action",
         "app_management", "open_app_deep_link", "get_app_components", "long_press_screen", "pinch_zoom_screen",
-        "edit_focused_text", "workflow_control")
+        "edit_focused_text", "workflow_control", "social_feed_control")
     val explicitAllowedTools = ordinaryTools + sensitiveTools + foregroundScreenTools
     data class Sms(val target: String, val message: String)
     data class Alarm(val hour24: Int, val minute: Int, val tomorrow: Boolean = false)
@@ -697,6 +697,12 @@ internal object DirectDeviceCommand {
         parseExplicitSms(raw)?.let { return it }
         parseExplicitWhatsAppSend(original)?.let { return it }
         if (!SmartActionPolicy.permits(core)) return null
+        when (core) {
+            "next reel", "next short", "next reels", "next video reel", "నెక్స్ట్ రీల్", "తర్వాత రీల్", "next reel chey" -> return Action("social_feed_control", "next")
+            "like this reel", "like reel", "ఈ రీల్ లైక్ చేయి", "reel like chey" -> return Action("social_feed_control", "like")
+            "start auto scroll", "auto scroll", "start auto scrolling", "ఆటో స్క్రోల్", "ఆటో స్క్రోల్ చేయి" -> return Action("social_feed_control", "start")
+            "stop auto scroll", "stop auto scrolling", "ఆటో స్క్రోల్ ఆపు" -> return Action("social_feed_control", "stop")
+        }
         // Bounded media-session operations, no inferred track selection or private metadata.
         if (core in setOf("media queue status", "playback queue status", "మీడియా క్యూ స్టేటస్"))
             return Action("get_media_queue")

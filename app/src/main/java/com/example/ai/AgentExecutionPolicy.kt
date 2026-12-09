@@ -146,6 +146,12 @@ object AgentExecutionPolicy {
             "inspect_multi_window" -> if (m.startsWith("multi-window inspection observed: ")) "verified" else "unverified"
             "edit_focused_text" -> if (m == "text updated and verified." || m.startsWith("selection updated (")) "verified" else "dispatched_unverified"
             "workflow_control" -> if (m.startsWith("workflow status: ")) "verified" else "dispatched_unverified"
+            "social_feed_control" -> when {
+                m == "auto scroll stopped." || m == "reel is already liked." -> "verified"
+                m.startsWith("feed action blocked:") -> "blocked"
+                m.startsWith("feed swipe completed") || m.startsWith("reel like requested") || m.startsWith("auto scroll started") -> "dispatched_unverified"
+                else -> "unverified"
+            }
             "get_playback_status" -> if (m in setOf("playback status verified: playing.", "playback status verified: paused.", "playback status verified: stopped.", "playback status verified: buffering.")) "verified" else "unverified"
             "set_brightness", "adjust_brightness", "set_brightness_action" -> if (m.startsWith("screen brightness set to ")) "verified" else "unverified"
             "whatsapp_draft" -> when {

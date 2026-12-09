@@ -109,7 +109,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
     val navigationShiftPx = with(androidx.compose.ui.platform.LocalDensity.current) { 18.dp.roundToPx() }
     val persona = uiState.settings.activePersona
     val personaAccent = if (persona == com.example.cognitive.AssistantPersonaMode.FRIDAY)
-        OmegaColors.FridayGold else OmegaColors.SapphireCyan
+        OmegaColors.FridayGold else Color(0xFFFF1E42)
     val tabState = rememberSaveableStateHolder()
     val haptic = LocalHapticFeedback.current
     val foregroundLive by viewModel.foregroundLiveState.collectAsState()
@@ -197,7 +197,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                     if (layout == 0) {
                         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = "JARVIS V1000 • OMEGA CORE",
+                    text = "JARVIS V1000 • TITANIUM IR-MK2",
                     modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp, bottom = 4.dp),
                     color = OmegaColors.MutedSlate, fontSize = 11.sp, letterSpacing = 1.2.sp
                 )
@@ -354,7 +354,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                 val pillOffset by animateDpAsState(cellWidth * selectedIndex,
                     animationSpec = tween(if (reduced) 0 else 240, easing = FastOutSlowInEasing), label = "Dock selection")
                 Box(Modifier.fillMaxSize().clip(RoundedCornerShape(36.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xE0112338), Color(0xF0000000))))
+                    .background(Brush.linearGradient(listOf(Color(0xFF2B303A), Color(0xFF14171D))))
                     .border(1.2.dp, personaAccent.copy(alpha = 0.30f), RoundedCornerShape(36.dp)))
                 Canvas(Modifier.fillMaxWidth().height(24.dp).offset(y = (-12).dp)) {
                     val mid = size.width / 2f
@@ -377,7 +377,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                     .border(1.2.dp, personaAccent.copy(alpha = 0.36f), RoundedCornerShape(24.dp)))
                 Row(Modifier.fillMaxWidth().padding(vertical = 3.dp).selectableGroup(),
                     horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                    listOf("Home", "Chat", "Mic", "Dashboard", "Settings").forEachIndexed { index, label ->
+                    listOf("Home", "Chat", "Mic", "Auto", "Settings").forEachIndexed { index, label ->
                         if (index == 2) {
                             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                                 Box(Modifier.offset(y = (-8).dp).size(56.dp).clip(RoundedCornerShape(28.dp))

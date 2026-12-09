@@ -144,6 +144,7 @@ class LocalCommandRouter(
                     put("operation", it.first as String); put("argument", it.second as String)
                 }
                 "workflow_control" -> put("command", action.argument as String)
+                "social_feed_control" -> put("action", action.argument as String)
                 "inspect_app_intents" -> put("app_name", action.argument as String)
                 "verify_app_integrity" -> (action.argument as? Pair<*, *>)?.let {
                     put("app_name", it.first as String); put("sha256", it.second as String)

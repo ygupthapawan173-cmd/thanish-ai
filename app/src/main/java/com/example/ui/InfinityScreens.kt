@@ -131,8 +131,15 @@ fun HomeTabScreen(
         modifier = Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center
     ) {
-        val orbSize = minOf(maxWidth * 0.94f, maxHeight * (if (replyVisible) 0.48f else 0.62f), 360.dp)
+        val orbSize = minOf(maxWidth * 0.94f, maxHeight * (if (replyVisible) 0.48f else 0.62f), 270.dp)
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column {
+                Text("JARVIS V1000 // TITANIUM IR-MK2", color = OmegaColors.IceWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (active) "CORE ACTIVE" else "CORE READY // STANDBY", color = if (neuralActive) Color(0xFFFF6A1A) else Color(0xFFFF1E42), fontSize = 10.sp)
+            }
+            Text(if (uiState.liveDuplexState.isConnected) "LIVE" else "READY", color = Color(0xFF10B981), fontSize = 11.sp)
+        }
         OutlinedButton(onClick = { viewModel.captureScreenVisionAndAsk() }) {
             Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
@@ -149,6 +156,13 @@ fun HomeTabScreen(
                 viewModel.toggleVoiceListening()
             }
         )
+        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("WhatsApp", "Instagram", "YouTube").forEach { app ->
+                Box(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(Color(0xFF14171D)).clickable { viewModel.askAssistant("open $app") }.padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                    Text(app, color = OmegaColors.IceWhite, fontSize = 12.sp)
+                }
+            }
+        }
         Text(if (active) uiState.liveDuplexState.statusText.takeIf { uiState.liveDuplexState.isConnected || uiState.liveDuplexState.isConnecting } ?: detail else "HEY JARVIS", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
         Spacer(Modifier.height(6.dp))
         Text(if (neuralActive) "COGNITIVE CORE ACTIVE" else "NEURAL SYNC", color = telemetryColor,

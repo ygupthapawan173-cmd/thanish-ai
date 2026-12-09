@@ -599,6 +599,8 @@ class DeviceActionExecutor(
                     else if (label.isNotBlank()) svc.typeTextIntoLabeledField(label, args.optString("target_package"), args.optString("text"))
                     else svc.typeTextIntoFocusedField(args.optString("text"))
                 }
+                "social_feed_control" -> PanduAccessibilityService.instance?.socialFeedControl(args.optString("action"), explicitAuthorization)
+                    ?: "Accessibility Automation Service is OFF."
                 "scroll_screen" -> PanduAccessibilityService.instance?.scrollScreen(
                     args.optString("direction", "down"),
                     args.optString("distance", "small"))

@@ -95,12 +95,12 @@ fun SapphireMicOrb(
     // bounded intermediate layer instead of swapping to WebView mid-turn.
     val gpuEligible = useNativeLiquidShader(android.os.Build.VERSION.SDK_INT,
         LocalView.current.isHardwareAccelerated, reduced, pureOrb)
-    val parallax by rememberParallaxOffset(enabled = gpuEligible && foreground && screenInteractive)
+    val parallax by rememberParallaxOffset(enabled = gpuEligible && foreground && screenInteractive && isActive)
     val gpuRenderer = remember(gpuEligible) {
         if (gpuEligible && android.os.Build.VERSION.SDK_INT >= 33)
             runCatching { LiquidMetalShader() }.getOrNull() else null
     }
-    if (gpuRenderer == null && !rendererFailed && (!reduced || pureOrb)) {
+    if (pureOrb && gpuRenderer == null && !rendererFailed) {
         OriginalEliteOrb(
             modifier = modifier.size(orbSize),
             state = when (listeningState.label.lowercase()) { "listening" -> "listening"; "thinking" -> "thinking"; "searching" -> "searching"; "speaking" -> "speaking"; else -> "idle" },
@@ -121,7 +121,7 @@ fun SapphireMicOrb(
     // Adaptive FPS animation clock: pauses completely when backgrounded to save battery & GPU
     var timeSeconds by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(frameMs, foreground, screenInteractive, isActive, reduced, speed) {
-        if (!foreground || !screenInteractive || (!isActive && reduced)) return@LaunchedEffect
+        if (!foreground || !screenInteractive || (!isActive && !pureOrb) || (!isActive && reduced)) return@LaunchedEffect
         val minFrameNanos = (if (isActive) frameMs else maxOf(frameMs, 100L)) * 1_000_000L
         var lastTick = 0L
         var lastEmit = 0L
@@ -169,9 +169,41 @@ fun SapphireMicOrb(
                 }
                 drawn
             } else false
-            if (!rendered) drawPrecisionReactor(center, size.minDimension * 0.47f, amplitude,
+            if (!rendered && pureOrb) drawPrecisionReactor(center, size.minDimension * 0.47f, amplitude,
                 timeSeconds + dragY, dragX, listeningState)
+            if (!pureOrb) drawTitaniumIris(center, size.minDimension * 0.44f, amplitude, timeSeconds,
+                listeningState, rendered, fridayIdentity)
         }
+    }
+}
+
+private fun DrawScope.drawTitaniumIris(center: Offset, radius: Float, amplitude: Float, time: Float,
+    state: AiActivityState, rendered: Boolean, friday: Boolean) {
+    if (radius <= 0f) return
+    val overdrive = state == AiActivityState.THINKING || state == AiActivityState.SEARCHING
+    val active = state != AiActivityState.STANDBY
+    val tint = if (overdrive || friday) Color(0xFFFF6A1A) else Color(0xFFFF1E42)
+    val opening = if (overdrive) 1f else if (active) 0.58f + amplitude * 0.22f else 0.08f
+    val hole = radius * (0.14f + opening * 0.34f)
+    if (!rendered) drawCircle(Brush.radialGradient(listOf(tint.copy(alpha = if (active) 0.75f else 0.25f), Color.Black), center, radius * 0.65f), radius * 0.65f, center)
+    drawCircle(Color(0xFF2B303A), radius, center, style = Stroke(radius * 0.065f))
+    drawCircle(tint.copy(alpha = 0.8f), radius * 1.05f, center, style = Stroke(radius * 0.012f))
+    for (i in 0 until 12) {
+        val a = (i * 30f + opening * 22f) * PI.toFloat() / 180f
+        fun point(r: Float, offset: Float): Offset = Offset(center.x + cos(a + offset) * r, center.y + sin(a + offset) * r)
+        val blade = Path().apply {
+            val p = point(hole * 0.74f, -0.20f); moveTo(p.x, p.y)
+            val p2 = point(radius * 0.94f, -0.23f); lineTo(p2.x, p2.y)
+            val p3 = point(radius * 0.94f, 0.28f); lineTo(p3.x, p3.y)
+            val p4 = point(hole * 1.16f, 0.58f); lineTo(p4.x, p4.y); close()
+        }
+        drawPath(blade, Brush.linearGradient(listOf(Color(0xFF373D46), Color(0xFF14171D), Color(0xFF08090C)), point(radius, -0.2f), point(hole, 0.3f)))
+        drawPath(blade, Color(0xFF59616C), style = Stroke(radius * 0.008f))
+    }
+    for (i in 0 until 4) {
+        val a = i * PI.toFloat() / 2f + if (active) time * 0.12f else 0f
+        val d = Offset(cos(a), sin(a))
+        drawLine(tint, center + d * (radius * 0.98f), center + d * (radius * 1.11f), strokeWidth = radius * 0.016f)
     }
 }
 
@@ -265,8 +297,8 @@ private class LiquidMetalShader {
         return runCatching {
             val accent = if (fridayIdentity) floatArrayOf(1f, 0.60f, 0.16f) else when (state) {
                 AiActivityState.THINKING, AiActivityState.SEARCHING -> floatArrayOf(1f, 0.67f, 0.28f)
-                AiActivityState.SPEAKING -> floatArrayOf(0.14f, 0.90f, 0.70f)
-                else -> floatArrayOf(0.15f, 0.76f, 1f)
+                AiActivityState.SPEAKING -> floatArrayOf(1f, 0.30f, 0.40f)
+                else -> floatArrayOf(1f, 0.12f, 0.26f)
             }
             val rw = nativeOrbRasterSize(width, pixelLimit)
             val rh = nativeOrbRasterSize(height, pixelLimit)

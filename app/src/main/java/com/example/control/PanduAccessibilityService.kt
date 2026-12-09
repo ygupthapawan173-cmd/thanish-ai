@@ -36,6 +36,83 @@ class PanduAccessibilityService : AccessibilityService() {
 
     private var haptics: HapticFeedbackHelper? = null
     private var serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var feedJob: kotlinx.coroutines.Job? = null
+    private var feedPackage: String? = null
+    private val feedPackages = setOf("com.instagram.android", "com.google.android.youtube")
+    private val actionMemory = LinkedHashMap<String, String>()
+
+    private fun stopFeed() {
+        feedJob?.cancel()
+        feedJob = null
+        feedPackage = null
+    }
+
+    private fun feedAllowed(pkg: String): Boolean = available() && pkg in feedPackages &&
+        runCatching { rootInActiveWindow?.packageName?.toString() == pkg &&
+            getSystemService(android.os.PowerManager::class.java)?.isInteractive == true }.getOrDefault(false)
+
+    /** Explicit feed actions only. Never operate in a different app or a locked window. */
+    internal suspend fun socialFeedControl(action: String, authorized: () -> Boolean): String = withContext(Dispatchers.Main.immediate) {
+        if (!authorized()) return@withContext "Feed action blocked: authorization expired."
+        if (action == "stop") {
+            stopFeed()
+            return@withContext "Auto scroll stopped."
+        }
+        val pkg = rootInActiveWindow?.packageName?.toString().orEmpty()
+        if (!feedAllowed(pkg)) return@withContext "Feed action blocked: open Instagram or YouTube first."
+        when (action) {
+            "next" -> {
+                stopFeed()
+                feedSwipe(pkg, authorized)
+            }
+            "like" -> {
+                stopFeed()
+                if (pkg == "com.google.android.youtube") return@withContext youtubeAccessibilityAction("like")
+                val root = rootInActiveWindow ?: return@withContext "Feed action blocked: no active window."
+                val already = nodeMatching(root, listOf("unlike"), emptyList()) != null
+                if (already) return@withContext "Reel is already liked."
+                if (!feedAllowed(pkg) || !authorized()) return@withContext "Feed action blocked: context changed."
+                if (clickNodeByText("Like", pkg).startsWith("Clicked"))
+                    "Reel like requested; state not verified."
+                else "Could not find a unique visible Like control."
+            }
+            "start" -> {
+                stopFeed()
+                val generation = AgentHudBus.currentAbortGeneration()
+                feedPackage = pkg
+                feedJob = serviceScope.launch {
+                    try {
+                        repeat(6) {
+                            delay(10_000L)
+                            if (!feedAllowed(pkg) || generation != AgentHudBus.currentAbortGeneration()) return@launch
+                            if (!feedSwipe(pkg) { generation == AgentHudBus.currentAbortGeneration() }.startsWith("Feed swipe completed")) return@launch
+                        }
+                    } finally { if (feedJob === coroutineContext[kotlinx.coroutines.Job]) { feedPackage = null; feedJob = null } }
+                }
+                "Auto scroll started; six swipes maximum over one minute."
+            }
+            else -> "Invalid feed action."
+        }
+    }
+
+    private suspend fun feedSwipe(pkg: String, authorized: () -> Boolean): String {
+        if (!feedAllowed(pkg) || !authorized()) return "Feed action blocked: context changed."
+        val m = resources.displayMetrics
+        if (m.widthPixels <= 0 || m.heightPixels <= 0) return "Scroll unavailable: invalid display."
+        val path = Path().apply { moveTo(m.widthPixels * 0.5f, m.heightPixels * 0.78f); lineTo(m.widthPixels * 0.5f, m.heightPixels * 0.22f) }
+        val ok = withTimeoutOrNull(2_000L) {
+            suspendCancellableCoroutine<Boolean> { cont ->
+                if (!feedAllowed(pkg) || !authorized()) { cont.resume(false); return@suspendCancellableCoroutine }
+                val gesture = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0L, 260L)).build()
+                val dispatched = runCatching { dispatchGesture(gesture, object : GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) { if (cont.isActive) cont.resume(true) }
+                    override fun onCancelled(gestureDescription: GestureDescription?) { if (cont.isActive) cont.resume(false) }
+                }, null) }.getOrDefault(false)
+                if (!dispatched && cont.isActive) cont.resume(false)
+            }
+        } == true
+        return if (ok && feedAllowed(pkg)) "Feed swipe completed; content change not verified." else "Scroll cancelled."
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -47,6 +124,7 @@ class PanduAccessibilityService : AccessibilityService() {
 
         serviceScope.launch {
             AgentHudBus.abortSignal.collect {
+                stopFeed()
                 runCatching { haptics?.abortPulse() }
                 AgentHudBus.updateState(AgentHudState.Hidden)
             }
@@ -428,7 +506,8 @@ class PanduAccessibilityService : AccessibilityService() {
         val bounds: Rect,
         val clickable: Boolean,
         val editable: Boolean,
-        val toggleable: Boolean
+        val toggleable: Boolean,
+        val viewId: String
     )
 
     @Volatile private var lastElements: List<ScreenElement> = emptyList()
@@ -456,7 +535,8 @@ class PanduAccessibilityService : AccessibilityService() {
                             bounds = rect,
                             clickable = node.isClickable,
                             editable = node.isEditable,
-                            toggleable = node.isCheckable
+                            toggleable = node.isCheckable,
+                            viewId = node.viewIdResourceName.orEmpty().take(120)
                         ))
                     }
                 }
@@ -491,7 +571,9 @@ class PanduAccessibilityService : AccessibilityService() {
                 }
                 val desc = if (e.description.isNotBlank() && e.description != e.label) " desc=\"${e.description.take(60)}\"" else ""
                 val flagText = if (flags.isEmpty()) "" else " [${flags.joinToString(",")}]"
-                "${i + 1}. \"${e.label.take(80)}\"$desc$flagText"
+                val id = e.viewId.substringAfterLast("/").take(60)
+                val mark = if (id.isBlank()) "" else " id=$id"
+                "${i + 1}. \"${e.label.take(80)}\"$desc$flagText$mark"
             }.joinToString("; ")
         }
         "Screen inspected successfully. App: ${pkg.ifBlank { "(unknown)" }}. Screen title: ${title.ifBlank { "(unknown)" }}. Visible elements: $body"
@@ -862,7 +944,13 @@ class PanduAccessibilityService : AccessibilityService() {
             }
             if (pending.isNotEmpty() && exact.size < 2) return@withContext "Window too complex; be more specific."
             if (exact.size > 1) return@withContext "Multiple matching controls; specify a unique target."
-            val matched = exact.singleOrNull() ?: return@withContext "Could not find control '$q'."
+            val memoryKey = "${root.packageName}|$q"
+            val matched = exact.singleOrNull() ?: run {
+                actionMemory.remove(memoryKey)
+                return@withContext "Could not find control '$q'."
+            }
+            val actualId = matched.viewIdResourceName.orEmpty()
+            if (actionMemory[memoryKey] != actualId) actionMemory.remove(memoryKey)
             val rect = Rect()
             runCatching { matched.getBoundsInScreen(rect) }
             var node: AccessibilityNodeInfo? = matched
@@ -875,7 +963,13 @@ class PanduAccessibilityService : AccessibilityService() {
                 return@withContext "Action authorization expired."
             if (target != null && target.isClickable && target.isEnabled && target.isVisibleToUser && !target.isPassword) {
                 // Prefer semantic node dispatch. Never retry a possibly dispatched gesture.
-                if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) "Clicked '$q'."
+                if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    if (actualId.isNotBlank()) {
+                        if (actionMemory.size >= 64) actionMemory.remove(actionMemory.keys.first())
+                        actionMemory[memoryKey] = actualId
+                    }
+                    "Clicked '$q'."
+                }
                 else "Could not click '$q'."
             } else if (!rect.isEmpty && matched.isEnabled && !matched.isPassword) {
                 val tapped = performVisualTap(rect.exactCenterX(), rect.exactCenterY(), "Tapping '$q'", rect)
@@ -985,6 +1079,8 @@ class PanduAccessibilityService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
+        stopFeed()
+        actionMemory.clear()
         if (instance === this) instance = null
         _isConnected.value = false
         runCatching { serviceScope.cancel() }
@@ -993,14 +1089,24 @@ class PanduAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        stopFeed()
+        actionMemory.clear()
         if (instance === this) instance = null
         _isConnected.value = false
         runCatching { serviceScope.cancel() }
         super.onDestroy()
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            lastElements = emptyList()
+            lastElementsAtMs = 0L
+            val expected = feedPackage
+            if (expected != null && !feedAllowed(expected)) stopFeed()
+        }
+    }
     override fun onInterrupt() {
+        stopFeed()
         AgentHudBus.updateState(AgentHudState.Hidden)
     }
 

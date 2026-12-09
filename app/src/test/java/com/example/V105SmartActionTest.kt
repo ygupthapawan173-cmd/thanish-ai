@@ -5,6 +5,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class V105SmartActionTest {
+    @Test fun universalFeedCommandsAreExactAndDoNotClaimContentChanges() {
+        val p = com.example.ai.DirectDeviceCommand
+        assertEquals(p.Action("social_feed_control", "next"), p.parse("next reel"))
+        assertEquals(p.Action("social_feed_control", "start"), p.parse("auto scroll"))
+        assertEquals(p.Action("social_feed_control", "stop"), p.parse("ఆటో స్క్రోల్ ఆపు"))
+        assertEquals(p.Action("social_feed_control", "like"), p.parse("like this reel"))
+        assertNull(p.parse("how to auto scroll"))
+        assertNull(p.parse("do not like this reel"))
+        assertNull(p.lockedHardwareAction("next reel"))
+        assertEquals("dispatched_unverified", com.example.ai.AgentExecutionPolicy.resultStatus("social_feed_control", "Feed swipe completed; content change not verified."))
+        assertEquals("blocked", com.example.ai.AgentExecutionPolicy.resultStatus("social_feed_control", "Feed action blocked: context changed."))
+    }
     @Test fun hostedGatewayRetainsFixedFreeTextSlot() {
         val key = "a".repeat(32)
         assertEquals("https://api.llmgateway.io/v1", com.example.data.OmegaSettings.LLM_GATEWAY_BASE)
