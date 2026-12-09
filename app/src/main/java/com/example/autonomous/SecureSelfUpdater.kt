@@ -114,32 +114,6 @@ class SecureSelfUpdater(
         }
     }
 
-    /** Build metadata is informational; only the separately signed V1000 release is installable. */
-    suspend fun latestSuccessfulBuild(repoSlug: String, branch: String): Int? =
-        withContext(Dispatchers.IO) {
-            if (!UpdateTransferPolicy.validRepo(repoSlug) || branch !in setOf("v115-omega-brain", "main"))
-                return@withContext null
-            kotlinx.coroutines.withTimeoutOrNull(5_000L) {
-                try {
-                    val req = Request.Builder()
-                        .url("https://api.github.com/repos/$repoSlug/actions/runs?branch=$branch&status=success&per_page=10")
-                        .addHeader("Accept", "application/vnd.github+json")
-                        .build()
-                    client.newCall(req).awaitParsed { resp ->
-                        if (!resp.isSuccessful) return@awaitParsed null
-                        val rows = JSONObject(resp.boundedJsonText(2L * 1024L * 1024L)).optJSONArray("workflow_runs")
-                            ?: return@awaitParsed null
-                        (0 until rows.length()).mapNotNull { i ->
-                            val row = rows.optJSONObject(i) ?: return@mapNotNull null
-                            row.optInt("run_number").takeIf { it > 0 && row.optString("head_branch") == branch &&
-                                row.optString("conclusion") == "success" && row.optString("name").contains("APK", true) }
-                        }.maxOrNull()
-                    }
-                } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { null }
-            }
-        }
-
     suspend fun checkLatestRelease(repoSlug: String): Result<ReleaseUpdateInfo> = withContext(Dispatchers.IO) {
         if (!UpdateTransferPolicy.validRepo(repoSlug.trim())) return@withContext Result.failure(IllegalArgumentException("Set GitHub Repo (owner/repo) first."))
         runCatching {

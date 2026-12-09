@@ -69,3 +69,20 @@ assert not (main / "autonomous/AutonomousEvolutionEngine.kt").exists()
 assert "codeDraftAllowed" not in policy
 assert "explicitEvolutionTrigger" not in repo
 assert (main / "autonomous/SignedApkUpdateEngine.kt").exists()
+
+# Keep the old repository-writing integration retired across all runtime sources.
+assert not (root / ".github/workflows/autonomous-evolution.yml").exists()
+assert (root / ".github/workflows/daily-telugu-report.yml").exists()
+assert "latestSuccessfulBuild(" not in updater
+assert "token: String" not in updater
+for source in main.rglob("*.kt"):
+    body = source.read_text()
+    for retired in ("CodingDispatchBridge(", "CodingKeyStore(", "CodingProviderCatalog(",
+                    "releaseAuthToken =", "releaseAuthToken:", "evolutionActionsToken =",
+                    "api.github.com/repos/$repoSlug/dispatches"):
+        assert retired not in body, f"Retired runtime integration: {source.relative_to(main)}: {retired}"
+application = (main / "OmegaApplication.kt").read_text()
+assert "purgeRetiredRepositoryCredentials(this)" in application
+assert "cancelUniqueWork(\"jarvis_evolution_pending_queue\")" in application
+assert "cancelAllWorkByTag(\"com.example.autonomous.EvolutionQueueWorker\")" in application
+print("Permanent coding retirement and credential migration guards passed.")

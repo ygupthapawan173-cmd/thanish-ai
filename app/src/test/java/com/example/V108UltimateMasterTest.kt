@@ -105,6 +105,11 @@ class V108UltimateMasterTest {
         assertNull(VoiceUpgradeIntentParser.parse("upgrade yourself code"))
         assertNull(VoiceUpgradeIntentParser.parse("Hey FRIDAY, do not upgrade yourself"))
         assertNull(VoiceUpgradeIntentParser.parse("self upgrade code"))
+        for (command in listOf("సెల్ఫ్ అప్‌గ్రేడ్", "సెల్ఫ్ అప్ గ్రేడ్", "సెల్ఫ్ అప్గ్రేడ్")) {
+            assertNull(command, VoiceUpgradeIntentParser.parse(command))
+            assertNotNull(command, com.example.ai.CodingRequestPolicy.selfCodingAction(command))
+        }
+        assertEquals(ReleaseVoiceAction.UPGRADE_SELF, VoiceUpgradeIntentParser.parse("కొత్త ఏపీకే ఇన్‌స్టాల్ చేయి"))
     }
 
     @Test

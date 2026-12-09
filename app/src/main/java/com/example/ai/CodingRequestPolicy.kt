@@ -128,6 +128,7 @@ object CodingRequestPolicy {
         if (q in setOf("self coding", "self-coding", "start self coding", "self repair", "self-repair", "start self repair",
                 "repair yourself", "repair your code", "repair your detected bugs", "fix your own code", "fix your code", "fix yourself",
                 "self upgrade", "self-upgrade", "upgrade yourself", "improve yourself", "upgrade your own code", "self upgrade code", "self-upgrade code", "start self upgrade", "start self-upgrade", "automatic bug repair", "auto repair your code",
+                "సెల్ఫ్ అప్‌గ్రేడ్", "సెల్ఫ్ అప్ గ్రేడ్", "సెల్ఫ్ అప్గ్రేడ్",
                 "సెల్ఫ్ అప్‌గ్రేడ్ కోడ్", "సెల్ఫ్ అప్ గ్రేడ్ కోడ్", "సెల్ఫ్ అప్గ్రేడ్ కోడ్", "self upgrade cheyi",
                 "సెల్ఫ్ కోడింగ్", "సెల్ఫ్ కోడింగ్ చేయి", "సెల్ఫ్ రిపేర్", "సెల్ఫ్ రిపేర్ చేయి",
                 "కోడ్ ఫిక్స్ చేయి", "నీ కోడ్ ఫిక్స్ చేసుకో", "నీ కోడ్ ని ఫిక్స్ చేసుకో",

@@ -40,8 +40,8 @@ object VoiceUpgradeIntentParser {
             .trimEnd('.', '!', '?').trim()
         return when {
             command in setOf("అప్గ్రేడ్ చేసుకో", "అప్‌గ్రేడ్ చేసుకో", "అప్ గ్రేడ్ చేసుకో",
-                "నిన్ను నువ్వు అప్డేట్ చేసుకో", "నిన్ను నువ్వు అప్‌డేట్ చేసుకో", "సెల్ఫ్ అప్గ్రేడ్",
-                "సెల్ఫ్ అప్‌గ్రేడ్", "సెల్ఫ్ అప్ గ్రేడ్") -> ReleaseVoiceAction.UPGRADE_SELF
+                "నిన్ను నువ్వు అప్డేట్ చేసుకో", "నిన్ను నువ్వు అప్‌డేట్ చేసుకో",
+                "లేటెస్ట్ అప్డేట్ ఇన్‌స్టాల్ చేయి", "కొత్త ఏపీకే ఇన్‌స్టాల్ చేయి") -> ReleaseVoiceAction.UPGRADE_SELF
             (UPGRADE_SELF.matches(command) || UPGRADE_SELF.matches(clean.trimEnd('.', '!', '?'))) && !com.example.ai.SelfUpgradeManager.isUpgradeTrigger(clean) -> ReleaseVoiceAction.UPGRADE_SELF
             CHECK_UPDATES.matches(command) || CHECK_UPDATES.matches(clean) || TELUGU_UPDATE_QUERY.containsMatchIn(lower) ->
                 ReleaseVoiceAction.CHECK_FOR_UPDATES
