@@ -613,7 +613,7 @@ class PanduAiRepository(
             return message("Unlock and open JARVIS to authorize this Evolution request. Accepted tasks continue after locking.",
                 "ఈ కోడింగ్ అభ్యర్థనను ఆమోదించడానికి JARVIS తెరిచి అన్‌లాక్ చేయండి. ఆమోదించిన పని లాక్‌లోనూ కొనసాగుతుంది.")
         }
-        val protectedReview = CodingRequestPolicy.protectedCoreReviewTarget(command) != null
+        val protectedReview = reviewSource?.let(CodingRequestPolicy::protectedCoreSource) == true
         if ((mutation || protectedReview) && !com.example.MainActivity.confirmEvolutionAuthorization(command)) return message(
             "Owner verification was cancelled or unavailable; no coding task was dispatched.",
             "యజమాని ధృవీకరణ పూర్తికాలేదు; కోడింగ్ పని పంపలేదు.")

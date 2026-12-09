@@ -86,6 +86,10 @@ REVIEWED_FEATURE_PATHS = frozenset({
     "app/src/main/java/com/example/evo/TeluguReportScheduling.kt",
     "app/src/main/java/com/example/ai/BoundedResponse.kt",
     "app/src/main/java/com/example/evo/TeluguReportGate.kt",
+    "app/src/main/java/com/example/ai/GeminiCompatibility.kt",
+    "app/src/main/java/com/example/ai/CancellableHttp.kt",
+    "app/src/main/java/com/example/ai/SmartModelPolicy.kt",
+    "app/src/main/java/com/example/ai/ConnectionRecoveryManager.kt",
     "app/src/main/java/com/example/evo/TeluguReportStore.kt",
 })
 
@@ -99,6 +103,10 @@ REPAIR_PATHS = REPAIR_PATHS | (REVIEWED_FEATURE_PATHS - {
     "app/src/main/java/com/example/evo/TeluguReportScheduling.kt",
     "app/src/main/java/com/example/ai/BoundedResponse.kt",
     "app/src/main/java/com/example/evo/TeluguReportGate.kt",
+    "app/src/main/java/com/example/ai/GeminiCompatibility.kt",
+    "app/src/main/java/com/example/ai/CancellableHttp.kt",
+    "app/src/main/java/com/example/ai/SmartModelPolicy.kt",
+    "app/src/main/java/com/example/ai/ConnectionRecoveryManager.kt",
     "app/src/main/java/com/example/evo/TeluguReportStore.kt",
 })
 SOURCE_CONTEXT_BYTES = 250_000

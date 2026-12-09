@@ -37,6 +37,14 @@ object CodingRequestPolicy {
 
     enum class SelfCodingAction { SUBMIT, STATUS, CANCEL }
 
+    internal fun protectedCoreSource(spec: String): Boolean =
+        SelfUpgradeManager.allowedReviewSpec(spec) && spec.substringBefore(':') in setOf(
+            "app/src/main/java/com/example/omega/OnlineBackgroundVoiceService.kt",
+            "app/src/main/java/com/example/voice/MicLease.kt",
+            "app/src/main/java/com/example/voice/TeluguTtsController.kt",
+            "app/src/main/java/com/example/ai/GeminiLiveDuplexEngine.kt",
+            "app/src/main/java/com/example/WakeOrbActivity.kt")
+
     /** Explicit owner-approved protected-core proposal: review only, no privileged write grant. */
     internal fun protectedCoreReviewTarget(raw: String): String? {
         if (raw.length !in 1..400 || raw.any { it.isISOControl() }) return null
@@ -44,13 +52,7 @@ object CodingRequestPolicy {
             .replace(Regex("(?i)^(?:jarvis|friday|జార్విస్|ఫ్రైడే)[,:\\s]+"), "").trim()
         val target = Regex("(?i)^protected core review\\s*:\\s*(.+)$")
             .matchEntire(command)?.groupValues?.get(1)?.trim() ?: return null
-        val protected = setOf(
-            "app/src/main/java/com/example/omega/OnlineBackgroundVoiceService.kt",
-            "app/src/main/java/com/example/voice/MicLease.kt",
-            "app/src/main/java/com/example/voice/TeluguTtsController.kt",
-            "app/src/main/java/com/example/ai/GeminiLiveDuplexEngine.kt",
-            "app/src/main/java/com/example/WakeOrbActivity.kt")
-        return target.takeIf { it.substringBefore(':') in protected && SelfUpgradeManager.allowedReviewSpec(it) }
+        return target.takeIf(::protectedCoreSource)
     }
 
     /** Explicit read-only AI analysis uses the existing reviewed workflow, never a write proposal. */

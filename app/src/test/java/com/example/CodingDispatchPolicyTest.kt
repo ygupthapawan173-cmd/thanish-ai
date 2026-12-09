@@ -99,6 +99,9 @@ class CodingDispatchPolicyTest {
         val path = "app/src/main/java/com/example/voice/MicLease.kt:42"
         assertEquals(path, policy.protectedCoreReviewTarget("protected core review: " + path))
         assertEquals(path, policy.sourceAnalysisTarget("protected core review: " + path))
+        assertTrue(policy.protectedCoreSource(path))
+        assertEquals(path, policy.sourceAnalysisTarget("AI source review: " + path))
+        assertFalse(policy.protectedCoreSource("app/src/main/java/com/example/ai/CreatorIdentity.kt"))
         assertNull(policy.protectedCoreReviewTarget("do not protected core review: " + path))
         assertNull(policy.protectedCoreReviewTarget("protected core review: ../MicLease.kt"))
         assertNull(policy.protectedCoreReviewTarget("protected core review: app/src/main/java/com/example/security/KeystoreCryptoManager.kt"))
@@ -154,6 +157,7 @@ class CodingDispatchPolicyTest {
         assertEquals("app/src/main/java/com/example/ai/OfflineUnitConverter.kt:42",
             handler.repairTargetFromStack(utility))
         assertNull(handler.repairTargetFromStack(protected + "\n" + utility))
+        assertNull(handler.repairTargetFromStack("at com.example.omega.OnlineBackgroundVoiceService.run(Native Method)\n" + utility))
         assertNull(handler.repairTargetFromStack("at other.App.run(App.kt:12)"))
         assertTrue(com.example.ai.CodingRequestPolicy.codeDraftAllowed("Create a Kotlin class for an offline calculator"))
     }

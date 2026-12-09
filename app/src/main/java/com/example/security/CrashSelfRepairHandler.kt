@@ -48,8 +48,9 @@ internal object CrashSelfRepairHandler {
     }
     /** Only the first real application frame can authorize a bounded repair target. */
     internal fun repairTargetFromStack(stack: String): String? {
-        val frame = Regex("""\bat (com\.example\.[A-Za-z0-9_.$]+)\.([A-Za-z0-9_$<>]+)\(([A-Za-z0-9_]+\.kt):([1-9][0-9]{0,5})\)""")
-            .find(stack.take(16384)) ?: return null
+        val first = Regex("""\bat com\.example\.[^\r\n]+""").find(stack.take(16384))?.value ?: return null
+        val frame = Regex("""at (com\.example\.[A-Za-z0-9_.$]+)\.([A-Za-z0-9_$<>]+)\(([A-Za-z0-9_]+\.kt):([1-9][0-9]{0,5})\)""")
+            .matchEntire(first.trim()) ?: return null
         return automaticTarget(frame.groupValues[1], frame.groupValues[3], frame.groupValues[4].toInt(), true)
     }
 
@@ -111,9 +112,15 @@ internal object CrashSelfRepairHandler {
             "Read-only crash diagnosis (fingerprint " + fingerprint +
                 "). Identify source-evidenced defects and tests; do not modify source. " + evidence
         }
-        val source = if (hint != null) "" else com.example.autonomous.CodingDispatchPolicy.REPOSITORY_OVERVIEW
-        if (hint != null && !com.example.MainActivity.confirmEvolutionAuthorization(task)) return
-        if (!authorized()) return
+        val exactDiagnosis = evidence.lineSequence().firstOrNull { it.startsWith("Read-only source location: ") }
+            ?.substringAfter("Read-only source location: ")?.takeIf(com.example.ai.SelfUpgradeManager::allowedReviewSpec)
+        val source = if (hint != null) "" else exactDiagnosis ?: com.example.autonomous.CodingDispatchPolicy.REPOSITORY_OVERVIEW
+        // An abandoned owner prompt never consumes the crash marker for the whole process.
+        if (hint != null && !com.example.MainActivity.confirmEvolutionAuthorization(task)) {
+            attempted.set(false)
+            return
+        }
+        if (!authorized()) { attempted.set(false); return }
         // Existing encrypted FIFO handles a busy runner; no duplicate submission on an uncertain result.
         val result = bridge.submit(token, task, source, queueIfBusy = true, authorized = authorized)
         if (result.isSuccess) withContext(Dispatchers.IO) { clearIfUnchanged(context, evidence) }

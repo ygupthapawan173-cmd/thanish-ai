@@ -1651,7 +1651,8 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
 
     suspend fun requestEvolutionProposalResult(actionToken: String, task: String, source: String): Result<String> {
         if (!actionExecutor.foregroundActionAllowed() || preferences.settings.value.evolutionActionsToken != actionToken ||
-            (source.isBlank() && !com.example.MainActivity.confirmEvolutionAuthorization(task))) {
+            ((source.isBlank() || com.example.ai.CodingRequestPolicy.protectedCoreSource(source.trim())) &&
+                !com.example.MainActivity.confirmEvolutionAuthorization(task))) {
             return Result.failure(IllegalStateException("Evolution owner authorization required."))
         }
         val authorized = { preferences.settings.value.evolutionActionsToken == actionToken }

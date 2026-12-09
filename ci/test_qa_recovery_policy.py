@@ -297,6 +297,35 @@ class RecoveryPolicyTest(unittest.TestCase):
     def test_signature_failure(self):
         self.assertEqual(m.classify("build-and-verify","Signing certificate mismatch"),"signing_or_security_blocker")
 
+    def test_exact_new_source_creation_scope(self):
+        path = "app/src/main/java/com/example/ai/OwnerFeatureMath.kt"
+        task = "Create feature source: " + path + " | Add a square helper"
+        self.assertEqual(m.new_feature_target(task), path)
+        self.assertIsNone(m.new_feature_target(task.replace("OwnerFeatureMath", "MicLease")))
+        self.assertIsNone(m.new_feature_target(task.replace("/ai/", "/security/")))
+        code = "package com.example.ai\n\ninternal object OwnerFeatureMath { fun square(n: Int) = n * n }\n"
+        patch_text, paths = m.proposal_patch({"files": {path: code}}, {path: ""}, frozenset({path}), new_target=path)
+        self.assertEqual(paths, [path])
+        self.assertIn("new file mode 100644", patch_text)
+        self.assertIn("--- /dev/null", patch_text)
+        with self.assertRaises(ValueError):
+            m.candidate_sources({"files": {path: code}}, {path: ""}, frozenset({path}))
+        for bad in (code.replace("n * n", "System.getenv(\"KEY\")"), code.replace("OwnerFeatureMath", "Other"),
+                    code.replace("n * n", "java.io.File(\"x\")")):
+            with self.assertRaises(ValueError):
+                m.validate_new_feature(path, bad)
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            subprocess.run(["git", "init", "-q", directory], check=True)
+            subprocess.run(["git", "-C", directory, "apply", "--check", "--index", "-"],
+                           input=patch_text, text=True, check=True)
+            subprocess.run(["git", "-C", directory, "apply", "--index", "-"],
+                           input=patch_text, text=True, check=True)
+            self.assertEqual((root / path).read_text(), code)
+        eligible = "app/src/main/java/com/example/ai/CreatorIdentity.kt"
+        self.assertIn(eligible + ":7:2", m.repair_task([{"category": "bounded_source_repair", "locations": [(eligible, 7, 2)]}]))
+        self.assertEqual(m.repair_task([{"category": "bounded_source_repair", "locations": [("app/src/main/java/com/example/voice/MicLease.kt", 7, 2)]}]), "")
+
     def test_actual_apk_build_compiler_diagnosis(self):
         log = "e: file:///runner/app/src/main/java/com/example/ai/FinancialPulseEngine.kt:12:4 Unresolved reference hidden"
         self.assertEqual(m.classify("build", log), "bounded_source_repair")

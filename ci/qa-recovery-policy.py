@@ -54,6 +54,10 @@ REVIEWED_FEATURE_PATHS = frozenset({
     "app/src/main/java/com/example/evo/TeluguReportScheduling.kt",
     "app/src/main/java/com/example/ai/BoundedResponse.kt",
     "app/src/main/java/com/example/evo/TeluguReportGate.kt",
+    "app/src/main/java/com/example/ai/GeminiCompatibility.kt",
+    "app/src/main/java/com/example/ai/CancellableHttp.kt",
+    "app/src/main/java/com/example/ai/SmartModelPolicy.kt",
+    "app/src/main/java/com/example/ai/ConnectionRecoveryManager.kt",
     "app/src/main/java/com/example/evo/TeluguReportStore.kt",
 })
 
@@ -73,35 +77,82 @@ AUTOMATIC_UNSAFE_ADDITION = re.compile(
     r"exec\s*\(|File\s*\(|URL\s*\(|Socket\s*\(|getSystemService\s*\(|@Ignore)\b)"
 )
 
+NEW_FEATURE_PATH = r"app/src/main/java/com/example/ai/OwnerFeature[A-Z][A-Za-z0-9]{0,63}\.kt"
+
+def new_feature_target(task):
+    match = re.fullmatch(r"Create feature source: (" + NEW_FEATURE_PATH + r") \| (.{3,15000})", task, re.DOTALL)
+    return match[1] if match else None
+
+def authorized_new_feature():
+    """Reconstruct exact authorization from the original owner dispatch, not a model receipt."""
+    if os.environ.get("JARVIS_AUTOMATIC_SCOPE") != "1":
+        return None
+    event_path = os.environ.get("GITHUB_EVENT_PATH")
+    if not event_path:
+        return None
+    event = json.loads(pathlib.Path(event_path).read_text(encoding="utf-8"))
+    owner = event.get("repository", {}).get("owner", {}).get("login")
+    task = event.get("inputs", {}).get("proposal_task", "")
+    prefix = "JARVIS_FEATURE_EXECUTE: "
+    if not owner or event.get("sender", {}).get("login") != owner or not task.startswith(prefix):
+        return None
+    if event.get("ref") not in ("main", "refs/heads/main") or event.get("inputs", {}).get("review_source", "").strip():
+        return None
+    return new_feature_target(task.removeprefix(prefix).strip())
+
+def validate_new_feature(path, code):
+    if not re.fullmatch(NEW_FEATURE_PATH, path) or not isinstance(code, str) or len(code.encode()) > 24000:
+        raise ValueError("Invalid new utility source")
+    name = pathlib.Path(path).stem
+    if not code.startswith("package com.example.ai\n") or not re.match(
+            r"package com\.example\.ai\n\s*internal object " + re.escape(name) + r"\s*\{", code):
+        raise ValueError("New source must declare the exact internal utility object")
+    body = code.split("\n", 1)[1]
+    if (SECRET_LIKE.search(code) or AUTOMATIC_UNSAFE_ADDITION.search(body) or
+            re.search(r"(?i)\b(?:import|java|javax|android|com\.example|kotlin\.io|kotlinx|System|Runtime|Process|Thread|Class|ClassLoader|reflect|init|external|native|suspend)\b|[@\x60]|::|\x00", body)):
+        raise ValueError("New utility introduces disallowed code")
+    return code.rstrip() + "\n"
+
 def checked_paths(paths, allowed_paths=REPAIR_FILES):
     return bool(paths) and len(paths) == len(set(paths)) and set(paths) <= set(allowed_paths)
 
-def validate_staged(allowed_paths=REPAIR_FILES):
+def validate_staged(allowed_paths=REPAIR_FILES, new_target=None):
     rows = subprocess.check_output(["git", "diff", "--cached", "--name-status", "--no-renames", "-z"]).decode("utf-8").split("\0")
     if rows[-1] != "":
         raise SystemExit("Invalid staged diff")
     rows = rows[:-1]
-    if len(rows) % 2 or any(status != "M" for status in rows[::2]) or not checked_paths(rows[1::2], allowed_paths):
-        raise SystemExit("Immutable Core Lock: only existing approved offline utility files may be modified.")
-    if subprocess.check_output(["git", "diff", "--cached", "--summary"]).strip():
+    if len(rows) % 2 or not checked_paths(rows[1::2], allowed_paths):
+        raise SystemExit("Immutable Core Lock: source outside authorized scope.")
+    pairs = list(zip(rows[::2], rows[1::2]))
+    if new_target:
+        if pairs != [("A", new_target)]:
+            raise SystemExit("New source request must add exactly its authorized path.")
+        mode = subprocess.check_output(["git", "ls-files", "-s", "--", new_target], text=True)
+        if not mode.startswith("100644 ") or len(mode.splitlines()) != 1:
+            raise SystemExit("New source must be a regular non-executable blob.")
+    elif any(status != "M" for status, _ in pairs) or subprocess.check_output(["git", "diff", "--cached", "--summary"]).strip():
         raise SystemExit("File mode or structural change rejected.")
     if subprocess.run(["git", "diff", "--cached", "--check"], check=False).returncode:
         raise SystemExit("Patch whitespace validation failed.")
     paths = rows[1::2]
-    sources = {path: subprocess.check_output(["git", "show", "HEAD:" + path]).decode("utf-8") for path in paths}
+    sources = {path: "" if path == new_target else subprocess.check_output(["git", "show", "HEAD:" + path]).decode("utf-8") for path in paths}
     staged = {path: subprocess.check_output(["git", "show", ":" + path]).decode("utf-8") for path in paths}
     try:
-        candidate_sources({"files": staged}, sources, allowed_paths=allowed_paths)
+        candidate_sources({"files": staged}, sources, allowed_paths=allowed_paths, new_target=new_target)
     except (ValueError, UnicodeError):
         raise SystemExit("Staged Kotlin source contract rejected.") from None
     return paths
 
-def candidate_sources(value, sources, allowed_paths=REPAIR_FILES):
+def candidate_sources(value, sources, allowed_paths=REPAIR_FILES, new_target=None):
     if not isinstance(value, dict) or set(value) != {"files"} or not isinstance(value["files"], dict):
         raise ValueError("Expected files object")
     changed = value["files"]
     if not changed or not set(changed) <= set(allowed_paths) or not set(changed) <= set(sources):
         raise ValueError("Unexpected source target")
+    if new_target is not None:
+        if set(changed) != {new_target} or sources.get(new_target) != "":
+            raise ValueError("New source must match exact authorized absent path")
+        return {new_target: validate_new_feature(new_target, changed[new_target])}
     result = {}
     for path, code in changed.items():
         package = "package " + path.removeprefix("app/src/main/java/").rsplit("/", 1)[0].replace("/", ".") + "\n"
@@ -127,13 +178,14 @@ def candidate_sources(value, sources, allowed_paths=REPAIR_FILES):
 class ProposalUnavailable(Exception):
     """Provider explicitly unavailable; eligible for one bounded model fallback."""
 
-def proposal_patch(value, sources, allowed_paths=REPAIR_FILES):
-    changed = candidate_sources(value, sources, allowed_paths=allowed_paths)
+def proposal_patch(value, sources, allowed_paths=REPAIR_FILES, new_target=None):
+    changed = candidate_sources(value, sources, allowed_paths=allowed_paths, new_target=new_target)
     if any(SECRET_LIKE.search(code) for code in changed.values()):
         raise ValueError("Sensitive source")
     patch = "".join("diff --git a/" + path + " b/" + path + "\n" +
+                    ("new file mode 100644\n" if path == new_target else "") +
                     "".join(difflib.unified_diff(sources[path].splitlines(True),
-                        changed[path].splitlines(True), fromfile="a/" + path, tofile="b/" + path))
+                        changed[path].splitlines(True), fromfile="/dev/null" if path == new_target else "a/" + path, tofile="b/" + path))
                     for path in sorted(changed))
     if not patch or len(patch.encode()) > 500_000:
         raise ValueError("Invalid candidate size")
@@ -180,7 +232,7 @@ def parse_proposal_response(result, gateway):
     except (KeyError, IndexError, AttributeError, ValueError, TypeError):
         return None
 
-def refine_proposal(sources, request, check_patch, models=PROPOSAL_MODELS[:2], allowed_paths=REPAIR_FILES):
+def refine_proposal(sources, request, check_patch, models=PROPOSAL_MODELS[:2], allowed_paths=REPAIR_FILES, new_target=None):
     """At most 3 provider calls; no source writes or candidate execution."""
     if not sources or not checked_paths(list(sources), allowed_paths) or any(SECRET_LIKE.search(code) for code in sources.values()):
         raise ValueError("Invalid or sensitive source scope")
@@ -200,7 +252,7 @@ def refine_proposal(sources, request, check_patch, models=PROPOSAL_MODELS[:2], a
         if value == {"files": {}}:
             raise ValueError("Model abstained; no candidate")
         try:
-            patch, paths = proposal_patch(value, sources, allowed_paths=allowed_paths)
+            patch, paths = proposal_patch(value, sources, allowed_paths=allowed_paths, new_target=new_target)
             digest = hashlib.sha256(patch.encode()).hexdigest()
             if digest in seen:
                 raise ValueError("Repeated candidate")
@@ -480,14 +532,14 @@ def repair_task(rows):
     if not rows or any(r["category"] != "bounded_source_repair" or not r["locations"] for r in rows):
         return ""
     locs = sorted({tuple(loc) for row in rows for loc in row["locations"]})
-    if not locs or len(locs) > 8 or any(loc[0] not in REPAIR_FILES or loc[1] < 1 or loc[2] < 1 for loc in locs):
+    if not locs or len(locs) > 8 or len({loc[0] for loc in locs}) > 5 or any(loc[0] not in AUTOMATIC_FEATURE_PATHS or loc[1] < 1 or loc[2] < 1 for loc in locs):
         return ""
     return "Inspect only these evidenced Kotlin compiler errors: " + ", ".join(f"{path}:{line}:{col}" for path, line, col in locs) + ". Preserve offline utility behavior. Return no changes if uncertain."
 
 def repair_disposition(rows):
     if repair_task(rows):
         return "owner_reviewed_utility_proposal"
-    if any(loc[0] not in REPAIR_FILES for row in rows for loc in row.get("locations", [])):
+    if any(loc[0] not in AUTOMATIC_FEATURE_PATHS for row in rows for loc in row.get("locations", [])):
         return "protected_or_out_of_scope_source_review"
     if any(row.get("category") == "bounded_source_repair" for row in rows):
         return "insufficient_or_mixed_source_evidence"
@@ -598,7 +650,10 @@ if __name__=="__main__":
         scope = (AUTOMATIC_FEATURE_PATHS if os.environ.get("JARVIS_AUTOMATIC_SCOPE") == "1"
                  else REVIEWED_FEATURE_PATHS if os.environ.get("JARVIS_REVIEWED_SCOPE") == "1"
                  else REPAIR_FILES)
-        validate_staged(scope)
+        new_target = authorized_new_feature()
+        if new_target:
+            scope = frozenset({new_target})
+        validate_staged(scope, new_target)
     elif os.environ.get("JARVIS_DIAGNOSE_RUN_ID"):
         diagnose_run()
     else:
