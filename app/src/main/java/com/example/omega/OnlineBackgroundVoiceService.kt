@@ -858,8 +858,10 @@ class OnlineBackgroundVoiceService : Service() {
         val token = ++responseGeneration
         responseJob = scope.launch {
             try {
-                val result: Result<String>? = withTimeoutOrNull(15_000L) {
-                    Result.failure<String>(java.io.IOException("Buffered transcription disabled"))
+                val result = withTimeoutOrNull(15_000L) {
+                    repository.transcribeBufferedCommand(pcm, prefs.settings.value.languageTag) {
+                        started && !closed && phase == "Buffered transcription" && token == responseGeneration && allowedOnlineAction()
+                    }
                 }
                 if (token != responseGeneration || phase != "Buffered transcription" || !allowedOnlineAction()) return@launch
                 val text = result?.getOrNull().orEmpty()
