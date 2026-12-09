@@ -94,6 +94,13 @@ class V113VoiceDeadlineTest {
         assertEquals("", P.transcriptionText(null))
     }
 
+    @Test fun finalCallbackCannotReviveExpiredOrReplacedSession() {
+        assertTrue(P.acceptFinal(7L, 7L, 20_000L, 19_999L))
+        assertFalse(P.acceptFinal(7L, 7L, 20_000L, 20_000L))
+        assertFalse(P.acceptFinal(7L, 8L, 20_000L, 19_000L))
+        assertFalse(P.acceptFinal(7L, 7L, 0L, 1L))
+    }
+
     @Test fun retryConsumesOriginalMonotonicBudget() {
         assertEquals(15000L, P.remaining(20000L, 5000L))
         assertEquals(600L, P.remaining(20000L, 19400L))

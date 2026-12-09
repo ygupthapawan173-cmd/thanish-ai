@@ -101,6 +101,14 @@ class VoiceInputController(
                 return@post
             }
 
+            // Every model/mic handoff shares this deadline. Stop even when a provider
+            // never emits another state; late callbacks cannot revive this session.
+            val deadline = sessionDeadlineMs
+            main.postDelayed({
+                if (!released && sessionDeadlineMs == deadline && remainingSessionMs() == 0L)
+                    finishError(6, "Speech session timed out")
+            }, remainingSessionMs())
+
             // Prevent wake reacquisition while command capture awaits its lease.
             AgentHudBus.setMainMicBusy(true, this)
             if (owner != "background-capture") {
@@ -162,7 +170,12 @@ class VoiceInputController(
         val token = ++generation
         val finalTranscript: (String) -> Unit = { transcript ->
             main.post {
-                if (token != generation || !cloudAllowed()) return@post
+                if (token != generation || released) return@post
+                if (!VoiceSessionDeadlinePolicy.acceptFinal(token, generation, sessionDeadlineMs, SystemClock.elapsedRealtime())) {
+                    finishError(6, "Speech session timed out")
+                    return@post
+                }
+                if (!cloudAllowed()) return@post
                 val recognized = AutoLanguageSession.recordRecognizedText(transcript)
                 val locale = VoiceSpeechPolicy.responseLocale(transcript, language, recognized)
                 lastLocale = locale
@@ -282,6 +295,7 @@ class VoiceInputController(
         AgentHudBus.setMainMicBusy(false, this)
         _state.value = VoiceInputState()
         micWaitDeadlineMs = 0L
+        sessionDeadlineMs = 0L
     }
 
 

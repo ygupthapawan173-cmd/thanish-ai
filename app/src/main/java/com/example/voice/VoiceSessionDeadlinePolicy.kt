@@ -7,6 +7,9 @@ internal object VoiceSessionDeadlinePolicy {
     const val END_SILENCE_MS = 2_200L
     fun remaining(deadlineMs: Long, nowMs: Long): Long =
         if (nowMs < 0L || deadlineMs <= nowMs) 0L else deadlineMs - nowMs
+    fun acceptFinal(callbackGeneration: Long, activeGeneration: Long, deadlineMs: Long, nowMs: Long): Boolean =
+        callbackGeneration == activeGeneration && remaining(deadlineMs, nowMs) > 0L
+
     fun canRetry(remainingMs: Long, retryDelayMs: Long): Boolean =
         retryDelayMs >= 0L && remainingMs > retryDelayMs
     fun cloudExpired(elapsedMs: Long, budgetMs: Long, captureStarted: Boolean): Boolean =

@@ -348,8 +348,10 @@ class MainActivity : ComponentActivity() {
                 try {
                     val granted = withTimeoutOrNull(30_000L) { result.await() } == true
                     if (!granted) return@withContext false
-                    withTimeoutOrNull(1_500L) {
-                        while (!host.permissionHostReady()) {
+                    // Permission result can precede Activity resume/window focus on OEM Android.
+                    // Wait for the original host only; never replay or execute while locked.
+                    withTimeoutOrNull(5_000L) {
+                        while (!host.permissionHostReady() || !host.hasWindowFocus()) {
                             if (host.isFinishing || host.isDestroyed ||
                                 runCatching { host.getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked }.getOrDefault(true))
                                 return@withTimeoutOrNull false
