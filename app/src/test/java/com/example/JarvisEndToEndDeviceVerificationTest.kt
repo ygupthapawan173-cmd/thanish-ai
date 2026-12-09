@@ -9,6 +9,18 @@ import java.io.File
 
 /** JVM routing and source-contract regressions; hardware behavior requires instrumentation. */
 class JarvisEndToEndDeviceVerificationTest {
+    @Test fun explicitSmsVoiceGrammarKeepsMessageBodyAndPriority() {
+        val sms = requireNotNull(DirectDeviceCommand.parse("Ravi కి sms పంపు రేపు రావద్దు"))
+        assertEquals("send_sms", sms.tool)
+        assertEquals("రేపు రావద్దు", (sms.argument as DirectDeviceCommand.Sms).message)
+        val english = requireNotNull(DirectDeviceCommand.parse("send sms to Ravi saying Don't come tomorrow"))
+        assertEquals("Don't come tomorrow", (english.argument as DirectDeviceCommand.Sms).message)
+        assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("send sms to Ravi: hello"))
+        assertNull(DirectDeviceCommand.parse("don't send sms to Ravi: hello"))
+        assertNull(DirectDeviceCommand.parse("send sms to someone: hello"))
+        assertEquals("failed", AgentExecutionPolicy.resultStatus("send_sms", "Android SMS permission is not granted."))
+    }
+
     @Test fun navigationPaletteIsBoundedAndOnlySelectsRealDestinations() {
         val policy = com.example.ui.SettingsSearchPolicy
         val all = policy.findDestinations("")

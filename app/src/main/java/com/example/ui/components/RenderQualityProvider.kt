@@ -22,11 +22,11 @@ fun InfinityRenderQuality(quality: RenderQuality, content: @Composable () -> Uni
     var interactive by remember { mutableStateOf(power?.isInteractive != false) }
     var saver by remember { mutableStateOf(power?.isPowerSaveMode == true) }
     var low by remember { mutableStateOf(false) }
-    var thermal by remember { mutableStateOf(false) }
+    var thermalStatus by remember { mutableIntStateOf(0) }
     DisposableEffect(power) {
         if (android.os.Build.VERSION.SDK_INT >= 29 && power != null) {
-            val listener = PowerManager.OnThermalStatusChangedListener { status -> thermal = status >= PowerManager.THERMAL_STATUS_SEVERE }
-            thermal = power.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
+            val listener = PowerManager.OnThermalStatusChangedListener { status -> thermalStatus = status }
+            thermalStatus = runCatching { power.currentThermalStatus }.getOrDefault(0)
             val added = runCatching { power.addThermalStatusListener(context.mainExecutor,listener) }.isSuccess
             onDispose { if (added) runCatching { power.removeThermalStatusListener(listener) } }
         } else onDispose { }
@@ -57,17 +57,19 @@ fun InfinityRenderQuality(quality: RenderQuality, content: @Composable () -> Uni
         onDispose { if (registration.isSuccess) runCatching { context.unregisterReceiver(receiver) } }
     }
     val budget by com.example.ai.MasterIntelligenceCore.snapshot.collectAsState()
+    val thermal = thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
+    val moderate = thermalStatus >= PowerManager.THERMAL_STATUS_MODERATE
     val reduced = quality.reduced(saver, low, thermal)
-    val particleScale = remember(quality, reduced, budget.budget) {
+    val particleScale = remember(quality, reduced, moderate, budget.budget) {
         val requested = quality.adaptiveParticleScale(budget.budget)
-        if (reduced) requested.coerceAtMost(0.45f) else requested
+        if (reduced) requested.coerceAtMost(0.25f) else if (moderate) requested.coerceAtMost(0.5f) else requested
     }
     val requestedFrameMs = quality.targetFrameIntervalMs(budget.budget)
     CompositionLocalProvider(
         LocalReducedRendering provides reduced,
         LocalParticleScale provides particleScale,
         LocalScreenInteractive provides interactive,
-        LocalRenderFrameMs provides if (reduced) requestedFrameMs.coerceAtLeast(33L) else requestedFrameMs,
+        LocalRenderFrameMs provides if (reduced) requestedFrameMs.coerceAtLeast(33L) else if (moderate) requestedFrameMs.coerceAtLeast(25L) else requestedFrameMs,
         content = content
     )
 }

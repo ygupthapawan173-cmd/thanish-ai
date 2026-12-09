@@ -58,7 +58,8 @@ fun SapphireMicOrb(
     onOrbClick: () -> Unit,
     modifier: Modifier = Modifier,
     orbSize: Dp = 188.dp,
-    pureOrb: Boolean = false
+    pureOrb: Boolean = false,
+    fridayIdentity: Boolean = false
 ) {
     val frame by com.example.voice.AudioSpectrumBus.frame.collectAsState()
     var spectrumFresh by remember { androidx.compose.runtime.mutableStateOf(false) }
@@ -90,6 +91,8 @@ fun SapphireMicOrb(
     // The locked wake surface keeps its existing renderer and click behavior.
     val gpuEligible = useNativeLiquidShader(android.os.Build.VERSION.SDK_INT,
         LocalView.current.isHardwareAccelerated, reduced, pureOrb)
+    val parallax by rememberParallaxOffset(enabled = gpuEligible && foreground && screenInteractive)
+    val particleScale = LocalParticleScale.current
     val gpuRenderer = remember(gpuEligible) {
         if (gpuEligible && android.os.Build.VERSION.SDK_INT >= 33)
             runCatching { LiquidMetalShader() }.getOrNull() else null
@@ -158,7 +161,8 @@ fun SapphireMicOrb(
                 var drawn = false
                 drawIntoCanvas { canvas ->
                     drawn = gpuRenderer.draw(canvas.nativeCanvas, size.width, size.height,
-                        amplitude, timeSeconds + dragY, dragX, listeningState)
+                        amplitude, timeSeconds + dragY, dragX, listeningState,
+                         parallax.x / 12f, parallax.y / 12f, particleScale, fridayIdentity)
                 }
                 drawn
             } else false
@@ -180,9 +184,12 @@ private class LiquidMetalShader {
         uniform float energy;
         uniform float tilt;
         uniform float3 accent;
+        uniform float2 parallax;
+        uniform float particleBudget;
+        float hash(float2 p) { return fract(sin(dot(p, float2(127.1, 311.7))) * 43758.5453); }
         half4 main(float2 fragCoord) {
             float scale = max(1.0, min(resolution.x, resolution.y));
-            float2 p = (fragCoord - resolution * 0.5) / scale;
+            float2 p = (fragCoord - resolution * 0.5) / scale + parallax * 0.018;
             float r = length(p);
             float a = atan(p.y, p.x);
             float wave = sin(a * 5.0 + phase * 0.8) * 0.010
@@ -191,7 +198,7 @@ private class LiquidMetalShader {
             float2 q = p / radius;
             float z = sqrt(max(0.0, 1.0 - dot(q, q)));
             float3 normal = normalize(float3(q, max(z, 0.001)));
-            float3 light = normalize(float3(-0.45 + sin(tilt) * 0.20, -0.55, 0.85));
+            float3 light = normalize(float3(-0.45 + sin(tilt) * 0.20 + parallax.x * 0.3, -0.55 + parallax.y * 0.3, 0.85));
             float diffuse = max(0.0, dot(normal, light));
             float specular = pow(max(0.0, dot(reflect(-light, normal), float3(0.0, 0.0, 1.0))), 26.0);
             float fresnel = pow(1.0 - clamp(z, 0.0, 1.0), 2.5);
@@ -207,7 +214,22 @@ private class LiquidMetalShader {
             float pulse = 0.35 + 0.65 * pow(0.5 + 0.5 * cos(a * 3.0 - phase), 3.0);
             float ticks = pow(0.5 + 0.5 * cos(a * 48.0), 12.0)
                 * exp(-abs(r - 0.452) * 170.0);
-            float3 rgb = metal * body + accent * (halo + ring * pulse * 0.52 + ticks * 0.22);
+            // Procedural optical effects and bounded particles; no claim of physical refraction.
+            float caustic = pow(abs(sin(q.x * 12.0 + phase) * cos(q.y * 11.0 - phase)), 3.0);
+            float dispersion = 0.015 * fresnel;
+            float3 prism = float3(sin((q.x + dispersion) * 18.0 + phase),
+                sin(q.x * 18.0 + phase), sin((q.x - dispersion) * 18.0 + phase)) * 0.035;
+            float3 rgb = (metal + accent * caustic * particleBudget * 0.11 + prism) * body
+                + accent * (halo + ring * pulse * 0.52 + ticks * 0.22);
+            for (int i = 0; i < 12; ++i) {
+                if (float(i) < particleBudget * 12.0) {
+                    float seed = hash(float2(float(i), 19.31));
+                    float angle = seed * 6.28318 + phase * (0.35 + seed * 0.4);
+                    float2 point = float2(cos(angle), sin(angle)) * (0.39 + seed * 0.06);
+                    float2 delta = p - point;
+                    rgb += accent * min(0.25, 0.000045 / (dot(delta, delta) + 0.00016));
+                }
+            }
             return half4(half3(clamp(rgb, 0.0, 1.0)), 1.0);
         }
     """.trimIndent())
@@ -217,10 +239,11 @@ private class LiquidMetalShader {
     private var failed = false
 
     fun draw(canvas: android.graphics.Canvas, width: Float, height: Float, amplitude: Float,
-             time: Float, tilt: Float, state: AiActivityState): Boolean {
+             time: Float, tilt: Float, state: AiActivityState,
+              parallaxX: Float, parallaxY: Float, particleScale: Float, fridayIdentity: Boolean): Boolean {
         if (failed || !canvas.isHardwareAccelerated || width <= 0f || height <= 0f) return false
         return runCatching {
-            val accent = when (state) {
+            val accent = if (fridayIdentity) floatArrayOf(1f, 0.60f, 0.16f) else when (state) {
                 AiActivityState.THINKING, AiActivityState.SEARCHING -> floatArrayOf(1f, 0.67f, 0.28f)
                 AiActivityState.SPEAKING -> floatArrayOf(0.14f, 0.90f, 0.70f)
                 else -> floatArrayOf(0.15f, 0.76f, 1f)
@@ -230,6 +253,8 @@ private class LiquidMetalShader {
             shader.setFloatUniform("energy", amplitude.coerceIn(0f, 1f))
             shader.setFloatUniform("tilt", tilt)
             shader.setFloatUniform("accent", accent)
+            shader.setFloatUniform("parallax", parallaxX.coerceIn(-1f, 1f), parallaxY.coerceIn(-1f, 1f))
+            shader.setFloatUniform("particleBudget", particleScale.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f)
             canvas.drawRect(0f, 0f, width, height, paint)
             true
         }.getOrElse {

@@ -295,7 +295,7 @@ class DeviceActionExecutor(
                 android.Manifest.permission.SEND_SMS -> "SMS"
                 else -> "required"
             }
-            return blocked("Android $permissionName permission is not granted. Enable it in Android App info > Permissions, then repeat the command.")
+            return blocked("Android $permissionName permission is not granted or the request did not complete. Open unlocked JARVIS, check App info > Permissions, then repeat the command.")
         }
         coroutineContext.ensureActive()
         if (!allowed() || !deviceUnlocked() || (!directHardware && !resolvedCommunication && !foregroundActionAllowed()))
@@ -315,7 +315,8 @@ class DeviceActionExecutor(
             confirmedWhatsAppDraft = approvedDraft, draftOnly = draftOnly,
             explicitNotificationReply = tool == "reply_notification",
             explicitClockRequest = tool in setOf("set_alarm", "set_timer"),
-            explicitSmsRequest = tool == "send_sms" && resolvedCommunication)
+            explicitSmsRequest = tool == "send_sms" && resolvedCommunication,
+             explicitAuthorization = allowed)
     }
 
     suspend fun executeTool(
@@ -336,10 +337,11 @@ class DeviceActionExecutor(
         draftOnly: Boolean = false,
         explicitNotificationReply: Boolean = false,
         explicitClockRequest: Boolean = false,
-        explicitSmsRequest: Boolean = false
+        explicitSmsRequest: Boolean = false,
+        explicitAuthorization: () -> Boolean = { true }
     ): ToolExecutionOutput {
         coroutineContext.ensureActive()
-        if (name != "live_web_search" && !deviceUnlocked())
+        if (name != "live_web_search" && (!deviceUnlocked() || !explicitAuthorization()))
             return blocked("Device locked; action blocked.")
         val statusLabel = when (name) {
             "live_web_search" -> "Searching: ${args.optString("query")}"
@@ -415,7 +417,8 @@ class DeviceActionExecutor(
                 "youtube_accessibility_action" -> PanduAccessibilityService.instance?.youtubeAccessibilityAction(args.optString("action"))
                     ?: "Accessibility Automation Service is OFF."
                 "whatsapp_delete" -> phoneControl.openWhatsAppDelete(args.optString("target"),args.optString("recipient_label"),args.optBoolean("everyone"))
-                "toggle_flashlight" -> (args.opt("enabled") as? Boolean)?.let { phoneControl.setFlashlightVerified(it) }
+                "toggle_flashlight" -> (args.opt("enabled") as? Boolean)?.let { phoneControl.setFlashlightVerified(it, allowPermissionRequest = true,
+                    authorized = { explicitAuthorization() && deviceUnlocked() }) }
                     ?: "Invalid flashlight argument."
                 "set_torch_strength" -> (args.opt("percent") as? Int)?.let { phoneControl.inspectOrSetTorchStrength(it) }
                     ?: "Invalid torch brightness."
@@ -525,7 +528,7 @@ class DeviceActionExecutor(
                     if (forceConfirmation || !explicitCall) phoneControl.dialForConfirmation(target)
                     else phoneControl.callContactOrNumber(target)
                 }
-                "send_sms" -> if (explicitSmsRequest && explicitCommunicationAllowed())
+                "send_sms" -> if (explicitSmsRequest && explicitCommunicationAllowed() && explicitAuthorization())
                     phoneControl.sendSmsDirect(args.optString("target"), args.optString("message"))
                     else "Invalid SMS authorization."
                 "get_battery_status" -> phoneControl.getBatterySummary()

@@ -593,12 +593,13 @@ internal object DirectDeviceCommand {
             .replace(Regex("^(?:(?:hey|hi|hello|ok|okay) )?(?:jarvis|jervis|friday)[, :]+|^service[, :]+", RegexOption.IGNORE_CASE), "")
             .replace(Regex("^(?:(?:హే|హేయ్|ఏ) )?(?:జార్విస్|జెర్విస్|ఫ్రైడే)[ ,:]+"), "")
             .replace(Regex("^(?:(?:can|could|would) you |please |just )+", RegexOption.IGNORE_CASE), "")
-        val match = Regex("""^(?:send (?:an? )?sms to)\s+([^:\r\n]{1,80}):\s*(.{1,300})$""", RegexOption.IGNORE_CASE).matchEntire(text)
-            ?: Regex("""^([^:\r\n]{1,80}?)\s+(?:ki|కి|కు)\s+(?:sms|ఎస్ఎంఎస్|ఎస్‌ఎంఎస్)\s+(?:pampu|పంపు|పంపించు)\s*:\s*(.{1,300})$""", RegexOption.IGNORE_CASE).matchEntire(text)
+        val match = Regex("""^(?:send (?:an? )?sms to)\s+([^:\r\n]{1,80}?)(?:\s*:\s*|\s+(?:saying|message)\s+)(.{1,300})$""", RegexOption.IGNORE_CASE).matchEntire(text)
+            ?: Regex("""^([^:\r\n]{1,80}?)\s*(?:\bki|కి|కు)\s+(?:sms|ఎస్ఎంఎస్|ఎస్‌ఎంఎస్)\s+(?:pampu|పంపించు|పంపు|పంపేయ్)(?:\s*:\s*|\s+)(.{1,300})$""", RegexOption.IGNORE_CASE).matchEntire(text)
             ?: return null
         val target = match.groupValues[1].trim()
         val message = match.groupValues[2].trim()
-        if (target.isBlank() || message.isBlank() || target.any { it.isISOControl() } || message.any { it.isISOControl() }) return null
+        if (target.isBlank() || message.isBlank() || target.any { it.isISOControl() } || message.any { it.isISOControl() } ||
+            !SmartActionPolicy.permits(target)) return null
         if (target.lowercase(java.util.Locale.ROOT) in setOf("him", "her", "them", "someone", "anyone")) return null
         return Action("send_sms", Sms(target, message))
     }
@@ -666,6 +667,8 @@ internal object DirectDeviceCommand {
         val managedPackage = Regex("""^managed (suspend|resume) app ([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z0-9_]*)+)$""").matchEntire(original)
         if (managedPackage != null) return Action("managed_device_action",
             managedPackage.groupValues[1] + ":" + managedPackage.groupValues[2])
+        // Only a complete explicit SMS grammar may treat message text as data.
+        parseExplicitSms(raw)?.let { return it }
         if (!SmartActionPolicy.permits(core)) return null
         // Bounded media-session operations, no inferred track selection or private metadata.
         if (core in setOf("media queue status", "playback queue status", "మీడియా క్యూ స్టేటస్"))
@@ -896,7 +899,6 @@ internal object DirectDeviceCommand {
         val timeout = Regex("""^(?:set )?screen timeout (?:to )?(15|30|60|120) seconds?$""").matchEntire(core)
             ?: Regex("""^స్క్రీన్ టైమౌట్ (15|30|60|120) సెకన్లు (?:పెట్టు|చేయి|చెయ్)$""").matchEntire(core)
         if (timeout != null) return Action("set_screen_timeout", timeout.groupValues[1].toInt())
-        parseExplicitSms(raw)?.let { return it }
         parseExplicitAlarm(core)?.let { return it }
         // Explicit notification replies bind both the recipient and the body to this utterance.
         val reply = Regex("""^(?:reply to notification from|reply to notification by|notification reply to) (.{1,80}?):\s*(.{1,300})$""",

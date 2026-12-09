@@ -138,6 +138,7 @@ fun HomeTabScreen(
             listeningState = uiState.aiActivityState,
             orbSize = orbSize,
             pureOrb = false,
+            fridayIdentity = uiState.settings.activePersona.displayName.equals("FRIDAY", ignoreCase = true),
             onOrbClick = {
                 haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                 viewModel.toggleVoiceListening()

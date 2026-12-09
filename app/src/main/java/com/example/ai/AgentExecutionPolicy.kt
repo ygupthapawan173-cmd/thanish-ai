@@ -88,7 +88,7 @@ object AgentExecutionPolicy {
         }
         val m = message.trim().lowercase(java.util.Locale.ROOT)
         if (m.isBlank() || (m.startsWith("action ") && m.contains(" failed:")) ||
-            m.startsWith("unknown tool") || m.contains("error:") || m.contains("permission not granted") ||
+            m.startsWith("unknown tool") || m.contains("error:") || m.contains("permission not granted") || m.contains("permission is not granted") ||
             (m.contains("is off.") && !m.startsWith("flashlight turned")) ||
             m.startsWith("no rear flashlight") || m.startsWith("could not") ||
             m.startsWith("invalid") || m.startsWith("unable") || m.startsWith("no installed app") ||
