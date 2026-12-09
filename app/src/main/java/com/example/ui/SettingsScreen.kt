@@ -229,7 +229,6 @@ fun SettingsTabScreen(
                     ApiSlotManagerSection(uiState, viewModel)
                     var advanced by rememberSaveable { mutableStateOf(false) }
                     androidx.compose.material3.TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "Hide coding providers" else "Coding providers") }
-                    if (advanced) CodingNetworkSection()
                 }
             }
             1 -> item { VoicePreferencesSection(uiState, viewModel) }
@@ -575,7 +574,6 @@ private fun LlmGatewaySlotSection(uiState: PanduUiState, viewModel: PanduViewMod
 }
 
 @Composable
-private fun CodingNetworkSection() {
     var draft by remember { mutableStateOf("") }
     var revealed by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
@@ -609,7 +607,6 @@ private fun CodingNetworkSection() {
             if (message.isNotBlank()) Text(message, color = OmegaColors.MutedSlate, fontSize = 11.sp)
         }
         Text(
-            "Kilo, NVIDIA NIM and AIHubMix: cloud availability is verified by the GitHub runner.",
             color = OmegaColors.MutedSlate, fontSize = 11.sp
         )
         Text(
