@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -22,6 +23,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -278,7 +280,8 @@ class QuotaLedger:
         day = _utc_day(now)
         if state.window_day != day:
             # A new UTC day is a real reset, not an inference.
-            state = QuotaState(window_day=day, used=0, limit=state.limit or self.default_limit, last_reset=now)
+            state = QuotaState(window_day=day, used=0, limit=state.limit or self.default_limit,
+                               last_reset=now, exhausted_until=state.exhausted_until)
             self._state[provider.slug] = state
             self._persist()
         return state
@@ -317,7 +320,7 @@ class QuotaLedger:
         # remaining count must not suppress otherwise available free requests.
         # Missing/invalid remaining is handled conservatively as before.
         if reset and (remaining_count is None or remaining_count == 0):
-            seconds = _parse_retry_after(reset)
+            seconds = _parse_retry_after(reset, now)
             if seconds is not None:
                 self.observe_retry_after(provider, seconds, now)
 
@@ -333,11 +336,27 @@ class QuotaLedger:
         }
 
 
-def _parse_retry_after(value: str) -> Optional[float]:
+def _parse_retry_after(value: str, now: float) -> Optional[float]:
     try:
-        return max(0.0, float(value.strip()))
-    except (TypeError, ValueError):
-        return None
+        seconds = float(value.strip())
+    except (AttributeError, TypeError, ValueError):
+        try:
+            date = parsedate_to_datetime(value)
+            if date.tzinfo is None:
+                return None
+            seconds = date.timestamp() - now
+        except (AttributeError, TypeError, ValueError, OverflowError, OSError):
+            return None
+    return max(0.0, seconds) if math.isfinite(seconds) else None
+
+
+def _retry_after_header(headers) -> str:
+    # HTTP header names are case-insensitive, including plain test dictionaries.
+    if headers is not None:
+        for name, value in headers.items():
+            if name.lower() == "retry-after":
+                return str(value)
+    return ""
 
 
 @dataclass
@@ -684,7 +703,7 @@ class CodingNetwork:
                 if isinstance(cause, urllib.error.HTTPError):
                     if cause.code in (401, 403, 429) or cause.code >= 500:
                         self._record_http_failure(provider, cause.code,
-                            cause.headers.get("Retry-After", "") if cause.headers else "")
+                            _retry_after_header(cause.headers))
                     elif cause.code == 402:
                         self.quota.observe_retry_after(provider, 86_400, self.clock())
                 continue
@@ -745,7 +764,7 @@ class CodingNetwork:
                         attempt.update(status="HTTP_ERROR", http_status=exc.code)
                         errors.append(f"{provider.slug}:{exc.code}")
                         if exc.code in (401, 403):
-                            self._record_http_failure(provider, exc.code, exc.headers.get("Retry-After", "") if exc.headers else "")
+                            self._record_http_failure(provider, exc.code, _retry_after_header(exc.headers))
                             break
                         if exc.code == 402:
                             # Insufficient credits: stop this gateway, never buy credits.
@@ -753,7 +772,7 @@ class CodingNetwork:
                             self.health.record_failure(provider, self.clock(), exc.code, "Insufficient credits")
                             break
                         if exc.code == 429 or exc.code >= 500:
-                            self._record_http_failure(provider, exc.code, exc.headers.get("Retry-After", "") if exc.headers else "")
+                            self._record_http_failure(provider, exc.code, _retry_after_header(exc.headers))
                             # A provider-level cooldown applies to all its models, not only this one.
                             break
                         # 400/404/422 and similar are model or request defects. Trying the
@@ -821,7 +840,7 @@ class CodingNetwork:
 
     def _record_http_failure(self, provider: FreeProvider, status: int, retry_after: str) -> None:
         now = self.clock()
-        seconds = _parse_retry_after(retry_after or "")
+        seconds = _parse_retry_after(retry_after or "", now)
         if status == 429:
             # Kilo documents a per-IP hourly free-model limit; a 429 without
             # Retry-After is not permission to retry another model on that IP.
@@ -919,7 +938,7 @@ class CodingNetwork:
                     status = cause.code
                     result = "CREDENTIAL_REJECTED" if status in (401, 403) else "PROBE_FAILED"
                     if status == 429:
-                        self._record_http_failure(provider, status, cause.headers.get("Retry-After", "") if cause.headers else "")
+                        self._record_http_failure(provider, status, _retry_after_header(cause.headers))
                     return {"provider": provider.slug, "status": result, "http_status": status, "detail": "model discovery failed", "live": False}
                 return {"provider": provider.slug, "status": "PROBE_FAILED", "live": False, "detail": "model discovery unavailable"}
             except CatalogFormatError as exc:
@@ -951,8 +970,8 @@ class CodingNetwork:
                 if exc.code == 402:
                     self.quota.observe_retry_after(provider, 86_400, self.clock())
                     return last
-                if exc.code == 429:
-                    self._record_http_failure(provider, exc.code, exc.headers.get("Retry-After", "") if exc.headers else "")
+                if exc.code == 429 or exc.code >= 500:
+                    self._record_http_failure(provider, exc.code, _retry_after_header(exc.headers))
                     return last
                 continue
             except (urllib.error.URLError, TimeoutError, OSError) as exc:

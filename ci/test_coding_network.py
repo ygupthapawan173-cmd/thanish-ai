@@ -8,6 +8,7 @@ import os
 import tempfile
 import unittest
 import urllib.error
+from email.utils import formatdate
 from pathlib import Path
 from unittest import mock
 
@@ -152,6 +153,15 @@ class QuotaTest(unittest.TestCase):
         self.assertFalse(ledger.can_spend(KILO, now + 60))
         self.assertTrue(ledger.can_spend(KILO, now + 86_400 + 1))
 
+    def test_provider_cooldown_survives_utc_daily_reset(self):
+        ledger = QuotaLedger(None, default_limit=10)
+        now = 1_800_000_000.0 // 86_400 * 86_400 + 86_390
+        ledger.spend(KILO, now)
+        ledger.observe_retry_after(KILO, 120, now)
+        self.assertFalse(ledger.can_spend(KILO, now + 15))
+        self.assertEqual(ledger.remaining(KILO, now + 15), 10)
+        self.assertTrue(ledger.can_spend(KILO, now + 121))
+
     def test_remaining_headers_are_honoured(self):
         ledger = QuotaLedger(None, default_limit=10)
         now = 1_800_000_000.0
@@ -236,6 +246,16 @@ class NetworkRoutingTest(unittest.TestCase):
         self.assertEqual(len(transport.post_calls), 2)
         # The rate-limited provider is cooling down and skipped afterwards.
         self.assertNotIn(KILO.slug, [p.slug for p, _ in net.candidates(self.now)])
+
+    def test_http_date_retry_after_is_case_insensitive_and_falls_back(self):
+        error = urllib.error.HTTPError("https://example.invalid", 429, "rate limit",
+            {"retry-after": formatdate(self.now + 180, usegmt=True)}, None)
+        transport = FakeTransport(posts=[error, chat_ok(model="llama")])
+        net = self.network(transport)
+        self.assertEqual(net.generate("system", "repair this").provider, NIM.slug)
+        self.assertEqual(len(transport.post_calls), 2)
+        self.assertFalse(net.quota.can_spend(KILO, self.now + 179))
+        self.assertTrue(net.quota.can_spend(KILO, self.now + 181))
 
     def test_generate_respects_gateway_wide_rate_limit_without_retry_after(self):
         transport = FakeTransport(posts=[http_error(429), chat_ok(model="llama")])
@@ -510,6 +530,16 @@ class NetworkRoutingTest(unittest.TestCase):
         self.assertEqual(result["http_status"], 429)
         self.assertEqual(len(transport.post_calls), 1)
         self.assertFalse(net.quota.can_spend(KILO, self.now))
+
+    def test_probe_stops_on_gateway_outage(self):
+        transport = FakeTransport(posts=[http_error(503)])
+        net = self.network(transport)
+        net.register_model(KILO, "z-ai/second:free")
+        result = net.probe(KILO)
+        self.assertFalse(result["live"])
+        self.assertEqual(result["http_status"], 503)
+        self.assertEqual(len(transport.post_calls), 1)
+        self.assertFalse(net.health.available(KILO, self.now))
 
     def test_routing_gate_uses_fresh_validated_result_after_failed_primary(self):
         model = "z-ai/glm-5.3-flash"
