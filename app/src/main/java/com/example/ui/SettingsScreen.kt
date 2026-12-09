@@ -1045,7 +1045,7 @@ private fun VerifiedReleaseSection(uiState: PanduUiState, viewModel: PanduViewMo
             uiState.updateStatusMessage?.let { Text(DiagnosticRedaction.clean(it), color = OmegaColors.MutedSlate, fontSize = 11.sp) }
         }
         Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp)) {
-            OutlinedTextField(value = token, onValueChange = { token = it.take(512) }, label = { Text("GitHub Actions token · auto-save") }, singleLine = true,
+            OutlinedTextField(value = token, onValueChange = { token = it.take(512) }, label = { Text("CI token · auto-save") }, singleLine = true,
                 visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
                 colors = omegaTextFieldColors(), modifier = Modifier.fillMaxWidth(), trailingIcon = { Row {
                     IconButton(onClick = { visible = !visible }) { Icon(if (visible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = if (visible) "Hide token" else "Show token") }
