@@ -37,7 +37,8 @@ data class ConnectionHealthSnapshot(
  * bypassing quotas or enabling paid overages.
  */
 object ConnectionRecoveryManager {
-    internal const val LIVE_PING_INTERVAL_SECONDS = 10L
+    // Match the existing transcription socket interval. Allow transient radio scheduling jitter.
+    internal const val LIVE_PING_INTERVAL_SECONDS = 20L
     private data class DnsEntry(val addresses: List<InetAddress>, val expiresNs: Long)
     private val dnsCache = LinkedHashMap<String, DnsEntry>()
     private val providerDns = object : Dns {

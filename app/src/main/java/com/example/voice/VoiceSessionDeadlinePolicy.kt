@@ -42,7 +42,8 @@ internal object VoiceSessionDeadlinePolicy {
     /** Recapture, never replay an incomplete transcript; no quota/auth retries. */
     fun finalRecaptureAllowed(error: String, attemptedModel: String, remainingMs: Long, alreadyRetried: Boolean): Boolean =
         !alreadyRetried && attemptedModel.isNotBlank() && remainingMs >= 6_500L &&
-            error in setOf("Transcription final result timed out", "Transcription completed without text")
+            error in setOf("Transcription final result timed out", "Transcription completed without text",
+                "Microphone read failed", "Microphone PCM capture stalled", "Transcription connection failed")
 
     fun transcriptionText(input: org.json.JSONObject?): String {
         if (input == null) return ""

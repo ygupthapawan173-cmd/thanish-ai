@@ -285,9 +285,10 @@ internal class WebResearchClient(private val context: Context? = null) {
                         val next = if (hop == 0 && provider == "Google News RSS")
                             safeNewsRedirect(current, response.header("Location")) else null
                         if (next == null) {
+                            val category = newsRedirectCategory(current, response.header("Location"))
                             searchBlockedUntil[provider] = PublicSearchBackoff(
-                                android.os.SystemClock.elapsedRealtime() + 60_000L, response.code)
-                            throw IOException("HTTP " + response.code + ": Google News RSS redirect rejected")
+                                android.os.SystemClock.elapsedRealtime() + 300_000L, response.code)
+                            throw IOException("HTTP " + response.code + ": Google News RSS redirect rejected ($category)")
                         }
                         null to next
                     } else {
@@ -479,6 +480,17 @@ internal class WebResearchClient(private val context: Context? = null) {
 
         /** One same-origin RSS canonicalization hop only. Never follow consent, login,
          * verification, external hosts, or a changed search/edition. */
+        // Log only a fixed reason code, never the Location URL or search query.
+        internal fun newsRedirectCategory(original: okhttp3.HttpUrl, location: String?): String {
+            if (location.isNullOrBlank() || location.length > 2048 || location.any { it.isISOControl() }) return "missing_or_invalid_location"
+            val next = original.resolve(location) ?: return "missing_or_invalid_location"
+            if (next.host in setOf("consent.google.com", "accounts.google.com")) return "provider_consent_or_login"
+            if (!next.isHttps || next.host != "news.google.com" || next.port != 443) return "different_origin"
+            if (next.encodedPath !in setOf("/rss/search", "/rss/search/")) return "non_rss_path"
+            if (safeNewsRedirect(original, location) != null) return "safe_canonicalization"
+            return "changed_query_or_invalid_redirect"
+        }
+
         internal fun safeNewsRedirect(original: okhttp3.HttpUrl, location: String?): okhttp3.HttpUrl? {
             if (location.isNullOrBlank() || location.length > 2048 || location.any { it.isISOControl() }) return null
             val next = original.resolve(location) ?: return null
@@ -1004,8 +1016,13 @@ internal class WebResearchClient(private val context: Context? = null) {
                 code == "429" -> "HTTP 429: Search quota or billing limit"
                 code == "404" -> "HTTP 404: Search model or endpoint unavailable"
                 code == "400" -> "HTTP 400: Search request or model unsupported"
-                code in setOf("301", "302", "303", "307", "308") ->
-                    "HTTP $code: Google News RSS redirect unavailable or blocked by safety policy"
+                code in setOf("301", "302", "303", "307", "308") -> {
+                    val reason = listOf("missing_or_invalid_location", "provider_consent_or_login", "different_origin",
+                        "non_rss_path", "changed_query_or_invalid_redirect", "safe_canonicalization")
+                        .firstOrNull { message.endsWith("($it)") }
+                    "HTTP $code: Google News RSS redirect unavailable or blocked by safety policy" +
+                        (reason?.let { " ($it)" } ?: "")
+                }
                 code != null -> "HTTP $code: Search provider failed"
                 message.contains("Google WebView returned no paired grounding sources", true) -> "Google WebView: no paired results after DOM checks"
                 message.contains("Google Search verification required", true) || message.contains("Google Search navigation or verification required", true) -> "Google Search requires browser verification"

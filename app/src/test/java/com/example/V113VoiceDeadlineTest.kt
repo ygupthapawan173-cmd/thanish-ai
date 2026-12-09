@@ -5,6 +5,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class V113VoiceDeadlineTest {
+    @Test fun transportAndRecorderFailuresUseBoundedRecovery() {
+        val retry = com.example.ai.LiveRetryPolicy
+        assertEquals(20L, com.example.ai.ConnectionRecoveryManager.LIVE_PING_INTERVAL_SECONDS)
+        assertFalse(retry.mayRetry("Microphone recovery exhausted (-3)", 0, "a", "b"))
+        assertFalse(retry.mayRetry("Microphone recreation failed", 0, "a", "b"))
+        assertFalse(retry.mayRetry("Live connection error: SocketTimeoutException: sent ping but didn't receive pong", 0, "a", "b"))
+        assertFalse(retry.mayRetry("Live server closing (1008)", 0, "a", "b"))
+        assertTrue(P.finalRecaptureAllowed("Microphone read failed", "verified-model", 6500L, false))
+        assertFalse(P.finalRecaptureAllowed("Microphone read failed", "verified-model", 6500L, true))
+        assertFalse(P.finalRecaptureAllowed("Transcription connection failed HTTP 403", "verified-model", 6500L, false))
+    }
+
     @Test fun setupFallbackCannotReplayCapturedSpeechOrQuotaFailure() {
         assertTrue(P.setupFallbackAllowed("Transcription setup timed out", 0L, "", "model-a", 13000L, false))
         assertTrue(P.setupFallbackAllowed("Transcription connection failed HTTP 503", 0L, "", "model-a", 13000L, false))
