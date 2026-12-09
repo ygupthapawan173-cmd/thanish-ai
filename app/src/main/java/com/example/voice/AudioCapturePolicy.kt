@@ -95,7 +95,7 @@ internal class PreconnectPcmBuffer(private val maxBytes: Int) {
     fun offer(pcm: ByteArray, count: Int) {
         if (!AudioCapturePolicy.validPcmRead(count, pcm.size) || count > maxBytes) return
         while (count > maxBytes - bytes && frames.isNotEmpty()) bytes -= frames.removeFirst().size
-        frames.addLast(pcm.copyOf(count))
+        frames.add(pcm.copyOf(count))
         bytes += count
     }
     fun clear() { frames.clear(); bytes = 0 }

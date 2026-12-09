@@ -88,6 +88,8 @@ jobs:
           python3 ci/check-level6-sql.py
           python3 ci/check-coding-route-isolation.py
           python3 -m unittest discover -s ci -p 'test_*.py'
+      - name: Verify voice regression policies
+        run: bash ci/check-pcm-vad.sh
       - name: Build APK
         shell: bash
         env:

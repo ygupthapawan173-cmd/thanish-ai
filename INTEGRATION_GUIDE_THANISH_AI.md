@@ -1,33 +1,13 @@
-# JARVIS + FRIDAY Dual-Core Integration Guide (`com.example`)
+# JARVIS + FRIDAY — Active integration guide
 
-## Included Drop-In Files
-1. `app/src/main/java/com/example/cognitive/AssistantPersonaMode.kt`
-2. `app/src/main/java/com/example/cognitive/FreeTriSourceSearchRouter.kt`
-3. `app/src/main/java/com/example/cognitive/FridayCognitiveCore.kt`
-4. `app/src/main/java/com/example/cognitive/DualCoreVoiceBridge.kt`
-5. `app/src/main/java/com/example/ui/components/DualModeHudBar.kt`
+The active Android application uses the existing `com.example` architecture. Do not add duplicate assistants, search routers, accessibility services or microphone pipelines.
 
-## 3-Point Wiring into Your Existing JARVIS Voice Pipeline
-1. **Instantiate `DualCoreVoiceBridge` once (e.g., in `OmegaApplication` or `PanduViewModel`):**
-   ```kotlin
-   val searchRouter = FreeTriSourceSearchRouter(
-       tinySearchApiKey = BuildConfig.TINYSEARCH_API_KEY // Optional; works free without it via Open-Meteo + Google News RSS
-   )
-   val cognitiveCore = FridayCognitiveCore(
-       geminiApiKey = activeGeminiKey,
-       searchRouter = searchRouter
-   )
-   val dualCoreBridge = DualCoreVoiceBridge(
-       cognitiveCore = cognitiveCore,
-       onDeviceHardwareCommand = { action, target ->
-           // Forward to your existing DeviceActionExecutor / LocalCommandRouter
-           deviceActionExecutor.execute(action, target)
-       }
-   )
-   ```
-2. **Connect to `GeminiLiveDuplexEngine.kt`:**
-   - Add `dualCoreBridge.buildGeminiLiveToolsArray()` into your Gemini Live `setup` JSON (`"tools"` field).
-   - Set `"voiceName"` in `prebuiltVoiceConfig` to `dualCoreBridge.activeMode.value.geminiVoiceName` (`"Charon"` for JARVIS, `"Aoede"` for FRIDAY).
-   - When `toolCall` arrives on the WebSocket, call `dualCoreBridge.executeToolCall(id, name, args)` and send the returned JSON back on the WebSocket.
-   - Collect `dualCoreBridge.personaSwitchEvents` to reconnect the Live WebSocket when switching between JARVIS and FRIDAY.
-3. **Display `DualModeHudBar(bridge = dualCoreBridge)` inside `OmegaDashboardApp.kt`.**
+- Offline Vosk wake and assistant selection: `omega/FastWakeDetector.kt` (OfflineWakeSession), `omega/OnlineBackgroundVoiceService.kt`, `cognitive/AssistantPersonaMode.kt`.
+- Local acknowledgment, microphone handoff and capture: `voice/PreloadedAckPlayer.kt`, `voice/MicLease.kt`, `voice/AudioCapturePolicy.kt`, `voice/VoiceInputController.kt`.
+- Shared Live voice, text, local actions and public search: `ai/GeminiLiveDuplexEngine.kt`, `ai/PanduAiRepository.kt`, `ai/SmartAiTaskRouter.kt`, `ai/LocalCommandRouter.kt`, `control/DeviceActionExecutor.kt`, `ai/WebResearchClient.kt`.
+- Foreground UI and settings: `ui/PanduViewModel.kt`, `ui/OmegaDashboardApp.kt`, `ui/SettingsScreen.kt`.
+- Permissions and accessibility: `AndroidManifest.xml`, `control/PanduAccessibilityService.kt`. System restrictions and user consent remain in force.
+- One encrypted Gemini credential, free-only model routing, and optional configured LLM Gateway text route. No dedicated coding providers or repository-writing automation.
+- Existing signed APK updates use `autonomous/SecureSelfUpdater.kt` and retain Android installer approval.
+
+The release workflow runs source guards, Python checks and focused Kotlin/JVM regressions before assembly and signing. Full historical JUnit reconciliation and physical Android 16 acoustic qualification remain separate. Do not describe source wiring or a successful build as a passed device test.

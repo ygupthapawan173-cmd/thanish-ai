@@ -2,5 +2,5 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-kotlinc app/src/main/java/com/example/voice/PcmVadWindow.kt ci/check-pcm-vad.kt -include-runtime -d "$T/check.jar"
+kotlinc -jvm-target 17 app/src/main/java/com/example/voice/PcmVadWindow.kt app/src/main/java/com/example/voice/AudioCapturePolicy.kt app/src/main/java/com/example/voice/MicLease.kt ci/check-pcm-vad.kt -include-runtime -d "$T/check.jar"
 java -jar "$T/check.jar"
