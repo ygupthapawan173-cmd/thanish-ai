@@ -258,9 +258,9 @@ object SmartAiTaskRouter {
         if (plan.releaseAction != null) {
             return SmartRouteResult(
                 target = RouteTarget.LOCAL_RELEASE_UPDATE,
-                preferredModel = "local-self-upgrade",
+                preferredModel = "local-signed-update",
                 fallbackModels = emptyList(),
-                reason = "Voice release check / upgrade handled securely via Self-Upgrade Center"
+                reason = "Signed APK release check handled securely via App Updates"
             )
         }
 

@@ -5,9 +5,9 @@ package com.example.ai
  *
  * Gemini (including Gemini Live) stays the conversation/voice pipeline. Coding
  * generation, repair and repository editing are not sent to Gemini from the
- * app: they belong to the free coding network on an authorized runner. This
- * policy is intentionally conservative and only blocks clear generation work,
- * never ordinary questions about code.
+ * app: source automation and coding-provider execution have been retired.
+ * This policy recognizes those requests to return a truthful local response,
+ * never to authorize a task. Ordinary questions about code remain conversational.
  */
 object CodingRequestPolicy {
 

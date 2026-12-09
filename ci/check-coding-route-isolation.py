@@ -47,6 +47,11 @@ activity = (main / "MainActivity.kt").read_text()
 assert '"Evolution Hub"' not in service
 assert 'EXTRA_OPEN_EVOLUTION' not in service
 assert '"App Updates", appUpdates' in service
+router = (main / "ai/SmartAiTaskRouter.kt").read_text()
+assert "Self-Upgrade Center" not in router
+assert '"local-self-upgrade"' not in router
+assert "free coding network on an authorized runner" not in policy
+assert "Signed APK updates remain available" in policy
 assert 'EXTRA_OPEN_APP_UPDATES' in activity
 assert 'SettingsSearchPolicy.UPDATE_PAGE' in activity
 print("Retired source automation absent; signed update and coding isolation preserved.")
