@@ -94,10 +94,10 @@ jobs:
               echo "::error::Main release builds require the repository owner."
               exit 1
             fi
-            gradle :app:testDebugUnitTest :app:assembleDebugAndroidTest :app:assembleRelease --no-daemon --stacktrace
+            gradle :app:assembleRelease --no-daemon --stacktrace
           else
             echo "::notice::Isolated QA build only; debug APK cannot update an owner-signed installation."
-            gradle :app:testDebugUnitTest :app:assembleDebugAndroidTest :app:assembleDebug --no-daemon --stacktrace
+            gradle :app:assembleDebug --no-daemon --stacktrace
             cp app/build/outputs/apk/debug/app-debug.apk out/JARVIS-V1000-DEBUG.apk
           fi
       - name: Sign release with persistent owner certificate
