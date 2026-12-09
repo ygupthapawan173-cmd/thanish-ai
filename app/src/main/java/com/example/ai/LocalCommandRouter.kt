@@ -218,6 +218,25 @@ class LocalCommandRouter(
     }
 
     /** Shared foreground explicit direct command path; no model output executes here. */
+    /** Single claim path for foreground text, confirmed voice and local follow-ups. */
+    internal suspend fun executeUnified(rawPrompt: String, allowed: () -> Boolean): LocalRouteResult? {
+        // Preserve the existing contact selection lifecycle, including cancellation.
+        if (handlesFollowUp(rawPrompt)) return executeExplicit(rawPrompt, allowed)
+        var localResult: LocalRouteResult? = null
+        return when (val result = com.example.control.DeviceControlEngine.tryExecute(rawPrompt, allowed) { command, permitted ->
+            executeExplicit(command, permitted)?.also { localResult = it }?.let { hit ->
+                com.example.control.DeviceControlEngine.ControlResult.Handled(
+                    hit.replyText, hit.executedTool.ifBlank { "device_control" }, hit.verified && hit.status == "verified",
+                    status = hit.status
+                )
+            }
+        }) {
+            is com.example.control.DeviceControlEngine.ControlResult.Handled ->
+                localResult ?: LocalRouteResult(result.reply, result.tool, verified = result.verified, status = result.status)
+            com.example.control.DeviceControlEngine.ControlResult.PassThrough -> executeExplicit(rawPrompt, allowed)
+        }
+    }
+
     suspend fun executeExplicit(rawPrompt: String, allowed: () -> Boolean = { true }): LocalRouteResult? {
         val contact = pendingContact.getAndSet(null)
         if (contact != null && android.os.SystemClock.elapsedRealtime() < contact.expiresAt && allowed()) {

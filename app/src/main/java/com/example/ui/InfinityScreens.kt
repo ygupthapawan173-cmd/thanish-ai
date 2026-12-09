@@ -420,6 +420,7 @@ private fun CommandCenterBentoCard(
         }
     }
     var expandedCard by rememberSaveable { mutableStateOf(true) }
+    var showCommandWheel by rememberSaveable { mutableStateOf(false) }
     var tileOrder by rememberSaveable { mutableStateOf(listOf("ACCESS", "TELEMETRY", "EXECUTION")) }
     val routes = remember { com.example.ai.JarvisCapabilityManifest.deviceRoutes() }
     val accessibilityConnected by com.example.control.PanduAccessibilityService.isConnected.collectAsState()
@@ -464,6 +465,23 @@ private fun CommandCenterBentoCard(
                     onClick = { tileOrder = tileOrder.drop(1) + tileOrder.first() },
                     modifier = Modifier.weight(1f)
                 ) { Text("Reorder Bento Tiles", fontSize = 11.sp) }
+                OutlinedButton(onClick = { showCommandWheel = !showCommandWheel },
+                    modifier = Modifier.weight(1f)) { Text(if (showCommandWheel) "Hide wheel" else "Command wheel", fontSize = 11.sp) }
+            }
+            androidx.compose.animation.AnimatedVisibility(visible = showCommandWheel) {
+                WorkspaceCommandWheel(selected = tileOrder.firstOrNull().orEmpty()) { tile ->
+                    if (tile in tileOrder) tileOrder = listOf(tile) + tileOrder.filterNot { it == tile }
+                }
+            }
+            if (commandState.totalSteps > 0) {
+                val total = commandState.totalSteps.coerceAtLeast(1)
+                val completed = commandState.completedSteps.coerceIn(0, total)
+                Text("Verified workflow steps: $completed / $total", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+                androidx.compose.material3.LinearProgressIndicator(progress = { completed.toFloat() / total },
+                    modifier = Modifier.fillMaxWidth(), color = OmegaColors.NeonCyan)
+                commandState.auditTrail.takeLast(3).forEach { entry ->
+                    Text(entry, color = OmegaColors.MutedSlate, fontSize = 10.sp)
+                }
             }
             androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val paneFraction = if (maxWidth >= 600.dp) 0.48f else 1f
@@ -591,6 +609,32 @@ private fun CommandCenterBentoCard(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Radial workspace selector: navigation only, never dispatches a device command. */
+@Composable
+private fun WorkspaceCommandWheel(selected: String, onSelect: (String) -> Unit) {
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(216.dp), contentAlignment = Alignment.Center) {
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize().padding(20.dp)) {
+                val ringRadius = size.minDimension * 0.38f
+                drawCircle(OmegaColors.NeonCyan.copy(alpha = 0.20f), radius = ringRadius,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 12.dp.toPx()))
+                drawCircle(OmegaColors.NeonCyan.copy(alpha = 0.35f), radius = ringRadius * 0.62f,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))
+            }
+            Text("WORKSPACE", color = OmegaColors.MutedSlate, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            OutlinedButton(onClick = { onSelect("ACCESS") }, modifier = Modifier.align(Alignment.TopCenter)) {
+                Text("Access", color = if (selected == "ACCESS") OmegaColors.NeonCyan else OmegaColors.IceWhite, fontSize = 11.sp)
+            }
+            OutlinedButton(onClick = { onSelect("TELEMETRY") }, modifier = Modifier.align(Alignment.BottomStart)) {
+                Text("Telemetry", color = if (selected == "TELEMETRY") OmegaColors.NeonCyan else OmegaColors.IceWhite, fontSize = 10.sp)
+            }
+            OutlinedButton(onClick = { onSelect("EXECUTION") }, modifier = Modifier.align(Alignment.BottomEnd)) {
+                Text("Execution", color = if (selected == "EXECUTION") OmegaColors.NeonCyan else OmegaColors.IceWhite, fontSize = 10.sp)
             }
         }
     }

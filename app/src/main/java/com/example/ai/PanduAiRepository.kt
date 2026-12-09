@@ -474,7 +474,7 @@ class PanduAiRepository(
         fun permitted(): Boolean = settingsProvider().nativeLiveDeviceControl && allowed() &&
             (!foregroundRequired || com.example.control.AgentHudBus.isAppInForeground.value)
         if (!permitted()) return LocalRouteResult("Open JARVIS to use this command.", "", status = "blocked")
-        return localRouter.executeExplicit(command, ::permitted)
+        return localRouter.executeUnified(command, ::permitted)
     }
 
     /** Original ELITE CAM Live function-call route (tool name + arguments). */
@@ -1035,7 +1035,7 @@ class PanduAiRepository(
 
         // 3. Direct Android Device Control fast-path (no AI roundtrip latency)
         if (attachedImageBase64.isNullOrBlank()) {
-            localRouter.executeExplicit(userMessage, actionExecutor::foregroundActionAllowed)?.let { hit ->
+            localRouter.executeUnified(userMessage, actionExecutor::foregroundActionAllowed)?.let { hit ->
                 coroutineContext.ensureActive()
                 onActivityChange(AiActivityState.EXECUTING, "Device command: ${hit.status}")
                 if (hit.executedTool !in DirectDeviceCommand.sensitiveTools) rememberSessionTurn(userMessage, hit.replyText)

@@ -50,13 +50,45 @@ fun MicPermissionCenter(state: PanduUiState, viewModel: PanduViewModel) {
             if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) permissionRevision++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val missing = remember(permissionRevision, state) { basic.filterNot { granted(context, it) } }
+    val labels = mapOf(
+        Manifest.permission.RECORD_AUDIO to "Microphone · voice",
+        Manifest.permission.CAMERA to "Camera · flashlight / vision",
+        Manifest.permission.READ_CONTACTS to "Contacts · recipient names",
+        Manifest.permission.CALL_PHONE to "Phone · direct calls",
+        Manifest.permission.SEND_SMS to "SMS · direct messages",
+        Manifest.permission.POST_NOTIFICATIONS to "Notifications · wake service"
+    )
     Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("SYSTEM PERMISSIONS", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold, fontSize = 14.sp)
         Text("${basic.size - missing.size}/${basic.size} basic permissions granted", color = OmegaColors.MutedSlate, fontSize = 12.sp)
-        Button(onClick = { runtime.launch(basic.filterNot { granted(context, it) }.toTypedArray()) },
+        Button(onClick = { val needed = basic.filterNot { granted(context, it) }; if (needed.isNotEmpty()) runtime.launch(needed.toTypedArray()) },
             enabled = missing.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text("GRANT ALL BASIC PERMISSIONS", fontSize = 12.sp) }
-        Text("Mic · Camera · Contacts · Notifications · Phone · SMS", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+        basic.forEach { permission ->
+            val isGranted = permission !in missing
+            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text(labels[permission] ?: permission, color = OmegaColors.IceWhite,
+                    fontSize = 12.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = {
+                    if (!granted(context, permission)) runtime.launch(arrayOf(permission))
+                    else viewModel.openAppDetailsSettings()
+                }) {
+                    Text(if (isGranted) "Granted" else "Grant", color = if (isGranted) OmegaColors.EmeraldLive else OmegaColors.NeonCyan)
+                }
+            }
+        }
+        Text("Grant permissions before a voice command. If Android does not show the prompt, use app settings. SMS access may be restricted by the installer.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+        Text("Native Live device control: " + if (state.settings.nativeLiveDeviceControl) "ON" else "OFF", color = OmegaColors.IceWhite, fontSize = 12.sp)
+        Text("Locked torch and volume: " + if (state.settings.lockedHardwareControlsEnabled) "ON" else "OFF", color = OmegaColors.MutedSlate, fontSize = 11.sp)
+        Text("App opening does not require a separate runtime grant; background launch depends on Android. WhatsApp automatic Send requires enabled Accessibility.", color = OmegaColors.MutedSlate, fontSize = 11.sp)
         MicPermissionRow("Accessibility", state.accessibilityConnected) { viewModel.openAccessibilitySettings() }
         MicPermissionRow("Notification access", state.notificationAccessGranted) { viewModel.openNotificationListenerSettings() }
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
