@@ -856,7 +856,7 @@ class PhoneControlManager(private val context: Context) {
     }
 
     /** Exact local SMS dispatch only; never retry or claim delivery without OS evidence. */
-    internal fun sendSmsDirect(number: String, message: String): String {
+    internal suspend fun sendSmsDirect(number: String, message: String, authorized: () -> Boolean = { true }): String {
         if (!SmartActionPolicy.autoApproveResolvedCommunication("send_sms", number, message, false))
             return "Invalid SMS recipient or message."
         if (runCatching { context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked != false }.getOrDefault(true))
@@ -870,10 +870,56 @@ class PhoneControlManager(private val context: Context) {
             val manager = android.telephony.SmsManager.getSmsManagerForSubscriptionId(subscription)
             val parts = manager.divideMessage(message)
             if (parts.isEmpty() || parts.size > 6) return "Invalid SMS length."
-            if (parts.size == 1) manager.sendTextMessage(number, null, message, null, null)
-            else manager.sendMultipartTextMessage(number, null, parts, null, null)
-            "SMS send requested; delivery not verified."
-        } catch (e: Exception) {
+            val app = context.applicationContext
+            val token = app.packageName + ".SMS_SENT." + java.util.UUID.randomUUID().toString()
+            val results = Channel<Pair<Int, Int>>(Channel.UNLIMITED)
+            val receiver = object : android.content.BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: Intent?) {
+                    val index = intent?.action?.removePrefix("$token.")?.toIntOrNull() ?: return
+                    if (index in parts.indices && intent.action == "$token.$index")
+                        results.trySend(index to resultCode)
+                }
+            }
+            val filter = android.content.IntentFilter().apply { parts.indices.forEach { addAction("$token.$it") } }
+            val sent = ArrayList<android.app.PendingIntent>(parts.size)
+            var registered = false
+            try {
+                ContextCompat.registerReceiver(app, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+                registered = true
+                parts.indices.forEach { index ->
+                    sent.add(android.app.PendingIntent.getBroadcast(app, index,
+                        Intent("$token.$index").setPackage(app.packageName),
+                        android.app.PendingIntent.FLAG_ONE_SHOT or android.app.PendingIntent.FLAG_IMMUTABLE))
+                }
+                kotlin.coroutines.coroutineContext.ensureActive()
+                if (!authorized() || runCatching { context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked != false }.getOrDefault(true))
+                    return "Device action authorization expired; SMS not dispatched."
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED)
+                    return "SMS permission not granted."
+                if (parts.size == 1) manager.sendTextMessage(number, null, message, sent.single(), null)
+                else manager.sendMultipartTextMessage(number, null, parts, sent, null)
+                val observed = mutableMapOf<Int, Int>()
+                val allSent = withTimeoutOrNull(4_000L) {
+                    while (observed.size < parts.size) {
+                        val (index, code) = results.receive()
+                        observed[index] = code
+                    }
+                    observed.values.all { it == android.app.Activity.RESULT_OK }
+                }
+                when {
+                    allSent == true -> "SMS sent confirmed by Android; recipient delivery not verified."
+                    observed.values.any { it != android.app.Activity.RESULT_OK } ->
+                        "SMS error: Android reported a failed part; delivery unknown. No automatic retry."
+                    else -> "SMS send requested; delivery not verified."
+                }
+            } finally {
+                if (registered) runCatching { app.unregisterReceiver(receiver) }
+                sent.forEach { runCatching { it.cancel() } }
+                results.close()
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (_: SecurityException) { "SMS permission denied or revoked; outcome unknown." }
+        catch (_: Exception) {
             "SMS error: dispatch unavailable."
         }
     }
@@ -1305,10 +1351,17 @@ class PhoneControlManager(private val context: Context) {
                     val adapter = context.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter
                         ?: return "Bluetooth adapter unavailable."
                     val target = operation == "bluetooth_on"
+                    // Check the actual runtime grant immediately before the privileged call.
+                    if (android.os.Build.VERSION.SDK_INT >= 31 &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED)
+                        return "Nearby devices permission not granted."
                     if (adapter.isEnabled != target && !(if (target) adapter.enable() else adapter.disable()))
                         return "Managed Bluetooth request rejected."
                     repeat(20) {
                         if (!authorized() || !owner()) return "Managed Bluetooth readback interrupted; outcome unknown."
+                        if (android.os.Build.VERSION.SDK_INT >= 31 &&
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED)
+                            return "Nearby devices permission revoked; Bluetooth outcome unknown."
                         if (adapter.state == if (target) android.bluetooth.BluetoothAdapter.STATE_ON else android.bluetooth.BluetoothAdapter.STATE_OFF)
                             return "Managed action observed: Bluetooth enabled=$target; verified."
                         kotlinx.coroutines.delay(150L)
@@ -1346,6 +1399,7 @@ class PhoneControlManager(private val context: Context) {
                 }
             }
         } catch (e: CancellationException) { throw e }
+        catch (_: SecurityException) { "Managed device permission denied or revoked; outcome unknown." }
         catch (_: Exception) { "Managed device action unavailable or restricted." }
     }
 
@@ -1364,6 +1418,9 @@ class PhoneControlManager(private val context: Context) {
             try {
                 val adapter = context.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter
                     ?: return@withContext "Bluetooth adapter unavailable."
+                if (android.os.Build.VERSION.SDK_INT >= 31 &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED)
+                    return@withContext "Nearby devices permission not granted."
                 if (adapter.isEnabled) return@withContext "Bluetooth already enabled."
                 if (startNative(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE)))
                     "Bluetooth enable consent requested; state not verified."

@@ -479,6 +479,7 @@ private fun CommandCenterBentoCard(
                 Text("Verified workflow steps: $completed / $total", color = OmegaColors.MutedSlate, fontSize = 11.sp)
                 androidx.compose.material3.LinearProgressIndicator(progress = { completed.toFloat() / total },
                     modifier = Modifier.fillMaxWidth(), color = OmegaColors.NeonCyan)
+                SerialWorkflowGraph(total = total, completed = completed)
                 commandState.auditTrail.takeLast(3).forEach { entry ->
                     Text(entry, color = OmegaColors.MutedSlate, fontSize = 10.sp)
                 }
@@ -612,6 +613,32 @@ private fun CommandCenterBentoCard(
             }
         }
     }
+}
+
+/** Current compiler and saved-routine executors run a linear DAG, one step after another. */
+@Composable
+private fun SerialWorkflowGraph(total: Int, completed: Int) {
+    val count = total.coerceIn(1, 20)
+    Text("Sequential dependency graph", color = OmegaColors.MutedSlate, fontSize = 10.sp)
+    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(48.dp)) {
+        val spacing = size.width / (count + 1)
+        val y = size.height / 2f
+        val radius = minOf(5.dp.toPx(), spacing * 0.28f)
+        for (index in 0 until count) {
+            val x = spacing * (index + 1)
+            val verified = index < completed
+            if (index > 0) drawLine(
+                if (verified) OmegaColors.EmeraldLive else OmegaColors.MutedSlate.copy(alpha = 0.35f),
+                androidx.compose.ui.geometry.Offset(x - spacing, y), androidx.compose.ui.geometry.Offset(x, y),
+                strokeWidth = 2.dp.toPx()
+            )
+            drawCircle(if (verified) OmegaColors.EmeraldLive else OmegaColors.DeepNavy, radius,
+                androidx.compose.ui.geometry.Offset(x, y))
+            drawCircle(OmegaColors.NeonCyan, radius, androidx.compose.ui.geometry.Offset(x, y),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))
+        }
+    }
+    if (total > count) Text("Showing first $count of $total steps", color = OmegaColors.MutedSlate, fontSize = 10.sp)
 }
 
 /** Radial workspace selector: navigation only, never dispatches a device command. */

@@ -9,6 +9,13 @@ import java.io.File
 
 /** JVM routing and source-contract regressions; hardware behavior requires instrumentation. */
 class JarvisEndToEndDeviceVerificationTest {
+    @Test fun smsSentCallbackDoesNotClaimRecipientDelivery() {
+        assertEquals("dispatched_unverified", AgentExecutionPolicy.resultStatus("send_sms",
+            "SMS sent confirmed by Android; recipient delivery not verified."))
+        assertEquals("failed", AgentExecutionPolicy.resultStatus("send_sms",
+            "SMS error: Android reported a failed part; delivery unknown. No automatic retry."))
+    }
+
     @Test fun explicitSmsVoiceGrammarKeepsMessageBodyAndPriority() {
         val sms = requireNotNull(DirectDeviceCommand.parse("Ravi కి sms పంపు రేపు రావద్దు"))
         assertEquals("send_sms", sms.tool)

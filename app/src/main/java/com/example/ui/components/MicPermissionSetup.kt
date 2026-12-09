@@ -47,6 +47,7 @@ fun MicPermissionCenter(state: PanduUiState, viewModel: PanduViewModel) {
             add(Manifest.permission.READ_CONTACTS)
             add(Manifest.permission.CALL_PHONE)
             add(Manifest.permission.SEND_SMS)
+            if (Build.VERSION.SDK_INT >= 31) add(Manifest.permission.BLUETOOTH_CONNECT)
             if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
@@ -65,6 +66,7 @@ fun MicPermissionCenter(state: PanduUiState, viewModel: PanduViewModel) {
         Manifest.permission.READ_CONTACTS to "Contacts · recipient names",
         Manifest.permission.CALL_PHONE to "Phone · direct calls",
         Manifest.permission.SEND_SMS to "SMS · direct messages",
+        Manifest.permission.BLUETOOTH_CONNECT to "Nearby devices · Bluetooth",
         Manifest.permission.POST_NOTIFICATIONS to "Notifications · wake service"
     )
     Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

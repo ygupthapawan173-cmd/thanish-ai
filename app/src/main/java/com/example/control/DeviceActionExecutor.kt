@@ -529,7 +529,7 @@ class DeviceActionExecutor(
                     else phoneControl.callContactOrNumber(target)
                 }
                 "send_sms" -> if (explicitSmsRequest && explicitCommunicationAllowed() && explicitAuthorization())
-                    phoneControl.sendSmsDirect(args.optString("target"), args.optString("message"))
+                    phoneControl.sendSmsDirect(args.optString("target"), args.optString("message")) { explicitAuthorization() && explicitCommunicationAllowed() }
                     else "Invalid SMS authorization."
                 "get_battery_status" -> phoneControl.getBatterySummary()
                 "get_display_status" -> phoneControl.getDisplayStatus()

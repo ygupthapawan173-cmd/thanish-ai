@@ -192,7 +192,7 @@ object AgentExecutionPolicy {
             }
             "set_timer", "set_alarm" -> if (m.startsWith("timer requested for ") || m.startsWith("alarm requested for "))
                 "dispatched_unverified" else "pending_confirmation"
-            "send_sms" -> if (m.startsWith("sms send requested;")) "dispatched_unverified" else "unverified"
+            "send_sms" -> if (m.startsWith("sms send requested;") || m.startsWith("sms sent confirmed by android;")) "dispatched_unverified" else "unverified"
             "create_calendar_event" -> "pending_confirmation"
             else -> "dispatched_unverified"
         }
