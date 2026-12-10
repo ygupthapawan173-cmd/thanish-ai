@@ -221,10 +221,13 @@ internal object DirectDeviceCommand {
     val ordinaryTools = liveHardwareTools + liveForegroundTools
 
     /** Exact, low-risk commands use the local backend before general AI routing. */
-    internal fun priorityLocalCommand(raw: String): Boolean =
-        parsePlan(raw)?.singleOrNull()?.tool in setOf("toggle_flashlight", "open_app", "open_app_instance",
+    internal fun priorityLocalCommand(raw: String): Boolean {
+        val plan = parsePlan(raw) ?: return false
+        if (plan.size > 1) return plan.all { it.tool in ordinaryTools }
+        return plan.singleOrNull()?.tool in setOf("toggle_flashlight", "open_app", "open_app_instance",
             "set_media_volume", "adjust_media_volume", "set_brightness", "adjust_brightness",
             "navigate_device", "scroll_screen", "social_feed_control")
+    }
 
     /** Confirmed ordinary priority actions may preempt premature native speech, never replay a tool. */
     internal fun priorityLiveHandoff(raw: String): Boolean = parsePlan(raw)?.let { plan ->
@@ -694,6 +697,20 @@ internal object DirectDeviceCommand {
         parseExplicitSms(raw)?.let { return it }
         parseExplicitWhatsApp(original)?.let { return it }
         if (!SmartActionPolicy.permits(core)) return null
+        // Explicit visible label or focused text only; never infer coordinates or submit.
+        val clickLabel = Regex("""^(?:click|tap) "([^"]{1,100})"$""", RegexOption.IGNORE_CASE)
+            .matchEntire(original)?.groupValues?.get(1)?.trim()
+        if (clickLabel != null) {
+            if (clickLabel.isBlank() || clickLabel.any { it.isISOControl() } ||
+                Regex("""(?i)\b(?:pay|transfer|purchase|buy|delete|send|install|allow|approve|confirm|password|otp|pin)\b|చెల్లించు|పంపు|తొలగించు""").containsMatchIn(clickLabel)) return null
+            return Action("click_ui_element", clickLabel)
+        }
+        val focusedText = Regex("""^type "([^"]{1,300})"$""", RegexOption.IGNORE_CASE)
+            .matchEntire(original)?.groupValues?.get(1)
+        if (focusedText != null) {
+            if (focusedText.isBlank() || focusedText.any { it.isISOControl() }) return null
+            return Action("type_text", focusedText)
+        }
         // Stop must be checked before start. Only exact user utterances are accepted.
         when (core) {
             "stop auto scroll", "stop auto scrolling", "stop scroll", "stop scrolling", "stop auto scroll now", "ఆటో స్క్రోల్ ఆపు", "స్క్రోల్ ఆపు", "ఆటో స్క్రోలింగ్ ఆపు", "స్క్రోలింగ్ ఆపేయ్", "స్క్రోలింగ్ ఆపు", "స్క్రోల్ ఆపేయ్", "ఆటో స్క్రోలింగ్ ఆపేయ్", "scroll aapu", "auto scroll aapu" -> return Action("social_feed_control", "stop")
@@ -948,7 +965,8 @@ internal object DirectDeviceCommand {
             ?: Regex("^($label) (?:pettu|petti|open chesey|open cheseyi|పెట్టు|తెరిచి పెట్టు|ఓపెన్ చేసేయ్|ఓపెన్ చేసేయి|ఓపెన్ చెయ్యి|ఓపెన్ చేయండి|ఓపెన్ చెయ్యండి|ఓపెన్ చెయ్యరా|ఓపెన్ చేయరా)$").matchEntire(appCommand)?.groupValues?.get(1))
             ?.replace(Regex("^my\\s+"), "")
             ?.replace(Regex("\\s+(?:ni|ని)$"), "")
-            ?.replace(Regex("\\s+(?:app|application|please|for me|now|యాప్|అప్)$"), "")?.trim()
+            ?.replace(Regex("\\s+(?:app|application|please|for me|now|యాప్|అప్)$"), "")
+            ?.replace(Regex("\\s+(?:ni|ని)$"), "")?.trim()
             ?.takeIf { it.isNotBlank() }
         if (app != null && app !in setOf("door", "window", "gate", "bottle", "box", "bag",
                 "something", "anything", "background", "tab", "website", "site") &&

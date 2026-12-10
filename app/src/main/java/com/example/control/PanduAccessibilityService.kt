@@ -1114,8 +1114,10 @@ class PanduAccessibilityService : AccessibilityService() {
     override fun onUnbind(intent: android.content.Intent?): Boolean {
         stopFeed()
         actionMemory.clear()
-        if (instance === this) instance = null
-        _isConnected.value = false
+        if (instance === this) {
+            instance = null
+            _isConnected.value = false
+        }
         runCatching { serviceScope.cancel() }
         AgentHudBus.updateState(AgentHudState.Hidden)
         return super.onUnbind(intent)
@@ -1124,8 +1126,10 @@ class PanduAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         stopFeed()
         actionMemory.clear()
-        if (instance === this) instance = null
-        _isConnected.value = false
+        if (instance === this) {
+            instance = null
+            _isConnected.value = false
+        }
         runCatching { serviceScope.cancel() }
         super.onDestroy()
     }

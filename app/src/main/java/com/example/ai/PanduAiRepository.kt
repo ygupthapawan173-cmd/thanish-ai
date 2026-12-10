@@ -642,12 +642,16 @@ class PanduAiRepository(
         OfflineUnitConverter.answer(prompt)?.let { return@withContext Result.success(BackgroundSearchReply(it, nativeWebReply = true)) }
         val explicit = DirectDeviceCommand.parsePlan(prompt)
         if (explicit == null && localRouter.handlesFollowUp(prompt)) {
+            if (!settingsProvider().nativeLiveDeviceControl)
+                return@withContext Result.success(BackgroundSearchReply("Native Live Device Control is OFF. Enable it in Settings."))
             if (!allowExplicitLocal()) return@withContext Result.success(BackgroundSearchReply("Unlock and open JARVIS for this command."))
             coroutineContext.ensureActive()
             val hit = localRouter.executeExplicit(prompt, allowExplicitLocal)
             return@withContext Result.success(BackgroundSearchReply(hit?.replyText ?: "Contact selection expired. Please repeat the command."))
         }
         if (explicit != null) {
+            if (!settingsProvider().nativeLiveDeviceControl)
+                return@withContext Result.success(BackgroundSearchReply("Native Live Device Control is OFF. Enable it in Settings."))
             // Exact communications still require an unlocked device and resolved recipient.
             // Private reads, deletion and payment retain their separate authorization.
             val explicitCommunication = explicit.size == 1 &&
@@ -950,10 +954,16 @@ class PanduAiRepository(
 
         // 3. Direct Android Device Control fast-path (no AI roundtrip latency)
         if (attachedImageBase64.isNullOrBlank()) {
+            if (fastVoice && !settingsProvider().nativeLiveDeviceControl && isDirect)
+                return@withContext Result.success(AgentReplyResult(
+                    replyText = "Native Live Device Control is OFF. Enable it in Settings.",
+                    usedModel = "android-direct", providerUsed = "Android Direct Control",
+                    intelligenceMode = IntelligenceMode.FAST))
             localRouter.executeExplicit(userMessage, actionExecutor::foregroundActionAllowed)?.let { hit ->
                 coroutineContext.ensureActive()
                 onActivityChange(AiActivityState.EXECUTING, "Device command: ${hit.status}")
-                if (hit.executedTool !in DirectDeviceCommand.sensitiveTools) rememberSessionTurn(userMessage, hit.replyText)
+                if (hit.executedTool !in DirectDeviceCommand.sensitiveTools &&
+                    hit.executedTool !in setOf("type_text", "click_ui_element")) rememberSessionTurn(userMessage, hit.replyText)
                 return@withContext Result.success(
                     AgentReplyResult(
                         replyText = hit.replyText,

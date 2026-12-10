@@ -37,6 +37,26 @@ class DeviceActionExecutor(
 
     internal fun foregroundActionAllowed(): Boolean = deviceUnlocked()
 
+    // Wait only for an already owner-enabled service to reconnect; never enable it
+    // programmatically and never replay a dispatched action.
+    private suspend fun awaitAccessibilityForCommand(allowed: () -> Boolean): Boolean {
+        if (!allowed() || !deviceUnlocked()) return false
+        if (PanduAccessibilityService.instance != null) return true
+        val enabled = runCatching {
+            val component = android.content.ComponentName(appContext, PanduAccessibilityService::class.java)
+            android.provider.Settings.Secure.getString(appContext.contentResolver,
+                android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+                .split(':').any { android.content.ComponentName.unflattenFromString(it) == component }
+        }.getOrDefault(false)
+        if (!enabled) return false
+        repeat(6) {
+            delay(100L)
+            if (!allowed() || !deviceUnlocked()) return false
+            if (PanduAccessibilityService.instance != null) return true
+        }
+        return false
+    }
+
     internal fun workflowPreconditionFailure(
         condition: com.example.ai.AutomationWorkflowCompiler.Precondition = com.example.ai.AutomationWorkflowCompiler.Precondition()
     ): String? {
@@ -309,6 +329,13 @@ class DeviceActionExecutor(
         if (!allowed() || !deviceUnlocked() || (!directHardware && !resolvedCommunication && !foregroundActionAllowed()) ||
             (biometricApplies && preferences.settings.value.biometricSafetyLock && !needsBiometric))
             return blocked("Device action authorization expired.")
+        if (tool in setOf("navigate_device", "scroll_screen", "social_feed_control",
+                "inspect_screen", "click_ui_element", "type_text", "press_key")) {
+            if (!awaitAccessibilityForCommand(allowed)) {
+                if (!allowed() || !deviceUnlocked()) return blocked("Device action authorization expired.")
+                return blocked("Accessibility Automation Service is OFF or reconnecting. Check JARVIS Automation in Android Accessibility settings and repeat.")
+            }
+        }
         // ELITE CAM-style exact local call commands are already explicit requests.
         // The separate model/routine path still requires authorization.
         return executeToolInternal(tool, toolArgs, explicitCall = tool in setOf("dial_contact","whatsapp_call"),

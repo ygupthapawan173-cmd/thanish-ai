@@ -197,6 +197,8 @@ class LocalCommandRouter(
                 }
                 "workflow_control" -> put("command", action.argument as String)
                 "press_key" -> put("key", action.argument as String)
+                "click_ui_element" -> put("target_name", action.argument as String)
+                "type_text" -> { put("text", action.argument as String); put("submit", false) }
                 "inspect_screen", "task_completed" -> Unit
                 else -> Unit
             }
@@ -294,7 +296,8 @@ class LocalCommandRouter(
                     com.example.security.CrashRecoveryHandler.recordProviderFailure(
                         "native-device", "Device command", "${action.tool}: $status")
                 }
-                if (plan.size > 1) messages.add("Remaining actions stopped; previous outcome not verified.")
+                if (sequence && executed.size < plan.size)
+                    messages.add("Remaining actions stopped; previous outcome not verified. ${verifiedCount}/${plan.size} steps verified.")
                 break
             }
             verifiedCount++
@@ -304,7 +307,7 @@ class LocalCommandRouter(
             throw e
         } catch (e: Exception) {
             status = "failed"
-            throw e
+            messages.add("Device command failed; outcome may be incomplete. Repeat only after checking the device.")
         } finally {
             if (sequence) {
                 try {

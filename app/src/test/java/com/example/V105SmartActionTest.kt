@@ -401,4 +401,22 @@ class V105SmartActionTest {
         assertEquals("dispatched_unverified", status.resultStatus("social_feed_control", "Auto scroll started; continues until stopped or the active app changes."))
     }
 
+
+    @Test fun universalDirectScreenAndChainRouting() {
+        val p = com.example.ai.DirectDeviceCommand
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("click_ui_element", "Search"),
+            p.parse("click \"Search\""))
+        assertEquals(com.example.ai.DirectDeviceCommand.Action("type_text", "Hello Boss"),
+            p.parse("type \"Hello Boss\""))
+        assertNull(p.parse("click \"Pay\""))
+        assertNull(p.parse("do not click \"Search\""))
+        assertNull(p.parse("type \"Hello\" and submit"))
+        val chain = requireNotNull(p.parsePlan("open WhatsApp then volume 30"))
+        assertEquals(listOf("open_app", "set_media_volume"), chain.map { it.tool })
+        assertTrue(p.priorityLocalCommand("open WhatsApp then volume 30"))
+        assertNull(p.parsePlan("open WhatsApp then call Ravi"))
+        assertTrue(com.example.ai.SmartAiTaskRouter.requiresPriorityLocalRoute("click \"Search\""))
+        assertEquals("blocked", com.example.ai.AgentExecutionPolicy.resultStatus("open_app", "App launch authorization expired."))
+    }
+
 }
