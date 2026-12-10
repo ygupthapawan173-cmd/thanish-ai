@@ -246,7 +246,11 @@ internal class WebResearchClient(private val context: Context? = null) {
                     answerText = if (requireGrounding) requireNotNull(supported).first else text,
                     sources = refs,
                     engineUsed = "Gemini Google Search Grounding ($cleanModel)",
-                    usedDeepResearch = false
+                    usedDeepResearch = false,
+                    // Provider annotations indicate retrieval, not independent corroboration
+                    // or a verified timestamp for current facts.
+                    evidenceSufficient = requireGrounding && independentHostCount(refs) >= 2 &&
+                        !SmartAiTaskRouter.requiresFreshEvidence(query)
                 )
             }
         }.onSuccess {
@@ -345,7 +349,8 @@ internal class WebResearchClient(private val context: Context? = null) {
         val key = java.security.MessageDigest.getInstance("SHA-256")
             .digest((cleanQuery + "|" + original + "|" + allowUnlinkedSnippets + "|" + multiSource).toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
         val now = android.os.SystemClock.elapsedRealtime()
-        val refresh = SmartAiTaskRouter.isExplicitSearchRefresh(original.ifBlank { cleanQuery })
+        val refresh = SmartAiTaskRouter.isExplicitSearchRefresh(original.ifBlank { cleanQuery }) ||
+            SmartAiTaskRouter.requiresFreshEvidence(original) || SmartAiTaskRouter.requiresFreshEvidence(cleanQuery)
         synchronized(keylessCache) {
             keylessCache.entries.removeAll { it.value.expiresAt <= now }
             if (MasterIntelligenceCore.currentResources().lowMemory) {
@@ -360,6 +365,7 @@ internal class WebResearchClient(private val context: Context? = null) {
         val groups = authorizedSearchGroups(indexQuery ?: cleanQuery)
         val unicodeQuery = if (indexQuery == null && SmartAiTaskRouter.safeAutomaticVoiceSearch(original))
             original else cleanQuery
+        val variants = publicResearchQueries(indexQuery ?: unicodeQuery, original)
         val marketDate = currentMarketDate()
         val gathered = mutableListOf<WebResearchResult>()
         var last: Throwable = IOException("Search returned no grounding sources")
@@ -372,13 +378,28 @@ internal class WebResearchClient(private val context: Context? = null) {
                             val outcome =
                             withTimeoutOrNull(8_000L) {
                                 try {
-                                    val value = retrieveSource(engine, indexQuery ?: unicodeQuery)
+                                    val value = retrieveSource(engine, variants.first())
                                     Result.success(value)
                                 }
                                 catch (e: CancellationException) { throw e }
                                 catch (e: Exception) { Result.failure<WebResearchResult>(e) }
                             } ?: Result.failure(IOException("Search connection timed out"))
-                            results.send(engine to outcome)
+                            val first = outcome.getOrNull()
+                            val alternative = variants.getOrNull(1)
+                            // A second query is allowed only after a successful retrieval.
+                            // Do not retry a provider restriction, timeout or quota failure.
+                            val enriched = if (first != null && alternative != null &&
+                                !searchEvidenceSufficient(scopeQuery, listOf(first), multiSource, marketDate)) {
+                                val more = withTimeoutOrNull(4_000L) {
+                                    try { retrieveSource(engine, alternative) }
+                                    catch (e: CancellationException) { throw e }
+                                    catch (_: Exception) { null }
+                                }
+                                if (more == null) first else first.copy(
+                                    sources = (first.sources + more.sources).distinctBy { it.url }.take(8),
+                                    answerText = first.answerText + "\n" + more.answerText)
+                            } else first
+                            results.send(engine to (enriched?.let { Result.success(it) } ?: outcome))
                         }
                     }
                     try {
@@ -430,14 +451,15 @@ internal class WebResearchClient(private val context: Context? = null) {
                 (if (sources.any { marketExcerptHasScope(scopeQuery, it.excerpt, marketDate) })
                     if (telugu) "కొన్ని ఫలితాలు అడిగిన ప్రాంతం, నేటి తేదీకి సరిపోతున్నాయి. ధరలు స్వతంత్రంగా నిర్ధారించబడలేదు.\n"
                     else "Some excerpts match the requested location and today's date. They are not independently verified market quotes.\n"
-                else if (telugu) "నేటి తేదీ, ప్రాంతం, క్యారెట్, ధర యూనిట్ అన్నీ సరిపోలే నిర్ధారిత ధర దొరకలేదు. నగరం, 22 లేదా 24 క్యారెట్లు చెప్పండి. కిందివి వెబ్‌లో దొరికిన నిర్ధారించని వివరాలు.\n"
+                else if (telugu) "నేటి తేదీ, ప్రాంతం, క్యారెట్, ధర యూనిట్ అన్నీ సరిపోలే నిర్ధారిత ధర దొరకలేదు. కిందివి వెబ్‌లో దొరికిన నిర్ధారించని వివరాలు.\n"
                 else "No excerpt passed the strict date/location/purity/unit scope check. Do not treat these as verified live quotes.\n") +
+                    marketConflictNotice(scopeQuery, sources, marketDate, telugu) +
                     sources.joinToString("\n") { it.excerpt + " [" + it.url + "]" }
                 else chosen.joinToString("\n\n") { it.engineUsed + ":\n" + it.answerText }))).take(4800),
             sources, chosen.joinToString(" + ") { it.engineUsed },
             evidenceSufficient = !insufficient
         )
-        if (sources.isNotEmpty() && !insufficient) synchronized(keylessCache) {
+        if (sources.isNotEmpty() && !insufficient && !refresh) synchronized(keylessCache) {
             val ttl = searchCacheTtlMs(scopeQuery, sources)
             keylessCache[key] = CachedSearch(android.os.SystemClock.elapsedRealtime() + ttl, combined)
             val limit = if (MasterIntelligenceCore.currentResources().lowMemory) 4 else 24
@@ -518,6 +540,16 @@ internal class WebResearchClient(private val context: Context? = null) {
                 SmartAiTaskRouter.safeAutomaticVoiceSearch(it) &&
                     com.example.security.DiagnosticRedaction.clean(it) == it
             }
+
+        /** Preserve the original public query; an alternate is bounded and never a new provider. */
+        internal fun publicResearchQueries(primary: String, original: String): List<String> {
+            val first = primary.trim()
+            val raw = SmartAiTaskRouter.cleanPublicSearchQuery(original)
+            val recent = if (SmartAiTaskRouter.requiresFreshEvidence(original) &&
+                !Regex("""(?i)\bwhen:""").containsMatchIn(first)) "$first when:1d" else first
+            return listOf(first, raw, recent).distinct()
+                .filter { safeSearchPair(it, original) }.take(2).ifEmpty { listOf(first) }
+        }
 
         /** Bounded RSS parser. No DTD/entity declarations or external entity fetches. */
         internal fun parseNewsRss(xml: String): List<WebSourceReference> {
@@ -763,6 +795,28 @@ internal class WebResearchClient(private val context: Context? = null) {
             if (!Regex("""\b(?:per gram|per 10 grams?|per kg|per kilogram)\b""").containsMatchIn(e)) return false
             return Regex("""(?i)(?:₹|INR\b|Rs\.?)\s*\d[\d,]*(?:\.\d{1,2})?""").findAll(excerpt)
                 .map { it.value }.distinct().take(2).count() == 1
+        }
+
+        /** Compare like-for-like dated quotes without averaging or treating headlines as proof. */
+        internal fun marketConflictNotice(query: String, sources: List<WebSourceReference>, date: String,
+            telugu: Boolean): String {
+            val price = Regex("""(?i)(?:₹|INR\b|Rs\.?)\s*(\d[\d,]*(?:\.\d{1,2})?)""")
+            val unit = Regex("""(?i)\b(?:per 10 grams?|per gram|per kilogram|per kg)\b""")
+            val scoped = sources.filter { marketExcerptHasScope(query, it.excerpt, date) }
+                .distinctBy { it.url }.mapNotNull { source ->
+                    val units = unit.findAll(source.excerpt).map {
+                        it.value.lowercase(java.util.Locale.ROOT).removeSuffix("s").replace("kilogram", "kg")
+                    }.distinct().toList()
+                    val amount = price.find(source.excerpt)?.groupValues?.get(1)?.replace(",", "")
+                        ?.toBigDecimalOrNull()?.stripTrailingZeros()
+                    if (units.size != 1 || amount == null) null else units.single() to amount
+                }
+            val conflict = scoped.groupBy { it.first }.values.any { rows ->
+                rows.map { it.second }.distinct().size > 1
+            }
+            return if (!conflict) "" else if (telugu)
+                "ఒకే ప్రాంతం, తేదీ, యూనిట్‌కు వేర్వేరు ధరలు కనిపించాయి; ఒక ధరను నిర్ధారించలేం.\n"
+            else "Conflicting comparable prices found; no single live quote is established.\n"
         }
 
         internal fun marketExcerptScore(query: String, excerpt: String): Int {

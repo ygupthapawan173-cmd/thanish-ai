@@ -125,6 +125,11 @@ object SmartAiTaskRouter {
     internal fun isExplicitSearchRefresh(query: String): Boolean =
         Regex("""(?i)\b(?:refresh|recheck|check again|right now|live now)\b|మళ్లీ|మళ్ళీ|ఇప్పుడే|మరలా""").containsMatchIn(query)
 
+    /** Current facts must never be served from the public evidence caches. */
+    internal fun requiresFreshEvidence(query: String): Boolean =
+        Regex("""(?i)\b(?:today|current|currently|latest|live|now|breaking|real[- ]time|price|prices|rates?|weather|forecast|scores?|exchange rate|eroju|ivala|ippudu|dhara)\b|ఈరోజు|ఈ రోజు|నేడు|ప్రస్తుతం|ఇప్పుడు|తాజా|లైవ్|ధర|రేటు|రేట్|ప్రైస్|వాతావరణం|ఉష్ణోగ్రత|స్కోర్""")
+            .containsMatchIn(query)
+
     // A voice lookup is public information, not a request to inspect the user's phone.
     internal fun safeAutomaticVoiceSearch(raw: String): Boolean {
         val q = raw.trim()

@@ -694,6 +694,28 @@ class V110MasterIntelligenceTest {
         assertFalse(WebResearchClient.searchEvidenceSufficient("weather in Vijayawada", listOf(row), false, date))
     }
 
+    @Test fun researchFreshnessAndBoundedQueryVariants() {
+        for (query in listOf("gold price today", "live cricket score", "ఆంధ్రప్రదేశ్‌లో ప్రస్తుతం బంగారం ధర")) {
+            assertTrue(query, SmartAiTaskRouter.requiresFreshEvidence(query))
+        }
+        assertFalse(SmartAiTaskRouter.requiresFreshEvidence("history of India"))
+        val variants = WebResearchClient.publicResearchQueries("gold price today in Guntur", "gold price today in Guntur")
+        assertEquals(listOf("gold price today in Guntur", "gold price today in Guntur when:1d"), variants)
+        assertEquals(1, WebResearchClient.publicResearchQueries("history of India", "history of India").size)
+    }
+
+    @Test fun comparableMarketPricesExposeConflictsWithoutAveraging() {
+        val query = "24k gold price today in Guntur"
+        val date = "2026-12-10"
+        val a = com.example.ai.WebSourceReference("A", "https://example.com/a", "Public",
+            "Guntur gold 24K 2026-12-10 ₹13,101 per gram")
+        val b = a.copy(url = "https://example.org/b", excerpt = a.excerpt.replace("13,101", "13,116"))
+        assertTrue(WebResearchClient.marketConflictNotice(query, listOf(a, b), date, false).contains("Conflicting"))
+        assertEquals("", WebResearchClient.marketConflictNotice(query, listOf(a, b.copy(excerpt = b.excerpt.replace(date, "2026-12-09"))), date, false))
+        assertEquals("", WebResearchClient.marketConflictNotice(query, listOf(a, b.copy(excerpt = b.excerpt.replace("per gram", "per 10 grams"))), date, false))
+        assertEquals("", WebResearchClient.marketConflictNotice(query, listOf(a, a.copy(url = b.url)), date, false))
+    }
+
     @Test fun saturatedQuotaHasStrongerRankingPenalty() {
         val policy = com.example.ai.GeminiModelSelectionPolicy
         assertEquals(0.0, policy.quotaRankingPenalty(0.0), 0.0)

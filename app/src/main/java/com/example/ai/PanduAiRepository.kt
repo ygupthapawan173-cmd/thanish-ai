@@ -1305,7 +1305,7 @@ class PanduAiRepository(
         s: OmegaSettings,
         onActivityChange: (AiActivityState, String) -> Unit
     ): Result<WebResearchResult> = runSearchPipelineRaw(orderedSlots, query, plan, s, onActivityChange).map { result ->
-        if (plan.domain in setOf(KnowledgeDomain.FACT_VERIFICATION, KnowledgeDomain.MULTI_SOURCE_ANALYSIS,
+        if (!result.evidenceSufficient || plan.domain in setOf(KnowledgeDomain.FACT_VERIFICATION, KnowledgeDomain.MULTI_SOURCE_ANALYSIS,
                 KnowledgeDomain.DEEP_RESEARCH, KnowledgeDomain.CURRENT_AFFAIRS, KnowledgeDomain.LIVE_NEWS_ANALYSIS,
                 KnowledgeDomain.LATEST_TECHNOLOGY) || plan.intelligenceMode == IntelligenceMode.DEEP)
             WebResearchClient.withResearchReport(result, plan.responseLanguage == "te-IN")
@@ -1342,9 +1342,9 @@ class PanduAiRepository(
                     val model = GeminiModelSelectionPolicy.searchQueue(available, false)
                         .firstOrNull { GeminiModelSelectionPolicy.runtimeEligible(it) && !cooling(slot, it) }
                         ?: throw IOException("Gemini 2.5 Flash-Lite unavailable or cooling down")
-                    onActivityChange(AiActivityState.SEARCHING, "Google Search grounding · Gemini 2.5 Flash-Lite")
+                    onActivityChange(AiActivityState.SEARCHING, "Google Search grounding · $model")
                     val response = webResearch.searchGeminiGrounded(slot.apiKey, model, query,
-                        plan.workflowInstruction + " Use Google Search evidence only. Answer in the requested language. Cite sources, state dates and units, and never invent current facts. For a disputed claim, separate the claim, supporting evidence, contrary evidence and unknowns. Publication dates are not event dates; do not label a claim false or verified solely from headlines or the number of links. If evidence is incomplete, say so.",
+                        plan.workflowInstruction + " Use Google Search evidence only. Answer in the requested language. Cite sources, state dates and units, and never invent current facts. For a disputed claim, separate the claim, supporting evidence, contrary evidence and unknowns. Publication dates are not event dates; do not label a claim false or verified solely from headlines or the number of links. If evidence is incomplete, say so. For current data, report the actual observation date and location, not the publication date alone. For market prices, distinguish purity, currency, per-unit basis and retail versus spot; report conflicting comparable source quotes separately, never average them. For deep research, use multiple relevant Google Search queries and primary sources where available.",
                         requireGrounding = true, allowPaid = false)
                     val error = response.exceptionOrNull()
                     if (error != null) {
@@ -1378,7 +1378,8 @@ class PanduAiRepository(
         val multiSource = plan.cognitiveLevel in setOf(CognitiveLevel.RESEARCH, CognitiveLevel.OMEGA) ||
             plan.prefersDeepResearch || plan.domain in setOf(KnowledgeDomain.FACT_VERIFICATION, KnowledgeDomain.MULTI_SOURCE_ANALYSIS)
         // Cache only successful zero-quota public evidence, never model actions or contextual requests.
-        val refresh = SmartAiTaskRouter.isExplicitSearchRefresh(query)
+        val refresh = SmartAiTaskRouter.isExplicitSearchRefresh(query) ||
+            SmartAiTaskRouter.requiresFreshEvidence(query)
         val cacheKey = if (s.webSearchGrounding && !canAssist() && !refresh &&
             plan.extractedUrl == null && !SmartAiTaskRouter.isFollowUpQuestion(query))
             "${plan.responseLanguage}|$multiSource|${query.trim().replace(Regex("\\s+"), " ")}" else null
