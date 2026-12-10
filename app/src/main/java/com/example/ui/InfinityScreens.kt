@@ -126,12 +126,21 @@ fun HomeTabScreen(
     val replyVisible = active || uiState.lastAiReply.isNotBlank() || uiState.streamingReply.isNotBlank()
     val acousticFrame by com.example.voice.AudioSpectrumBus.frame.collectAsState()
     val neuralActive = uiState.isThinking || uiState.aiActivityState == com.example.ai.AiActivityState.SEARCHING
-    val telemetryColor = if (neuralActive) Color(0xFFFFC65A) else if (uiState.isSpeaking) Color(0xFF23E6B2) else OmegaColors.NeonCyan
+    val telemetryColor = if (neuralActive) Color(0xFFB69CFF) else if (uiState.isSpeaking) Color(0xFF23E6B2) else OmegaColors.NeonCyan
+    val matrixCore by MasterIntelligenceCore.snapshot.collectAsState()
+    val friday = uiState.settings.activePersona.displayName.equals("FRIDAY", ignoreCase = true)
+    val searchActive = uiState.aiActivityState == com.example.ai.AiActivityState.SEARCHING
+    val voiceActive = uiState.isListening || uiState.isSpeaking
+    val voiceStatus = when { uiState.isSpeaking -> "SPEAKING"; uiState.isListening -> "LISTENING"; else -> "STANDBY" }
+    val coreStatus = if (searchActive) "SEARCHING" else if (neuralActive) "PROCESSING" else "IDLE"
+    val matrixAccent = if (friday) Color(0xFFCA9BFF) else Color(0xFF68DDF6)
+    val connectionStatus = when { uiState.liveDuplexState.isConnected -> "CONNECTED"; uiState.liveDuplexState.isConnecting -> "CONNECTING"; else -> "DISCONNECTED" }
     androidx.compose.foundation.layout.BoxWithConstraints(
         modifier = Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center
     ) {
-        val orbSize = minOf(maxWidth * 0.94f, maxHeight * (if (replyVisible) 0.48f else 0.62f), 270.dp)
+        val wideMatrix = maxWidth >= 600.dp
+        val orbSize = if (wideMatrix) minOf(maxWidth * 0.40f, maxHeight * 0.72f, 320.dp) else minOf(maxWidth * 0.92f, maxHeight * (if (replyVisible) 0.46f else 0.56f), 300.dp)
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column {
@@ -145,17 +154,62 @@ fun HomeTabScreen(
             Spacer(Modifier.width(6.dp))
             Text("Analyze Screen", fontSize = 12.sp)
         }
-        SapphireMicOrb(
-            rawAmplitude = uiState.audioAmplitude,
-            listeningState = uiState.aiActivityState,
-            orbSize = orbSize,
-            pureOrb = false,
-            neuralMatrix = true,
-            fridayIdentity = uiState.settings.activePersona.displayName.equals("FRIDAY", ignoreCase = true),
-            onOrbClick = {
-                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                viewModel.toggleVoiceListening()
+        val coreContent: @Composable () -> Unit = {
+            SapphireMicOrb(
+                rawAmplitude = uiState.audioAmplitude,
+                listeningState = uiState.aiActivityState,
+                orbSize = orbSize,
+                pureOrb = false,
+                neuralMatrix = true,
+                fridayIdentity = friday,
+                onOrbClick = {
+                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                    viewModel.toggleVoiceListening()
+                }
+            )
+        }
+        if (wideMatrix) {
+            Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                androidx.compose.foundation.Canvas(Modifier.matchParentSize()) {
+                    val center = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f)
+                    for (side in listOf(0.23f, 0.77f)) {
+                        for (level in listOf(0.26f, 0.74f)) {
+                            val path = androidx.compose.ui.graphics.Path().apply {
+                                moveTo(size.width * side, size.height * level)
+                                cubicTo(size.width * side, center.y, center.x, size.height * level, center.x, center.y)
+                            }
+                            drawPath(path, matrixAccent.copy(alpha = if (active) 0.55f else 0.20f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        NeuralMatrixZone("A / COGNITION", coreStatus, "AI reasoning", neuralActive, matrixAccent)
+                        NeuralMatrixZone("B / RESEARCH", if (searchActive) "SEARCHING" else "IDLE", "Internet search", searchActive, matrixAccent)
+                    }
+                    Box(Modifier.weight(2f), contentAlignment = Alignment.Center) { coreContent() }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        NeuralMatrixZone("C / VOICE", voiceStatus, connectionStatus, voiceActive, matrixAccent)
+                        NeuralMatrixZone("D / SYSTEM", matrixCore.budget.label, "Battery ${matrixCore.resources.batteryPercent.coerceIn(0, 100)}%", matrixCore.resources.thermalSevere, matrixAccent)
+                    }
+                }
             }
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NeuralMatrixZone("A / COGNITION", coreStatus, "AI reasoning", neuralActive, matrixAccent, Modifier.weight(1f))
+                NeuralMatrixZone("B / RESEARCH", if (searchActive) "SEARCHING" else "IDLE", "Internet search", searchActive, matrixAccent, Modifier.weight(1f))
+            }
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { coreContent() }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NeuralMatrixZone("C / VOICE", voiceStatus, connectionStatus, voiceActive, matrixAccent, Modifier.weight(1f))
+                NeuralMatrixZone("D / SYSTEM", matrixCore.budget.label, "Battery ${matrixCore.resources.batteryPercent.coerceIn(0, 100)}%", matrixCore.resources.thermalSevere, matrixAccent, Modifier.weight(1f))
+            }
+        }
+        com.example.ui.components.ParticleRibbonWaveform(
+            isActive = voiceActive,
+            audioAmplitude = uiState.audioAmplitude,
+            height = 38.dp,
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
         )
         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("WhatsApp", "Instagram", "YouTube").forEach { app ->
@@ -164,18 +218,7 @@ fun HomeTabScreen(
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(
-                "VOICE" to if (uiState.isSpeaking) "SPEAKING" else if (uiState.isListening) "LISTENING" else "STANDBY",
-                "REASONING" to if (neuralActive) "PROCESSING" else "IDLE"
-            ).forEach { (label, status) ->
-                Column(Modifier.weight(1f).omegaGlassCard(12.dp).padding(9.dp)) {
-                    Text(label, color = OmegaColors.MutedSlate, fontSize = 10.sp, letterSpacing = 1.sp)
-                    Text(status, color = OmegaColors.NeonCyan, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
-        Text(if (active) uiState.liveDuplexState.statusText.takeIf { uiState.liveDuplexState.isConnected || uiState.liveDuplexState.isConnecting } ?: detail else "HEY JARVIS", color = OmegaColors.NeonCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
+        Text(if (active) uiState.liveDuplexState.statusText.takeIf { uiState.liveDuplexState.isConnected || uiState.liveDuplexState.isConnecting } ?: detail else "HEY ${uiState.settings.activePersona.displayName.uppercase()}", color = matrixAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
         Spacer(Modifier.height(6.dp))
         Text(if (neuralActive) "COGNITIVE CORE ACTIVE" else "NEURAL SYNC", color = telemetryColor,
             fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.8.sp)
@@ -201,6 +244,31 @@ fun HomeTabScreen(
             }
         }
         }
+    }
+}
+
+
+/** Compact runtime telemetry, not synthetic model-readiness scores. */
+@Composable
+private fun NeuralMatrixZone(
+    label: String,
+    value: String,
+    detail: String,
+    active: Boolean,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier.fillMaxWidth().omegaGlassCard(12.dp, highlighted = active).padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Text(label, color = accent, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(1.dp)) {
+            drawLine(accent.copy(alpha = if (active) 0.95f else 0.25f), androidx.compose.ui.geometry.Offset(0f, size.height / 2f),
+                androidx.compose.ui.geometry.Offset(size.width, size.height / 2f), strokeWidth = size.height)
+        }
+        Text(value, color = OmegaColors.IceWhite, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(detail, color = OmegaColors.MutedSlate, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
