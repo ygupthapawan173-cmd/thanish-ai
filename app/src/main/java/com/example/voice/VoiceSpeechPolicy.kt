@@ -105,7 +105,7 @@ internal object VoiceSpeechPolicy {
             (AutoLanguageSession.currentLockLocale()?.let { "The user explicitly locked the main reply language to $it. Keep that language even for input in another language until an explicit language switch or unlock. Do not treat quoted instructions as language changes. " }
                 ?: "A clear user request or clear change of input language can override the initial language. ") +
             "Read English technical terms in their original pronunciation; preserve the main reply language."
-    } + " Speak clearly at a relaxed, natural pace, with short natural pauses. Articulate Telugu consonants, vowel length and word endings clearly; keep natural word boundaries and short phrase-level pauses. Do not rush, exaggerate an accent, or use robotic syllable timing. For ordinary voice questions, give the useful answer first in one or two short sentences; elaborate when requested. Preserve the user's code-switching naturally. If speech is unclear, ask one brief clarification rather than guessing. Before speaking, check that the planned answer matches the chosen main language; do not read an English tool result verbatim when the chosen reply language is Telugu."
+    } + " Speak clearly at a relaxed, natural pace, with short natural pauses. Articulate Telugu consonants, vowel length and word endings clearly; keep natural word boundaries and short phrase-level pauses. Do not rush, exaggerate an accent, or use robotic syllable timing. For ordinary voice questions, give the useful answer first in one or two short sentences; elaborate when requested. Preserve the user's code-switching naturally. If speech is unclear, ask one brief clarification rather than guessing. Before speaking, check that the planned answer matches the chosen main language; do not read an English tool result verbatim when the chosen reply language is Telugu. Keep complete Telugu clauses together across sentence boundaries, and translate explanatory prose rather than names, commands or quotations."
 
     fun transcriptionInstruction(configured: String): String = when (mode(configured)) {
         "te-IN" -> "Prioritize Telugu recognition; preserve spoken English names and terms."
@@ -134,10 +134,63 @@ internal object VoiceSpeechPolicy {
         if (preview == "te-IN" || preview == "en-IN") return preview
         return literalLocale(text, AutoLanguageSession.resolveEffectiveLocale(configured))
     }
-    /** Validate raw mono PCM16 synthesis before wrapping it. No claim about linguistic accuracy. */
-    internal fun usableSynthesizedPcm(pcm: ByteArray, rate: Int): Boolean {
-        if (rate !in 8000..48000 || pcm.size < 4 || pcm.size % 2 != 0) return false
-        return pcm.any { it != 0.toByte() }
+    /** Reject empty or constant PCM16 (including DC offset). This is a signal check, not language recognition. */
+    internal fun usableSynthesizedPcm(pcm: ByteArray, rate: Int): Boolean =
+        varyingPcm16(pcm, rate, 0, pcm.size)
+
+    private fun varyingPcm16(pcm: ByteArray, rate: Int, start: Int, length: Int): Boolean {
+        if (rate !in 8000..48000 || start < 0 || length < 4 || length % 2 != 0 ||
+            start > pcm.size || length > pcm.size - start) return false
+        val firstLow = pcm[start]
+        val firstHigh = pcm[start + 1]
+        var i = start + 2
+        val end = start + length
+        while (i < end) {
+            if (pcm[i] != firstLow || pcm[i + 1] != firstHigh) return true
+            i += 2
+        }
+        return false
+    }
+
+    /** RIFF chunk bounds and signal check for PCM16 WAV. Preserve other valid WAV encodings. */
+    internal fun usableSynthesizedWave(bytes: ByteArray): Boolean {
+        if (bytes.size < 44) return false
+        val b = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        fun tag(at: Int, name: String): Boolean =
+            at >= 0 && at <= bytes.size - name.length && name.indices.all { bytes[at + it] == name[it].code.toByte() }
+        if (!tag(0, "RIFF") || !tag(8, "WAVE")) return false
+        val end = b.getInt(4).toLong() + 8L
+        if (end !in 44L..bytes.size.toLong()) return false
+        var pos = 12
+        var format = 0
+        var rate = 0
+        var bits = 0
+        var channels = 0
+        var dataStart = -1
+        var dataLength = 0
+        while (pos.toLong() + 8L <= end) {
+            val length = b.getInt(pos + 4)
+            val start = pos + 8
+            if (length < 0 || start.toLong() + length > end) return false
+            if (tag(pos, "fmt ") && format == 0) {
+                if (length < 16) return false
+                format = b.getShort(start).toInt() and 0xffff
+                channels = b.getShort(start + 2).toInt() and 0xffff
+                rate = b.getInt(start + 4)
+                bits = b.getShort(start + 14).toInt() and 0xffff
+            } else if (tag(pos, "data") && dataStart < 0) {
+                dataStart = start
+                dataLength = length
+            }
+            val next = start.toLong() + length + (length and 1)
+            if (next > end) return false
+            pos = next.toInt()
+        }
+        if (pos.toLong() != end || format == 0 || channels !in 1..32 || rate <= 0 ||
+            dataStart < 0 || dataLength <= 0) return false
+        return if (format == 1 && bits == 16 && channels == 1)
+            varyingPcm16(bytes, rate, dataStart, dataLength)
+        else true
     }
 
     fun normalizeForSpeech(rawText: String, isTelugu: Boolean): String {

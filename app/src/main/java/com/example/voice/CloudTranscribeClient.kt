@@ -27,7 +27,9 @@ data class StreamSttState(
     val measuredConnectLatencyMs: Long = 0L,
     val engineName: String = "Gemini Live transcription",
     val diagnosticsNote: String = "Ready",
-    val error: String? = null
+    val error: String? = null,
+    val captureQualityNote: String = "",
+    val finalResultLatencyMs: Long? = null
 )
 
 /** One microphone lease, one provider; supports bounded continuous online wake sessions. No cloud audio before consent. */
@@ -72,6 +74,7 @@ internal class CloudTranscribeClient(
     @Volatile private var backgroundCommand = false
     private var lease = false
     @Volatile private var lastFrameAt = 0L
+    @Volatile private var captureQualityNote = ""
     @Volatile private var speechWithoutTranscriptAt = 0L
     @Volatile private var lastTranscriptAt = 0L
 
@@ -288,6 +291,8 @@ internal class CloudTranscribeClient(
             var peakRms = 0.0
             // Local scalar diagnostics only: no retained PCM, transcript or credentials.
             val effectNote = "AEC=${aec != null}, NS=${ns != null}, AGC=${agc != null}"
+            captureQualityNote = effectNote
+            var lastQualitySampleAt = 0L
             var silencedSince = 0L
             var lastSilenceCheck = 0L
             val pending = PreconnectPcmBuffer(rate * 2 * AudioCapturePolicy.PRECONNECT_SECONDS)
@@ -344,6 +349,10 @@ internal class CloudTranscribeClient(
                 } else {
                     _state.value = _state.value.copy(amplitude = (rms / 3000.0).toFloat().coerceIn(0f, 1f))
                     AudioSpectrumBus.feed(pcm, n, rate, false)
+                    if (now - lastQualitySampleAt >= 500L) {
+                        lastQualitySampleAt = now
+                        captureQualityNote = "peak RMS ${peakRms.toInt()} • floor ${commandActivity.noiseFloorRms.toInt()} • $effectNote"
+                    }
                 }
                 if (!allowed() || finished) { fail("Cloud audio stopped"); return }
                 if (!captureStarted) { pending.offer(pcm, n); continue }
@@ -352,8 +361,13 @@ internal class CloudTranscribeClient(
                     finalizingAtMs = now
                     val end = JSONObject().put("realtimeInput", JSONObject().put("audioStreamEnd", true))
                     if (!allowed() || finished || !ws.send(end.toString())) error("Transcription commit failed")
-                    synchronized(this) { releaseRecorder() }
-                    _state.value = _state.value.copy(amplitude = 0f, diagnosticsNote = "Finalizing transcript • peak RMS ${peakRms.toInt()} • $effectNote")
+                    captureQualityNote = "peak RMS ${peakRms.toInt()} • floor ${commandActivity.noiseFloorRms.toInt()} • $effectNote"
+                    synchronized(this) {
+                        if (finished) return
+                        releaseRecorder()
+                        _state.value = _state.value.copy(amplitude = 0f, diagnosticsNote = "Finalizing transcript • $captureQualityNote",
+                            captureQualityNote = captureQualityNote)
+                    }
                     return
                 }
                 if (!continuousWake && voiced < 3 && now - start > (if (backgroundCommand) 8_000L else 10_000L) && _state.value.partialTranscript.isBlank()) error("No speech detected (peak PCM RMS " + peakRms.toInt() + ")")
@@ -366,7 +380,11 @@ internal class CloudTranscribeClient(
 
     @Synchronized private fun complete(text: String) {
         if (finished || !allowed()) { release(); return }
+        val finalLatency = finalizingAtMs.takeIf { it > 0L }?.let {
+            (SystemClock.elapsedRealtime() - it).coerceAtLeast(0L)
+        }
         release()
+        _state.value = _state.value.copy(captureQualityNote = captureQualityNote, finalResultLatencyMs = finalLatency)
         onFinal(text.trim())
     }
     @Synchronized private fun fail(message: String) {

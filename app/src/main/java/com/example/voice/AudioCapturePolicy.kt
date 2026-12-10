@@ -64,6 +64,8 @@ internal class CommandSpeechActivity {
     private var previous = 0.0
     private var quietEvidence = 0
     private var softEvidence = 0
+    // Read on the capture thread only; no extra processing or threshold changes.
+    val noiseFloorRms: Double get() = floor
 
     fun observe(rms: Double, mean: Double): Boolean {
         if (!rms.isFinite() || !mean.isFinite() || rms !in 0.0..32768.0 || kotlin.math.abs(mean) > rms + 0.001) {

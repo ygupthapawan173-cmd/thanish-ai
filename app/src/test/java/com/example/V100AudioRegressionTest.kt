@@ -18,6 +18,7 @@ class V100AudioRegressionTest {
  @org.junit.Test fun commandSpeechActivityHandlesQuietModulationAndDcNoise() {
     val quiet = com.example.voice.CommandSpeechActivity()
     repeat(20) { check(!quiet.observe(20.0, 0.0)) }
+    check(quiet.noiseFloorRms in 20.0..35.0)
     check(listOf(55.0, 78.0, 56.0, 82.0, 57.0, 80.0).count { quiet.observe(it, 0.0) } >= 3)
     repeat(20) { check(!quiet.observe(0.0, 0.0)) }
     val hum = com.example.voice.CommandSpeechActivity()

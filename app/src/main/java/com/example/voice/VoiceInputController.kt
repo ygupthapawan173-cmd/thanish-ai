@@ -182,7 +182,10 @@ class VoiceInputController(
                 val latency = (now - startedAtMs).coerceAtLeast(1L)
                 // Include mic handoff and retries in the session duration, without storing speech.
                 val totalLatency = (now - (sessionDeadlineMs - sessionTimeoutMs)).coerceAtLeast(latency)
-                val connectLatency = cloudClient?.state?.value?.measuredConnectLatencyMs ?: 0L
+                val captureState = cloudClient?.state?.value
+                val connectLatency = captureState?.measuredConnectLatencyMs ?: 0L
+                val qualityDetail = captureState?.captureQualityNote.orEmpty()
+                val finalWait = captureState?.finalResultLatencyMs?.let { " • final ${it}ms" }.orEmpty()
                 com.example.ai.MasterIntelligenceCore.recordSuccess(
                     com.example.ai.EngineId.SPEECH_RECOGNITION,
                     latency,
@@ -190,7 +193,8 @@ class VoiceInputController(
                 )
                 stopInternal()
                 _state.value = VoiceInputState(partialTranscript = transcript, activeLocale = locale, activeEngine = engine.label,
-                    diagnosticsNote = "Captured • connect ${connectLatency}ms • total ${totalLatency}ms")
+                    diagnosticsNote = "Captured • connect ${connectLatency}ms • total ${totalLatency}ms$finalWait" +
+                        qualityDetail.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty())
                 if (lastSpeechEndedAtMs == 0L) lastSpeechEndedAtMs = SystemClock.elapsedRealtime()
                 com.example.ai.MasterIntelligenceCore.recordVerified(com.example.ai.EngineId.SPEECH_RECOGNITION)
                 onFinalTranscript(transcript)

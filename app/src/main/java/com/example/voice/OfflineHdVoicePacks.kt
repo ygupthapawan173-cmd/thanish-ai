@@ -69,7 +69,11 @@ object OfflineHdVoicePacks {
                 }
                 withContext(Dispatchers.IO) {
                     check(output.length() in 45L..UpdateTransferPolicy.MAX_VOICE_SCRATCH_BYTES) { "Invalid Android speech audio" }
-                    Result.success(output.readBytes())
+                    val bytes = output.readBytes()
+                    if (bytes.size >= 4 && String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF") {
+                        check(VoiceSpeechPolicy.usableSynthesizedWave(bytes)) { "Invalid or silent Android WAV speech" }
+                    }
+                    Result.success(bytes)
                 }
             } finally { UpdateTransferPolicy.releaseVoiceScratch(output) }
             }

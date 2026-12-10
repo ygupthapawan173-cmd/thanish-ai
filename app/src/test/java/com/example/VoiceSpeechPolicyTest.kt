@@ -160,7 +160,7 @@ class VoiceSpeechPolicyTest {
         try {
             session.reset()
             assertEquals("te-IN", session.recordRecognizedText("ఎప్పుడూ తెలుగులో మాట్లాడు"))
-            session.recordRecognizedText("What is the weather today?")
+            assertEquals("te-IN", session.recordRecognizedText("What is the weather today?"))
             assertEquals("te-IN", p.responseLocale("What is the weather today?", "auto"))
             assertEquals("te-IN", session.resolveEffectiveLocale("auto"))
             assertEquals("en-IN", p.responseLocale("తెలుగు", "en-IN"))
@@ -176,6 +176,29 @@ class VoiceSpeechPolicyTest {
             assertTrue(!p.usableSynthesizedPcm(byteArrayOf(1, 0, 2), 24000))
             assertTrue(!p.usableSynthesizedPcm(byteArrayOf(1, 0, 2, 0), 0))
         } finally { session.reset() }
+    }
+
+    @Test fun synthesizedWaveRejectsFlatSignalAndMalformedContainer() {
+        val p = VoiceSpeechPolicy
+        val pcm = byteArrayOf(1, 0, 2, 0, 3, 0, 4, 0)
+        val wave = com.example.voice.GeminiSpeechOutput.wav(pcm, 24000)
+        assertTrue(p.usableSynthesizedWave(wave))
+        assertTrue(!p.usableSynthesizedPcm(byteArrayOf(20, 0, 20, 0), 24000))
+        assertTrue(!p.usableSynthesizedWave(com.example.voice.GeminiSpeechOutput.wav(ByteArray(640), 24000)))
+        assertTrue(!p.usableSynthesizedWave(com.example.voice.GeminiSpeechOutput.wav(byteArrayOf(20, 0, 20, 0), 24000)))
+        assertTrue(!p.usableSynthesizedWave(wave.copyOf(wave.size - 1)))
+        assertTrue(!p.usableSynthesizedWave(wave.copyOf().apply { this[8] = 0 }))
+        assertTrue(!p.usableSynthesizedWave(wave.copyOf().apply {
+            java.nio.ByteBuffer.wrap(this).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(40, Int.MAX_VALUE)
+        }))
+        // RIFF permits a padded, odd-length ancillary chunk before data.
+        val extra = java.nio.ByteBuffer.allocate(wave.size + 10).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        extra.put(wave, 0, 36)
+        extra.put("JUNK".toByteArray(Charsets.US_ASCII)).putInt(1).put(7.toByte()).put(0.toByte())
+        extra.put(wave, 36, wave.size - 36)
+        extra.putInt(4, extra.capacity() - 8)
+        assertTrue(p.usableSynthesizedWave(extra.array()))
+        assertTrue(!p.usableSynthesizedWave(ByteArray(44)))
     }
 
     @Test fun sharedLanguageMandateAndRecognition() {

@@ -46,7 +46,8 @@ internal object AutoLanguageSession {
             else -> lastRecognizedLocale
         }
         lastRecognizedLocale = updated
-        return updated
+        // Return the effective session locale; retain the observed language separately for unlock.
+        return lockedLocale ?: updated
     }
 
     @Synchronized fun reset(initialLocale: String = DEFAULT_AUTO_LOCALE) {

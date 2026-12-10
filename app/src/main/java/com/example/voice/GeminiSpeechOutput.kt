@@ -203,13 +203,17 @@ internal object GeminiSpeechOutput {
                     if (encoded.length > 16_000_000) throw IOException("Speech response too large")
                     val bytes = Base64.decode(encoded, Base64.DEFAULT)
                     if (bytes.size < 4) continue
-                    if (String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF") return@awaitParsed bytes
+                    if (String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF") {
+                        if (VoiceSpeechPolicy.usableSynthesizedWave(bytes)) return@awaitParsed bytes
+                        continue
+                    }
                     if (mime.contains("l16") || mime.contains("pcm")) {
                         val rate = Regex("rate=(\\d+)").find(mime)?.groupValues?.get(1)?.toIntOrNull() ?: 24000
                         if (!VoiceSpeechPolicy.usableSynthesizedPcm(bytes, rate)) continue
                         return@awaitParsed wav(bytes, rate)
                     }
-                    if (mime.contains("mpeg") || mime.contains("mp3") || mime.contains("wav")) return@awaitParsed bytes
+                    if (mime.contains("mpeg") || mime.contains("mp3")) return@awaitParsed bytes
+                    // WAV MIME without a valid RIFF header is not a supported speech result.
                 }
                 throw IOException("Gemini returned no supported audio")
             }
