@@ -135,8 +135,8 @@ fun HomeTabScreen(
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column {
-                Text("JARVIS V1000 // TITANIUM IR-MK2", color = OmegaColors.IceWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Text(if (active) "CORE ACTIVE" else "CORE READY // STANDBY", color = if (neuralActive) Color(0xFFFF6A1A) else Color(0xFFFF1E42), fontSize = 10.sp)
+                Text("${uiState.settings.activePersona.displayName.uppercase()} V1000 // NEURAL MATRIX", color = OmegaColors.IceWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (active) "CORE ACTIVE" else "CORE READY // STANDBY", color = if (neuralActive) Color(0xFFB69CFF) else OmegaColors.NeonCyan, fontSize = 10.sp)
             }
             Text(if (uiState.liveDuplexState.isConnected) "LIVE" else "READY", color = Color(0xFF10B981), fontSize = 11.sp)
         }
@@ -150,6 +150,7 @@ fun HomeTabScreen(
             listeningState = uiState.aiActivityState,
             orbSize = orbSize,
             pureOrb = false,
+            neuralMatrix = true,
             fridayIdentity = uiState.settings.activePersona.displayName.equals("FRIDAY", ignoreCase = true),
             onOrbClick = {
                 haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
@@ -160,6 +161,17 @@ fun HomeTabScreen(
             listOf("WhatsApp", "Instagram", "YouTube").forEach { app ->
                 Box(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(Color(0xFF14171D)).clickable { viewModel.askAssistant("open $app") }.padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
                     Text(app, color = OmegaColors.IceWhite, fontSize = 12.sp)
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(
+                "VOICE" to if (uiState.isSpeaking) "SPEAKING" else if (uiState.isListening) "LISTENING" else "STANDBY",
+                "REASONING" to if (neuralActive) "PROCESSING" else "IDLE"
+            ).forEach { (label, status) ->
+                Column(Modifier.weight(1f).omegaGlassCard(12.dp).padding(9.dp)) {
+                    Text(label, color = OmegaColors.MutedSlate, fontSize = 10.sp, letterSpacing = 1.sp)
+                    Text(status, color = OmegaColors.NeonCyan, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }

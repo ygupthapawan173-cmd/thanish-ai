@@ -59,7 +59,8 @@ fun SapphireMicOrb(
     modifier: Modifier = Modifier,
     orbSize: Dp = 188.dp,
     pureOrb: Boolean = false,
-    fridayIdentity: Boolean = false
+    fridayIdentity: Boolean = false,
+    neuralMatrix: Boolean = false
 ) {
     val frame by com.example.voice.AudioSpectrumBus.frame.collectAsState()
     var spectrumFresh by remember { androidx.compose.runtime.mutableStateOf(false) }
@@ -100,7 +101,7 @@ fun SapphireMicOrb(
         if (gpuEligible && android.os.Build.VERSION.SDK_INT >= 33)
             runCatching { LiquidMetalShader() }.getOrNull() else null
     }
-    if (pureOrb && gpuRenderer == null && !rendererFailed) {
+    if (!rendererFailed && ((pureOrb && gpuRenderer == null) || (neuralMatrix && !reduced && foreground && screenInteractive && LocalView.current.isHardwareAccelerated))) {
         OriginalEliteOrb(
             modifier = modifier.size(orbSize),
             state = when (listeningState.label.lowercase()) { "listening" -> "listening"; "thinking" -> "thinking"; "searching" -> "searching"; "speaking" -> "speaking"; else -> "idle" },
@@ -108,6 +109,8 @@ fun SapphireMicOrb(
             running = foreground && screenInteractive && (isActive || !reduced),
             frameMs = if (isActive) frameMs else maxOf(100L, frameMs),
             pixelLimit = if (pureOrb) (if (reduced) 1f else 2f) else pixelLimit,
+            neuralMatrix = neuralMatrix && !pureOrb,
+            fridayIdentity = fridayIdentity,
             onClick = { currentClick() },
             onFailure = { rendererFailed = true }
         )
@@ -340,6 +343,8 @@ private fun OriginalEliteOrb(
     running: Boolean,
     frameMs: Long,
     pixelLimit: Float,
+    neuralMatrix: Boolean,
+    fridayIdentity: Boolean,
     onClick: () -> Unit,
     onFailure: () -> Unit
 ) {
@@ -347,7 +352,8 @@ private fun OriginalEliteOrb(
     val fail by rememberUpdatedState(onFailure)
     var ready by remember { androidx.compose.runtime.mutableStateOf(false) }
     val safeAmp = amplitude.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
-    val command = "window.JarvisOrb && window.JarvisOrb.update('$state', $safeAmp, $running, ${frameMs.coerceIn(16L, 100L)}, ${pixelLimit});"
+    val orbUrl = if (neuralMatrix) "file:///android_asset/orb.html#neural" else "file:///android_asset/orb.html"
+    val command = "window.JarvisOrb && window.JarvisOrb.update('$state', $safeAmp, $running, ${frameMs.coerceIn(16L, 100L)}, ${pixelLimit}, $fridayIdentity);"
     AndroidView(
         modifier = modifier,
         factory = { context ->
@@ -378,14 +384,14 @@ private fun OriginalEliteOrb(
                 }
                 web.webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                        request.url.toString() != "file:///android_asset/orb.html"
+                        request.url.toString() != orbUrl
                     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                         val url = request.url.toString()
-                        if (url == "file:///android_asset/orb.html" || url == "file:///android_asset/three.min.js") return null
+                        if (url == orbUrl || url == "file:///android_asset/orb.html" || url == "file:///android_asset/three.min.js") return null
                         return WebResourceResponse("text/plain", "UTF-8", java.io.ByteArrayInputStream(ByteArray(0)))
                     }
                     override fun onPageFinished(view: WebView, url: String) {
-                        if (url == "file:///android_asset/orb.html") {
+                        if (url == orbUrl || url == "file:///android_asset/orb.html") {
                             view.evaluateJavascript("typeof window.JarvisOrb === 'object'") { result ->
                                 if (result == "true") ready = true else fail()
                             }
@@ -436,7 +442,7 @@ private fun OriginalEliteOrb(
                     false
                 }
                 host.addView(web, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-                web.loadUrl("file:///android_asset/orb.html")
+                web.loadUrl(orbUrl)
             }.onFailure {
                 created?.let { web -> host.removeView(web); runCatching { web.destroy() } }
                 fail()
