@@ -677,6 +677,8 @@ class V110MasterIntelligenceTest {
         assertTrue(result!!.first.contains("Supported public fact."))
         assertFalse(result.first.contains("Unsupported claim"))
         assertEquals("https://example.org/fact", result.second.single().url)
+        assertEquals(listOf("Supported public fact."), result.second.single().groundedClaims)
+        assertEquals("", result.second.single().excerpt)
         support.put("groundingChunkIndices", JSONArray().put(9))
         assertNull(WebResearchClient.groundedSupportText(parts, meta))
     }
@@ -743,6 +745,39 @@ class V110MasterIntelligenceTest {
         assertTrue(merged.answerText.contains("Contrary evidence"))
         assertFalse(merged.evidenceSufficient)
         assertFalse(merged.usedDeepResearch)
+    }
+
+    @Test fun liveMarketGroundingRejectsStaleWrongScopeAndConflictingRates() {
+        val query = "ఆంధ్రప్రదేశ్‌లో ప్రస్తుతం 24 క్యారెట్ల బంగారం ధర ఎంత?"
+        val scope = WebResearchClient.currentMarketScope(query)
+        assertNotNull(scope)
+        assertEquals("Andhra Pradesh", scope!!.location)
+        assertEquals("24K", scope.purity)
+        val date = "2026-12-10"
+        fun source(id: String, row: String) = com.example.ai.WebSourceReference(
+            id, "https://example.org/$id", "Google Search", groundedClaims = listOf(row))
+        val valid = source("A", "Andhra Pradesh gold 24K $date INR 13101 per gram")
+        val conflict = source("B", "Andhra Pradesh gold 24K $date INR 13116 per gram")
+        val stale = source("C", "Andhra Pradesh gold 24K 2026-12-09 INR 99999 per gram")
+        val otherPurity = source("D", "Andhra Pradesh gold 22K $date INR 88888 per gram")
+        val otherCity = source("E", "Guntur gold 24K $date INR 77777 per gram")
+        val result = com.example.ai.WebResearchResult("Unfiltered answer 66666",
+            listOf(valid, conflict, stale, otherPurity, otherCity), "Google")
+        val checked = WebResearchClient.scopedMarketAnswer(query, result, date, false)!!
+        assertTrue(checked.answerText.contains("13101"))
+        assertTrue(checked.answerText.contains("13116"))
+        assertTrue(checked.answerText.contains("Conflicting"))
+        for (bad in listOf("99999", "88888", "77777", "66666")) assertFalse(checked.answerText.contains(bad))
+        assertEquals(listOf(valid, conflict), checked.sources)
+        assertFalse(checked.evidenceSufficient)
+        val absent = WebResearchClient.scopedMarketAnswer(query, result.copy(sources = listOf(stale)), date, false)!!
+        assertTrue(absent.answerText.contains("No cited quote"))
+        assertFalse(absent.answerText.contains("99999"))
+        assertNull(WebResearchClient.currentMarketScope("24k gold price today in London"))
+        assertNull(WebResearchClient.currentMarketScope("gold price yesterday in Guntur"))
+        assertEquals("India", WebResearchClient.currentMarketScope("ఈరోజు 24 క్యారెట్స్ గోల్డ్ ప్రైస్ ఎంత")?.location)
+        assertEquals("Andhra Pradesh", WebResearchClient.currentMarketScope("ఆంధ్రప్రదేశ్ లో ప్రెసెంట్ లైవ్ గోల్డ్ రేట్ ఎంత")?.location)
+        assertEquals("gram", WebResearchClient.currentMarketScope("24k gold price per gram today in Guntur")?.unit)
     }
 
     @Test fun saturatedQuotaHasStrongerRankingPenalty() {

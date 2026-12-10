@@ -14,7 +14,7 @@ internal object OmniWebSwarmEngine {
         "పెట్రోలు" to "petrol", "పెట్రోల్" to "petrol", "డీజిలు" to "diesel", "డీజిల్" to "diesel",
         "డాలరు" to "dollar", "డాలర్" to "dollar", "వాతావరణం" to "weather", "వర్షం" to "rain",
         "ఉష్ణోగ్రత" to "temperature", "క్రికెట్" to "cricket", "స్కోర్" to "score", "ఎన్నికలు" to "election",
-        "క్యారెట్లు" to "karat", "క్యారెట్" to "karat", "గ్రాములు" to "grams", "గ్రాము" to "gram",
+        "క్యారెట్లు" to "karat", "క్యారెట్ల" to "karat", "క్యారెట్స్" to "karat", "క్యారెట్" to "karat", "కారెట్ల" to "karat", "ప్రైస్" to "price", "లైవ్" to "live", "ప్రెసెంట్" to "current", "గ్రాములు" to "grams", "గ్రాము" to "gram",
         "ఎంత ఉంది" to "how much", "ఎంత ఉన్నది" to "how much", "ఎలా ఉంది" to "how",
         "ఈ రోజు ఉదయం" to "this morning", "ప్రస్తుతం" to "current", "లేటెస్ట్" to "latest",
         "న్యూస్" to "news", "వెదర్" to "weather", "స్కోరు" to "score", "రేట్లు" to "prices",
@@ -33,7 +33,7 @@ internal object OmniWebSwarmEngine {
     fun englishIndexQuery(normalized: String): String? {
         if (normalized.length !in 3..400) return null
         if (normalized.any { it.isISOControl() && !it.isWhitespace() }) return null
-        val bridged = tokens.replace(normalized) { " " + terms.getValue(it.value) + " " }
+        val bridged = tokens.replace(normalized.replace("\u200C", "").replace("\u200D", "")) { " " + terms.getValue(it.value) + " " }
             .replace(Regex("\\s+"), " ").trim()
         if (bridged.length !in 3..400 || telugu.containsMatchIn(bridged) || bridged.none { it.isLetter() }) return null
         val scoped = locationFirst.matchEntire(bridged)?.let { m ->

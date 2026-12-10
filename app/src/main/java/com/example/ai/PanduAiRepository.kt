@@ -498,7 +498,7 @@ class PanduAiRepository(
             configuredLanguage = current.languageTag, webSearchEnabled = current.webSearchGrounding,
             deepResearchEnabled = current.deepResearchEnabled, voicePublicSearch = true)
         val slots = if (current.geminiEnabled) slotManager.getOrderedChatSlots() else emptyList()
-        return runSearchPipeline(slots, query, plan, current) { _, _ -> }
+        return runSearchPipeline(slots, query, plan, current, { _, _ -> }, liveLookup = true)
     }
 
     /** Explicit FRIDAY research reuses the existing authorized search route and quota policy. */
@@ -720,7 +720,7 @@ class PanduAiRepository(
         val bgInstruction = "${plan.workflowInstruction} ${personaInstruction(s, prompt)} No model-generated mobile control tools or private actions run during background Q&A."
         return@withContext runCatching {
             if (plan.requiresWebSearch) {
-                val answer = runSearchPipeline(slots, prompt, plan, s) { _, _ -> }
+                val answer = runSearchPipeline(slots, prompt, plan, s, { _, _ -> })
                     .fold(onSuccess = { it.answerText }, onFailure = { liveSearchUnavailable(plan, s, it) })
                 BackgroundSearchReply(answer, nativeWebReply = s.zeroQuotaWebSearch, offlineSpeechOnly = false)
             } else if (SmartAiTaskRouter.isFastVoiceQuestion(prompt, plan)) {
@@ -1303,22 +1303,27 @@ class PanduAiRepository(
         query: String,
         plan: BrainTaskPlan,
         s: OmegaSettings,
-        onActivityChange: (AiActivityState, String) -> Unit
+        onActivityChange: (AiActivityState, String) -> Unit,
+        liveLookup: Boolean = false
     ): Result<WebResearchResult> {
-        val raw = runSearchPipelineRaw(orderedSlots, query, plan, s, onActivityChange)
+        val raw = runSearchPipelineRaw(orderedSlots, query, plan, s, onActivityChange, liveLookup)
         val result = raw.getOrNull() ?: return raw
         val research = s.deepResearchEnabled && (plan.prefersDeepResearch ||
             plan.domain in setOf(KnowledgeDomain.DEEP_RESEARCH, KnowledgeDomain.FACT_VERIFICATION,
                 KnowledgeDomain.MULTI_SOURCE_ANALYSIS))
-        val enriched = if (research && settingsProvider().webSearchGrounding) {
+        val enriched = if (!liveLookup && research && settingsProvider().webSearchGrounding) {
             webResearch.enrichResearchArticles(query, result, plan.responseLanguage == "te-IN") {
                 settingsProvider().webSearchGrounding && settingsProvider().deepResearchEnabled
             }
         } else result
+        val market = WebResearchClient.scopedMarketAnswer(query, enriched, WebResearchClient.currentMarketDate(), plan.responseLanguage == "te-IN")
+        if (market != null) return Result.success(market)
         return Result.success(if (!enriched.evidenceSufficient || plan.domain in setOf(KnowledgeDomain.FACT_VERIFICATION, KnowledgeDomain.MULTI_SOURCE_ANALYSIS,
                 KnowledgeDomain.DEEP_RESEARCH, KnowledgeDomain.CURRENT_AFFAIRS, KnowledgeDomain.LIVE_NEWS_ANALYSIS,
                 KnowledgeDomain.LATEST_TECHNOLOGY) || plan.intelligenceMode == IntelligenceMode.DEEP)
-            WebResearchClient.withResearchReport(enriched, plan.responseLanguage == "te-IN")
+            if (liveLookup) enriched.copy(answerText = (if (plan.responseLanguage == "te-IN")
+                "ఆధారాలు పూర్తిగా నిర్ధారించబడలేదు.\n" else "Evidence is not independently verified.\n") + enriched.answerText)
+            else WebResearchClient.withResearchReport(enriched, plan.responseLanguage == "te-IN")
         else enriched)
     }
 
@@ -1327,7 +1332,8 @@ class PanduAiRepository(
         query: String,
         plan: BrainTaskPlan,
         s: OmegaSettings,
-        onActivityChange: (AiActivityState, String) -> Unit
+        onActivityChange: (AiActivityState, String) -> Unit,
+        liveLookup: Boolean = false
     ): Result<WebResearchResult> {
         // Send only the current public query to the built-in search providers.
         if (!WebResearchClient.safeSearchPair(query, query))
@@ -1347,7 +1353,7 @@ class PanduAiRepository(
             val started = System.nanoTime()
             var failure: Throwable = IOException("Gemini Google Search unavailable")
             var groundedModel: String? = null
-            val grounded = kotlinx.coroutines.withTimeoutOrNull(20_000L) {
+            val grounded = kotlinx.coroutines.withTimeoutOrNull(if (liveLookup) 8_000L else 20_000L) {
                 try {
                     val available = geminiQueue(slot, s.geminiChatModel, s.freeModelPriority)
                     val model = GeminiModelSelectionPolicy.searchQueue(available, false)
@@ -1379,7 +1385,9 @@ class PanduAiRepository(
                     KnowledgeDomain.DEEP_RESEARCH, KnowledgeDomain.FACT_VERIFICATION, KnowledgeDomain.MULTI_SOURCE_ANALYSIS)
                 // One supplemental free request for explicit research, only with the existing
                 // model-assistance setting enabled. Never switch credentials to bypass limits.
-                if (research && s.deepResearchEnabled && !s.zeroQuotaWebSearch &&
+                val missingMarketEvidence = WebResearchClient.scopedMarketAnswer(query, grounded,
+                    WebResearchClient.currentMarketDate(), plan.responseLanguage == "te-IN")?.sources?.isEmpty() == true
+                if (!liveLookup && (research || missingMarketEvidence) && s.deepResearchEnabled && !s.zeroQuotaWebSearch &&
                     model != null && withinRequestBudget() && !cooling(slot, model) &&
                     settingsProvider().webSearchGrounding && settingsProvider().geminiEnabled &&
                     settingsProvider().deepResearchEnabled && !settingsProvider().zeroQuotaWebSearch) {
@@ -1412,7 +1420,7 @@ class PanduAiRepository(
             onActivityChange(AiActivityState.SEARCHING, "Grounding unavailable; using public Google News evidence")
         }
         // Recheck after grounding: it may have consumed the final local request.
-        fun canAssist(): Boolean = allowModelAssistance && !s.zeroQuotaWebSearch && withinRequestBudget()
+        fun canAssist(): Boolean = !liveLookup && allowModelAssistance && !s.zeroQuotaWebSearch && withinRequestBudget()
         val multiSource = plan.cognitiveLevel in setOf(CognitiveLevel.RESEARCH, CognitiveLevel.OMEGA) ||
             plan.prefersDeepResearch || plan.domain in setOf(KnowledgeDomain.FACT_VERIFICATION, KnowledgeDomain.MULTI_SOURCE_ANALYSIS)
         // Cache only successful zero-quota public evidence, never model actions or contextual requests.
@@ -1440,7 +1448,10 @@ class PanduAiRepository(
         val normalized = SmartAiTaskRouter.englishIndexSearchQuery(query) ?:
             if (!canAssist()) searchQuery else normalizePublicSearchQuery(searchQuery, orderedSlots, s)
         val searchStarted = System.nanoTime()
-        val builtIn = webResearch.searchKeyless(normalized, originalQuery = query, multiSource = multiSource)
+        val builtIn = if (liveLookup) kotlinx.coroutines.withTimeoutOrNull(2_500L) {
+            webResearch.searchKeyless(normalized, originalQuery = query, multiSource = multiSource)
+        } ?: Result.failure(IOException("Live public search timed out"))
+        else webResearch.searchKeyless(normalized, originalQuery = query, multiSource = multiSource)
         val searchElapsed = ((System.nanoTime() - searchStarted) / 1_000_000L).coerceAtLeast(1L)
         val evidence = builtIn.getOrNull()
         if (evidence != null && evidence.sources.isNotEmpty() &&

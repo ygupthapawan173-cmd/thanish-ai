@@ -28,7 +28,9 @@ data class WebSourceReference(
     val title: String,
     val url: String,
     val provider: String,
-    val excerpt: String = ""
+    val excerpt: String = "",
+    // Provider-attributed model segments, not independently read article text.
+    val groundedClaims: List<String> = emptyList()
 )
 
 data class WebResearchResult(
@@ -220,7 +222,14 @@ internal class WebResearchClient(private val context: Context? = null) {
             require(cleanModel.isNotBlank() && GeminiModelSelectionPolicy.runtimeEligible(cleanModel)) { "No eligible grounding model" }
             require(GeminiModelSelectionPolicy.isSearchModel(cleanModel, allowPaid)) { "Model excluded from Gemini Search policy" }
             val payload = JSONObject().apply {
-                put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction + "\nCurrent device date/time: " + java.time.ZonedDateTime.now().toString()))))
+                val market = currentMarketScope(query)
+                val marketInstruction = if (market == null) "" else
+                    "\nReturn separate citation-grounded price rows, one per source observation. " +
+                        "Exact row format: LOCATION gold 24K YYYY-MM-DD INR NUMBER per gram (silver omits purity; other units per 10 grams or per kg). " +
+                        "Requested location: ${market.location}; metal: ${market.metal}; purity: ${market.purity ?: "explicit source purity"}; unit: ${market.unit ?: "explicit source unit"}. " +
+                        "Observation date ${currentMarketDate()} (Asia/Kolkata) must be stated by the source, not inferred from publication. " +
+                        "Never copy today's date into a stale quote, calculate, average, or mix retail and spot. Do not invent prices. If no matching observation exists say unavailable."
+                put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction + "\nCurrent device date/time: " + java.time.ZonedDateTime.now().toString() + marketInstruction))))
                 put(
                     "contents",
                     JSONArray().put(
@@ -619,7 +628,9 @@ internal class WebResearchClient(private val context: Context? = null) {
         /** Merge two bounded grounding attempts without counting identical URLs twice. */
         internal fun combineGroundedResearch(first: WebResearchResult, second: WebResearchResult,
             telugu: Boolean): WebResearchResult {
-            val sources = (first.sources + second.sources).distinctBy { it.url }.take(12)
+            val sources = (first.sources + second.sources).groupBy { it.url }.values.take(12).map { rows ->
+                rows.first().copy(groundedClaims = rows.flatMap { it.groundedClaims }.distinct().take(8))
+            }
             val label = if (telugu) "అదనపు పరిశోధన (మూలాల ఏకాభిప్రాయం నిర్ధారించలేదు):"
                 else "Additional research pass (source agreement not verified):"
             if (second.answerText == first.answerText && sources.size == first.sources.size) return first
@@ -865,6 +876,88 @@ internal class WebResearchClient(private val context: Context? = null) {
             Regex("""(?i)\b(?:gold|silver|bangaram|vendi)\b|బంగారం|వెండి|గోల్డ్|గోల్డు|సిల్వర్""").containsMatchIn(query) &&
                 Regex("""(?i)\b(?:price|prices|rate|rates|today|current|22k|24k|18k)\b|ధర|రేటు|రేట్|ప్రైస్|ఈరోజు|నేడు""").containsMatchIn(query)
 
+        internal data class CurrentMarketScope(val location: String, val metal: String,
+            val purity: String?, val unit: String?)
+
+        /** Conservative India-edition scope; unknown locations and historical dates are not guessed. */
+        internal fun currentMarketScope(query: String): CurrentMarketScope? {
+            if (!isPreciousMetalQuery(query) || !safeSearchPair(query, query)) return null
+            val normalized = SmartAiTaskRouter.englishIndexSearchQuery(query) ?: return null
+            val q = normalized.lowercase(java.util.Locale.ROOT)
+            if (Regex("""\b(?:yesterday|tomorrow|last|next|historical|history|forecast|prediction|predict)\b|\b\d{4}-\d{2}-\d{2}\b""").containsMatchIn(q)) return null
+            val metals = Regex("""\b(?:gold|silver)\b""").findAll(q).map { it.value }.distinct().toList()
+            if (metals.size != 1) return null
+            val purities = Regex("""\b(18|22|24)\s*(?:k|kt|karat|carat)\b""").findAll(q)
+                .map { it.groupValues[1] + "K" }.distinct().toList()
+            if (purities.size > 1 || (metals.single() == "silver" && purities.isNotEmpty())) return null
+            val unit = Regex("""\b(?:10\s+grams?|grams?|kilograms?|kg)\b""").find(q)?.value?.let {
+                when {
+                    it.startsWith("10") -> "10 grams"
+                    it == "kg" || it.startsWith("kilogram") -> "kg"
+                    else -> "gram"
+                }
+            }
+            val locations = listOf("Andhra Pradesh", "Vijayawada", "Hyderabad", "Telangana",
+                "Visakhapatnam", "Tirupati", "Guntur", "India").filter {
+                Regex("""(?i)(?<![\p{L}])${Regex.escape(it)}(?![\p{L}])""").containsMatchIn(normalized)
+            }
+            if (locations.size > 1) return null
+            val residual = q.replace(Regex("""\b(?:gold|silver|today|current|currently|live|now|latest|price|prices|rate|rates|how|much|what|is|the|of|for|in|at|per|gram|grams|kilogram|kilograms|kg|inr|rupees|18k|22k|24k|18|22|24|10|karat|carat|kt)\b"""), " ")
+            val remaining = locations.fold(residual) { value, place ->
+                value.replace(place.lowercase(java.util.Locale.ROOT), " ")
+            }.replace(Regex("""[\s?!.,]+"""), "")
+            if (remaining.isNotEmpty()) return null
+            return CurrentMarketScope(locations.singleOrNull() ?: "India", metals.single(),
+                purities.singleOrNull(), unit)
+        }
+
+        private data class MarketQuote(val source: WebSourceReference, val purity: String,
+            val unit: String, val amount: java.math.BigDecimal)
+
+        /** Deterministic answer from exact cited rows. Grounding metadata is not independent proof. */
+        internal fun scopedMarketAnswer(query: String, result: WebResearchResult, date: String,
+            telugu: Boolean): WebResearchResult? {
+            val scope = currentMarketScope(query) ?: return null
+            val row = Regex("""(?i)^${Regex.escape(scope.location)}\s+${scope.metal}(?:\s+(18K|22K|24K))?\s+${Regex.escape(date)}\s+(?:INR\s*|₹\s*|Rs\.?\s*)(\d{1,9}(?:,\d{2,3})*(?:\.\d{1,2})?)\s+per\s+(gram|10 grams?|kg|kilogram)$""")
+            val quotes = result.sources.asSequence().filter { it.provider == "Google Search" }
+                .flatMap { source -> source.groundedClaims.asSequence().flatMap { it.lineSequence() }.mapNotNull { raw ->
+                    val m = row.matchEntire(raw.trim().trimStart('-', '*', '•', ' ').trimEnd('.')) ?: return@mapNotNull null
+                    val purity = m.groupValues[1].uppercase(java.util.Locale.ROOT)
+                    if ((scope.metal == "gold" && purity.isEmpty()) ||
+                        (scope.metal == "silver" && purity.isNotEmpty()) ||
+                        (scope.purity != null && purity != scope.purity)) return@mapNotNull null
+                    val unit = when (m.groupValues[3].lowercase(java.util.Locale.ROOT)) {
+                        "10 gram", "10 grams" -> "10 grams"
+                        "kg", "kilogram" -> "kg"
+                        else -> "gram"
+                    }
+                    if (scope.unit != null && scope.unit != unit) return@mapNotNull null
+                    val amount = m.groupValues[2].replace(",", "").toBigDecimalOrNull()?.stripTrailingZeros()
+                        ?: return@mapNotNull null
+                    if (amount.signum() <= 0) return@mapNotNull null
+                    MarketQuote(source, purity, unit, amount)
+                } }.distinctBy { listOf(it.source.url, it.purity, it.unit, it.amount.toPlainString()) }.take(12).toList()
+            val header = if (telugu) "${scope.location} — $date (IST): మూలాలకు జోడించిన ధరలు; ప్రత్యక్ష స్వతంత్ర నిర్ధారణ కాదు."
+                else "${scope.location} — $date (IST): source-attributed quotes, not independently verified live prices."
+            if (quotes.isEmpty()) {
+                val note = if (telugu) "అడిగిన తేదీ, ప్రాంతం, లోహం, క్యారెట్, ధర యూనిట్‌కు సరిపోలే ఆధారాలు లభించలేదు. నిర్ధారణ లేని ధర చెప్పలేను."
+                    else "No cited quote matched the requested date, location, metal, purity and unit. No price can be established."
+                return result.copy(answerText = "$header\n$note", sources = emptyList(), evidenceSufficient = false)
+            }
+            val conflict = quotes.groupBy { it.purity to it.unit }.values.any { rows ->
+                rows.map { it.amount }.distinct().size > 1
+            }
+            val notice = if (!conflict) "" else if (telugu)
+                "\nమూలాల్లో వేర్వేరు ధరలు ఉన్నాయి; ఒకే ధరగా నిర్ధారించలేదు."
+                else "\nConflicting comparable quotes; no single price is established."
+            val rows = quotes.joinToString("\n") {
+                val title = com.example.security.DiagnosticRedaction.clean(it.source.title).take(70)
+                "${it.purity.ifBlank { scope.metal }} ₹${it.amount.toPlainString()} / ${it.unit} — $title [${it.source.url}]"
+            }
+            return result.copy(answerText = "$header$notice\n$rows",
+                sources = quotes.map { it.source.copy(excerpt = "") }.distinctBy { it.url }, evidenceSufficient = false)
+        }
+
         /** Conservative scope/freshness check. It ranks excerpts, never certifies a market quote. */
         internal fun marketExcerptHasScope(query: String, excerpt: String, dateIso: String): Boolean {
             if (!isPreciousMetalQuery(query) || !Regex("""\d{4}-\d{2}-\d{2}""").matches(dateIso)) return false
@@ -928,7 +1021,7 @@ internal class WebResearchClient(private val context: Context? = null) {
         internal fun hasLinkedEvidence(results: List<WebResearchResult>): Boolean =
             results.any { it.sources.isNotEmpty() }
 
-        private fun currentMarketDate(): String = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).apply {
+        internal fun currentMarketDate(): String = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).apply {
             timeZone = java.util.TimeZone.getTimeZone("Asia/Kolkata")
         }.format(java.util.Date())
 
@@ -1213,8 +1306,9 @@ internal class WebResearchClient(private val context: Context? = null) {
                     val address = url.toString()
                     if (com.example.security.DiagnosticRedaction.clean(address) != address) continue
                     if (address !in refs && refs.size >= 6) continue
-                    refs.putIfAbsent(address, WebSourceReference(web.optString("title").take(180).ifBlank { url.host },
-                        address, "Google Search"))
+                    val source = refs[address] ?: WebSourceReference(
+                        web.optString("title").take(180).ifBlank { url.host }, address, "Google Search")
+                    refs[address] = source.copy(groundedClaims = (source.groundedClaims + quote).distinct().take(8))
                     urls.add(address)
                 }
                 if (urls.isNotEmpty()) lines.add(quote + " " + urls.joinToString(" ") { "[" + it + "]" })
