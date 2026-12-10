@@ -10,6 +10,16 @@ import java.io.File
 /** JVM routing and source-contract regressions; hardware behavior requires instrumentation. */
 class JarvisEndToEndDeviceVerificationTest {
     @Test
+    fun neuralQualityAllowsFullGeometryAtThirtyFpsWithoutChangingLegacyPolicy() {
+        assertEquals(2f, com.example.ui.components.neuralOrbPixelLimit(1f, 33L))
+        assertEquals(1.5f, com.example.ui.components.neuralOrbPixelLimit(0.75f, 33L))
+        assertEquals(1.25f, com.example.ui.components.neuralOrbPixelLimit(0.5f, 33L))
+        assertEquals(1f, com.example.ui.components.neuralOrbPixelLimit(1f, 66L))
+        assertEquals(1f, com.example.ui.components.neuralOrbPixelLimit(Float.NaN, 33L))
+        assertEquals(1.25f, com.example.ui.components.adaptiveOrbPixelLimit(1f, 33L))
+    }
+
+    @Test
     fun neuralSpectrumBridgeFiltersDirectionFreshnessAndInvalidSamples() {
         val listening = com.example.ai.AiActivityState.LISTENING
         val speaking = com.example.ai.AiActivityState.SPEAKING

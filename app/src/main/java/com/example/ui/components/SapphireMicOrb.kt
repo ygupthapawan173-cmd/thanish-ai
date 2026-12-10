@@ -117,7 +117,7 @@ fun SapphireMicOrb(
     val currentClick by rememberUpdatedState(onOrbClick)
     // The locked wake surface keeps its existing renderer and click behavior.
     val particleScale = LocalParticleScale.current
-    val pixelLimit = adaptiveOrbPixelLimit(particleScale, frameMs)
+    val pixelLimit = if (neuralMatrix && !pureOrb) neuralOrbPixelLimit(particleScale, frameMs) else adaptiveOrbPixelLimit(particleScale, frameMs)
     // Keep the native renderer across moderate budget changes; render into a
     // bounded intermediate layer instead of swapping to WebView mid-turn.
     val gpuEligible = !neuralMatrix && useNativeLiquidShader(android.os.Build.VERSION.SDK_INT,
@@ -296,6 +296,13 @@ internal fun adaptiveOrbPixelLimit(particleScale: Float, frameMs: Long): Float =
     else -> 2f
 }
 
+internal fun neuralOrbPixelLimit(particleScale: Float, frameMs: Long): Float = when {
+    !particleScale.isFinite() || particleScale <= 0.25f || frameMs >= 50L -> 1f
+    particleScale <= 0.5f -> 1.25f
+    particleScale <= 0.75f -> 1.5f
+    else -> 2f
+}
+
 internal fun nativeOrbRasterSize(pixels: Float, pixelLimit: Float): Int {
     if (!pixels.isFinite() || pixels <= 0f) return 1
     val scale = (pixelLimit.takeIf { it.isFinite() } ?: 1f).coerceIn(1f, 2f) / 2f
@@ -434,6 +441,12 @@ private fun OriginalEliteOrb(
     val fail by rememberUpdatedState(onFailure)
     val reportReady by rememberUpdatedState(onReady)
     var bridgeBusy by remember { androidx.compose.runtime.mutableStateOf(false) }
+    LaunchedEffect(neuralMatrix, bridgeBusy) {
+        if (neuralMatrix && bridgeBusy) {
+            kotlinx.coroutines.delay(1800L)
+            if (bridgeBusy) fail()
+        }
+    }
     var ready by remember { androidx.compose.runtime.mutableStateOf(false) }
     LaunchedEffect(neuralMatrix, ready) {
         if (neuralMatrix && !ready) {
@@ -494,7 +507,7 @@ private fun OriginalEliteOrb(
                         }
                     }
                     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                        if (request.isForMainFrame || request.url.toString().endsWith("/three.min.js")) fail()
+                        if ((!neuralMatrix || view.parent === host) && (request.isForMainFrame || request.url.toString().endsWith("/three.min.js"))) fail()
                     }
                     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                         host.removeView(view)
@@ -505,7 +518,7 @@ private fun OriginalEliteOrb(
                 }
                 web.webChromeClient = object : WebChromeClient() {
                     override fun onReceivedTitle(view: WebView, title: String?) {
-                        if (title == "JARVIS_ORB_FAILED") fail()
+                        if (title == "JARVIS_ORB_FAILED" && (!neuralMatrix || view.parent === host)) fail()
                     }
                 }
                 val slop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()

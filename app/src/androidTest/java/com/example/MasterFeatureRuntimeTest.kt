@@ -22,6 +22,79 @@ import kotlin.math.PI
 
 @RunWith(AndroidJUnit4::class)
 class MasterFeatureRuntimeTest {
+    /** Real bundled Three.js and actual WebView GPU context, not a mock. Run on a GPU-capable Android device. */
+    @Test fun neuralMatrixWebGlRuntime() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val loaded = CountDownLatch(1)
+        val failure = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        lateinit var web: android.webkit.WebView
+        lateinit var parent: android.view.ViewGroup
+        var attached = false
+        androidx.test.core.app.ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            try {
+                scenario.onActivity { activity ->
+                    parent = activity.findViewById<android.view.ViewGroup>(android.R.id.content)
+                    web = android.webkit.WebView(activity)
+                    web.settings.javaScriptEnabled = true
+                    web.settings.allowFileAccess = false
+                    web.settings.allowContentAccess = false
+                    web.settings.blockNetworkLoads = true
+                    web.webViewClient = object : android.webkit.WebViewClient() {
+                        override fun shouldInterceptRequest(view: android.webkit.WebView, request: android.webkit.WebResourceRequest): android.webkit.WebResourceResponse? {
+                            val url = request.url.toString().substringBefore('#')
+                            if (url == "file:///android_asset/orb.html" || url == "file:///android_asset/three.min.js") return null
+                            return android.webkit.WebResourceResponse("text/plain", "UTF-8", java.io.ByteArrayInputStream(ByteArray(0)))
+                        }
+                        override fun onPageFinished(view: android.webkit.WebView, url: String) { loaded.countDown() }
+                    }
+                    web.webChromeClient = object : android.webkit.WebChromeClient() {
+                        override fun onReceivedTitle(view: android.webkit.WebView, title: String?) {
+                            if (title == "JARVIS_ORB_FAILED") failure.set(title)
+                        }
+                    }
+                    parent.addView(web, android.view.ViewGroup.LayoutParams(256, 256))
+                    attached = true
+                    web.loadUrl("file:///android_asset/orb.html#neural")
+                }
+                assertTrue("Neural page load timeout", loaded.await(10, TimeUnit.SECONDS))
+                fun js(code: String): String {
+                    val latch = CountDownLatch(1)
+                    val output = java.util.concurrent.atomic.AtomicReference<String>("null")
+                    instrumentation.runOnMainSync { web.evaluateJavascript(code) { output.set(it ?: "null"); latch.countDown() } }
+                    assertTrue("JavaScript timeout", latch.await(5, TimeUnit.SECONDS))
+                    return output.get()
+                }
+                fun diagnostics(): org.json.JSONObject = org.json.JSONObject(js("window.JarvisOrb.diagnostics()"))
+                assertEquals("true", js("typeof window.JarvisOrb === 'object' && window.JarvisOrb.diagnostics().painted > 0"))
+                assertNull(failure.get())
+                val bands = List(16) { 0.8 }.joinToString(",", "[", "]")
+                assertEquals("true", js("window.JarvisOrb.update('listening',0.8,true,33,2,false,$bands,'mic',1)"))
+                SystemClock.sleep(100)
+                val active = diagnostics()
+                assertEquals("mic", active.getString("source"))
+                assertEquals(15392, active.getInt("vertices"))
+                assertEquals(15392, active.getInt("drawn"))
+                assertEquals("true", js("window.JarvisOrb.update('speaking',0.8,true,33,1,true,$bands,'playback',2)"))
+                SystemClock.sleep(100)
+                val playback = diagnostics()
+                assertEquals("playback", playback.getString("source"))
+                assertEquals(6992, playback.getInt("drawn"))
+                assertTrue(playback.getInt("painted") > active.getInt("painted"))
+                assertTrue(playback.getDouble("personaMix") > 0.0)
+                assertEquals("true", js("window.JarvisOrb.update('idle',0,false,100,1,true,[], 'none',0)"))
+                val paused = diagnostics()
+                SystemClock.sleep(200)
+                assertEquals(paused.getInt("painted"), diagnostics().getInt("painted"))
+                assertFalse(paused.getBoolean("running"))
+                assertNull(failure.get())
+            } finally {
+                if (attached) {
+                    instrumentation.runOnMainSync { parent.removeView(web); web.stopLoading(); web.destroy() }
+                }
+            }
+        }
+    }
+
     private val context: Context get() = InstrumentationRegistry.getInstrumentation().targetContext
     @Test fun settingsPersistence() {
         val p = OmegaPreferences(context)
