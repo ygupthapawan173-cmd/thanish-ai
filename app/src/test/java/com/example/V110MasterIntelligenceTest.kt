@@ -716,6 +716,35 @@ class V110MasterIntelligenceTest {
         assertEquals("", WebResearchClient.marketConflictNotice(query, listOf(a, a.copy(url = b.url)), date, false))
     }
 
+    @Test fun deepResearchDirectPagePolicyAndEvidenceWindows() {
+        assertTrue(WebResearchClient.researchDirectArticleAllowed("https://example.org/research/article"))
+        for (url in listOf("http://example.org/article", "https://localhost/article",
+            "https://127.0.0.1/article", "https://example.org:8443/article",
+            "https://user@example.org/article", "https://example.org/article?token=test",
+            "https://example.org/", "https://news.google.com/rss/articles/abc",
+            "https://vertexaisearch.cloud.google.com/grounding-api-redirect/abc")) {
+            assertFalse(url, WebResearchClient.researchDirectArticleAllowed(url))
+        }
+        val body = "A public research article describes a gold price observation with explicit date and location."
+        val excerpt = WebResearchClient.articleEvidenceExcerpt("gold price research", body)
+        assertNotNull(excerpt)
+        assertTrue(body.contains(excerpt.orEmpty()))
+        assertNull(WebResearchClient.articleEvidenceExcerpt("weather", body))
+    }
+
+    @Test fun deepResearchMergesSourcesWithoutClaimingAgreement() {
+        val a = com.example.ai.WebSourceReference("A", "https://example.org/a", "Google Search")
+        val b = com.example.ai.WebSourceReference("B", "https://example.net/b", "Google Search")
+        val first = com.example.ai.WebResearchResult("First", listOf(a), "Google")
+        val second = com.example.ai.WebResearchResult("Contrary evidence", listOf(a, b), "Google")
+        assertEquals(first, WebResearchClient.combineGroundedResearch(first, first, false))
+        val merged = WebResearchClient.combineGroundedResearch(first, second, false)
+        assertEquals(listOf(a, b), merged.sources)
+        assertTrue(merged.answerText.contains("Contrary evidence"))
+        assertFalse(merged.evidenceSufficient)
+        assertFalse(merged.usedDeepResearch)
+    }
+
     @Test fun saturatedQuotaHasStrongerRankingPenalty() {
         val policy = com.example.ai.GeminiModelSelectionPolicy
         assertEquals(0.0, policy.quotaRankingPenalty(0.0), 0.0)

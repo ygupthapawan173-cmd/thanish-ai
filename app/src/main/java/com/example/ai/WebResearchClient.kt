@@ -43,7 +43,7 @@ data class WebResearchResult(
  * Real Live Internet Search & Website Content Extraction (Section 5):
  * - Google News RSS public excerpts; no automated browser scraping or alternate providers
  * - Gemini Google Search Grounding (`tools: [{"google_search": {}}]`)
- * - Gemini Deep Research (`POST /v1beta/interactions` background workflow + polling)
+ * - Bounded research using free Google Search grounding and direct cited public pages; no paid endpoint
  * - SSRF-protected public HTTPS website extraction with explicit untrusted-data fencing
  */
 internal class WebResearchClient(private val context: Context? = null) {
@@ -160,6 +160,48 @@ internal class WebResearchClient(private val context: Context? = null) {
                 """.trimIndent()
             }
         }.onFailure { if (it is CancellationException) throw it }
+    }
+
+    /** Inspect at most two cited direct pages, with no redirects, credentials or search scraping.
+     * Retrieved text remains untrusted and never establishes factual verification by itself. */
+    internal suspend fun enrichResearchArticles(query: String, result: WebResearchResult,
+        telugu: Boolean, allowed: () -> Boolean): WebResearchResult = withContext(Dispatchers.IO) {
+        if (!allowed() || !safeSearchPair(query, query) || MasterIntelligenceCore.currentResources().lowMemory)
+            return@withContext result
+        val candidates = diverseSources(rankAndVerifySources(result.sources.filter {
+            it.provider == "Google Search" && researchDirectArticleAllowed(it.url)
+        }), 2)
+        val read = mutableListOf<WebSourceReference>()
+        for (source in candidates) {
+            if (!allowed()) break
+            val excerpt = withTimeoutOrNull(2_500L) {
+                try {
+                    val req = Request.Builder().url(source.url)
+                        .header("User-Agent", "JARVIS-INFINITY-Research/110")
+                        .header("Accept", "text/html,text/plain").get().build()
+                    client.newCall(req).awaitParsed { response ->
+                        if (!response.isSuccessful) throw IOException("Cited page unavailable")
+                        val type = response.body?.contentType()
+                        if (type == null || type.type != "text" || type.subtype !in setOf("html", "plain"))
+                            throw IOException("Unsupported cited page content type")
+                        val raw = response.boundedJsonText(256L * 1024L)
+                        articleEvidenceExcerpt(query, stripHtmlToPlainText(raw))
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { null }
+            }
+            if (excerpt != null && allowed()) read.add(source.copy(excerpt = excerpt))
+        }
+        if (!allowed() || read.isEmpty()) return@withContext result
+        val byUrl = read.associateBy { it.url }
+        val label = if (telugu) "ప్రత్యక్షంగా చదివిన మూలాల సంబంధిత పాఠ్యం (స్వతంత్ర నిర్ధారణ కాదు):"
+            else "Relevant excerpts retrieved from cited public pages (not independent verification):"
+        result.copy(
+            answerText = result.answerText + "\n\n" + label + "\n" +
+                read.joinToString("\n") { it.excerpt + " [" + it.url + "]" },
+            sources = result.sources.map { byUrl[it.url] ?: it },
+            engineUsed = result.engineUsed + " + cited page excerpts"
+        )
     }
 
     suspend fun searchGeminiGrounded(
@@ -540,6 +582,53 @@ internal class WebResearchClient(private val context: Context? = null) {
                 SmartAiTaskRouter.safeAutomaticVoiceSearch(it) &&
                     com.example.security.DiagnosticRedaction.clean(it) == it
             }
+
+        /** Only direct public article URLs from grounding metadata are candidates for retrieval.
+         * Google redirect wrappers, query parameters, nonstandard ports and local hosts are excluded;
+         * the transport additionally rejects non-public DNS answers and all redirects. */
+        internal fun researchDirectArticleAllowed(raw: String): Boolean {
+            val url = raw.toHttpUrlOrNull() ?: return false
+            if (!url.isHttps || url.port != 443 || url.username.isNotEmpty() || url.password.isNotEmpty() ||
+                url.query != null || url.fragment != null || url.encodedPath == "/" ||
+                url.topPrivateDomain() == null || url.host.endsWith(".local") ||
+                url.host.endsWith(".internal")) return false
+            if (url.topPrivateDomain() == "google.com" || url.host == "vertexaisearch.cloud.google.com" ||
+                url.encodedPath.startsWith("/grounding-api-redirect/")) return false
+            return com.example.security.DiagnosticRedaction.clean(raw) == raw
+        }
+
+        /** Select a bounded verbatim window around a query token, never generate a claim. */
+        internal fun articleEvidenceExcerpt(query: String, body: String): String? {
+            val stop = setOf("what", "which", "when", "where", "about", "research", "search", "today",
+                "current", "latest", "please", "tell", "deep", "with", "from", "గురించి", "చెప్పు", "ఎంత", "తాజా", "ఈరోజు")
+            val words = Regex("""[\p{L}\p{M}\p{N}]{3,}""")
+            val keywords = words.findAll(query.lowercase(java.util.Locale.ROOT)).map { it.value }
+                .filterNot { it in stop }.distinct().take(12).toSet()
+            if (keywords.isEmpty() || body.isBlank()) return null
+            val safe = com.example.security.DiagnosticRedaction.clean(body.take(12_000))
+            // Offsets come from the original text, not a lowercased copy (Unicode may expand).
+            val match = words.findAll(safe).firstOrNull {
+                it.value.lowercase(java.util.Locale.ROOT) in keywords
+            } ?: return null
+            val start = (match.range.first - 100).coerceAtLeast(0)
+            val end = (start + 650).coerceAtMost(safe.length)
+            return safe.substring(start, end).trim().takeIf { it.length >= 40 &&
+                !it.contains("[REDACTED]") }
+        }
+
+        /** Merge two bounded grounding attempts without counting identical URLs twice. */
+        internal fun combineGroundedResearch(first: WebResearchResult, second: WebResearchResult,
+            telugu: Boolean): WebResearchResult {
+            val sources = (first.sources + second.sources).distinctBy { it.url }.take(12)
+            val label = if (telugu) "అదనపు పరిశోధన (మూలాల ఏకాభిప్రాయం నిర్ధారించలేదు):"
+                else "Additional research pass (source agreement not verified):"
+            if (second.answerText == first.answerText && sources.size == first.sources.size) return first
+            return first.copy(
+                answerText = first.answerText + "\n\n" + label + "\n" + second.answerText,
+                sources = sources, engineUsed = first.engineUsed + " + bounded research pass",
+                evidenceSufficient = false
+            )
+        }
 
         /** Preserve the original public query; an alternate is bounded and never a new provider. */
         internal fun publicResearchQueries(primary: String, original: String): List<String> {
