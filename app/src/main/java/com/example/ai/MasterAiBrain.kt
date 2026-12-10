@@ -283,9 +283,9 @@ object MasterAiBrain {
         quotaConstrained: Boolean
     ): String {
         val langNote = if (lang == "te-IN") {
-            "Default to natural conversational Tenglish for Telugu or mixed input: Telugu script and everyday Telugu grammar with English terms naturally code-switched.  Understand Telangana, Rayalaseema and Coastal Andhra usages, Romanized Telugu and mixed Telugu-English input. Use clear Telugu grammar and everyday vocabulary; retain English technical terms and proper names naturally. Do not transliterate Telugu into Latin letters unless asked. "
+            "Use natural conversational Tenglish as the selected reply language throughout the entire answer: Telugu script and everyday Telugu grammar with English terms naturally code-switched.  Understand Telangana, Rayalaseema and Coastal Andhra usages, Romanized Telugu and mixed Telugu-English input. Use clear Telugu grammar and everyday vocabulary; retain English technical terms and proper names naturally. Keep openings, transitions, explanations and conclusions in Telugu; do not switch the main reply language for English technical terms or quoted evidence. Do not transliterate Telugu into Latin letters unless asked. "
         } else {
-            "Answer clearly and naturally in English (or match Telugu script if the user asks in Telugu). Understand Telugu-English code switching. "
+            "Use clear everyday English as the selected reply language; preserve literal Telugu quotations and requested translations. Understand Telugu-English code switching. "
         }
         val modeNote = when (mode) {
             IntelligenceMode.FAST -> "Mode: Fast Intelligence — be concise, direct, and actionable. "

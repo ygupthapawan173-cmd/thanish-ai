@@ -7,20 +7,41 @@ internal object VoiceSpeechPolicy {
 
     // Central language policy. Response language and literal speech pronunciation
     // are distinct: never reinterpret a literal Telugu string as English audio.
-    private val romanTelugu = Regex("\\b(?:chey|penchu|tagginchu|penchey|tagginchey|veyi|apey|aapey|cheppu|cheppandi|chudu|choodandi|cheyandi|cheyali|enti|emiti|ela|enduku|ippudu|epudu|naku|naaku|telugulo|telugu lo|matladu|matladandi|kavali|undali|chesey|chestava|avuthundi|vundi|chestundi|chesanu|chestunnanu|ivvu|evu|cheya|sare|ledu|kadha|kada|khadu|khada|ivala|eroju|entha|pettu|pampu|cheyi|cheyyi|aithe|bangaram|varthalu)\\b", RegexOption.IGNORE_CASE)
+    private val romanTelugu = Regex("\\b(?:chey|penchu|tagginchu|penchey|tagginchey|veyi|apey|aapey|cheppu|cheppandi|chudu|choodandi|cheyandi|cheyali|enti|emiti|ela|enduku|ippudu|epudu|naku|naaku|telugulo|telugu lo|matladu|matladandi|kavali|undali|chesey|chestava|avuthundi|vundi|chestundi|chesanu|chestunnanu|ivvu|evu|cheya|sare|ledu|kadha|kada|khadu|khada|ivala|eroju|entha|pettu|pampu|cheyi|cheyyi|aithe|bangaram|varthalu|avunu|kaadu|chestunnav|chesava|chestaru|ayindi|ayyindi|ayinda|ayipoyindi|aipoindi|emaina|yemaina|inkaa|inka|neeku|niku|meeku|miku|manaki|manam|naadi|needhi|vachindi|vasthundi|vastundi|chudandi|choodali|chustunna|chestham|chesam|chestha|cheptha|cheptava|chepthava|cheppava|cheppali|vinipistundi|vinipinchaledu|spastanga|baagundi|bagundi|kaavali|kudirithe|kooda|kuda|matlaadu|maatlaadu|maatladutunnav|matladutunnav)\\b", RegexOption.IGNORE_CASE)
     fun mode(configured: String): String = when {
         configured.equals("te-IN", true) -> "te-IN"
         configured.equals("en-IN", true) -> "en-IN"
         else -> "auto"
     }
 
-    fun recognizedLocale(text: String, fallback: String = "te-IN"): String = when {
+    // Short acknowledgements and domain labels are not evidence of a language change.
+    private val neutralFragment = Regex("""^(?:ok(?:ay)?|next|correct|right|yes|no|fine|done|thanks|thank you|continue|please continue|sure|great|one more|again|api(?: key)?|apk|ci|ui|tts|stt|gpu|cpu|ram|github|youtube|whatsapp|bluetooth|wifi|wi-fi|gemini|jarvis|friday|(?:api|apk|build|battery|network|system|device|voice|mic|weather|update|release|github|wifi|bluetooth|ci|tts|stt) status)(?: boss)?$""")
+
+    private fun normalizedFragment(text: String): String = text.trim().lowercase(java.util.Locale.ROOT)
+        .trimEnd('.', '!', '?', '।', ' ').replace(Regex("\\s+"), " ")
+
+    /** Only an exact positive language request may override the script of the user's words. */
+    internal fun requestedLocale(text: String): String? = when (normalizedFragment(text)) {
+        "speak english", "speak in english", "answer in english", "reply in english", "switch to english",
+        "english please", "english lo matladu", "english lo matlaadu", "english lo cheppu",
+        "ఇంగ్లీష్ లో మాట్లాడు", "ఇంగ్లీష్‌లో మాట్లాడు", "ఇంగ్లీష్ లో చెప్పు", "ఇంగ్లీష్‌లో చెప్పు" -> "en-IN"
+        "speak telugu", "speak in telugu", "answer in telugu", "reply in telugu", "switch to telugu",
+        "telugu please", "telugu lo matladu", "telugulo cheppu", "telugu lo cheppu",
+        "తెలుగులో మాట్లాడు", "తెలుగు లో మాట్లాడు", "తెలుగులో చెప్పు", "తెలుగు లో చెప్పు" -> "te-IN"
+        else -> null
+    }
+
+    private fun literalLocale(text: String, fallback: String): String = when {
         text.any { it in '\u0C00'..'\u0C7F' } || romanTelugu.containsMatchIn(text) -> "te-IN"
+        neutralFragment.matches(normalizedFragment(text)) -> if (fallback == "en-IN") "en-IN" else "te-IN"
         text.any { it in 'A'..'Z' || it in 'a'..'z' } -> "en-IN"
         else -> if (fallback == "en-IN") "en-IN" else "te-IN"
     }
 
-    fun responseLocale(text: String, configured: String, fallback: String = "te-IN"): String =
+    fun recognizedLocale(text: String, fallback: String = "te-IN"): String =
+        requestedLocale(text) ?: literalLocale(text, fallback)
+
+    fun responseLocale(text: String, configured: String, fallback: String = AutoLanguageSession.currentLastLocale()): String =
         mode(configured).let { if (it == "auto") recognizedLocale(text, fallback) else it }
 
     /** Existing Auto preference is Tenglish: Telugu syntax plus original English terms. */
@@ -31,7 +52,7 @@ internal object VoiceSpeechPolicy {
     }
 
     fun responseStyle(locale: String): String = if (locale == "te-IN")
-        "Use everyday conversational Tenglish: Telugu words in Telugu script, English technical and modern terms in English script, natural Telugu grammar and short friendly sentences. For example: ఈరోజు gold rate చెక్ చేసి చెప్తాను. Avoid bookish Telugu and unnecessary translations of technical nouns. Preserve names, numbers, units, citations, code and URLs; honor explicit language or translation requests."
+        "Use everyday conversational Tenglish: Telugu words in Telugu script, English technical and modern terms in English script, natural Telugu grammar and short friendly sentences. For example: ఈరోజు gold rate చెక్ చేసి చెప్తాను. Keep Telugu as the main language throughout the entire answer, including opening, transitions and closing. English app names, numbers or acronyms are not a reason to switch the response language. Avoid bookish Telugu and unnecessary translations of technical nouns. Preserve names, numbers, units, citations, code and URLs; honor explicit language or translation requests."
     else "Use clear everyday English, preserving Telugu quotations and technical terms. Honor explicit language or translation requests."
 
     data class PreparedSpeech(val text: String, val locale: String)
@@ -63,8 +84,8 @@ internal object VoiceSpeechPolicy {
     fun liveLanguageInstruction(configured: String): String = when (mode(configured)) {
         "te-IN" -> "Respond in natural conversational Andhra Telugu. Every spoken answer, greeting, acknowledgement and clarification must be in Telugu, retaining English names and technical terms where appropriate. Understand Telugu, English and code-mixed input."
         "en-IN" -> "Respond in natural conversational English for all spoken answers, greetings, acknowledgements and clarifications. Understand Telugu, English and code-mixed input."
-        else -> "Default conversational mode is Tenglish (Telugu + English). For Telugu, mixed or Romanized Telugu input, " + responseStyle("te-IN") + " Respond in English for clearly English input. Default to Telugu when ambiguous."
-    } + " Speak clearly at a relaxed, natural pace, with short natural pauses. Do not rush, exaggerate an accent, or use robotic syllable timing. For ordinary voice questions, give the useful answer first in one or two short sentences; elaborate when requested. Preserve the user's code-switching naturally. If speech is unclear, ask one brief clarification rather than guessing."
+        else -> "Default conversational mode is Tenglish (Telugu + English). For Telugu, mixed or Romanized Telugu input, " + responseStyle("te-IN") + " Keep the established conversation language for short acknowledgements, app names, acronyms and technical fragments. Start in Telugu when no language is established. Switch to English for a clearly English question or an explicit English request; switch back for Telugu input or an explicit Telugu request. Keep the main language consistent across the entire spoken reply."
+    } + " Speak clearly at a relaxed, natural pace, with short natural pauses. Articulate Telugu consonants, vowel length and word endings clearly; keep natural word boundaries and short phrase-level pauses. Do not rush, exaggerate an accent, or use robotic syllable timing. For ordinary voice questions, give the useful answer first in one or two short sentences; elaborate when requested. Preserve the user's code-switching naturally. If speech is unclear, ask one brief clarification rather than guessing."
 
     fun transcriptionInstruction(configured: String): String = when (mode(configured)) {
         "te-IN" -> "Prioritize Telugu recognition; preserve spoken English names and terms."
@@ -85,13 +106,13 @@ internal object VoiceSpeechPolicy {
 
     /** Local voices only; language fidelity takes precedence over inferred gender. */
     internal fun offlineVoiceRank(language: String, country: String, name: String, preferredLanguage: String): Int {
-        if (language !in setOf("te", "en") || country != "IN") return -1
-        return (if (language == preferredLanguage) 4 else 0) + (if (isMaleVoiceName(name)) 1 else 0)
+        if (language !in setOf("te", "en") || country != "IN" || language != preferredLanguage) return -1
+        return 4 + (if (isMaleVoiceName(name)) 1 else 0)
     }
 
     fun language(text: String, configured: String, preview: String? = null): String {
         if (preview == "te-IN" || preview == "en-IN") return preview
-        return recognizedLocale(text, if (configured == "en-IN") "en-IN" else "te-IN")
+        return literalLocale(text, AutoLanguageSession.resolveEffectiveLocale(configured))
     }
     fun normalizeForSpeech(rawText: String, isTelugu: Boolean): String {
         return rawText
@@ -137,7 +158,7 @@ internal object VoiceSpeechPolicy {
             return "Speak exactly: Yes Boss. Use a warm, natural, crisp assistant voice, normal pace, no leading or trailing long silence, no extra words. Keep the phrase under two seconds."
         }
         val style = if (language == "te-IN" || teluguScript.containsMatchIn(text))
-            "Speak naturally in conversational Andhra Telugu, with relaxed normal speaking pace and brief natural pauses. Pronounce Telugu words clearly and preserve English words with natural Indian English pronunciation, switching languages smoothly within a phrase without inserting pauses or translating technical names. Avoid rushed or robotic syllable timing. Use natural phrase boundaries and pronounce numbers and units clearly without changing the text. Use gentle intonation at commas and sentence endings, and do not read formatting symbols or add filler words."
+            "Speak naturally in conversational Andhra Telugu, with relaxed normal speaking pace and brief natural pauses. Pronounce Telugu consonants, long and short vowels, conjuncts and word endings distinctly, with natural word boundaries; preserve English words with natural Indian English pronunciation, switching languages smoothly within a phrase without inserting pauses or translating technical names. Avoid rushed or robotic syllable timing. Use natural phrase boundaries and pronounce numbers and units clearly without changing the text. Use gentle intonation at commas and sentence endings, and do not read formatting symbols or add filler words."
         else "Speak in natural conversational Indian English, with clear pronunciation and relaxed pacing."
         return "$style Read only the following text aloud, without adding commentary:\n\n" + text.take(1500)
     }

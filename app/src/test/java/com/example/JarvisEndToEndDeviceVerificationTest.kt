@@ -534,7 +534,7 @@ class JarvisEndToEndDeviceVerificationTest {
     @Test fun s19OfflineVoiceFallback() {
         val p = VoiceSpeechPolicy
         assertTrue(p.offlineVoiceRank("te","IN","female","te") > p.offlineVoiceRank("en","IN","male","te"))
-        assertTrue(p.offlineVoiceRank("en","IN","unknown","te") >= 0)
+        assertEquals(-1, p.offlineVoiceRank("en","IN","unknown","te"))
         assertEquals(-1, p.offlineVoiceRank("fr","FR","unknown","te"))
         val src = source("voice/OfflineHdVoicePacks.kt")
         assertTrue(src.contains("0.84f"))

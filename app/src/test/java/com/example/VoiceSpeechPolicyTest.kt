@@ -92,6 +92,46 @@ class VoiceSpeechPolicyTest {
         assertTrue(!com.example.ai.MasterAiBrain.classifyAndPlan(q).requiresWebSearch)
     }
 
+    @Test fun autoConversationRetainsLanguageForAmbiguousFragments() {
+        val p = VoiceSpeechPolicy
+        val session = com.example.voice.AutoLanguageSession
+        try {
+            session.reset()
+            assertEquals("te-IN", session.recordRecognizedText("తెలుగు ఎలా ఉంది?"))
+            listOf("Okay", "Next", "Correct", "API status", "GitHub", "build status", "YouTube",
+                "APK", "fine", "Thank you").forEach {
+                assertEquals(it, "te-IN", session.recordRecognizedText(it))
+                assertEquals(it, "te-IN", p.responseLocale(it, "auto"))
+            }
+            assertEquals("en-IN", session.recordRecognizedText("What is the weather today?"))
+            listOf("Okay", "Next", "API status", "GitHub", "build status").forEach {
+                assertEquals(it, "en-IN", session.recordRecognizedText(it))
+            }
+            assertEquals("te-IN", session.recordRecognizedText("switch to Telugu"))
+            assertEquals("en-IN", session.recordRecognizedText("ఇంగ్లీష్‌లో మాట్లాడు"))
+            assertEquals("te-IN", session.recordRecognizedText("తెలుగులో చెప్పు"))
+            assertEquals(null, p.requestedLocale("don't speak English"))
+            assertEquals(null, p.requestedLocale("he said speak English"))
+            listOf("inka work emaina unda", "build ayipoyindi", "voice spastanga ledu",
+                "avunu", "meeku cheppali", "manam chesam", "ayinda").forEach {
+                assertEquals(it, "te-IN", p.recognizedLocale(it, "en-IN"))
+            }
+            assertEquals("te-IN", p.prepareSpeech("API status", "te-IN").locale)
+            assertEquals("te-IN", p.language("ఇంగ్లీష్‌లో మాట్లాడు", "en-IN"))
+            assertTrue(p.liveLanguageInstruction("auto").contains("established conversation language"))
+            assertTrue(p.geminiPrompt("నమస్కారం", "te-IN").contains("vowel"))
+        } finally { session.reset() }
+    }
+
+    @Test fun offlineVoiceMustMatchLiteralSpeechLanguage() {
+        val p = VoiceSpeechPolicy
+        assertTrue(p.offlineVoiceRank("te", "IN", "female", "te") >= 0)
+        assertEquals(-1, p.offlineVoiceRank("en", "IN", "male", "te"))
+        assertEquals(-1, p.offlineVoiceRank("te", "IN", "male", "en"))
+        assertTrue(p.offlineVoiceRank("en", "IN", "male", "en") >= 0)
+        assertEquals(-1, p.offlineVoiceRank("te", "US", "male", "te"))
+    }
+
     @Test fun sharedLanguageMandateAndRecognition() {
         assertEquals("te-IN", VoiceSpeechPolicy.responseLocale("Open camera", "te-IN"))
         assertEquals("en-IN", VoiceSpeechPolicy.responseLocale("తెలుగు", "en-IN"))

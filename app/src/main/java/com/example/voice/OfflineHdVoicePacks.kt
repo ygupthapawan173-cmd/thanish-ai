@@ -37,10 +37,10 @@ object OfflineHdVoicePacks {
                             }.thenByDescending { it.quality })
                         val voice = voices.firstOrNull { candidate ->
                             runCatching { tts.setVoice(candidate) == TextToSpeech.SUCCESS }.getOrDefault(false)
-                        } ?: error("Install an offline Telugu (India) or English (India) voice in Android speech settings.")
+                        } ?: error("Install an offline ${locale.getDisplayLanguage(Locale.ENGLISH)} (India) voice in Android speech settings.")
                         // Prefer the requested language even when its installed voice is not male.
-                        val pitch = if (VoiceSpeechPolicy.isMaleVoiceName(voice.name)) 1.0f else 0.84f
-                        runCatching { tts.setPitch(pitch) }
+                        // Preserve the installed voice’s natural pitch and articulation.
+                        runCatching { tts.setPitch(1.0f) }
                         check(tts.setSpeechRate(if (voice.locale.language == "te") 0.95f else 1.0f) == TextToSpeech.SUCCESS) {
                             "Android voice rate unavailable"
                         }
