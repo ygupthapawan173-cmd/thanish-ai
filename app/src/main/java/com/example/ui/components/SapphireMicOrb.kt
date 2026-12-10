@@ -65,13 +65,21 @@ fun SapphireMicOrb(
 ) {
     val frame by com.example.voice.AudioSpectrumBus.frame.collectAsState()
     var spectrumFresh by remember { androidx.compose.runtime.mutableStateOf(false) }
-    LaunchedEffect(frame.time, listeningState) {
-        spectrumFresh = listeningState != AiActivityState.STANDBY && frame.time > 0L &&
-            android.os.SystemClock.elapsedRealtime() - frame.time in 0L..250L
-        if (spectrumFresh) { kotlinx.coroutines.delay(250L); spectrumFresh = false }
+    LaunchedEffect(frame.time, listeningState, neuralMatrix, pureOrb) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (neuralMatrix && !pureOrb) {
+            val remaining = neuralSpectrumRemainingMs(frame.time, now)
+            spectrumFresh = listeningState != AiActivityState.STANDBY && remaining > 0L
+            if (spectrumFresh) { kotlinx.coroutines.delay(remaining); spectrumFresh = false }
+        } else {
+            // Preserve the legacy lock-screen and non-neural renderer timing.
+            spectrumFresh = listeningState != AiActivityState.STANDBY && frame.time > 0L &&
+                now - frame.time in 0L..250L
+            if (spectrumFresh) { kotlinx.coroutines.delay(250L); spectrumFresh = false }
+        }
     }
     val realSpectrum = if (spectrumFresh) frame.bands.maxOrNull()?.takeIf { it.isFinite() } ?: 0f else 0f
-    val neuralFresh = spectrumFresh && frame.time > 0L && android.os.SystemClock.elapsedRealtime() - frame.time in 0L until 250L
+    val neuralFresh = spectrumFresh && neuralSpectrumRemainingMs(frame.time, android.os.SystemClock.elapsedRealtime()) > 0L
     val neuralBands = neuralSpectrumBands(listeningState, frame.playback, neuralFresh, frame.bands)
     val neuralSource = if (neuralMatrix && neuralFresh && listeningState == AiActivityState.LISTENING && !frame.playback) "mic" else if (neuralMatrix && neuralFresh && listeningState == AiActivityState.SPEAKING && frame.playback) "playback" else "none"
     val raw = rawAmplitude.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
@@ -217,6 +225,11 @@ fun SapphireMicOrb(
 }
 
 /** Only fresh FFT from the matching audio direction may deform the neural core. */
+internal fun neuralSpectrumRemainingMs(frameAtMs: Long, nowMs: Long): Long {
+    if (frameAtMs <= 0L || nowMs < frameAtMs) return 0L
+    return (250L - (nowMs - frameAtMs)).coerceAtLeast(0L)
+}
+
 internal fun neuralSpectrumBands(state: AiActivityState, playback: Boolean, fresh: Boolean, bands: List<Float>): List<Float> {
     val matching = fresh && ((state == AiActivityState.LISTENING && !playback) || (state == AiActivityState.SPEAKING && playback))
     return List(16) { index ->
@@ -513,9 +526,10 @@ private fun OriginalEliteOrb(
                         if ((!neuralMatrix || view.parent === host) && (request.isForMainFrame || request.url.toString().endsWith("/three.min.js"))) fail()
                     }
                     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                        host.removeView(view)
+                        val wasAttached = view.parent === host
+                        if (wasAttached) host.removeView(view)
                         runCatching { view.destroy() }
-                        fail()
+                        if (!neuralMatrix || wasAttached) fail()
                         return true
                     }
                 }

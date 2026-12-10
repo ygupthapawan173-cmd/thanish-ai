@@ -9,6 +9,15 @@ import java.io.File
 
 /** JVM routing and source-contract regressions; hardware behavior requires instrumentation. */
 class JarvisEndToEndDeviceVerificationTest {
+    @Test fun neuralSpectrumExpiryUsesCaptureTimeNotUiArrivalTime() {
+        assertEquals(250L, com.example.ui.components.neuralSpectrumRemainingMs(1000L, 1000L))
+        assertEquals(50L, com.example.ui.components.neuralSpectrumRemainingMs(1000L, 1200L))
+        assertEquals(1L, com.example.ui.components.neuralSpectrumRemainingMs(1000L, 1249L))
+        assertEquals(0L, com.example.ui.components.neuralSpectrumRemainingMs(1000L, 1250L))
+        assertEquals(0L, com.example.ui.components.neuralSpectrumRemainingMs(1000L, 1500L))
+        assertEquals(0L, com.example.ui.components.neuralSpectrumRemainingMs(0L, 1000L))
+        assertEquals(0L, com.example.ui.components.neuralSpectrumRemainingMs(2000L, 1000L))
+    }
     @Test fun neuralPortraitLayoutReservesSpaceAndHandlesSmallScreens() {
         assertEquals(200f, com.example.ui.neuralPortraitOrbSize(360f, 520f, false))
         assertEquals(190f, com.example.ui.neuralPortraitOrbSize(360f, 520f, true))

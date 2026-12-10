@@ -29,15 +29,17 @@ fun ParticleRibbonWaveform(
     val frame by AudioSpectrumBus.frame.collectAsState()
     var stale by remember { mutableStateOf(true) }
     LaunchedEffect(frame.time, isActive) {
-        val age = android.os.SystemClock.elapsedRealtime() - frame.time
-        stale = !isActive || frame.time <= 0L || age !in 0L until 250L
-        if (!stale) { delay((250L - age).coerceAtLeast(1L)); stale = true }
+        val remaining = neuralSpectrumRemainingMs(frame.time, android.os.SystemClock.elapsedRealtime())
+        stale = !isActive || remaining == 0L
+        if (!stale) { delay(remaining); stale = true }
     }
-    val bands = if (activityState != null) neuralSpectrumBands(activityState, frame.playback, !stale && isActive, frame.bands) else frame.bands
+    val fresh = isActive && !stale &&
+        neuralSpectrumRemainingMs(frame.time, android.os.SystemClock.elapsedRealtime()) > 0L
+    val bands = if (activityState != null) neuralSpectrumBands(activityState, frame.playback, fresh, frame.bands) else frame.bands
     val count = if (LocalReducedRendering.current) 15 else 31
     val levels = (0 until count).map { i ->
         val band = (abs(i - count / 2) * 15 / (count / 2)).coerceIn(0,15)
-        val target = if (!stale && isActive) bands.getOrElse(band) { 0f }.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f else 0f
+        val target = if (fresh) bands.getOrElse(band) { 0f }.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f else 0f
         val value by animateFloatAsState(target, tween(if (target > 0.1f) 65 else 220), label = "band" + i)
         value
     }
