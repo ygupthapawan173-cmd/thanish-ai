@@ -63,10 +63,12 @@ internal class CommandSpeechActivity {
     private var floor = 35.0
     private var previous = 0.0
     private var quietEvidence = 0
+    private var softEvidence = 0
 
     fun observe(rms: Double, mean: Double): Boolean {
         if (!rms.isFinite() || !mean.isFinite() || rms !in 0.0..32768.0 || kotlin.math.abs(mean) > rms + 0.001) {
             quietEvidence = 0
+            softEvidence = 0
             previous = 0.0
             return false
         }
@@ -79,8 +81,16 @@ internal class CommandSpeechActivity {
             changing -> (quietEvidence + 1).coerceAtMost(3)
             else -> (quietEvidence - 1).coerceAtLeast(0)
         }
+        // Extra sensitivity only after a quiet baseline and several modulated low-level frames.
+        // Steady hum and DC offset must not qualify. Do not alter transmitted PCM or wake thresholds.
+        val softCandidate = floor <= 30.0 && level in 35.0..45.0 && level > floor * 1.4
+        softEvidence = when {
+            !softCandidate -> 0
+            kotlin.math.abs(level - previous) >= 6.0 -> (softEvidence + 1).coerceAtMost(3)
+            else -> (softEvidence - 1).coerceAtLeast(0)
+        }
         previous = level
-        val speech = normalSpeech || (quietCandidate && quietEvidence >= 2)
+        val speech = normalSpeech || (quietCandidate && quietEvidence >= 2) || (softCandidate && softEvidence >= 3)
         if (!speech) {
             floor = (floor * 0.95 + level * 0.05).coerceIn(20.0, 600.0)
         }

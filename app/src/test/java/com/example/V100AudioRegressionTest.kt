@@ -24,6 +24,12 @@ class V100AudioRegressionTest {
     repeat(50) { check(!hum.observe(60.0, 0.0)) }
     val dc = com.example.voice.CommandSpeechActivity()
     repeat(10) { check(!dc.observe(1000.0, 1000.0)) }
+    val soft = com.example.voice.CommandSpeechActivity()
+    repeat(60) { check(!soft.observe(20.0, 0.0)) }
+    check(listOf(36.0, 44.0, 36.0, 44.0, 36.0, 44.0).count { soft.observe(it, 0.0) } >= 2)
+    val steadySoft = com.example.voice.CommandSpeechActivity()
+    repeat(60) { check(!steadySoft.observe(20.0, 0.0)) }
+    repeat(30) { check(!steadySoft.observe(40.0, 0.0)) }
     val normal = com.example.voice.CommandSpeechActivity()
     check(normal.observe(160.0, 0.0))
     check(!normal.observe(Double.NaN, 0.0))

@@ -132,6 +132,52 @@ class VoiceSpeechPolicyTest {
         assertEquals(-1, p.offlineVoiceRank("te", "US", "male", "te"))
     }
 
+    @Test fun numericTechnicalFragmentsRetainConversationAndPoliteSwitchesWork() {
+        val p = VoiceSpeechPolicy
+        val session = com.example.voice.AutoLanguageSession
+        try {
+            session.reset()
+            for (fragment in listOf("GPU 80%", "CPU 35%", "build 647", "API ready", "network offline", "CI green", "TTS 900ms")) {
+                assertEquals(fragment, "te-IN", session.recordRecognizedText(fragment))
+                assertEquals(fragment, "te-IN", p.language(fragment, "te-IN"))
+            }
+            assertEquals("en-IN", session.recordRecognizedText("please speak English", "te-IN"))
+            assertEquals("en-IN", session.recordRecognizedText("GPU 80%"))
+            assertEquals("te-IN", session.recordRecognizedText("switch to Telugu please", "en-IN"))
+            assertEquals(null, p.requestedLocale("please do not speak English"))
+            assertEquals("en-IN", p.requestedLocale("English please"))
+            assertEquals("te-IN", p.requestedLocale("Telugu please"))
+            assertEquals("en-IN", p.responseLocale("Explain Kotlin coroutines", "auto"))
+            assertTrue(p.liveLanguageInstruction("auto").contains("initial conversation language is te-IN"))
+            assertTrue(p.transcriptionInstruction("auto").contains("Rayalaseema"))
+            assertTrue(p.geminiPrompt("Yes Boss.", "te-IN").contains("Keep the phrase under two seconds"))
+        } finally { session.reset() }
+    }
+
+    @Test fun explicitLockAndAudioSignalGuards() {
+        val p = VoiceSpeechPolicy
+        val session = com.example.voice.AutoLanguageSession
+        try {
+            session.reset()
+            assertEquals("te-IN", session.recordRecognizedText("ఎప్పుడూ తెలుగులో మాట్లాడు"))
+            session.recordRecognizedText("What is the weather today?")
+            assertEquals("te-IN", p.responseLocale("What is the weather today?", "auto"))
+            assertEquals("te-IN", session.resolveEffectiveLocale("auto"))
+            assertEquals("en-IN", p.responseLocale("తెలుగు", "en-IN"))
+            assertEquals(null, p.languageLockRequest("don't lock telugu language"))
+            assertEquals(null, p.languageLockRequest("he said always speak telugu"))
+            session.recordRecognizedText("speak English")
+            assertEquals("en-IN", p.responseLocale("వాతావరణం ఎలా ఉంది?", "auto"))
+            session.recordRecognizedText("unlock language")
+            assertEquals(null, session.currentLockLocale())
+            assertEquals("te-IN", p.responseLocale("తెలుగు", "auto"))
+            assertTrue(p.usableSynthesizedPcm(byteArrayOf(1, 0, 2, 0), 24000))
+            assertTrue(!p.usableSynthesizedPcm(ByteArray(640), 24000))
+            assertTrue(!p.usableSynthesizedPcm(byteArrayOf(1, 0, 2), 24000))
+            assertTrue(!p.usableSynthesizedPcm(byteArrayOf(1, 0, 2, 0), 0))
+        } finally { session.reset() }
+    }
+
     @Test fun sharedLanguageMandateAndRecognition() {
         assertEquals("te-IN", VoiceSpeechPolicy.responseLocale("Open camera", "te-IN"))
         assertEquals("en-IN", VoiceSpeechPolicy.responseLocale("తెలుగు", "en-IN"))

@@ -206,6 +206,7 @@ internal object GeminiSpeechOutput {
                     if (String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF") return@awaitParsed bytes
                     if (mime.contains("l16") || mime.contains("pcm")) {
                         val rate = Regex("rate=(\\d+)").find(mime)?.groupValues?.get(1)?.toIntOrNull() ?: 24000
+                        if (!VoiceSpeechPolicy.usableSynthesizedPcm(bytes, rate)) continue
                         return@awaitParsed wav(bytes, rate)
                     }
                     if (mime.contains("mpeg") || mime.contains("mp3") || mime.contains("wav")) return@awaitParsed bytes

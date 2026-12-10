@@ -24,8 +24,12 @@ internal object VoiceSessionDeadlinePolicy {
             remainingMs >= 6_500L && (error == "Transcription setup timed out" ||
             error == "Transcription connection failed HTTP 404" ||
             error == "Transcription connection failed HTTP 503" ||
+            error == "Transcription connection failed HTTP 502" ||
+            error == "Transcription connection failed HTTP 504" ||
             error == "Transcription provider rejected session (code 404)" ||
-            error == "Transcription provider rejected session (code 503)")
+            error == "Transcription provider rejected session (code 503)" ||
+            error == "Transcription provider rejected session (code 502)" ||
+            error == "Transcription provider rejected session (code 504)")
 
     fun finalResultExpired(nowMs: Long, finalizingAtMs: Long, backgroundCommand: Boolean = false): Boolean =
         finalizingAtMs > 0L && nowMs >= finalizingAtMs &&
@@ -34,7 +38,7 @@ internal object VoiceSessionDeadlinePolicy {
     /** Provider policy, authentication and quota rejection must end the capture. */
     fun providerRejectedSpeech(error: String): Boolean =
         error == "Transcription closed (1008)" ||
-            listOf(401, 403, 429).any { code ->
+            listOf(401, 402, 403, 429).any { code ->
                 error == "Transcription connection failed HTTP $code" ||
                     error == "Transcription provider rejected session (code $code)"
             }
@@ -43,7 +47,8 @@ internal object VoiceSessionDeadlinePolicy {
     fun finalRecaptureAllowed(error: String, attemptedModel: String, remainingMs: Long, alreadyRetried: Boolean): Boolean =
         !alreadyRetried && attemptedModel.isNotBlank() && remainingMs >= 6_500L &&
             error in setOf("Transcription final result timed out", "Transcription completed without text",
-                "Microphone read failed", "Microphone PCM capture stalled", "Transcription connection failed")
+                "Microphone read failed", "Microphone PCM capture stalled", "Transcription connection failed",
+                "Transcription socket stalled")
 
     fun transcriptionText(input: org.json.JSONObject?): String {
         if (input == null) return ""

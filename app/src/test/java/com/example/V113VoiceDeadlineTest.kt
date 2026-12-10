@@ -23,6 +23,13 @@ class V113VoiceDeadlineTest {
         assertFalse(P.setupFallbackAllowed("Transcription setup timed out", 100L, "", "model-a", 13000L, false))
         assertFalse(P.setupFallbackAllowed("Transcription setup timed out", 0L, "partial", "model-a", 13000L, false))
         assertFalse(P.setupFallbackAllowed("Transcription connection failed HTTP 429", 0L, "", "model-a", 13000L, false))
+        for (code in listOf(502, 504)) {
+            assertTrue(P.setupFallbackAllowed("Transcription connection failed HTTP $code", 0L, "", "model-a", 6500L, false))
+            assertFalse(P.setupFallbackAllowed("Transcription connection failed HTTP $code", 0L, "partial", "model-a", 6500L, false))
+        }
+        assertTrue(P.finalRecaptureAllowed("Transcription socket stalled", "model-a", 6500L, false))
+        assertFalse(P.finalRecaptureAllowed("Transcription socket stalled", "model-a", 6500L, true))
+        assertTrue(P.providerRejectedSpeech("Transcription connection failed HTTP 402"))
         assertFalse(P.setupFallbackAllowed("Transcription setup timed out", 0L, "", "model-a", 6499L, false))
         assertFalse(P.setupFallbackAllowed("Transcription setup timed out", 0L, "", "model-a", 13000L, true))
     }

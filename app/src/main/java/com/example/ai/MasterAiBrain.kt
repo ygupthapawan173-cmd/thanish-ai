@@ -146,7 +146,8 @@ object MasterAiBrain {
 
     fun detectResponseLanguage(text: String, configuredLanguage: String): String {
         val shared = com.example.voice.VoiceSpeechPolicy.responseLocale(text, configuredLanguage)
-        return if (com.example.voice.VoiceSpeechPolicy.mode(configuredLanguage) == "auto" &&
+        return if (com.example.voice.AutoLanguageSession.currentLockLocale() == null &&
+            com.example.voice.VoiceSpeechPolicy.mode(configuredLanguage) == "auto" &&
             shared == "en-IN" && ROMAN_TELUGU_HINTS.containsMatchIn(text)) "te-IN" else shared
     }
 

@@ -286,6 +286,8 @@ internal class CloudTranscribeClient(
             var floor = 60.0
             val commandActivity = CommandSpeechActivity()
             var peakRms = 0.0
+            // Local scalar diagnostics only: no retained PCM, transcript or credentials.
+            val effectNote = "AEC=${aec != null}, NS=${ns != null}, AGC=${agc != null}"
             var silencedSince = 0L
             var lastSilenceCheck = 0L
             val pending = PreconnectPcmBuffer(rate * 2 * AudioCapturePolicy.PRECONNECT_SECONDS)
@@ -351,7 +353,7 @@ internal class CloudTranscribeClient(
                     val end = JSONObject().put("realtimeInput", JSONObject().put("audioStreamEnd", true))
                     if (!allowed() || finished || !ws.send(end.toString())) error("Transcription commit failed")
                     synchronized(this) { releaseRecorder() }
-                    _state.value = _state.value.copy(amplitude = 0f, diagnosticsNote = "Finalizing transcript")
+                    _state.value = _state.value.copy(amplitude = 0f, diagnosticsNote = "Finalizing transcript • peak RMS ${peakRms.toInt()} • $effectNote")
                     return
                 }
                 if (!continuousWake && voiced < 3 && now - start > (if (backgroundCommand) 8_000L else 10_000L) && _state.value.partialTranscript.isBlank()) error("No speech detected (peak PCM RMS " + peakRms.toInt() + ")")

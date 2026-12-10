@@ -178,14 +178,19 @@ class VoiceInputController(
                 val recognized = AutoLanguageSession.recordRecognizedText(transcript)
                 val locale = VoiceSpeechPolicy.responseLocale(transcript, language, recognized)
                 lastLocale = locale
-                val latency = (SystemClock.elapsedRealtime() - startedAtMs).coerceAtLeast(1L)
+                val now = SystemClock.elapsedRealtime()
+                val latency = (now - startedAtMs).coerceAtLeast(1L)
+                // Include mic handoff and retries in the session duration, without storing speech.
+                val totalLatency = (now - (sessionDeadlineMs - sessionTimeoutMs)).coerceAtLeast(latency)
+                val connectLatency = cloudClient?.state?.value?.measuredConnectLatencyMs ?: 0L
                 com.example.ai.MasterIntelligenceCore.recordSuccess(
                     com.example.ai.EngineId.SPEECH_RECOGNITION,
                     latency,
-                    "${engine.label} ($locale • ${latency}ms)"
+                    "${engine.label} ($locale • attempt ${latency}ms • total ${totalLatency}ms)"
                 )
                 stopInternal()
-                _state.value = VoiceInputState(partialTranscript = transcript, activeLocale = locale, activeEngine = engine.label, diagnosticsNote = "Captured")
+                _state.value = VoiceInputState(partialTranscript = transcript, activeLocale = locale, activeEngine = engine.label,
+                    diagnosticsNote = "Captured • connect ${connectLatency}ms • total ${totalLatency}ms")
                 if (lastSpeechEndedAtMs == 0L) lastSpeechEndedAtMs = SystemClock.elapsedRealtime()
                 com.example.ai.MasterIntelligenceCore.recordVerified(com.example.ai.EngineId.SPEECH_RECOGNITION)
                 onFinalTranscript(transcript)

@@ -86,8 +86,8 @@ data class OmegaSettings(
 
     private fun withPersona(target: com.example.cognitive.AssistantPersonaMode): OmegaSettings {
         if (target == activePersona) return this
-        val jarvis = if (activePersona == com.example.cognitive.AssistantPersonaMode.JARVIS)
-            geminiTtsVoice else savedJarvisVoice.ifBlank { "Puck" }
+        val jarvis = com.example.voice.VoiceSpeechPolicy.geminiVoice(
+            if (activePersona == com.example.cognitive.AssistantPersonaMode.JARVIS) geminiTtsVoice else savedJarvisVoice)
         return copy(activePersona = target, savedJarvisVoice = jarvis,
             geminiTtsVoice = if (target == com.example.cognitive.AssistantPersonaMode.FRIDAY) "Aoede" else jarvis)
     }
@@ -226,7 +226,8 @@ class OmegaPreferences(context: Context) {
         val requested = transform(old)
         val u = requested.copy(assistantName = "JARVIS V1000 • OMEGA CORE", activeProvider = AiProvider.GEMINI,
             freeModelPriority = true, allowPaidModels = false, continuousConversation = false,
-            geminiTtsVoice = if (requested.activePersona == com.example.cognitive.AssistantPersonaMode.FRIDAY) "Aoede" else requested.geminiTtsVoice,
+            geminiTtsVoice = if (requested.activePersona == com.example.cognitive.AssistantPersonaMode.FRIDAY) "Aoede"
+                else com.example.voice.VoiceSpeechPolicy.geminiVoice(requested.geminiTtsVoice),
             lockedHardwareControlsEnabled = requested.lockedHardwareControlsEnabled && requested.lockedVoiceConversationEnabled && requested.screenLockWakeEnabled,
             customWakePhrase = "")
         val geminiEnc = keepOrProtect(u.geminiApiKey, old.geminiApiKey, KEY_GEMINI_KEY)

@@ -32,9 +32,10 @@ object OfflineHdVoicePacks {
                         val voices = tts.voices.orEmpty().filter { !it.isNetworkConnectionRequired &&
                             "notInstalled" !in it.features.orEmpty() &&
                             VoiceSpeechPolicy.offlineVoiceRank(it.locale.language, it.locale.country, it.name, locale.language) >= 0 }
-                            .sortedWith(compareByDescending<android.speech.tts.Voice> {
-                                VoiceSpeechPolicy.offlineVoiceRank(it.locale.language, it.locale.country, it.name, locale.language)
-                            }.thenByDescending { it.quality })
+                            // All candidates already match the requested locale. Prefer quality before gender hints.
+                            .sortedWith(compareByDescending<android.speech.tts.Voice> { it.quality }
+                                .thenByDescending { VoiceSpeechPolicy.offlineVoiceRank(it.locale.language, it.locale.country, it.name, locale.language) }
+                                .thenBy { it.latency }.thenBy { it.name })
                         val voice = voices.firstOrNull { candidate ->
                             runCatching { tts.setVoice(candidate) == TextToSpeech.SUCCESS }.getOrDefault(false)
                         } ?: error("Install an offline ${locale.getDisplayLanguage(Locale.ENGLISH)} (India) voice in Android speech settings.")

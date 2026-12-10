@@ -12,11 +12,14 @@ internal object AutoLanguageSession {
     @Volatile
     private var lastRecognizedLocale: String = DEFAULT_AUTO_LOCALE
 
-    fun currentLastLocale(): String = lastRecognizedLocale
+    @Volatile private var lockedLocale: String? = null
+
+    fun currentLockLocale(): String? = lockedLocale
+    fun currentLastLocale(): String = lockedLocale ?: lastRecognizedLocale
 
     fun resolveEffectiveLocale(
         languageTag: String,
-        lastRecognized: String = lastRecognizedLocale
+        lastRecognized: String = currentLastLocale()
     ): String {
         val clean = languageTag.trim()
         if (clean.isBlank() || clean.equals("auto", ignoreCase = true)) {
@@ -27,7 +30,15 @@ internal object AutoLanguageSession {
 
     @Synchronized fun recordRecognizedText(text: String, explicitLocale: String? = null): String {
         val explicit = supportedLocale(explicitLocale.orEmpty())
+        val requested = VoiceSpeechPolicy.requestedLocale(text)
+        val lockRequest = VoiceSpeechPolicy.languageLockRequest(text)
+        if (VoiceSpeechPolicy.languageUnlockRequest(text)) lockedLocale = null
+        if (lockRequest != null) lockedLocale = lockRequest
+        else if (requested != null && lockedLocale != null) lockedLocale = requested
         val updated = when {
+            lockRequest != null -> lockRequest
+            requested != null -> requested
+            VoiceSpeechPolicy.languageUnlockRequest(text) -> lastRecognizedLocale
             explicit != null -> explicit
             text.isNotBlank() -> normalizeSupportedLocale(
                 VoiceRecoveryPolicy.localeFromText(text, lastRecognizedLocale)
@@ -39,6 +50,7 @@ internal object AutoLanguageSession {
     }
 
     @Synchronized fun reset(initialLocale: String = DEFAULT_AUTO_LOCALE) {
+        lockedLocale = null
         lastRecognizedLocale = normalizeSupportedLocale(initialLocale)
     }
 
