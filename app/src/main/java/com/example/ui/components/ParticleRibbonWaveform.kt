@@ -22,18 +22,21 @@ fun ParticleRibbonWaveform(
     isActive: Boolean,
     audioAmplitude: Float,
     height: Dp = 84.dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    activityState: com.example.ai.AiActivityState? = null
 ) {
     val frame by AudioSpectrumBus.frame.collectAsState()
     var stale by remember { mutableStateOf(true) }
     LaunchedEffect(frame.time, isActive) {
-        stale = !isActive || frame.time == 0L || android.os.SystemClock.elapsedRealtime() - frame.time > 250L
-        if (!stale) { delay(250L); stale = true }
+        val age = android.os.SystemClock.elapsedRealtime() - frame.time
+        stale = !isActive || frame.time <= 0L || age !in 0L until 250L
+        if (!stale) { delay((250L - age).coerceAtLeast(1L)); stale = true }
     }
+    val bands = if (activityState != null) neuralSpectrumBands(activityState, frame.playback, !stale && isActive, frame.bands) else frame.bands
     val count = if (LocalReducedRendering.current) 15 else 31
     val levels = (0 until count).map { i ->
         val band = (abs(i - count / 2) * 15 / (count / 2)).coerceIn(0,15)
-        val target = if (!stale && isActive) frame.bands.getOrElse(band) { 0f } else 0f
+        val target = if (!stale && isActive) bands.getOrElse(band) { 0f }.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f else 0f
         val value by animateFloatAsState(target, tween(if (target > 0.1f) 65 else 220), label = "band" + i)
         value
     }

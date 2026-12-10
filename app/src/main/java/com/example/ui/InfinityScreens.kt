@@ -146,18 +146,8 @@ fun HomeTabScreen(
     var rendererStatus by remember { mutableStateOf("RENDERER STARTING") }
     val visible by com.example.control.AgentHudBus.isAppInForeground.collectAsState()
     val interactive = com.example.ui.components.LocalScreenInteractive.current
-    val flowFrameMs = com.example.ui.components.LocalRenderFrameMs.current.coerceAtLeast(33L)
+    val flowFrameMs = com.example.ui.components.LocalRenderFrameMs.current.coerceAtLeast(if (voiceActive || neuralActive) 33L else 100L)
     var matrixFlow by remember { mutableFloatStateOf(0f) }
-    androidx.compose.runtime.LaunchedEffect(active, wakeActive, reduced, visible, interactive, flowFrameMs) {
-        if ((!active && !wakeActive) || reduced || !visible || !interactive) {
-            matrixFlow = 0f
-            return@LaunchedEffect
-        }
-        while (true) {
-            kotlinx.coroutines.delay(flowFrameMs)
-            matrixFlow = (matrixFlow + flowFrameMs / 1800f) % 1f
-        }
-    }
     val visionStatus = when {
         uiState.visionBitmap != null -> "IMAGE ATTACHED"
         uiState.cameraPermGranted -> "CAMERA ALLOWED"
@@ -167,10 +157,20 @@ fun HomeTabScreen(
     val offlineStatus = when { wakeMetrics.androidSilenced -> "ANDROID SILENCED"; wakeActive -> "RECORDER ACTIVE"; else -> "RECORDER INACTIVE" }
     val systemDetail = "Battery ${uiState.batteryPercent.coerceIn(0, 100)}% • $rendererStatus"
     // Vision and automation telemetry distinguish recent completion from current task execution.
-    val nowMs = System.currentTimeMillis()
-    val recentAutomation = matrixCore.engines[EngineId.AUTOMATION]?.let { it.updatedAtMs > 0L && nowMs - it.updatedAtMs in 0L..2000L && it.health == com.example.ai.EngineHealthState.OPTIMAL } == true
-    val recentVision = matrixCore.engines[EngineId.VISION]?.let { it.updatedAtMs > 0L && nowMs - it.updatedAtMs in 0L..2000L && it.health == com.example.ai.EngineHealthState.OPTIMAL } == true
+    val recentAutomation = rememberRecentNeuralEvent(matrixCore.engines[EngineId.AUTOMATION])
+    val recentVision = rememberRecentNeuralEvent(matrixCore.engines[EngineId.VISION])
     val linkStates = listOf(neuralActive, recentVision, recentAutomation, voiceActive, wakeActive, matrixCore.resources.thermalSevere, searchActive)
+    val animateLinks = linkStates.any { it } && !reduced && visible && interactive
+    androidx.compose.runtime.LaunchedEffect(animateLinks, flowFrameMs) {
+        if (!animateLinks) {
+            matrixFlow = 0f
+            return@LaunchedEffect
+        }
+        while (true) {
+            kotlinx.coroutines.delay(flowFrameMs)
+            matrixFlow = (matrixFlow + flowFrameMs / 1800f) % 1f
+        }
+    }
     androidx.compose.foundation.layout.BoxWithConstraints(
         modifier = Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center
@@ -245,8 +245,9 @@ fun HomeTabScreen(
             }
         }
         com.example.ui.components.ParticleRibbonWaveform(
-            isActive = voiceActive,
+            isActive = voiceActive && visible && interactive,
             audioAmplitude = uiState.audioAmplitude,
+            activityState = uiState.aiActivityState,
             height = 38.dp,
             modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
         )
@@ -286,6 +287,30 @@ fun HomeTabScreen(
     }
 }
 
+
+/** Expire recent-completion indicators independently of voice or animation activity. */
+internal fun neuralEventRemainingMs(eventAtMs: Long, nowMs: Long): Long {
+    if (eventAtMs <= 0L || nowMs < eventAtMs) return 0L
+    return (2000L - (nowMs - eventAtMs)).coerceIn(0L, 2000L)
+}
+
+@Composable
+private fun rememberRecentNeuralEvent(event: com.example.ai.EngineTelemetry?): Boolean {
+    val timestamp = event?.updatedAtMs ?: 0L
+    val healthy = event?.health == com.example.ai.EngineHealthState.OPTIMAL
+    var recent by remember(timestamp, healthy) {
+        mutableStateOf(healthy && neuralEventRemainingMs(timestamp, System.currentTimeMillis()) > 0L)
+    }
+    androidx.compose.runtime.LaunchedEffect(timestamp, healthy) {
+        val remaining = if (healthy) neuralEventRemainingMs(timestamp, System.currentTimeMillis()) else 0L
+        recent = remaining > 0L
+        if (remaining > 0L) {
+            kotlinx.coroutines.delay(remaining)
+            recent = false
+        }
+    }
+    return recent
+}
 
 /** Activity animation is decorative, not a claim of individual engine traffic. */
 @Composable

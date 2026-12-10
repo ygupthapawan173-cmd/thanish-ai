@@ -71,8 +71,9 @@ fun SapphireMicOrb(
         if (spectrumFresh) { kotlinx.coroutines.delay(250L); spectrumFresh = false }
     }
     val realSpectrum = if (spectrumFresh) frame.bands.maxOrNull()?.takeIf { it.isFinite() } ?: 0f else 0f
-    val neuralBands = neuralSpectrumBands(listeningState, frame.playback, spectrumFresh, frame.bands)
-    val neuralSource = if (neuralMatrix && spectrumFresh && listeningState == AiActivityState.LISTENING && !frame.playback) "mic" else if (neuralMatrix && spectrumFresh && listeningState == AiActivityState.SPEAKING && frame.playback) "playback" else "none"
+    val neuralFresh = spectrumFresh && frame.time > 0L && android.os.SystemClock.elapsedRealtime() - frame.time in 0L until 250L
+    val neuralBands = neuralSpectrumBands(listeningState, frame.playback, neuralFresh, frame.bands)
+    val neuralSource = if (neuralMatrix && neuralFresh && listeningState == AiActivityState.LISTENING && !frame.playback) "mic" else if (neuralMatrix && neuralFresh && listeningState == AiActivityState.SPEAKING && frame.playback) "playback" else "none"
     val raw = rawAmplitude.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
     val amplitude by androidx.compose.animation.core.animateFloatAsState(
         targetValue = when (listeningState) {

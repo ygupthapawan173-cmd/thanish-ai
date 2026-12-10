@@ -9,6 +9,14 @@ import java.io.File
 
 /** JVM routing and source-contract regressions; hardware behavior requires instrumentation. */
 class JarvisEndToEndDeviceVerificationTest {
+    @Test fun neuralTelemetryIndicatorsExpireWithoutNewFrames() {
+        assertEquals(2000L, com.example.ui.neuralEventRemainingMs(1000L, 1000L))
+        assertEquals(1L, com.example.ui.neuralEventRemainingMs(1000L, 2999L))
+        assertEquals(0L, com.example.ui.neuralEventRemainingMs(1000L, 3000L))
+        assertEquals(0L, com.example.ui.neuralEventRemainingMs(0L, 1000L))
+        assertEquals(0L, com.example.ui.neuralEventRemainingMs(2000L, 1000L))
+    }
+
     @Test
     fun neuralQualityAllowsFullGeometryAtThirtyFpsWithoutChangingLegacyPolicy() {
         assertEquals(2f, com.example.ui.components.neuralOrbPixelLimit(1f, 33L))
