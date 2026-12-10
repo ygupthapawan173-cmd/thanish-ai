@@ -169,10 +169,10 @@ class PanduAccessibilityService : AccessibilityService() {
     }.getOrDefault(false)
 
     /** Launch only an explicitly resolved installed app from an enabled, unlocked service. */
-    internal suspend fun launchResolvedApp(packageId: String): Boolean = withContext(Dispatchers.Main.immediate) {
-        if (!available()) return@withContext false
+    internal suspend fun launchResolvedApp(packageId: String, authorized: () -> Boolean = { true }): Boolean = withContext(Dispatchers.Main.immediate) {
+        if (!available() || !authorized()) return@withContext false
         val intent = packageManager.getLaunchIntentForPackage(packageId) ?: return@withContext false
-        if (intent.component?.packageName != packageId) return@withContext false
+        if (intent.component?.packageName != packageId || !available() || !authorized()) return@withContext false
         runCatching {
             startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
             true

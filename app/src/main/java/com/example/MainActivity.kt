@@ -239,6 +239,16 @@ class MainActivity : ComponentActivity() {
             return activeHost?.get()?.takeIf { it.permissionHostReady() && it.hasWindowFocus() }
         }
 
+        /** Launch a locally resolved activity through the actual visible owner Activity. */
+        internal fun launchVisibleDeviceActivity(intent: Intent): Boolean {
+            if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) return false
+            val host = activeHost?.get()?.takeIf { it.permissionHostReady() && it.hasWindowFocus() } ?: return false
+            return runCatching {
+                host.startActivity(intent)
+                true
+            }.getOrDefault(false)
+        }
+
         private val runtimePermissionAllowlist = setOf(
             android.Manifest.permission.CAMERA, android.Manifest.permission.CALL_PHONE,
             android.Manifest.permission.READ_CONTACTS, android.Manifest.permission.SEND_SMS,

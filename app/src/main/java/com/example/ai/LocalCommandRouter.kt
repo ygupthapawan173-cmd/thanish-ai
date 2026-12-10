@@ -234,14 +234,14 @@ class LocalCommandRouter(
         if (sequence && !sequenceLease.tryLock())
             return LocalRouteResult("Another multi-step workflow is active; repeat after it finishes.", "device_control", status = "blocked")
         val stepAllowed: () -> Boolean = {
-            allowed() && (!sequence || sequenceAuthorized(generation, AgentHudBus.currentAbortGeneration(), true))
+            allowed() && sequenceAuthorized(generation, AgentHudBus.currentAbortGeneration(), true)
         }
         try {
         for (action in plan) {
             coroutineContext.ensureActive()
             if (!stepAllowed()) {
-                status = if (sequence && generation != AgentHudBus.currentAbortGeneration()) "cancelled" else "blocked"
-                messages.add(if (status == "cancelled") "Remaining actions cancelled by owner; completed actions were not undone."
+                status = if (generation != AgentHudBus.currentAbortGeneration()) "cancelled" else "blocked"
+                messages.add(if (status == "cancelled") "Command cancelled by owner; completed actions were not undone."
                     else "Device action no longer authorized.")
                 break
             }

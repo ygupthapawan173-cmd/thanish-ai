@@ -330,7 +330,8 @@ class DeviceActionExecutor(
             (biometricApplies && preferences.settings.value.biometricSafetyLock && !needsBiometric))
             return blocked("Device action authorization expired.")
         if (tool in setOf("navigate_device", "scroll_screen", "social_feed_control",
-                "inspect_screen", "click_ui_element", "type_text", "press_key")) {
+                "inspect_screen", "click_ui_element", "type_text", "press_key") ||
+            (tool == "open_app" && !AgentHudBus.isAppInForeground.value)) {
             if (!awaitAccessibilityForCommand(allowed)) {
                 if (!allowed() || !deviceUnlocked()) return blocked("Device action authorization expired.")
                 return blocked("Accessibility Automation Service is OFF or reconnecting. Check JARVIS Automation in Android Accessibility settings and repeat.")
@@ -368,8 +369,10 @@ class DeviceActionExecutor(
         explicitAuthorization: () -> Boolean = { true }
     ): ToolExecutionOutput {
         coroutineContext.ensureActive()
-        if (name != "live_web_search" && (!deviceUnlocked() || !explicitAuthorization()))
+        if (name != "live_web_search" && !deviceUnlocked())
             return blocked("Device locked; action blocked.")
+        if (name != "live_web_search" && !explicitAuthorization())
+            return blocked("Device action authorization expired.")
         val statusLabel = when (name) {
             "live_web_search" -> "Searching: ${args.optString("query")}"
             "open_app" -> "Opening ${args.optString("app_name")}"

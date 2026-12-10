@@ -87,7 +87,8 @@ object AgentExecutionPolicy {
             else -> tool
         }
         val m = message.trim().lowercase(java.util.Locale.ROOT)
-        if (m == "app launch authorization expired.") return "blocked"
+        if (m == "app launch authorization expired." || m == "device action authorization expired." ||
+            m.startsWith("accessibility automation service is off or reconnecting.")) return "blocked"
         if (m.isBlank() || (m.startsWith("action ") && m.contains(" failed:")) ||
             m.startsWith("unknown tool") || m.contains("error:") || m.contains("permission not granted") || m.contains("permission is not granted") ||
             (m.contains("is off.") && !m.startsWith("flashlight turned")) ||

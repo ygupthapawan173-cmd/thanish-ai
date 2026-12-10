@@ -782,7 +782,7 @@ class PhoneControlManager(private val context: Context) {
                 else -> Intent(Settings.ACTION_SETTINGS)
             }
             if (!authorized()) return@withContext "App launch authorization expired."
-            if (AgentHudBus.isAppInForeground.value && startNative(native))
+            if (AgentHudBus.isAppInForeground.value && com.example.MainActivity.launchVisibleDeviceActivity(native))
                 return@withContext "App launch requested: $canonical; foreground not verified."
         }
         val matches = launchMatches(appName)
@@ -798,23 +798,26 @@ class PhoneControlManager(private val context: Context) {
         val svc = PanduAccessibilityService.instance
         if (svc?.foregroundPackageMatches(match.packageId) == true) return@withContext "App foreground verified: ${match.label}."
         if (!authorized()) return@withContext "App launch authorization expired."
-        // Prefer the visible activity route when JARVIS is foreground; otherwise use the enabled service.
-        val launchedFromForeground = AgentHudBus.isAppInForeground.value && startNative(launch)
-        val launchedByService = !launchedFromForeground && authorized() && svc?.launchResolvedApp(match.packageId) == true
-        if (!launchedFromForeground && !launchedByService) try {
+        // ELITE CAM direct Activity launch while visible; enabled Accessibility
+        // service for background starts. A blind application-context background
+        // start can be silently suppressed by Android 14/15/16.
+        val launchedFromForeground = AgentHudBus.isAppInForeground.value &&
+            com.example.MainActivity.launchVisibleDeviceActivity(launch)
+        val launchedByService = !launchedFromForeground && authorized() &&
+            svc?.launchResolvedApp(match.packageId, authorized) == true
+        if (!launchedFromForeground && !launchedByService) {
             if (!authorized()) return@withContext "App launch authorization expired."
             if (context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked != false)
                 return@withContext "Device locked; app launch blocked."
-            context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        } catch (e: SecurityException) {
-            return@withContext "Unable to launch ${match.label}: Android restricted the activity start."
-        } catch (e: android.content.ActivityNotFoundException) {
-            return@withContext "Unable to launch ${match.label}: activity not found."
+            return@withContext if (svc == null)
+                "Accessibility Automation Service is OFF or reconnecting. Open JARVIS or enable Accessibility in Android settings, then repeat."
+            else "Unable to launch ${match.label}: Android restricted the activity start or the active window changed."
         }
-        if (svc == null) return@withContext "App launch requested: ${match.label}; foreground not verified. Android may restrict background starts; open JARVIS or enable Accessibility manually if needed."
+        if (svc == null) return@withContext "App launch requested: ${match.label}; foreground not verified."
         val observed = withTimeoutOrNull(3_000L) {
             while (!svc.foregroundPackageMatches(match.packageId)) {
-                if (context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked != false) return@withTimeoutOrNull false
+                if (!authorized() || context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked != false)
+                    return@withTimeoutOrNull false
                 kotlinx.coroutines.delay(100L)
             }
             true

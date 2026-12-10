@@ -227,12 +227,22 @@ internal object DirectDeviceCommand {
         return plan.singleOrNull()?.tool in setOf("toggle_flashlight", "open_app", "open_app_instance",
             "set_media_volume", "adjust_media_volume", "set_brightness", "adjust_brightness",
             "navigate_device", "scroll_screen", "social_feed_control", "get_battery_status",
-            "media_control", "open_system_settings")
+            "media_control", "open_system_settings", "set_alarm", "set_timer",
+            "youtube_play", "youtube_search", "browser_search", "open_website",
+            "youtube_fullscreen", "youtube_first_result", "youtube_skip_ad",
+            "set_auto_rotation", "set_adaptive_brightness", "set_screen_timeout",
+            "set_ring_volume", "set_alarm_volume", "get_display_status")
     }
+
+    // Explicit screen mutations still use the existing foreground and biometric
+    // authorization path, not the ordinary background-device allowlist.
+    internal fun foregroundDirectScreenCommand(raw: String): Boolean =
+        parsePlan(raw)?.singleOrNull()?.tool in setOf("click_ui_element", "type_text", "edit_focused_text")
 
     /** Confirmed ordinary actions hand off to the existing local route; the native
      * tool validator and attempted-tool replay guard remain unchanged. */
-    internal fun priorityLiveHandoff(raw: String): Boolean = priorityLocalCommand(raw)
+    internal fun priorityLiveHandoff(raw: String): Boolean =
+        priorityLocalCommand(raw) || foregroundDirectScreenCommand(raw)
 
     /** No app launch, screen access, private data, communications or model-proposed tool calls. */
     internal fun lockedHardwareAction(raw: String): Action? {

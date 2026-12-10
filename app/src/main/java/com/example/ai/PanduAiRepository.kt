@@ -598,11 +598,13 @@ class PanduAiRepository(
         val localSettings = settingsProvider()
         if (DirectDeviceCommand.priorityLocalCommand(prompt)) {
             if (!localSettings.nativeLiveDeviceControl) return@withContext Result.success(BackgroundSearchReply("Native Live Device Control is OFF. Enable it in Settings."))
-            if (!allowExplicitLocal()) return@withContext Result.success(BackgroundSearchReply("Unlock and open JARVIS for this command."))
+            if (!allowExplicitLocal()) return@withContext Result.success(BackgroundSearchReply("Device command blocked: unlock the phone and start a new voice command.", offlineSpeechOnly = true))
             coroutineContext.ensureActive()
             return@withContext runCatching {
-                val hit = localRouter.executeExplicit(prompt, allowExplicitLocal)
-                BackgroundSearchReply(hit?.replyText ?: "Device command result unavailable; repeat if needed.")
+                val hit = localRouter.executeExplicit(prompt) {
+                    settingsProvider().nativeLiveDeviceControl && allowExplicitLocal()
+                }
+                BackgroundSearchReply(hit?.replyText ?: "Device command result unavailable; repeat if needed.", offlineSpeechOnly = true)
             }.onFailure { if (it is CancellationException) throw it }
         }
         JarvisCapabilityManifest.engineeringAnswer(prompt,
@@ -779,7 +781,8 @@ class PanduAiRepository(
             return@withContext Result.failure(IOException("Image is invalid or exceeds the JPEG size limit. Attach a new photo."))
         val s = settingsProvider()
         val started = System.currentTimeMillis()
-        if (attachedImageBase64.isNullOrBlank() && DirectDeviceCommand.priorityLocalCommand(userMessage)) {
+        if (attachedImageBase64.isNullOrBlank() && (DirectDeviceCommand.priorityLocalCommand(userMessage) ||
+                DirectDeviceCommand.foregroundDirectScreenCommand(userMessage))) {
             if (fastVoice && !s.nativeLiveDeviceControl) return@withContext Result.success(AgentReplyResult(
                 replyText = "Native Live Device Control is OFF. Enable it in Settings.",
                 usedModel = "android-direct", providerUsed = "Android Direct Control", intelligenceMode = IntelligenceMode.FAST))
@@ -787,7 +790,13 @@ class PanduAiRepository(
             lastRouteResult = null
             coroutineContext.ensureActive()
             onActivityChange(AiActivityState.EXECUTING, "Executing explicit local device command")
-            val hit = localRouter.executeExplicit(userMessage, actionExecutor::foregroundActionAllowed)
+            val requestJob = coroutineContext[kotlinx.coroutines.Job]
+            val screenCommand = DirectDeviceCommand.foregroundDirectScreenCommand(userMessage)
+            val hit = localRouter.executeExplicit(userMessage) {
+                requestJob?.isActive != false && actionExecutor.foregroundActionAllowed() &&
+                    (!fastVoice || settingsProvider().nativeLiveDeviceControl) &&
+                    (!screenCommand || com.example.control.AgentHudBus.isAppInForeground.value)
+            }
             return@withContext Result.success(AgentReplyResult(
                 replyText = hit?.replyText ?: "Device command result unavailable; repeat if needed.",
                 executedTools = hit?.executedTools.orEmpty(),

@@ -456,4 +456,25 @@ class V105SmartActionTest {
         assertNull(p.lockedHardwareAction("YouTube start"))
     }
 
+
+    @Test fun eliteCamDirectDispatchCoverageAndAuthorization() {
+        val p = com.example.ai.DirectDeviceCommand
+        assertTrue(p.priorityLocalCommand("set timer for 5 minutes"))
+        assertTrue(p.priorityLocalCommand("play songs on youtube"))
+        assertTrue(p.foregroundDirectScreenCommand("click \"Search\""))
+        assertTrue(p.foregroundDirectScreenCommand("type \"Hello Boss\""))
+        assertTrue(p.priorityLiveHandoff("click \"Search\""))
+        assertFalse(p.priorityLocalCommand("click \"Search\""))
+        assertFalse(p.foregroundDirectScreenCommand("click \"Pay\""))
+        assertFalse(p.priorityLiveHandoff("send SMS to Ravi"))
+        assertNull(p.lockedHardwareAction("open WhatsApp"))
+        assertFalse(com.example.ai.LocalCommandRouter.sequenceAuthorized(1L, 2L, true))
+        assertTrue(com.example.ai.LocalCommandRouter.sequenceAuthorized(1L, 1L, true))
+        assertFalse(com.example.ai.LocalCommandRouter.sequenceAuthorized(1L, 1L, false))
+        val status = com.example.ai.AgentExecutionPolicy
+        assertEquals("blocked", status.resultStatus("open_app", "Accessibility Automation Service is OFF or reconnecting."))
+        assertEquals("blocked", status.resultStatus("open_app", "Device action authorization expired."))
+        assertEquals("dispatched_unverified", status.resultStatus("open_app", "App launch requested: WhatsApp; foreground not verified."))
+    }
+
 }
