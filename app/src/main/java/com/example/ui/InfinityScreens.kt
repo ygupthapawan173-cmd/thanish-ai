@@ -135,12 +135,34 @@ fun HomeTabScreen(
     val coreStatus = if (searchActive) "SEARCHING" else if (neuralActive) "PROCESSING" else "IDLE"
     val matrixAccent = if (friday) Color(0xFFCA9BFF) else Color(0xFF68DDF6)
     val connectionStatus = when { uiState.liveDuplexState.isConnected -> "CONNECTED"; uiState.liveDuplexState.isConnecting -> "CONNECTING"; else -> "DISCONNECTED" }
+    val visible by com.example.control.AgentHudBus.isAppInForeground.collectAsState()
+    val interactive = com.example.ui.components.LocalScreenInteractive.current
+    val flowFrameMs = com.example.ui.components.LocalRenderFrameMs.current.coerceAtLeast(33L)
+    var matrixFlow by remember { mutableFloatStateOf(0f) }
+    androidx.compose.runtime.LaunchedEffect(active, reduced, visible, interactive, flowFrameMs) {
+        if (!active || reduced || !visible || !interactive) {
+            matrixFlow = 0f
+            return@LaunchedEffect
+        }
+        while (true) {
+            kotlinx.coroutines.delay(flowFrameMs)
+            matrixFlow = (matrixFlow + flowFrameMs / 1800f) % 1f
+        }
+    }
+    val visionStatus = when {
+        uiState.visionBitmap != null -> "IMAGE ATTACHED"
+        uiState.cameraPermGranted -> "CAMERA ALLOWED"
+        else -> "CAMERA NOT GRANTED"
+    }
+    val automationStatus = if (uiState.accessibilityConnected) "ACCESS CONNECTED" else "ACCESS OFF"
+    val offlineStatus = uiState.bgServiceStatus.ifBlank { "No service status" }
+    val systemDetail = "Battery ${uiState.batteryPercent.coerceIn(0, 100)}%"
     androidx.compose.foundation.layout.BoxWithConstraints(
         modifier = Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center
     ) {
         val wideMatrix = maxWidth >= 600.dp
-        val orbSize = if (wideMatrix) minOf(maxWidth * 0.40f, maxHeight * 0.72f, 320.dp) else minOf(maxWidth * 0.92f, maxHeight * (if (replyVisible) 0.46f else 0.56f), 300.dp)
+        val orbSize = if (wideMatrix) minOf((maxWidth - 16.dp) * 0.48f, maxHeight * 0.70f, 320.dp).coerceAtLeast(96.dp) else minOf(maxWidth * 0.92f, maxHeight * (if (replyVisible) 0.46f else 0.56f), 300.dp).coerceAtLeast(96.dp)
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column {
@@ -170,39 +192,41 @@ fun HomeTabScreen(
         }
         if (wideMatrix) {
             Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                androidx.compose.foundation.Canvas(Modifier.matchParentSize()) {
-                    val center = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f)
-                    for (side in listOf(0.23f, 0.77f)) {
-                        for (level in listOf(0.26f, 0.74f)) {
-                            val path = androidx.compose.ui.graphics.Path().apply {
-                                moveTo(size.width * side, size.height * level)
-                                cubicTo(size.width * side, center.y, center.x, size.height * level, center.x, center.y)
-                            }
-                            drawPath(path, matrixAccent.copy(alpha = if (active) 0.55f else 0.20f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))
-                        }
-                    }
-                }
+                NeuralMatrixLinks(Modifier.matchParentSize(), matrixAccent, active && !reduced && visible && interactive, matrixFlow, true)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        NeuralMatrixZone("A / COGNITION", coreStatus, "AI reasoning", neuralActive, matrixAccent)
-                        NeuralMatrixZone("B / RESEARCH", if (searchActive) "SEARCHING" else "IDLE", "Internet search", searchActive, matrixAccent)
+                        NeuralMatrixZone("A / COGNITION", coreStatus, uiState.lastModelUsed.ifBlank { "AI reasoning" }, neuralActive, matrixAccent)
+                        NeuralMatrixZone("B / VISION", visionStatus, "Image and screen analysis", uiState.visionBitmap != null, matrixAccent)
+                        NeuralMatrixZone("C / AUTOMATION", automationStatus, "${uiState.routines.size} saved routines", uiState.accessibilityConnected, matrixAccent)
                     }
                     Box(Modifier.weight(2f), contentAlignment = Alignment.Center) { coreContent() }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        NeuralMatrixZone("C / VOICE", voiceStatus, connectionStatus, voiceActive, matrixAccent)
-                        NeuralMatrixZone("D / SYSTEM", matrixCore.budget.label, "Battery ${matrixCore.resources.batteryPercent.coerceIn(0, 100)}%", matrixCore.resources.thermalSevere, matrixAccent)
+                        NeuralMatrixZone("D / VOICE", voiceStatus, connectionStatus, voiceActive, matrixAccent)
+                        NeuralMatrixZone("E / OFFLINE CORE", offlineStatus, "Background service status", false, matrixAccent)
+                        NeuralMatrixZone("G / RESEARCH", if (searchActive) "SEARCHING" else "IDLE", "${uiState.lastSources.size} last sources", searchActive, matrixAccent)
                     }
                 }
             }
+            NeuralMatrixZone("F / SYSTEM", matrixCore.budget.label, systemDetail, matrixCore.resources.thermalSevere, matrixAccent)
         } else {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                NeuralMatrixZone("A / COGNITION", coreStatus, "AI reasoning", neuralActive, matrixAccent, Modifier.weight(1f))
-                NeuralMatrixZone("B / RESEARCH", if (searchActive) "SEARCHING" else "IDLE", "Internet search", searchActive, matrixAccent, Modifier.weight(1f))
+                NeuralMatrixZone("A / COGNITION", coreStatus, uiState.lastModelUsed.ifBlank { "AI reasoning" }, neuralActive, matrixAccent, Modifier.weight(1f))
+                NeuralMatrixZone("B / VISION", visionStatus, "Image and screen analysis", uiState.visionBitmap != null, matrixAccent, Modifier.weight(1f))
             }
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { coreContent() }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                NeuralMatrixZone("C / VOICE", voiceStatus, connectionStatus, voiceActive, matrixAccent, Modifier.weight(1f))
-                NeuralMatrixZone("D / SYSTEM", matrixCore.budget.label, "Battery ${matrixCore.resources.batteryPercent.coerceIn(0, 100)}%", matrixCore.resources.thermalSevere, matrixAccent, Modifier.weight(1f))
+            Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
+                NeuralMatrixLinks(Modifier.matchParentSize(), matrixAccent, active && !reduced && visible && interactive, matrixFlow, false)
+                coreContent()
+            }
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NeuralMatrixZone("C / AUTOMATION", automationStatus, "${uiState.routines.size} saved routines", uiState.accessibilityConnected, matrixAccent, Modifier.weight(1f))
+                    NeuralMatrixZone("D / VOICE", voiceStatus, connectionStatus, voiceActive, matrixAccent, Modifier.weight(1f))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NeuralMatrixZone("E / OFFLINE CORE", offlineStatus, "Background service status", false, matrixAccent, Modifier.weight(1f))
+                    NeuralMatrixZone("G / RESEARCH", if (searchActive) "SEARCHING" else "IDLE", "${uiState.lastSources.size} last sources", searchActive, matrixAccent, Modifier.weight(1f))
+                }
+                NeuralMatrixZone("F / SYSTEM", matrixCore.budget.label, systemDetail, matrixCore.resources.thermalSevere, matrixAccent)
             }
         }
         com.example.ui.components.ParticleRibbonWaveform(
@@ -248,6 +272,41 @@ fun HomeTabScreen(
 }
 
 
+/** Activity animation is decorative, not a claim of individual engine traffic. */
+@Composable
+private fun NeuralMatrixLinks(modifier: Modifier, accent: Color, active: Boolean, phase: Float, wide: Boolean) {
+    androidx.compose.foundation.Canvas(modifier) {
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        for (side in listOf(-1f, 1f)) {
+            for (i in 0..2) {
+                val x0 = if (wide) cx + side * size.width * 0.29f else cx + side * size.width * 0.47f
+                val y0 = size.height * (0.20f + i * 0.30f)
+                val x1 = cx + side * size.width * (if (wide) 0.22f else 0.38f)
+                val y1 = y0
+                val x2 = cx + side * size.width * 0.19f
+                val y2 = cy
+                val x3 = cx
+                val y3 = cy
+                val path = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(x0, y0)
+                    cubicTo(x1, y1, x2, y2, x3, y3)
+                }
+                drawPath(path, accent.copy(alpha = if (active) 0.30f else 0.15f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))
+                if (active) {
+                    val t = (phase + i * 0.22f + if (side < 0f) 0.0f else 0.13f) % 1f
+                    val q = 1f - t
+                    val x = q*q*q*x0 + 3f*q*q*t*x1 + 3f*q*t*t*x2 + t*t*t*x3
+                    val y = q*q*q*y0 + 3f*q*q*t*y1 + 3f*q*t*t*y2 + t*t*t*y3
+                    val point = androidx.compose.ui.geometry.Offset(x, y)
+                    drawCircle(accent.copy(alpha = 0.22f), 5.dp.toPx(), point)
+                    drawCircle(accent, 1.7.dp.toPx(), point)
+                }
+            }
+        }
+    }
+}
+
 /** Compact runtime telemetry, not synthetic model-readiness scores. */
 @Composable
 private fun NeuralMatrixZone(
@@ -259,7 +318,7 @@ private fun NeuralMatrixZone(
     modifier: Modifier = Modifier
 ) {
     Column(
-        modifier.fillMaxWidth().omegaGlassCard(12.dp, highlighted = active).padding(horizontal = 10.dp, vertical = 8.dp),
+        modifier.fillMaxWidth().heightIn(min = 64.dp).omegaGlassCard(12.dp, highlighted = active).padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         Text(label, color = accent, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -268,7 +327,7 @@ private fun NeuralMatrixZone(
                 androidx.compose.ui.geometry.Offset(size.width, size.height / 2f), strokeWidth = size.height)
         }
         Text(value, color = OmegaColors.IceWhite, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(detail, color = OmegaColors.MutedSlate, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(detail, color = OmegaColors.MutedSlate, fontSize = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 

@@ -84,17 +84,26 @@ fun SapphireMicOrb(
     val foreground by AgentHudBus.isAppInForeground.collectAsState()
     val core by MasterIntelligenceCore.snapshot.collectAsState()
     val screenInteractive = LocalScreenInteractive.current
-    val frameMs = if (reduced) 66L else maxOf(LocalRenderFrameMs.current, core.budget.targetFrameMs).coerceIn(16L, 100L)
+    val frameMs = if (reduced) 66L else maxOf(LocalRenderFrameMs.current, core.budget.targetFrameMs, if (neuralMatrix && !pureOrb) 33L else 16L).coerceIn(16L, 100L)
     val speed = when (listeningState.label.lowercase()) { "thinking", "searching" -> 2.2f; "speaking" -> 1.4f; "listening" -> 0.65f; else -> 0.25f }
     val isActive = listeningState != AiActivityState.STANDBY
     var rendererFailed by remember { androidx.compose.runtime.mutableStateOf(false) }
+    var retryUsed by remember { androidx.compose.runtime.mutableStateOf(false) }
+    // One bounded retry during foreground standby only; never recreate WebGL during a voice turn.
+    LaunchedEffect(neuralMatrix, pureOrb, rendererFailed, retryUsed, isActive, foreground, screenInteractive, reduced) {
+        if (neuralMatrix && !pureOrb && rendererFailed && !retryUsed && !isActive && foreground && screenInteractive && !reduced) {
+            kotlinx.coroutines.delay(2500L)
+            retryUsed = true
+            rendererFailed = false
+        }
+    }
     val currentClick by rememberUpdatedState(onOrbClick)
     // The locked wake surface keeps its existing renderer and click behavior.
     val particleScale = LocalParticleScale.current
     val pixelLimit = adaptiveOrbPixelLimit(particleScale, frameMs)
     // Keep the native renderer across moderate budget changes; render into a
     // bounded intermediate layer instead of swapping to WebView mid-turn.
-    val gpuEligible = useNativeLiquidShader(android.os.Build.VERSION.SDK_INT,
+    val gpuEligible = !neuralMatrix && useNativeLiquidShader(android.os.Build.VERSION.SDK_INT,
         LocalView.current.isHardwareAccelerated, reduced, pureOrb)
     val parallax by rememberParallaxOffset(enabled = gpuEligible && foreground && screenInteractive && isActive)
     val gpuRenderer = remember(gpuEligible) {
@@ -123,8 +132,8 @@ fun SapphireMicOrb(
 
     // Adaptive FPS animation clock: pauses completely when backgrounded to save battery & GPU
     var timeSeconds by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(frameMs, foreground, screenInteractive, isActive, reduced, speed) {
-        if (!foreground || !screenInteractive || (!isActive && !pureOrb) || (!isActive && reduced)) return@LaunchedEffect
+    LaunchedEffect(frameMs, foreground, screenInteractive, isActive, reduced, speed, neuralMatrix) {
+        if (!foreground || !screenInteractive || (!isActive && !pureOrb && !neuralMatrix) || (!isActive && reduced)) return@LaunchedEffect
         val minFrameNanos = (if (isActive) frameMs else maxOf(frameMs, 100L)) * 1_000_000L
         var lastTick = 0L
         var lastEmit = 0L
@@ -172,12 +181,52 @@ fun SapphireMicOrb(
                 }
                 drawn
             } else false
-            if (!rendered && pureOrb) drawPrecisionReactor(center, size.minDimension * 0.47f, amplitude,
-                timeSeconds + dragY, dragX, listeningState)
-            if (!pureOrb) drawTitaniumIris(center, size.minDimension * 0.44f, amplitude, timeSeconds,
-                listeningState, rendered, fridayIdentity)
+            if (neuralMatrix && !pureOrb) {
+                drawNeuralMatrixFallback(center, size.minDimension * 0.36f, amplitude, timeSeconds + dragY,
+                    dragX, fridayIdentity, particleScale)
+            } else {
+                if (!rendered && pureOrb) drawPrecisionReactor(center, size.minDimension * 0.47f, amplitude,
+                    timeSeconds + dragY, dragX, listeningState)
+                if (!pureOrb) drawTitaniumIris(center, size.minDimension * 0.44f, amplitude, timeSeconds,
+                    listeningState, rendered, fridayIdentity)
+            }
         }
     }
+}
+
+/** Same cyan/violet filament silhouette in low-power and failed-WebGL states. */
+private fun DrawScope.drawNeuralMatrixFallback(center: Offset, radius: Float, amplitude: Float,
+    time: Float, tilt: Float, friday: Boolean, quality: Float) {
+    if (radius <= 0f) return
+    val energy = amplitude.coerceIn(0f, 1f)
+    val cyan = if (friday) Color(0xFFDC91FF) else Color(0xFF55DFFF)
+    val violet = Color(0xFF9675FF)
+    drawCircle(Brush.radialGradient(listOf(cyan.copy(alpha = 0.06f), Color.Transparent),
+        center = center, radius = radius * 1.25f), radius * 1.25f, center)
+    val strands = if (quality <= 0.5f) 9 else 15
+    for (k in 0 until strands) {
+        val path = Path()
+        val angle = k * 2.399f + time * 0.12f
+        val inclination = 0.22f + (k % 8) * 0.29f + tilt
+        for (j in 0..80) {
+            val a = j * (2f * PI.toFloat() / 80f)
+            val r = radius * (0.87f + 0.07f * sin(a * 3f + k * 0.9f) + 0.035f * cos(a * 7f - k) + energy * 0.045f * sin(a * 9f + time))
+            val x = r * cos(a)
+            val y = r * sin(a)
+            val z = radius * 0.19f * sin(a * 2f + k * 0.75f)
+            val yy = y * cos(inclination) - z * sin(inclination)
+            val zz = y * sin(inclination) + z * cos(inclination)
+            val perspective = 3.0f / (3.65f - zz / radius)
+            val point = center + Offset((x * cos(angle) - yy * sin(angle)) * perspective,
+                (x * sin(angle) + yy * cos(angle)) * perspective)
+            if (j == 0) path.moveTo(point.x, point.y) else path.lineTo(point.x, point.y)
+        }
+        val color = if (k % 3 == 0) violet else cyan
+        drawPath(path, color.copy(alpha = 0.07f + energy * 0.03f), style = Stroke(width = 4.dp.toPx()))
+        drawPath(path, color.copy(alpha = 0.48f + energy * 0.15f), style = Stroke(width = 0.85.dp.toPx()))
+    }
+    drawCircle(Brush.radialGradient(listOf(cyan.copy(alpha = 0.08f), Color.Transparent),
+        center = center, radius = radius * 0.78f), radius * 0.78f, center)
 }
 
 private fun DrawScope.drawTitaniumIris(center: Offset, radius: Float, amplitude: Float, time: Float,
@@ -351,6 +400,12 @@ private fun OriginalEliteOrb(
     val click by rememberUpdatedState(onClick)
     val fail by rememberUpdatedState(onFailure)
     var ready by remember { androidx.compose.runtime.mutableStateOf(false) }
+    LaunchedEffect(neuralMatrix, ready) {
+        if (neuralMatrix && !ready) {
+            kotlinx.coroutines.delay(4500L)
+            if (!ready) fail()
+        }
+    }
     val safeAmp = amplitude.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
     val orbUrl = if (neuralMatrix) "file:///android_asset/orb.html#neural" else "file:///android_asset/orb.html"
     val command = "window.JarvisOrb && window.JarvisOrb.update('$state', $safeAmp, $running, ${frameMs.coerceIn(16L, 100L)}, ${pixelLimit}, $fridayIdentity);"
