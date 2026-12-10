@@ -16,6 +16,17 @@ rm -rf "$p"
 mkdir -p "$p"
 cp -a "$model/." "$p/"
 printf '%s\n' 'Vosk mobile English model 0.15, Apache 2.0: https://alphacephei.com/vosk/models' > "$p/MODEL-NOTICE.txt"
+# Optional local owner-speaker verification model (Apache 2.0, official versioned Vosk asset).
+curl --fail --location --proto '=https' --retry 2 --max-time 180 \
+  https://alphacephei.com/vosk/models/vosk-model-spk-0.4.zip -o "$model_tmp/speaker.zip"
+unzip -tq "$model_tmp/speaker.zip"
+unzip -q "$model_tmp/speaker.zip" -d "$model_tmp"
+spk="$model_tmp/vosk-model-spk-0.4"
+for file in mfcc.conf final.ext.raw mean.vec transform.mat; do test -s "$spk/$file"; done
+rm -rf app/src/main/assets/vosk-speaker
+mkdir -p app/src/main/assets/vosk-speaker
+cp -a "$spk/." app/src/main/assets/vosk-speaker/
+printf '%s\n' 'Vosk speaker model 0.4, Apache 2.0: https://alphacephei.com/vosk/models' > app/src/main/assets/vosk-speaker/MODEL-NOTICE.txt
 # Remove stale generated assets from previous local builds.
 rm -rf app/src/main/assets/vosk-wake-te
 # Reuse the existing fixed local acknowledgement; no TTS or network audio.

@@ -360,3 +360,194 @@ internal class OfflineWakeSession(private val bank: ModelBank, requestedPhrase: 
         }
     }
 }
+
+/** Opt-in local voice enrollment and interruption verification. Not a device authentication method. */
+internal object OwnerBargeInProfile {
+    private val modelLock = Any()
+    private var speechModel: org.vosk.Model? = null
+    private var speakerModel: org.vosk.SpeakerModel? = null
+    private fun profile(context: Context) =
+        android.util.AtomicFile(File(context.noBackupFilesDir, "owner-barge-in-v1.enc"))
+
+    fun enabled(context: Context): Boolean =
+        profile(context).baseFile.exists() || File(context.noBackupFilesDir, "owner-barge-in-v1.enc.bak").exists()
+
+    private fun visibleUnlocked(context: Context): Boolean =
+        com.example.control.AgentHudBus.isAppInForeground.value &&
+            com.example.security.PrivateNoteVault.deviceUnlocked(context)
+
+    private fun authorized(context: Context): Boolean =
+        visibleUnlocked(context) &&
+            androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    private fun copyAsset(context: Context, path: String, dest: File) {
+        val children = context.assets.list(path).orEmpty()
+        if (children.isEmpty()) {
+            dest.parentFile?.mkdirs()
+            context.assets.open(path).use { source -> dest.outputStream().use { source.copyTo(it) } }
+        } else {
+            check(dest.isDirectory || dest.mkdirs())
+            children.forEach { copyAsset(context, "$path/$it", File(dest, it)) }
+        }
+    }
+
+    // Independent versioned installation; never write to the running wake model directory.
+    private fun assetDir(context: Context, asset: String, version: String, required: List<String>): File {
+        val dest = File(context.noBackupFilesDir, version)
+        fun ready(dir: File) = required.all { File(dir, it).let { f -> f.isFile && f.length() > 0L } }
+        if (File(dest, ".complete").isFile && ready(dest)) return dest
+        val stage = File(context.noBackupFilesDir, "$version-staging")
+        stage.deleteRecursively()
+        try {
+            copyAsset(context, asset, stage)
+            check(ready(stage)) { "Voice verification model unavailable" }
+            File(stage, ".complete").writeText(version)
+            if (dest.exists()) check(dest.deleteRecursively())
+            check(stage.renameTo(dest))
+            return dest
+        } finally { stage.deleteRecursively() }
+    }
+
+    private fun extract(context: Context, pcm: ByteArray): DoubleArray? = synchronized(modelLock) {
+        if (pcm.size !in com.example.voice.OwnerSpeakerPolicy.SAMPLE_BYTES..com.example.voice.OwnerSpeakerPolicy.ENROLLMENT_BYTES ||
+            pcm.size % 2 != 0) return@synchronized null
+        val requiredSpeech = listOf("am/final.mdl", "conf/model.conf", "graph/HCLr.fst", "graph/Gr.fst")
+        val existing = File(context.noBackupFilesDir, "vosk-wake-en-us-0.15")
+        val asr = speechModel ?: org.vosk.Model(
+            (if (File(existing, ".complete").isFile && requiredSpeech.all { File(existing, it).let { f -> f.isFile && f.length() > 0L } }) existing
+            else assetDir(context, "vosk-wake", "owner-asr-en-0.15", requiredSpeech)).absolutePath
+        ).also { speechModel = it }
+        val spk = speakerModel ?: org.vosk.SpeakerModel(assetDir(context, "vosk-speaker",
+            "owner-speaker-0.4", listOf("mfcc.conf", "final.ext.raw", "mean.vec", "transform.mat")).absolutePath
+        ).also { speakerModel = it }
+        val recognizer = org.vosk.Recognizer(asr, 16000f, spk)
+        try {
+            // Feed the finite clip once, then finalize. Ignore all decoded words.
+            val ended = recognizer.acceptWaveForm(pcm, pcm.size)
+            val result = JSONObject(if (ended) recognizer.result else recognizer.finalResult)
+            if (result.optInt("spk_frames", 0) < com.example.voice.OwnerSpeakerPolicy.MIN_SPEAKER_FRAMES) return@synchronized null
+            val values = result.optJSONArray("spk") ?: return@synchronized null
+            if (values.length() !in 64..512) return@synchronized null
+            com.example.voice.OwnerSpeakerPolicy.normalized(DoubleArray(values.length()) { values.optDouble(it, Double.NaN) })
+        } finally { recognizer.close() }
+    }
+
+    private fun read(context: Context): List<DoubleArray> {
+        val encrypted = profile(context).openRead().use {
+            require(it.available() in 1..64_000)
+            val bytes = it.readBytes()
+            require(bytes.size in 1..64_000)
+            bytes.toString(Charsets.UTF_8)
+        }
+        val array = JSONArray(com.example.security.KeystoreCryptoManager.decryptStrict(encrypted))
+        require(array.length() == com.example.voice.OwnerSpeakerPolicy.ENROLLMENT_SAMPLES)
+        return List(array.length()) { i ->
+            val vector = array.getJSONArray(i)
+            require(vector.length() in 64..512)
+            DoubleArray(vector.length()) { vector.getDouble(it) }
+        }.also { require(com.example.voice.OwnerSpeakerPolicy.validEnrollment(it)) }
+    }
+
+    // Called on a background worker only. A missing/corrupt profile or native error never matches.
+    fun verify(context: Context, pcm: ByteArray): Boolean = try {
+        if (!enabled(context)) false
+        else {
+            val samples = read(context)
+            val candidate = extract(context, pcm)
+            candidate != null && enabled(context) && com.example.voice.OwnerSpeakerPolicy.matches(samples, candidate)
+        }
+    } catch (_: Exception) { false } catch (_: LinkageError) { false }
+
+    @SuppressLint("MissingPermission")
+    suspend fun enroll(context: Context, permissionAllowed: () -> Boolean): String {
+        val app = context.applicationContext
+        if (!authorized(app) || !permissionAllowed()) return "Unlock JARVIS and allow the microphone first."
+        val owner = Any()
+        com.example.control.AgentHudBus.setMainMicBusy(true, owner)
+        try {
+            OnlineBackgroundVoiceService.yieldToForeground(app)
+            return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val clips = List(com.example.voice.OwnerSpeakerPolicy.ENROLLMENT_SAMPLES) {
+                    ByteArray(com.example.voice.OwnerSpeakerPolicy.ENROLLMENT_BYTES)
+                }
+                try {
+                    val leaseDeadline = SystemClock.elapsedRealtime() + 2_000L
+                    while (!VoiceMic.lease.acquire(owner, "Owner voice enrollment")) {
+                        check(authorized(app) && permissionAllowed() && SystemClock.elapsedRealtime() < leaseDeadline) {
+                            "Stop the current voice session before enrollment."
+                        }
+                        delay(40L)
+                    }
+                    try {
+                        check(authorized(app) && permissionAllowed()) { "Microphone unavailable" }
+                        val minimum = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                        check(minimum > 0)
+                        val recorder = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000,
+                            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(32_000, minimum))
+                        try {
+                            check(recorder.state == AudioRecord.STATE_INITIALIZED)
+                            recorder.startRecording()
+                            check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+                            val deadline = SystemClock.elapsedRealtime() + 20_000L
+                            for (clip in clips) {
+                                var used = 0
+                                while (used < clip.size) {
+                                    currentCoroutineContext().ensureActive()
+                                    check(authorized(app) && permissionAllowed() && SystemClock.elapsedRealtime() < deadline) {
+                                        "Enrollment stopped or timed out."
+                                    }
+                                    val n = recorder.read(clip, used, minOf(640, clip.size - used), AudioRecord.READ_NON_BLOCKING)
+                                    check(n >= 0 && n % 2 == 0 && n <= clip.size - used) { "Microphone read failed" }
+                                    if (n == 0) delay(10L) else used += n
+                                }
+                            }
+                        } finally {
+                            runCatching { recorder.stop() }
+                            recorder.release()
+                        }
+                    } finally { VoiceMic.lease.release(owner) }
+                    val vectors = clips.map {
+                        currentCoroutineContext().ensureActive()
+                        extract(app, it) ?: error("Not enough clear speech. Speak continuously in a quiet room for 12 seconds.")
+                    }
+                    check(com.example.voice.OwnerSpeakerPolicy.validEnrollment(vectors)) { "Samples did not match. Enroll again using only your voice." }
+                    check(authorized(app) && permissionAllowed()) { "Enrollment cancelled" }
+                    val json = JSONArray()
+                    vectors.forEach { vector -> json.put(JSONArray().apply { vector.forEach { put(it) } }) }
+                    val encrypted = com.example.security.KeystoreCryptoManager.encrypt(json.toString())
+                    val atomic = profile(app)
+                    val stream = atomic.startWrite()
+                    try {
+                        stream.write(encrypted.toByteArray(Charsets.UTF_8))
+                        currentCoroutineContext().ensureActive()
+                        check(authorized(app) && permissionAllowed()) { "Enrollment cancelled" }
+                        atomic.finishWrite(stream)
+                    } catch (e: Throwable) {
+                        atomic.failWrite(stream)
+                        throw e
+                    }
+                    "Owner filter enrolled. Start a new Live session. Speak a short phrase for 3 seconds to interrupt."
+                } finally { clips.forEach { it.fill(0) } }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { return e.message?.take(160) ?: "Enrollment failed; existing profile unchanged." }
+        catch (_: LinkageError) { return "Local speaker model unavailable." }
+        finally {
+            VoiceMic.lease.release(owner)
+            com.example.control.AgentHudBus.setMainMicBusy(false, owner)
+            OnlineBackgroundVoiceService.foregroundReleased()
+        }
+    }
+
+    suspend fun remove(context: Context): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        if (!visibleUnlocked(context)) return@withContext false
+        profile(context).delete()
+        val removed = !enabled(context)
+        synchronized(modelLock) {
+            runCatching { speakerModel?.close() }; speakerModel = null
+            runCatching { speechModel?.close() }; speechModel = null
+        }
+        removed
+    }
+}

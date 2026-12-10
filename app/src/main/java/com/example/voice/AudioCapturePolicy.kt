@@ -162,3 +162,68 @@ internal class DeferredToolPcmBuffer(maxBytes: Int = 96_000) {
         return try { !recent || queue.drain(send) } finally { clear() }
     }
 }
+
+/** Speaker similarity is evaluated only on model-generated embeddings, never on volume or pitch. */
+internal object OwnerSpeakerPolicy {
+    const val ENROLLMENT_SAMPLES = 3
+    const val SAMPLE_BYTES = 96_000 // 3 seconds at 16 kHz mono PCM16
+    const val ENROLLMENT_BYTES = 128_000 // 4 seconds per enrollment sample
+    const val MIN_SPEAKER_FRAMES = 100
+    private const val MATCH = 0.65
+    private const val ENROLLMENT_MATCH = 0.55
+
+    fun normalized(values: DoubleArray): DoubleArray? {
+        if (values.size !in 64..512 || values.any { !it.isFinite() || kotlin.math.abs(it) > 1e6 }) return null
+        val norm = kotlin.math.sqrt(values.sumOf { it * it })
+        if (!norm.isFinite() || norm < 1e-9) return null
+        return DoubleArray(values.size) { values[it] / norm }
+    }
+    private fun similarity(a: DoubleArray, b: DoubleArray): Double {
+        if (a.size != b.size) return -1.0
+        return a.indices.sumOf { a[it] * b[it] }
+    }
+    fun validEnrollment(samples: List<DoubleArray>): Boolean {
+        if (samples.size != ENROLLMENT_SAMPLES) return false
+        val vectors = samples.map { normalized(it) ?: return false }
+        return vectors.indices.all { i ->
+            (i + 1 until vectors.size).all { j -> similarity(vectors[i], vectors[j]) >= ENROLLMENT_MATCH }
+        }
+    }
+    fun matches(samples: List<DoubleArray>, probe: DoubleArray): Boolean {
+        if (!validEnrollment(samples)) return false
+        val candidate = normalized(probe) ?: return false
+        return samples.count { similarity(normalized(it) ?: return false, candidate) >= MATCH } >= 2
+    }
+}
+
+/** One bounded candidate during playback; no new recorder or persisted PCM. */
+internal class OwnerInterruptionWindow {
+    private val buffer = ByteArray(OwnerSpeakerPolicy.SAMPLE_BYTES)
+    private var used = 0
+    private var consecutive = 0
+    private var voicedBytes = 0
+
+    fun reset() {
+        if (used > 0) buffer.fill(0, 0, used)
+        used = 0; consecutive = 0; voicedBytes = 0
+    }
+
+    fun offer(pcm: ByteArray, count: Int, rms: Float): ByteArray? {
+        if (!AudioCapturePolicy.validPcmRead(count, pcm.size) || !rms.isFinite() || rms < 0f) {
+            reset()
+            return null
+        }
+        if (used == 0) {
+            consecutive = if (rms >= 1100f) consecutive + 1 else 0
+            if (consecutive < 3) return null
+        }
+        val n = minOf(count, buffer.size - used)
+        pcm.copyInto(buffer, used, 0, n)
+        if (rms >= 350f) voicedBytes += n
+        used += n
+        if (used < buffer.size) return null
+        val result = if (voicedBytes >= 32_000) buffer.copyOf() else null
+        reset()
+        return result
+    }
+}

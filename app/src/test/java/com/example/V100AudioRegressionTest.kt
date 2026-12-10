@@ -40,4 +40,35 @@ class V100AudioRegressionTest {
     check(!normal.observe(32769.0, 0.0))
  }
 
+
+ @org.junit.Test fun ownerSpeakerPolicyRejectsUnknownAndCorruptVectors() {
+    val p = com.example.voice.OwnerSpeakerPolicy
+    val owner = DoubleArray(128) { if (it == 0) 1.0 else 0.0 }
+    val owner2 = DoubleArray(128) { when (it) { 0 -> 0.9; 1 -> 0.1; else -> 0.0 } }
+    val stranger = DoubleArray(128) { if (it == 2) 1.0 else 0.0 }
+    val enrolled = listOf(owner, owner2, owner.copyOf())
+    check(p.validEnrollment(enrolled))
+    check(p.matches(enrolled, owner))
+    check(!p.matches(enrolled, stranger))
+    check(!p.matches(enrolled, DoubleArray(128)))
+    check(!p.matches(enrolled, DoubleArray(128) { Double.NaN }))
+    check(!p.validEnrollment(listOf(owner, owner2, stranger)))
+    check(!p.validEnrollment(listOf(owner, owner2)))
+    check(!p.matches(enrolled, DoubleArray(64) { 1.0 }))
+ }
+
+ @org.junit.Test fun ownerInterruptionWindowIsBoundedAndRequiresSpeechEvidence() {
+    val window = com.example.voice.OwnerInterruptionWindow()
+    val pcm = ByteArray(640) { 1 }
+    repeat(200) { check(window.offer(pcm, pcm.size, 200f) == null) }
+    repeat(151) { check(window.offer(pcm, pcm.size, 1200f) == null) }
+    check(window.offer(pcm, pcm.size, 1200f)?.size == 96_000)
+    repeat(3) { check(window.offer(pcm, pcm.size, 1200f) == null) }
+    window.reset()
+    repeat(200) { check(window.offer(pcm, pcm.size, 0f) == null) }
+    repeat(3) { check(window.offer(pcm, pcm.size, 1200f) == null) }
+    repeat(149) { check(window.offer(pcm, pcm.size, 0f) == null) }
+    check(window.offer(pcm, 641, 1200f) == null)
+ }
+
 }

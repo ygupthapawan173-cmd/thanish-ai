@@ -619,7 +619,50 @@ internal fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduView
         Slider(value = speed, onValueChange = { speed = it }, valueRange = 0.8f..1.2f,
             onValueChangeFinished = { viewModel.updateSettings { it.copy(voicePlaybackSpeed = speed) } })
         OfflineHdVoiceSettings(uiState, viewModel)
+        OwnerInterruptionSettings(uiState)
     }
+}
+
+@Composable
+private fun OwnerInterruptionSettings(uiState: PanduUiState) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var enrolled by remember { mutableStateOf(com.example.omega.OwnerBargeInProfile.enabled(context)) }
+    var busy by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf("") }
+    val currentMuted by androidx.compose.runtime.rememberUpdatedState(uiState.settings.micPrivacyMuted)
+    Text("OWNER-ONLY INTERRUPTION", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold)
+    Text(if (enrolled) "Local owner filter enrolled; takes effect in a new Live session."
+        else "Off — existing Live interruption behavior.",
+        color = OmegaColors.MutedSlate, fontSize = 12.sp)
+    Text("Speak continuously for 12 seconds alone in a quiet room. The app saves encrypted voice embeddings on this device, not recordings. Matching takes several seconds and can make mistakes; it is not an authentication method. Do not enroll another person's voice.",
+        color = OmegaColors.MutedSlate, fontSize = 12.sp)
+    OutlinedButton(enabled = !busy && !currentMuted && uiState.micPermGranted, onClick = {
+        if (!backupOwnerVisible(context)) notice = "Open and unlock JARVIS first."
+        else {
+            busy = true
+            notice = "Speak now for 12 seconds: tell JARVIS about your day."
+            scope.launch {
+                try {
+                    notice = com.example.omega.OwnerBargeInProfile.enroll(context) { !currentMuted }
+                    enrolled = com.example.omega.OwnerBargeInProfile.enabled(context)
+                } finally { busy = false }
+            }
+        }
+    }, modifier = Modifier.fillMaxWidth()) { Text(if (enrolled) "RE-ENROLL MY VOICE" else "ENROLL MY VOICE") }
+    if (enrolled) OutlinedButton(enabled = !busy, onClick = {
+        busy = true
+        scope.launch {
+            try {
+                notice = if (com.example.omega.OwnerBargeInProfile.remove(context))
+                    "Owner profile deleted. Start a new Live session to restore normal interruption."
+                else "Unlock JARVIS to remove the profile."
+                enrolled = com.example.omega.OwnerBargeInProfile.enabled(context)
+            } catch (_: Exception) { notice = "Could not remove owner profile." }
+            finally { busy = false }
+        }
+    }, modifier = Modifier.fillMaxWidth()) { Text("DELETE OWNER VOICE / DISABLE") }
+    if (notice.isNotBlank()) Text(notice, color = OmegaColors.MutedSlate, fontSize = 12.sp)
 }
 
 @Composable
