@@ -23,7 +23,8 @@ fun ParticleRibbonWaveform(
     audioAmplitude: Float,
     height: Dp = 84.dp,
     modifier: Modifier = Modifier,
-    activityState: com.example.ai.AiActivityState? = null
+    activityState: com.example.ai.AiActivityState? = null,
+    accent: Color? = null
 ) {
     val frame by AudioSpectrumBus.frame.collectAsState()
     var stale by remember { mutableStateOf(true) }
@@ -43,12 +44,12 @@ fun ParticleRibbonWaveform(
     Canvas(modifier.fillMaxWidth().height(height)) {
         val middle = size.height * 0.5f
         val step = size.width / (count + 1)
-        val color = if (frame.playback) Color(0xFFB9DEFF) else Color(0xFFDDF8FF)
+        val color = accent ?: if (frame.playback) Color(0xFFB9DEFF) else Color(0xFFDDF8FF)
         for (i in 0 until count) {
             val d = abs(i - (count - 1) / 2f) / ((count - 1) / 2f)
             val h = size.height * 0.43f * levels[i] * (1f - 0.25f*d)
             val x = (i+1)*step
-            val bandColor = androidx.compose.ui.graphics.lerp(Color(0xFFB975FF), Color(0xFF00DFFF), d)
+            val bandColor = if (accent != null) androidx.compose.ui.graphics.lerp(Color.White, accent, 0.45f + d * 0.55f) else androidx.compose.ui.graphics.lerp(Color(0xFFB975FF), Color(0xFF00DFFF), d)
             drawLine(bandColor.copy(alpha = 0.18f), Offset(x,middle-h), Offset(x,middle+h), 5.dp.toPx(), StrokeCap.Round)
             drawLine(bandColor, Offset(x,middle-h-1f), Offset(x,middle+h+1f), 1.8.dp.toPx(), StrokeCap.Round)
         }

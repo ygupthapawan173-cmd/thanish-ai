@@ -67,6 +67,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -173,10 +175,17 @@ fun HomeTabScreen(
     }
     androidx.compose.foundation.layout.BoxWithConstraints(
         modifier = Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 14.dp),
-        contentAlignment = Alignment.Center
+        contentAlignment = Alignment.TopCenter
     ) {
         val wideMatrix = maxWidth >= 600.dp
-        val orbSize = if (wideMatrix) minOf((maxWidth - 16.dp) * 0.48f, maxHeight * 0.63f, 280.dp).coerceAtLeast(96.dp) else minOf(maxWidth * 0.72f, maxHeight * (if (replyVisible) 0.27f else 0.34f), 210.dp).coerceAtLeast(96.dp)
+        val anchors = remember(wideMatrix) { androidx.compose.runtime.mutableStateMapOf<Int, androidx.compose.ui.geometry.Rect>() }
+        var matrixOrigin by remember(wideMatrix) { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+        fun anchor(index: Int): Modifier = Modifier.onGloballyPositioned { coords ->
+            val p = coords.positionInRoot()
+            val rect = androidx.compose.ui.geometry.Rect(p.x, p.y, p.x + coords.size.width, p.y + coords.size.height)
+            if (anchors[index] != rect) anchors[index] = rect
+        }
+        val orbSize = if (wideMatrix) minOf((maxWidth - 16.dp) * 0.46f, maxHeight * 0.58f, 260.dp).coerceAtLeast(96.dp) else neuralPortraitOrbSize(maxWidth.value, maxHeight.value, replyVisible).dp
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -193,6 +202,7 @@ fun HomeTabScreen(
             SapphireMicOrb(
                 rawAmplitude = uiState.audioAmplitude,
                 listeningState = uiState.aiActivityState,
+                modifier = anchor(7),
                 orbSize = orbSize,
                 pureOrb = false,
                 neuralMatrix = true,
@@ -204,56 +214,60 @@ fun HomeTabScreen(
                 }
             )
         }
-        if (wideMatrix) {
-            Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                NeuralMatrixLinks(Modifier.matchParentSize(), matrixAccent, linkStates, !reduced && visible && interactive, matrixFlow, true)
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        NeuralMatrixZone("A / COGNITION", coreStatus, uiState.lastModelUsed.ifBlank { "AI reasoning" }, neuralActive, matrixAccent) { viewModel.navigateTo(JarvisTab.AI_BRAIN) }
-                        NeuralMatrixZone("B / VISION", visionStatus, if (recentVision) "Recent engine event" else "Image and screen analysis", recentVision, matrixAccent) { onOpenCamera() }
-                        NeuralMatrixZone("C / AUTOMATION", automationStatus, "${uiState.routines.size} saved routines", recentAutomation, matrixAccent) { viewModel.navigateTo(JarvisTab.CONTROL) }
+        Box(Modifier.fillMaxWidth().onGloballyPositioned { matrixOrigin = it.positionInRoot() }) {
+            NeuralMatrixLinks(Modifier.matchParentSize(), matrixAccent, linkStates, !reduced && visible && interactive, matrixFlow, anchors, matrixOrigin)
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (wideMatrix) {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 3.dp), contentAlignment = Alignment.Center) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                NeuralMatrixZone("A / COGNITION", coreStatus, uiState.lastModelUsed.ifBlank { "AI reasoning" }, neuralActive, matrixAccent, anchor(0)) { viewModel.navigateTo(JarvisTab.AI_BRAIN) }
+                                NeuralMatrixZone("B / VISION", visionStatus, if (recentVision) "Recent engine event" else "Image and screen analysis", recentVision, matrixAccent, anchor(1)) { onOpenCamera() }
+                                NeuralMatrixZone("C / AUTOMATION", automationStatus, "${uiState.routines.size} saved routines", recentAutomation, matrixAccent, anchor(2)) { viewModel.navigateTo(JarvisTab.CONTROL) }
+                            }
+                            Box(Modifier.weight(2f), contentAlignment = Alignment.Center) { coreContent() }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                NeuralMatrixZone("D / VOICE", voiceStatus, connectionStatus, voiceActive, matrixAccent, anchor(3)) { viewModel.navigateTo(JarvisTab.VOICE) }
+                                NeuralMatrixZone("E / OFFLINE CORE", offlineStatus, uiState.bgServiceStatus.ifBlank { "No service status" }, wakeActive, matrixAccent, anchor(4)) { viewModel.openSettingsPage(8) }
+                                NeuralMatrixZone("G / RESEARCH", if (searchActive) "SEARCHING" else "IDLE", if (uiState.internetValidated) "${uiState.lastSources.size} last sources" else "Network unvalidated", searchActive, matrixAccent, anchor(6)) { viewModel.navigateTo(JarvisTab.AI_BRAIN) }
+                            }
+                        }
                     }
-                    Box(Modifier.weight(2f), contentAlignment = Alignment.Center) { coreContent() }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        NeuralMatrixZone("D / VOICE", voiceStatus, connectionStatus, voiceActive, matrixAccent) { viewModel.navigateTo(JarvisTab.VOICE) }
-                        NeuralMatrixZone("E / OFFLINE CORE", offlineStatus, uiState.bgServiceStatus.ifBlank { "No service status" }, wakeActive, matrixAccent) { viewModel.openSettingsPage(8) }
-                        NeuralMatrixZone("G / RESEARCH", if (searchActive) "SEARCHING" else "IDLE", if (uiState.internetValidated) "${uiState.lastSources.size} last sources" else "Network unvalidated", searchActive, matrixAccent) { viewModel.navigateTo(JarvisTab.AI_BRAIN) }
+                    NeuralMatrixZone("F / SYSTEM", matrixCore.budget.label, systemDetail, matrixCore.resources.thermalSevere, matrixAccent, anchor(5)) { viewModel.openSettingsPage(11) }
+                } else {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        NeuralMatrixZone("A / COGNITION", coreStatus, uiState.lastModelUsed.ifBlank { "AI reasoning" }, neuralActive, matrixAccent, Modifier.weight(1f).then(anchor(0))) { viewModel.navigateTo(JarvisTab.AI_BRAIN) }
+                        NeuralMatrixZone("B / VISION", visionStatus, if (recentVision) "Recent engine event" else "Image and screen analysis", recentVision, matrixAccent, Modifier.weight(1f).then(anchor(1))) { onOpenCamera() }
+                    }
+                    Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
+                        coreContent()
+                    }
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            NeuralMatrixZone("C / AUTOMATION", automationStatus, "${uiState.routines.size} saved routines", recentAutomation, matrixAccent, Modifier.weight(1f).then(anchor(2))) { viewModel.navigateTo(JarvisTab.CONTROL) }
+                            NeuralMatrixZone("D / VOICE", voiceStatus, connectionStatus, voiceActive, matrixAccent, Modifier.weight(1f).then(anchor(3))) { viewModel.navigateTo(JarvisTab.VOICE) }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            NeuralMatrixZone("E / OFFLINE CORE", offlineStatus, uiState.bgServiceStatus.ifBlank { "No service status" }, wakeActive, matrixAccent, Modifier.weight(1f).then(anchor(4))) { viewModel.openSettingsPage(8) }
+                            NeuralMatrixZone("G / RESEARCH", if (searchActive) "SEARCHING" else "IDLE", if (uiState.internetValidated) "${uiState.lastSources.size} last sources" else "Network unvalidated", searchActive, matrixAccent, Modifier.weight(1f).then(anchor(6))) { viewModel.navigateTo(JarvisTab.AI_BRAIN) }
+                        }
+                        NeuralMatrixZone("F / SYSTEM", matrixCore.budget.label, systemDetail, matrixCore.resources.thermalSevere, matrixAccent, anchor(5)) { viewModel.openSettingsPage(11) }
                     }
                 }
-            }
-            NeuralMatrixZone("F / SYSTEM", matrixCore.budget.label, systemDetail, matrixCore.resources.thermalSevere, matrixAccent) { viewModel.openSettingsPage(11) }
-        } else {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                NeuralMatrixZone("A / COGNITION", coreStatus, uiState.lastModelUsed.ifBlank { "AI reasoning" }, neuralActive, matrixAccent, Modifier.weight(1f)) { viewModel.navigateTo(JarvisTab.AI_BRAIN) }
-                NeuralMatrixZone("B / VISION", visionStatus, if (recentVision) "Recent engine event" else "Image and screen analysis", recentVision, matrixAccent, Modifier.weight(1f)) { onOpenCamera() }
-            }
-            Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
-                NeuralMatrixLinks(Modifier.matchParentSize(), matrixAccent, linkStates, !reduced && visible && interactive, matrixFlow, false)
-                coreContent()
-            }
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NeuralMatrixZone("C / AUTOMATION", automationStatus, "${uiState.routines.size} saved routines", recentAutomation, matrixAccent, Modifier.weight(1f)) { viewModel.navigateTo(JarvisTab.CONTROL) }
-                    NeuralMatrixZone("D / VOICE", voiceStatus, connectionStatus, voiceActive, matrixAccent, Modifier.weight(1f)) { viewModel.navigateTo(JarvisTab.VOICE) }
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NeuralMatrixZone("E / OFFLINE CORE", offlineStatus, uiState.bgServiceStatus.ifBlank { "No service status" }, wakeActive, matrixAccent, Modifier.weight(1f)) { viewModel.openSettingsPage(8) }
-                    NeuralMatrixZone("G / RESEARCH", if (searchActive) "SEARCHING" else "IDLE", if (uiState.internetValidated) "${uiState.lastSources.size} last sources" else "Network unvalidated", searchActive, matrixAccent, Modifier.weight(1f)) { viewModel.navigateTo(JarvisTab.AI_BRAIN) }
-                }
-                NeuralMatrixZone("F / SYSTEM", matrixCore.budget.label, systemDetail, matrixCore.resources.thermalSevere, matrixAccent) { viewModel.openSettingsPage(11) }
             }
         }
         com.example.ui.components.ParticleRibbonWaveform(
             isActive = voiceActive && visible && interactive,
             audioAmplitude = uiState.audioAmplitude,
             activityState = uiState.aiActivityState,
-            height = 24.dp,
+            accent = matrixAccent,
+            height = 20.dp,
             modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
         )
         Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("WhatsApp", "Instagram", "YouTube").forEach { app ->
-                Box(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(Color(0xFF14171D)).clickable { viewModel.askAssistant("open $app") }.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
-                    Text(app, color = OmegaColors.IceWhite, fontSize = 12.sp)
+                Box(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(matrixAccent.copy(alpha = 0.09f)).clickable { viewModel.askAssistant("open $app") }.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                    Text(app, color = matrixAccent, fontSize = 11.sp)
                 }
             }
         }
@@ -309,44 +323,57 @@ private fun rememberRecentNeuralEvent(event: com.example.ai.EngineTelemetry?): B
     return recent
 }
 
-/** Activity animation is decorative, not a claim of individual engine traffic. */
+/** Reserve room for status panels, navigation and waveform; scroll remains available for accessibility and replies. */
+internal fun neuralPortraitOrbSize(widthDp: Float, heightDp: Float, replyVisible: Boolean): Float {
+    val width = widthDp.takeIf { it.isFinite() && it > 0f } ?: 320f
+    val height = heightDp.takeIf { it.isFinite() && it > 0f } ?: 480f
+    val reserved = if (replyVisible) 330f else 260f
+    return minOf(width * 0.70f, height - reserved, 200f).coerceAtLeast(96f)
+}
+
+/** Connect the measured panel bounds to the measured core; activity is a visual indicator, not network traffic. */
 @Composable
-private fun NeuralMatrixLinks(modifier: Modifier, accent: Color, states: List<Boolean>, animate: Boolean, phase: Float, wide: Boolean) {
+private fun NeuralMatrixLinks(
+    modifier: Modifier,
+    accent: Color,
+    states: List<Boolean>,
+    animate: Boolean,
+    phase: Float,
+    anchors: Map<Int, androidx.compose.ui.geometry.Rect>,
+    origin: androidx.compose.ui.geometry.Offset
+) {
     androidx.compose.foundation.Canvas(modifier) {
-        val cx = size.width / 2f
-        val cy = size.height / 2f
-        for (side in listOf(-1f, 1f)) {
-            for (i in 0..2) {
-                val index = if (side < 0f) i else if (i == 2) 6 else i + 3
-                val active = states.getOrElse(index) { false }
-                val x0 = if (wide) cx + side * size.width * 0.29f else cx + side * size.width * 0.47f
-                val y0 = size.height * (0.20f + i * 0.30f)
-                val x1 = cx + side * size.width * (if (wide) 0.22f else 0.38f)
-                val y1 = y0
-                val x2 = cx + side * size.width * 0.19f
-                val y2 = cy
-                val x3 = cx
-                val y3 = cy
-                val path = androidx.compose.ui.graphics.Path().apply {
-                    moveTo(x0, y0)
-                    cubicTo(x1, y1, x2, y2, x3, y3)
-                }
-                drawPath(path, accent.copy(alpha = if (active) 0.20f else 0.06f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 4.dp.toPx()))
-                drawPath(path, accent.copy(alpha = if (active) 0.85f else 0.38f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))
-                if (active && animate) {
-                    val t = (phase + i * 0.22f + if (side < 0f) 0.0f else 0.13f) % 1f
-                    val q = 1f - t
-                    val x = q*q*q*x0 + 3f*q*q*t*x1 + 3f*q*t*t*x2 + t*t*t*x3
-                    val y = q*q*q*y0 + 3f*q*q*t*y1 + 3f*q*t*t*y2 + t*t*t*y3
-                    val point = androidx.compose.ui.geometry.Offset(x, y)
-                    drawCircle(accent.copy(alpha = 0.22f), 5.dp.toPx(), point)
-                    drawCircle(accent, 1.7.dp.toPx(), point)
-                }
+        val core = anchors[7] ?: return@Canvas
+        val center = core.center - origin
+        val radius = minOf(core.width, core.height) * 0.36f
+        if (radius <= 0f) return@Canvas
+        for (i in 0..6) {
+            val panel = anchors[i] ?: continue
+            val start = androidx.compose.ui.geometry.Offset(
+                center.x.coerceIn(panel.left - origin.x, panel.right - origin.x),
+                center.y.coerceIn(panel.top - origin.y, panel.bottom - origin.y)
+            )
+            val delta = start - center
+            val distance = kotlin.math.sqrt(delta.x * delta.x + delta.y * delta.y)
+            if (distance <= radius + 1f) continue
+            val end = center + delta * (radius / distance)
+            val control = androidx.compose.ui.geometry.Offset(start.x, end.y)
+            val path = androidx.compose.ui.graphics.Path().apply {
+                moveTo(start.x, start.y)
+                quadraticBezierTo(control.x, control.y, end.x, end.y)
+            }
+            val active = states.getOrElse(i) { false }
+            drawPath(path, accent.copy(alpha = if (active) 0.24f else 0.08f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 4.dp.toPx()))
+            drawPath(path, accent.copy(alpha = if (active) 0.9f else 0.42f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))
+            drawCircle(accent.copy(alpha = if (active) 0.9f else 0.45f), 2.dp.toPx(), start)
+            if (active && animate) {
+                val t = (phase + i * 0.13f) % 1f
+                val q = 1f - t
+                val point = start * (q*q) + control * (2f*q*t) + end * (t*t)
+                drawCircle(accent.copy(alpha = 0.24f), 5.dp.toPx(), point)
+                drawCircle(accent, 1.7.dp.toPx(), point)
             }
         }
-        val systemActive = states.getOrElse(5) { false }
-        drawLine(accent.copy(alpha = if (systemActive) 0.55f else 0.15f), androidx.compose.ui.geometry.Offset(cx, size.height), androidx.compose.ui.geometry.Offset(cx, cy), strokeWidth = 1.dp.toPx())
-        if (systemActive && animate) drawCircle(accent, 1.7.dp.toPx(), androidx.compose.ui.geometry.Offset(cx, size.height - (size.height - cy) * phase))
     }
 }
 
@@ -362,7 +389,7 @@ private fun NeuralMatrixZone(
     onClick: () -> Unit
 ) {
     Column(
-        modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(9.dp)).background(accent.copy(alpha = if (active) 0.12f else 0.045f)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 4.dp),
+        modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(9.dp)).background(accent.copy(alpha = if (active) 0.16f else 0.065f)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(1.dp)
     ) {
         Text(label, color = accent, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)

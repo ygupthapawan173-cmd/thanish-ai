@@ -229,10 +229,12 @@ private fun DrawScope.drawNeuralMatrixFallback(center: Offset, radius: Float, am
     time: Float, tilt: Float, friday: Boolean, quality: Float) {
     if (radius <= 0f) return
     val energy = amplitude.coerceIn(0f, 1f)
-    val cyan = if (friday) Color(0xFFDC91FF) else Color(0xFF55DFFF)
-    val violet = Color(0xFF9675FF)
+    val cyan = if (friday) Color(0xFFCA9BFF) else Color(0xFF68DDF6)
+    val violet = if (friday) Color(0xFF9E64F2) else Color(0xFF9675FF)
     drawCircle(Brush.radialGradient(listOf(cyan.copy(alpha = 0.06f), Color.Transparent),
         center = center, radius = radius * 1.25f), radius * 1.25f, center)
+    val nucleus = radius * (0.44f + 0.05f * energy)
+    drawCircle(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.33f), cyan.copy(alpha = 0.24f), Color.Transparent), center = center, radius = nucleus), nucleus, center)
     val strands = if (quality <= 0.5f) 9 else 15
     for (k in 0 until strands) {
         val path = Path()
@@ -252,8 +254,8 @@ private fun DrawScope.drawNeuralMatrixFallback(center: Offset, radius: Float, am
             if (j == 0) path.moveTo(point.x, point.y) else path.lineTo(point.x, point.y)
         }
         val color = if (k % 3 == 0) violet else cyan
-        drawPath(path, color.copy(alpha = 0.07f + energy * 0.03f), style = Stroke(width = 4.dp.toPx()))
-        drawPath(path, color.copy(alpha = 0.48f + energy * 0.15f), style = Stroke(width = 0.85.dp.toPx()))
+        drawPath(path, color.copy(alpha = 0.12f + energy * 0.04f), style = Stroke(width = 4.dp.toPx()))
+        drawPath(path, color.copy(alpha = 0.62f + energy * 0.15f), style = Stroke(width = 0.9.dp.toPx()))
     }
     drawCircle(Brush.radialGradient(listOf(cyan.copy(alpha = 0.08f), Color.Transparent),
         center = center, radius = radius * 0.78f), radius * 0.78f, center)
