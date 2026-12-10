@@ -598,7 +598,7 @@ class PhoneControlManager(private val context: Context) {
             "whatsapp", "whats app", "com.whatsapp" -> "com.whatsapp"
             "youtube", "yt", "com.google.android.youtube" -> "com.google.android.youtube"
             "chrome", "com.android.chrome" -> "com.android.chrome"
-            "instagram", "com.instagram.android" -> "com.instagram.android"
+            "instagram", "insta", "com.instagram.android" -> "com.instagram.android"
             else -> null
         }
         if (pkg != null) {

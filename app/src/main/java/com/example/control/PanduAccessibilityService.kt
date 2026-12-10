@@ -82,15 +82,17 @@ class PanduAccessibilityService : AccessibilityService() {
                 stopFeed()
                 val generation = AgentHudBus.currentAbortGeneration()
                 feedPackage = pkg
-                feedJob = serviceScope.launch {
+                // Assign the job before its first swipe so Stop can always cancel it.
+                feedJob = serviceScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
                     try {
                         while (true) {
-                            delay(10_000L)
                             if (!feedAllowed(pkg) || generation != AgentHudBus.currentAbortGeneration()) return@launch
                             if (!feedSwipe(pkg) { generation == AgentHudBus.currentAbortGeneration() }.startsWith("Feed swipe completed")) return@launch
+                            delay(10_000L)
                         }
                     } finally { if (feedJob === coroutineContext[kotlinx.coroutines.Job]) { feedPackage = null; feedJob = null } }
                 }
+                feedJob?.start()
                 "Auto scroll started; continues until stopped or the active app changes."
             }
             else -> "Invalid feed action."

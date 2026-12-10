@@ -5,6 +5,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class V105SmartActionTest {
+    @Test fun universalCommandLateHandoffAndTeluguVariants() {
+        val p = com.example.ai.DirectDeviceCommand
+        val protocol = com.example.ai.LiveSearchProtocol
+        for (cmd in listOf("కిందికి స్క్రోల్ చెయ్", "స్క్రోల్ పైకి చెయ్", "ఆటో స్క్రోలింగ్ స్టార్ట్ చెయ్",
+            "స్క్రోలింగ్ ఆపేయ్", "ఇన్స్టాగ్రామ్ ఓపెన్ చెయ్", "యూట్యూబ్ ఓపెన్ చెయ్", "ఫ్లాష్ లైట్ ఆన్ చెయ్")) {
+            assertTrue(cmd, p.priorityLiveHandoff(cmd))
+            assertTrue(cmd, protocol.canHandoffConfirmedInput(cmd, true, false, false, false, false, false,
+                audioStarted = true, allowLateDeviceRoute = true))
+            assertFalse(cmd, protocol.canHandoffConfirmedInput(cmd, true, false, false, false, false, true,
+                audioStarted = true, allowLateDeviceRoute = true))
+        }
+        assertEquals(p.parse("scroll down"), p.parse("కిందికి స్క్రోల్ చెయ్"))
+        assertEquals(p.parse("stop auto scroll"), p.parse("స్క్రోలింగ్ ఆపేయ్"))
+        assertFalse(p.priorityLiveHandoff("don't scroll down"))
+        assertFalse(p.priorityLiveHandoff("send SMS to Ravi"))
+    }
+
     @Test fun instantLocalCommandsRemainExactAndRespectSecureLock() {
         val p = com.example.ai.DirectDeviceCommand
         for (cmd in listOf("turn on flashlight", "ఫ్లాష్ లైట్ ఆన్ చేయి", "టార్చ్ వేయి", "open YouTube", "యూట్యూబ్ ఓపెన్ చేయి", "వాట్సాప్ ఓపెన్ చేయి", "close current app", "stop auto scrolling")) {

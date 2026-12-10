@@ -138,9 +138,7 @@ internal object LiveSearchProtocol {
         allowLateDeviceRoute: Boolean = false, allowLateEngineeringRoute: Boolean = false
     ): Boolean = command.isNotBlank() && confirmed && !interrupted && !greetingPending &&
         !turnComplete && !toolPending && !toolAttempted && (!audioStarted || (allowLateDeviceRoute &&
-            DirectDeviceCommand.parsePlan(command)?.let { plan ->
-                plan.isNotEmpty() && plan.all { it.tool in setOf("toggle_flashlight", "open_app") }
-            } == true) || (allowLateEngineeringRoute &&
+            DirectDeviceCommand.priorityLiveHandoff(command)) || (allowLateEngineeringRoute &&
             (JarvisCapabilityManifest.isEngineeringCapabilityQuestion(command) ||
                 CodingRequestPolicy.selfCodingAction(command) != null ||
                 SelfUpgradeManager.isSourceReviewRequest(command))))
@@ -1288,9 +1286,7 @@ class GeminiLiveDuplexEngine(
     // Called under the same session lock as tool dispatch. The existing repository
     // routes retain all local action, foreground, consent and biometric checks.
     private fun handoffConfirmedInput(command: String, confirmed: Boolean, interrupted: Boolean): Boolean {
-        val priorityDevice = DirectDeviceCommand.parsePlan(command)?.let { plan ->
-            plan.isNotEmpty() && plan.all { it.tool in setOf("toggle_flashlight", "open_app") }
-        } == true
+        val priorityDevice = DirectDeviceCommand.priorityLiveHandoff(command)
         if (!priorityDevice && deviceAllowed() && turnDeviceClaimed && searchPending &&
             LiveSearchProtocol.safeDevicePlan(command, command)) return false
         if (!LiveSearchProtocol.canHandoffConfirmedInput(command, confirmed, interrupted,

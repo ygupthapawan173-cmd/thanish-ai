@@ -225,6 +225,12 @@ internal object DirectDeviceCommand {
         parsePlan(raw)?.singleOrNull()?.tool in setOf("toggle_flashlight", "open_app", "open_app_instance",
             "set_media_volume", "adjust_media_volume", "navigate_device", "scroll_screen", "social_feed_control")
 
+    /** Confirmed ordinary priority actions may preempt premature native speech, never replay a tool. */
+    internal fun priorityLiveHandoff(raw: String): Boolean = parsePlan(raw)?.let { plan ->
+        plan.isNotEmpty() && (plan.all { it.tool in setOf("toggle_flashlight", "open_app") } ||
+            (plan.size == 1 && priorityLocalCommand(raw)))
+    } == true
+
     /** No app launch, screen access, private data, communications or model-proposed tool calls. */
     internal fun lockedHardwareAction(raw: String): Action? {
         val action = parsePlan(raw)?.singleOrNull() ?: return null
@@ -369,9 +375,9 @@ internal object DirectDeviceCommand {
 
         val direction = when(q) {
             "scroll paiki", "scroll up chey", "scroll up cheyyi", "స్క్రోల్ పైకి చేయి", "పైకి స్క్రోల్ చేయి",
-            "పైకి స్క్రోల్ చెయ్" -> "up"
+            "పైకి స్క్రోల్ చెయ్", "స్క్రోల్ పైకి చెయ్", "scroll up cheyi" -> "up"
             "scroll kindaki", "scroll down chey", "scroll down cheyyi", "స్క్రోల్ కిందకి చేయి", "కిందకి స్క్రోల్ చేయి",
-            "కిందికి స్క్రోల్ చేయి" -> "down"
+            "కిందికి స్క్రోల్ చేయి", "కిందికి స్క్రోల్ చెయ్", "కిందకి స్క్రోల్ చెయ్", "స్క్రోల్ కిందకి చెయ్", "స్క్రోల్ కిందికి చెయ్", "scroll down cheyi" -> "down"
             "ఎడమకు స్క్రోల్ చేయి", "scroll edamaki" -> "left"
             "కుడికి స్క్రోల్ చేయి", "scroll kudiki" -> "right"
             else -> null
@@ -689,8 +695,8 @@ internal object DirectDeviceCommand {
         if (!SmartActionPolicy.permits(core)) return null
         // Stop must be checked before start. Only exact user utterances are accepted.
         when (core) {
-            "stop auto scroll", "stop auto scrolling", "stop scroll", "stop scrolling", "ఆటో స్క్రోల్ ఆపు", "స్క్రోల్ ఆపు", "ఆటో స్క్రోలింగ్ ఆపు" -> return Action("social_feed_control", "stop")
-            "auto scroll", "auto scrolling", "start auto scroll", "start auto scrolling", "ఆటో స్క్రోల్ చేయి", "ఆటో స్క్రోల్ చెయ్", "ఆటో స్క్రోలింగ్ స్టార్ట్ చేయి" -> return Action("social_feed_control", "start")
+            "stop auto scroll", "stop auto scrolling", "stop scroll", "stop scrolling", "stop auto scroll now", "ఆటో స్క్రోల్ ఆపు", "స్క్రోల్ ఆపు", "ఆటో స్క్రోలింగ్ ఆపు", "స్క్రోలింగ్ ఆపేయ్", "స్క్రోలింగ్ ఆపు", "స్క్రోల్ ఆపేయ్", "ఆటో స్క్రోలింగ్ ఆపేయ్", "scroll aapu", "auto scroll aapu" -> return Action("social_feed_control", "stop")
+            "auto scroll", "auto scrolling", "start auto scroll", "start auto scrolling", "auto scroll chey", "auto scrolling start chey", "ఆటో స్క్రోల్ చేయి", "ఆటో స్క్రోల్ చెయ్", "ఆటో స్క్రోలింగ్ స్టార్ట్ చేయి", "ఆటో స్క్రోలింగ్ స్టార్ట్ చెయ్", "ఆటో స్క్రోలింగ్ చేయి", "ఆటో స్క్రోలింగ్ చెయ్", "ఆటో స్క్రోల్ స్టార్ట్ చెయ్" -> return Action("social_feed_control", "start")
             "next reel", "next short", "నెక్స్ట్ రీల్", "నెక్స్ట్ షార్ట్" -> return Action("social_feed_control", "next")
             "like this reel", "like this short", "ఈ రీల్ లైక్ చేయి", "ఈ షార్ట్ లైక్ చేయి" -> return Action("social_feed_control", "like")
             "close current app", "close this app", "exit current app", "ఈ యాప్ క్లోజ్ చేయి", "యాప్ క్లోజ్ చెయ్", "యాప్ క్లోజ్ చేయి" -> return Action("navigate_device", "home")
