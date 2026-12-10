@@ -195,24 +195,12 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                         boundsTransform = { _, _ -> tween(190) }
                     )
                     if (layout == 0) {
-                        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = "${persona.displayName} V1000 • NEURAL MATRIX",
-                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 5.dp, bottom = 2.dp),
-                    color = OmegaColors.MutedSlate, fontSize = 10.sp, letterSpacing = 1.2.sp
-                )
-                Text(
-                    text = "${persona.displayName} • ${uiState.settings.assistantSelection.name} MODE",
-                    modifier = Modifier.align(Alignment.CenterHorizontally)
-                        .then(identity)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(personaAccent.copy(alpha = 0.10f))
-                        .border(1.dp, personaAccent.copy(alpha = 0.40f), RoundedCornerShape(16.dp))
-                        .padding(horizontal = 12.dp, vertical = 3.dp),
-                    color = personaAccent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
-                        }
+                        Text(
+                            text = persona.displayName + " • " + uiState.settings.assistantSelection.name,
+                            modifier = Modifier.fillMaxWidth().then(identity).padding(vertical = 10.dp),
+                            color = personaAccent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
                     } else if (layout == 1) {
             // Compact Top Identity Header
             Row(
@@ -322,27 +310,6 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                     }
                 }
             }
-            // IDs 215, 261-266: Contextual Action Toolbar & Palette Shortcut on Dashboard / Control
-            if (uiState.currentTab == JarvisTab.DASHBOARD || uiState.currentTab == JarvisTab.CONTROL) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    TextButton(onClick = { viewModel.navigateTo(JarvisTab.CONTROL) }, modifier = Modifier.weight(1f)) {
-                        Text("Controls", color = personaAccent, fontSize = 11.sp)
-                    }
-                    TextButton(onClick = { viewModel.captureScreenVisionAndAsk() }, modifier = Modifier.weight(1f)) {
-                        Text("Vision", color = personaAccent, fontSize = 11.sp)
-                    }
-                    TextButton(onClick = { paletteOpen = true }, modifier = Modifier.weight(1f)) {
-                        Text("Palette", color = personaAccent, fontSize = 11.sp)
-                    }
-                    TextButton(onClick = { viewModel.openSettingsPage(6) }, modifier = Modifier.weight(1f)) {
-                        Text("Evolution", color = personaAccent, fontSize = 11.sp)
-                    }
-                }
-            }
-
             // Original five-position ELITE dock. Centre is an action, not a dummy screen.
             val selectedIndex = SettingsSearchPolicy.dockIndex(uiState.currentTab, uiState.settingsCategoryPage)
             val micActive = uiState.isListening || uiState.isSpeaking || uiState.isThinking ||

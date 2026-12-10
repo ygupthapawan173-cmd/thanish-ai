@@ -99,7 +99,10 @@ private val SETTINGS_SECTIONS = listOf(
     SettingsSectionMeta(10, "Appearance", "Original liquid palette · rendering quality", "appearance rendering orb colors animation theme"),
     SettingsSectionMeta(11, "Engine Diagnostics", "Live System & Voice Diagnostics", "diagnostic xray error crash logs engine readiness http"),
     SettingsSectionMeta(12, "Export Configuration", "Export non-secret preferences", "backup export share config"),
-    SettingsSectionMeta(13, "Market Headlines", "Opt-in daily public news alerts", "gold silver petrol diesel usd dollar market alerts")
+    SettingsSectionMeta(13, "Market Headlines", "Opt-in daily public news alerts", "gold silver petrol diesel usd dollar market alerts"),
+    SettingsSectionMeta(14, "Advanced Settings", "Diagnostics, reports and optional tools", "advanced telemetry registry reports"),
+    SettingsSectionMeta(15, "Advanced Tools", "Optional IR, USB and website tools", "infrared usb watch remote"),
+    SettingsSectionMeta(16, "Engine Details", "Advanced runtime metrics and execution", "performance graph gpu registry")
 )
 
 @Composable
@@ -223,14 +226,13 @@ fun SettingsTabScreen(
                     )
                 }
             }
-            item { DailyTeluguReportSettings() }
             item { CompactSettingsRow("API Connections", Icons.Rounded.Memory) { viewModel.openSettingsPage(0) } }
             item { CompactSettingsRow("Device Control", Icons.Rounded.Tune) { viewModel.navigateTo(JarvisTab.CONTROL) } }
             item { CompactSettingsRow("Accessibility & Permissions", Icons.Rounded.Notifications) { viewModel.openSettingsPage(4) } }
             item { CompactSettingsRow("Voice & Language", Icons.Rounded.GraphicEq) { viewModel.openSettingsPage(1) } }
             item { CompactSettingsRow("App Updates", Icons.Rounded.Settings) { viewModel.openSettingsPage(SettingsSearchPolicy.UPDATE_PAGE) } }
             item { CompactSettingsRow("Privacy & Security", Icons.Rounded.Tune) { viewModel.openSettingsPage(5) } }
-            item { CompactSettingsRow("Market Headlines", Icons.Rounded.Notifications) { viewModel.openSettingsPage(13) } }
+            item { CompactSettingsRow("Advanced Settings", Icons.Rounded.Tune) { viewModel.openSettingsPage(14) } }
             item { CompactSettingsRow("About", Icons.Rounded.Home) { viewModel.openSettingsPage(7) } }
             return@LazyColumn
         }
@@ -257,6 +259,18 @@ fun SettingsTabScreen(
             11 -> item { LiveDiagnosticXRay(uiState, viewModel) }
             12 -> item { ExportConfigSection(uiState, viewModel) }
             13 -> item { MarketHeadlineSection(uiState.settings.webSearchGrounding) }
+            14 -> {
+                item { CompactSettingsRow("Engine diagnostics", Icons.Rounded.Memory) { viewModel.openSettingsPage(11) } }
+                item { CompactSettingsRow("Engine details & execution", Icons.Rounded.Tune) { viewModel.openSettingsPage(16) } }
+                item { CompactSettingsRow("Advanced tools", Icons.Rounded.Tune) { viewModel.openSettingsPage(15) } }
+                item { CompactSettingsRow("AI models", Icons.Rounded.Memory) { viewModel.openSettingsPage(2) } }
+                item { CompactSettingsRow("Appearance", Icons.Rounded.Settings) { viewModel.openSettingsPage(10) } }
+                item { CompactSettingsRow("Configuration & documents", Icons.Rounded.Settings) { viewModel.openSettingsPage(12) } }
+                item { CompactSettingsRow("Market headlines", Icons.Rounded.Notifications) { viewModel.openSettingsPage(13) } }
+                item { DailyTeluguReportSettings() }
+            }
+            15 -> item { AdvancedHardwareTools() }
+            16 -> item { AdvancedEngineTools(uiState, viewModel) }
             10 -> item {
                 Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Orb rendering", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
@@ -602,12 +616,6 @@ internal fun VoicePreferencesSection(uiState: PanduUiState, viewModel: PanduView
             }.getOrDefault("Keyboard picker unavailable.")
         }, modifier = Modifier.fillMaxWidth()) { Text("CHOOSE SYSTEM KEYBOARD") }
         if (inputNotice.isNotBlank()) Text(inputNotice, color = OmegaColors.MutedSlate, fontSize = 11.sp)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            com.example.cognitive.AssistantSelection.entries.forEach { mode ->
-                FilterChip(selected = s.assistantSelection == mode, onClick = { viewModel.updateSettings { it.selectAssistant(mode) } },
-                    modifier = Modifier.weight(1f), label = { Text(mode.name, fontSize = 11.sp, maxLines = 1) })
-            }
-        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             listOf("auto" to "TE+EN", "te-IN" to "Telugu", "en-IN" to "English").forEach { (tag, label) ->
                 FilterChip(selected = s.languageTag == tag, onClick = { viewModel.updateSettings { it.copy(languageTag = tag) } },

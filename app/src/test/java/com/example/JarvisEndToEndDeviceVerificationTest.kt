@@ -9,6 +9,13 @@ import java.io.File
 
 /** JVM routing and source-contract regressions; hardware behavior requires instrumentation. */
 class JarvisEndToEndDeviceVerificationTest {
+    @Test fun advancedSettingsRoutesRemainDiscoverable() {
+        val policy = com.example.ui.SettingsSearchPolicy
+        assertTrue(policy.findDestinations("advanced settings").any { it.page == 14 })
+        assertTrue(policy.findDestinations("website watch").any { it.page == 15 })
+        assertTrue(policy.findDestinations("gpu performance").any { it.page == 16 })
+    }
+
     @Test fun neuralSpectrumExpiryUsesCaptureTimeNotUiArrivalTime() {
         assertEquals(250L, com.example.ui.components.neuralSpectrumRemainingMs(1000L, 1000L))
         assertEquals(50L, com.example.ui.components.neuralSpectrumRemainingMs(1000L, 1200L))

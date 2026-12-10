@@ -126,136 +126,52 @@ fun HomeTabScreen(
     }
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val replyVisible = active || uiState.lastAiReply.isNotBlank() || uiState.streamingReply.isNotBlank()
-    val acousticFrame by com.example.voice.AudioSpectrumBus.frame.collectAsState()
     val neuralActive = uiState.isThinking || uiState.aiActivityState == com.example.ai.AiActivityState.SEARCHING
-    val telemetryColor = if (neuralActive) Color(0xFFB69CFF) else if (uiState.isSpeaking) Color(0xFF23E6B2) else OmegaColors.NeonCyan
-    val matrixCore by MasterIntelligenceCore.snapshot.collectAsState()
     val friday = uiState.settings.activePersona.displayName.equals("FRIDAY", ignoreCase = true)
-    val searchActive = uiState.aiActivityState == com.example.ai.AiActivityState.SEARCHING
-    val voiceActive = uiState.isListening || uiState.isSpeaking
-    val voiceStatus = when { uiState.isSpeaking -> "SPEAKING"; uiState.isListening -> "LISTENING"; else -> "STANDBY" }
-    val coreStatus = if (searchActive) "SEARCHING" else if (neuralActive) "PROCESSING" else "IDLE"
     val matrixAccent = if (friday) Color(0xFFCA9BFF) else Color(0xFF68DDF6)
-    val connectionStatus = when {
-        uiState.liveDuplexState.isConnected -> "CONNECTED"
-        uiState.liveDuplexState.isConnecting -> "CONNECTING"
-        !uiState.liveDuplexState.error.isNullOrBlank() -> "LIVE ERROR"
-        !uiState.internetValidated -> "NETWORK UNVALIDATED"
-        else -> "LIVE STANDBY"
-    }
-    val wakeMetrics by com.example.omega.OfflineWakeSession.metrics.collectAsState()
-    val wakeActive = wakeMetrics.captureActive && !wakeMetrics.androidSilenced
-    var rendererStatus by remember { mutableStateOf("RENDERER STARTING") }
+    val telemetryColor = if (uiState.isSpeaking) Color(0xFF23E6B2) else matrixAccent
+    val voiceActive = uiState.isListening || uiState.isSpeaking
     val visible by com.example.control.AgentHudBus.isAppInForeground.collectAsState()
     val interactive = com.example.ui.components.LocalScreenInteractive.current
-    val flowFrameMs = com.example.ui.components.LocalRenderFrameMs.current.coerceAtLeast(if (voiceActive || neuralActive) 33L else 100L)
-    var matrixFlow by remember { mutableFloatStateOf(0f) }
-    val visionStatus = when {
-        uiState.visionBitmap != null -> "IMAGE ATTACHED"
-        uiState.cameraPermGranted -> "CAMERA ALLOWED"
-        else -> "CAMERA NOT GRANTED"
+    val wakeMetrics by com.example.omega.OfflineWakeSession.metrics.collectAsState()
+    val wakeStatus = when {
+        wakeMetrics.androidSilenced -> "Wake mic silenced"
+        wakeMetrics.captureActive -> "Wake listening"
+        else -> "Wake standby"
     }
-    val automationStatus = if (uiState.accessibilityConnected) "ACCESS CONNECTED" else "ACCESS OFF"
-    val offlineStatus = when { wakeMetrics.androidSilenced -> "ANDROID SILENCED"; wakeActive -> "RECORDER ACTIVE"; else -> "RECORDER INACTIVE" }
-    val systemDetail = "Battery ${uiState.batteryPercent.coerceIn(0, 100)}% • $rendererStatus"
-    // Vision and automation telemetry distinguish recent completion from current task execution.
-    val recentAutomation = rememberRecentNeuralEvent(matrixCore.engines[EngineId.AUTOMATION])
-    val recentVision = rememberRecentNeuralEvent(matrixCore.engines[EngineId.VISION])
-    val linkStates = listOf(neuralActive, recentVision, recentAutomation, voiceActive, wakeActive, matrixCore.resources.thermalSevere, searchActive)
-    val animateLinks = linkStates.any { it } && !reduced && visible && interactive
-    androidx.compose.runtime.LaunchedEffect(animateLinks, flowFrameMs) {
-        if (!animateLinks) {
-            matrixFlow = 0f
-            return@LaunchedEffect
-        }
-        while (true) {
-            kotlinx.coroutines.delay(flowFrameMs)
-            matrixFlow = (matrixFlow + flowFrameMs / 1800f) % 1f
-        }
+    val connectionStatus = when {
+        uiState.liveDuplexState.isConnected -> "Live connected"
+        uiState.liveDuplexState.isConnecting -> "Live connecting"
+        !uiState.liveDuplexState.error.isNullOrBlank() -> "Live error"
+        else -> "Live standby"
     }
     androidx.compose.foundation.layout.BoxWithConstraints(
         modifier = Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 14.dp),
         contentAlignment = Alignment.TopCenter
     ) {
-        val wideMatrix = maxWidth >= 600.dp
-        val anchors = remember(wideMatrix) { androidx.compose.runtime.mutableStateMapOf<Int, androidx.compose.ui.geometry.Rect>() }
-        var matrixOrigin by remember(wideMatrix) { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
-        fun anchor(index: Int): Modifier = Modifier.onGloballyPositioned { coords ->
-            val p = coords.positionInRoot()
-            val rect = androidx.compose.ui.geometry.Rect(p.x, p.y, p.x + coords.size.width, p.y + coords.size.height)
-            if (anchors[index] != rect) anchors[index] = rect
-        }
-        val orbSize = if (wideMatrix) minOf((maxWidth - 16.dp) * 0.46f, maxHeight * 0.58f, 260.dp).coerceAtLeast(96.dp) else neuralPortraitOrbSize(maxWidth.value, maxHeight.value, replyVisible).dp
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(if (uiState.internetValidated) "NETWORK ONLINE" else "NETWORK UNVALIDATED", color = if (uiState.internetValidated) Color(0xFF44E4B9) else OmegaColors.MutedSlate, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                Text(connectionStatus, color = matrixAccent, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val orbSize = minOf(maxWidth * 0.82f, maxHeight - (if (replyVisible) 190.dp else 125.dp), 300.dp).coerceAtLeast(96.dp)
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(if (uiState.internetValidated) "ONLINE" else "OFFLINE", color = if (uiState.internetValidated) Color(0xFF44E4B9) else OmegaColors.MutedSlate, fontSize = 11.sp)
+                Text(connectionStatus, color = matrixAccent, fontSize = 11.sp)
             }
-            Row(Modifier.clip(RoundedCornerShape(10.dp)).clickable { viewModel.captureScreenVisionAndAsk() }.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Visibility, contentDescription = null, tint = matrixAccent, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Analyze Screen", color = matrixAccent, fontSize = 11.sp)
-            }
-        }
-        val coreContent: @Composable () -> Unit = {
+            Spacer(Modifier.height(8.dp))
             SapphireMicOrb(
                 rawAmplitude = uiState.audioAmplitude,
                 listeningState = uiState.aiActivityState,
-                modifier = anchor(7),
                 orbSize = orbSize,
                 pureOrb = false,
                 neuralMatrix = true,
                 fridayIdentity = friday,
-                onRendererStatus = { rendererStatus = it },
                 onOrbClick = {
                     haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                     viewModel.toggleVoiceListening()
                 }
             )
-        }
-        Box(Modifier.fillMaxWidth().onGloballyPositioned { matrixOrigin = it.positionInRoot() }) {
-            NeuralMatrixLinks(Modifier.matchParentSize(), matrixAccent, linkStates, !reduced && visible && interactive, matrixFlow, anchors, matrixOrigin)
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (wideMatrix) {
-                    Box(Modifier.fillMaxWidth().padding(vertical = 3.dp), contentAlignment = Alignment.Center) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                NeuralMatrixZone("A / COGNITION", coreStatus, uiState.lastModelUsed.ifBlank { "AI reasoning" }, neuralActive, matrixAccent, anchor(0)) { viewModel.navigateTo(JarvisTab.AI_BRAIN) }
-                                NeuralMatrixZone("B / VISION", visionStatus, if (recentVision) "Recent engine event" else "Image and screen analysis", recentVision, matrixAccent, anchor(1)) { onOpenCamera() }
-                                NeuralMatrixZone("C / AUTOMATION", automationStatus, "${uiState.routines.size} saved routines", recentAutomation, matrixAccent, anchor(2)) { viewModel.navigateTo(JarvisTab.CONTROL) }
-                            }
-                            Box(Modifier.weight(2f), contentAlignment = Alignment.Center) { coreContent() }
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                NeuralMatrixZone("D / VOICE", voiceStatus, connectionStatus, voiceActive, matrixAccent, anchor(3)) { viewModel.navigateTo(JarvisTab.VOICE) }
-                                NeuralMatrixZone("E / OFFLINE CORE", offlineStatus, uiState.bgServiceStatus.ifBlank { "No service status" }, wakeActive, matrixAccent, anchor(4)) { viewModel.openSettingsPage(8) }
-                                NeuralMatrixZone("G / RESEARCH", if (searchActive) "SEARCHING" else "IDLE", if (uiState.internetValidated) "${uiState.lastSources.size} last sources" else "Network unvalidated", searchActive, matrixAccent, anchor(6)) { viewModel.navigateTo(JarvisTab.AI_BRAIN) }
-                            }
-                        }
-                    }
-                    NeuralMatrixZone("F / SYSTEM", matrixCore.budget.label, systemDetail, matrixCore.resources.thermalSevere, matrixAccent, anchor(5)) { viewModel.openSettingsPage(11) }
-                } else {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        NeuralMatrixZone("A / COGNITION", coreStatus, uiState.lastModelUsed.ifBlank { "AI reasoning" }, neuralActive, matrixAccent, Modifier.weight(1f).then(anchor(0))) { viewModel.navigateTo(JarvisTab.AI_BRAIN) }
-                        NeuralMatrixZone("B / VISION", visionStatus, if (recentVision) "Recent engine event" else "Image and screen analysis", recentVision, matrixAccent, Modifier.weight(1f).then(anchor(1))) { onOpenCamera() }
-                    }
-                    Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
-                        coreContent()
-                    }
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            NeuralMatrixZone("C / AUTOMATION", automationStatus, "${uiState.routines.size} saved routines", recentAutomation, matrixAccent, Modifier.weight(1f).then(anchor(2))) { viewModel.navigateTo(JarvisTab.CONTROL) }
-                            NeuralMatrixZone("D / VOICE", voiceStatus, connectionStatus, voiceActive, matrixAccent, Modifier.weight(1f).then(anchor(3))) { viewModel.navigateTo(JarvisTab.VOICE) }
-                        }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            NeuralMatrixZone("E / OFFLINE CORE", offlineStatus, uiState.bgServiceStatus.ifBlank { "No service status" }, wakeActive, matrixAccent, Modifier.weight(1f).then(anchor(4))) { viewModel.openSettingsPage(8) }
-                            NeuralMatrixZone("G / RESEARCH", if (searchActive) "SEARCHING" else "IDLE", if (uiState.internetValidated) "${uiState.lastSources.size} last sources" else "Network unvalidated", searchActive, matrixAccent, Modifier.weight(1f).then(anchor(6))) { viewModel.navigateTo(JarvisTab.AI_BRAIN) }
-                        }
-                        NeuralMatrixZone("F / SYSTEM", matrixCore.budget.label, systemDetail, matrixCore.resources.thermalSevere, matrixAccent, anchor(5)) { viewModel.openSettingsPage(11) }
-                    }
-                }
-            }
-        }
+            Text(wakeStatus, color = OmegaColors.MutedSlate, fontSize = 11.sp,
+                modifier = Modifier.clickable { viewModel.openSettingsPage(8) }.padding(4.dp))
         com.example.ui.components.ParticleRibbonWaveform(
             isActive = voiceActive && visible && interactive,
             audioAmplitude = uiState.audioAmplitude,
@@ -264,19 +180,13 @@ fun HomeTabScreen(
             height = 20.dp,
             modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
         )
-        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("WhatsApp", "Instagram", "YouTube").forEach { app ->
-                Box(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(matrixAccent.copy(alpha = 0.09f)).clickable { viewModel.askAssistant("open $app") }.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
-                    Text(app, color = matrixAccent, fontSize = 11.sp)
-                }
-            }
-        }
-        Text(if (active) uiState.liveDuplexState.statusText.takeIf { uiState.liveDuplexState.isConnected || uiState.liveDuplexState.isConnecting } ?: detail else "HEY ${uiState.settings.activePersona.displayName.uppercase()}", color = matrixAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
-        if (neuralActive) Text("COGNITIVE CORE ACTIVE", color = telemetryColor, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
-        if (uiState.isListening && !acousticFrame.playback && acousticFrame.vocalPitchHz > 0 &&
-            android.os.SystemClock.elapsedRealtime() - acousticFrame.pitchAtMs in 0L..500L) {
-            Text("VOICE PITCH ~${acousticFrame.vocalPitchHz} Hz • VARIATION ${acousticFrame.pitchVariationPercent}%",
-                color = OmegaColors.MutedSlate, fontSize = 10.sp)
+        Text(if (active) detail else "HEY ${uiState.settings.activePersona.displayName.uppercase()}", color = matrixAccent,
+            fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            NeuralMatrixZone("AI BRAIN", if (neuralActive) "Thinking" else "Chat", "", neuralActive, matrixAccent, Modifier.weight(1f)) { viewModel.navigateTo(JarvisTab.AI_BRAIN) }
+            NeuralMatrixZone("VISION", "Camera", "", uiState.visionBitmap != null, matrixAccent, Modifier.weight(1f)) { onOpenCamera() }
+            NeuralMatrixZone("CONTROLS", "Device", "", false, matrixAccent, Modifier.weight(1f)) { viewModel.navigateTo(JarvisTab.CONTROL) }
         }
         androidx.compose.animation.AnimatedVisibility(
             visible = replyVisible,
@@ -398,7 +308,7 @@ private fun NeuralMatrixZone(
                 androidx.compose.ui.geometry.Offset(size.width, size.height / 2f), strokeWidth = size.height)
         }
         Text(value, color = OmegaColors.IceWhite, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(detail, color = OmegaColors.MutedSlate, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (detail.isNotBlank()) Text(detail, color = OmegaColors.MutedSlate, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -564,8 +474,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.conversationItems(
 fun DashboardTabScreen(uiState: PanduUiState, viewModel: PanduViewModel, onOpenCamera: () -> Unit) {
     val core by MasterIntelligenceCore.snapshot.collectAsState()
     val scores = com.example.ai.OmegaSupremeOrchestrator.scoreboard(core)
-    var compact by rememberSaveable { mutableStateOf(false) }
-    var showRegistry by rememberSaveable { mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(Unit) { viewModel.refreshSystemMetrics() }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -590,30 +498,9 @@ fun DashboardTabScreen(uiState: PanduUiState, viewModel: PanduViewModel, onOpenC
                 }
             }
         }
-        item {
-            Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("DASHBOARD LAYOUT", color = OmegaColors.NeonCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = compact, onClick = { compact = true }, label = { Text("Compact") })
-                    FilterChip(selected = !compact, onClick = { compact = false }, label = { Text("Detailed") })
-                }
-                OutlinedButton(onClick = { showRegistry = !showRegistry }, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (showRegistry) "Hide capability registry" else "Show capability registry")
-                }
-                if (showRegistry) CapabilityRegistryPanel()
-            }
-        }
-        item { DeviceQuickControls(uiState, viewModel, onOpenCamera) }
         item { DeviceHealthCard(uiState, viewModel::refreshSystemMetrics, viewModel::openUsageAccessSettings) }
-        if (!compact) {
-            item { CommandCenterBentoCard(core, uiState, viewModel) }
-            item { PerformanceAnalyticsCard(core, uiState.telemetry) }
-            item { RenderPolicyPanel() }
-        }
-        item { CoreDirectoryRow("App Updates", "Signed release check") { viewModel.openSettingsPage(6) } }
-        item { CoreDirectoryRow("Coding provider status", "Local credential checks • runner status separate") { viewModel.openSettingsPage(0) } }
-        item { CoreDirectoryRow("Engine diagnostics", "Measured health & logs") { viewModel.openSettingsPage(11) } }
-        item { CoreDirectoryRow("Model status", "Free models & quota") { viewModel.openSettingsPage(2) } }
+        item { CoreDirectoryRow("Device controls", "Flashlight, volume and camera") { viewModel.navigateTo(JarvisTab.CONTROL) } }
+        item { CoreDirectoryRow("Advanced settings", "Engine details, tools and diagnostics") { viewModel.openSettingsPage(14) } }
         item { Spacer(Modifier.height(12.dp)) }
     }
 }
@@ -643,8 +530,7 @@ private fun CommandCenterBentoCard(
         }
     }
     var expandedCard by rememberSaveable { mutableStateOf(true) }
-    var showCommandWheel by rememberSaveable { mutableStateOf(false) }
-    var tileOrder by rememberSaveable { mutableStateOf(listOf("ACCESS", "TELEMETRY", "EXECUTION")) }
+    val tileOrder = listOf("ACCESS", "TELEMETRY", "EXECUTION")
     val routes = remember { com.example.ai.JarvisCapabilityManifest.deviceRoutes() }
     val accessibilityConnected by com.example.control.PanduAccessibilityService.isConnected.collectAsState()
     val layers = listOf(
@@ -683,19 +569,6 @@ private fun CommandCenterBentoCard(
             fontSize = 11.sp
         )
         if (expandedCard) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedButton(
-                    onClick = { tileOrder = tileOrder.drop(1) + tileOrder.first() },
-                    modifier = Modifier.weight(1f)
-                ) { Text("Reorder Bento Tiles", fontSize = 11.sp) }
-                OutlinedButton(onClick = { showCommandWheel = !showCommandWheel },
-                    modifier = Modifier.weight(1f)) { Text(if (showCommandWheel) "Hide wheel" else "Command wheel", fontSize = 11.sp) }
-            }
-            androidx.compose.animation.AnimatedVisibility(visible = showCommandWheel) {
-                WorkspaceCommandWheel(selected = tileOrder.firstOrNull().orEmpty()) { tile ->
-                    if (tile in tileOrder) tileOrder = listOf(tile) + tileOrder.filterNot { it == tile }
-                }
-            }
             if (commandState.totalSteps > 0) {
                 val total = commandState.totalSteps.coerceAtLeast(1)
                 val completed = commandState.completedSteps.coerceIn(0, total)
@@ -713,38 +586,10 @@ private fun CommandCenterBentoCard(
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     tileOrder.forEach { tile ->
                         key(tile) {
-                            var widthFraction by rememberSaveable { mutableFloatStateOf(1f) }
-                            Column(Modifier.fillMaxWidth(paneFraction * widthFraction)
+                            Column(Modifier.fillMaxWidth(paneFraction)
                                 .omegaGlassCard(12.dp).padding(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(tile, color = OmegaColors.NeonCyan, fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                    Text("↕ Move", color = OmegaColors.MutedSlate, fontSize = 11.sp,
-                                        modifier = Modifier.padding(8.dp).pointerInput(tile, tileOrder) {
-                                            var distance = 0f
-                                            detectDragGesturesAfterLongPress(
-                                                onDragStart = { distance = 0f },
-                                                onDragEnd = {
-                                                    val from = tileOrder.indexOf(tile)
-                                                    val to = (from + if (distance > 24.dp.toPx()) 1 else if (distance < -24.dp.toPx()) -1 else 0)
-                                                        .coerceIn(0, tileOrder.lastIndex)
-                                                    if (from >= 0 && from != to) tileOrder = tileOrder.toMutableList().apply {
-                                                        add(to, removeAt(from))
-                                                    }
-                                                    distance = 0f
-                                                },
-                                                onDragCancel = { distance = 0f }
-                                            ) { change, delta -> change.consume(); distance += delta.y }
-                                        })
-                                    Text("↔ Resize", color = OmegaColors.MutedSlate, fontSize = 11.sp,
-                                        modifier = Modifier.padding(8.dp).pointerInput(tile) {
-                                            detectDragGestures { change, delta ->
-                                                change.consume()
-                                                widthFraction = (widthFraction + delta.x / 300.dp.toPx()).coerceIn(0.65f, 1f)
-                                            }
-                                        })
-                                }
+                                Text(tile, color = OmegaColors.NeonCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 when (tile) {
                     "ACCESS" -> {
                         // Seven-Layer Access Visualizer & Live Permission Indicators (IDs 228, 240, 270)
@@ -874,31 +719,6 @@ private fun SerialWorkflowGraph(total: Int, outcomes: Map<Int, Boolean>) {
 }
 
 /** Radial workspace selector: navigation only, never dispatches a device command. */
-@Composable
-private fun WorkspaceCommandWheel(selected: String, onSelect: (String) -> Unit) {
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(216.dp), contentAlignment = Alignment.Center) {
-            androidx.compose.foundation.Canvas(Modifier.fillMaxSize().padding(20.dp)) {
-                val ringRadius = size.minDimension * 0.38f
-                drawCircle(OmegaColors.NeonCyan.copy(alpha = 0.20f), radius = ringRadius,
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 12.dp.toPx()))
-                drawCircle(OmegaColors.NeonCyan.copy(alpha = 0.35f), radius = ringRadius * 0.62f,
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))
-            }
-            Text("WORKSPACE", color = OmegaColors.MutedSlate, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            OutlinedButton(onClick = { onSelect("ACCESS") }, modifier = Modifier.align(Alignment.TopCenter)) {
-                Text("Access", color = if (selected == "ACCESS") OmegaColors.NeonCyan else OmegaColors.IceWhite, fontSize = 11.sp)
-            }
-            OutlinedButton(onClick = { onSelect("TELEMETRY") }, modifier = Modifier.align(Alignment.BottomStart)) {
-                Text("Telemetry", color = if (selected == "TELEMETRY") OmegaColors.NeonCyan else OmegaColors.IceWhite, fontSize = 10.sp)
-            }
-            OutlinedButton(onClick = { onSelect("EXECUTION") }, modifier = Modifier.align(Alignment.BottomEnd)) {
-                Text("Execution", color = if (selected == "EXECUTION") OmegaColors.NeonCyan else OmegaColors.IceWhite, fontSize = 10.sp)
-            }
-        }
-    }
-}
-
 @Composable
 private fun CapabilityRegistryPanel() {
     val routes = remember { com.example.ai.JarvisCapabilityManifest.deviceRoutes() }
@@ -1071,7 +891,7 @@ fun AiBrainTabScreen(
 @Composable
 fun VoiceTabScreen(uiState: PanduUiState, viewModel: PanduViewModel) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { VoicePreferencesSection(uiState, viewModel) }
+        item { CoreDirectoryRow("Voice & Language", "Speech preferences") { viewModel.openSettingsPage(1) } }
         item { CoreDirectoryRow("JARVIS / FRIDAY & background", "Wake word, consent and screen-lock controls") { viewModel.openSettingsPage(8) } }
         item { Spacer(Modifier.height(10.dp)) }
     }
@@ -1085,10 +905,28 @@ fun ControlTabScreen(uiState: PanduUiState, viewModel: PanduViewModel, onOpenCam
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { DeviceQuickControls(uiState, viewModel, onOpenCamera) }
-        item { OwnedIrControlCard() }
-        item { WebsiteWatchCard() }
-        item { OwnedUsbBridgeCard() }
-        item { IrProfileMatchingCard() }
+        item { CoreDirectoryRow("Advanced tools", "IR, USB and website monitoring") { viewModel.openSettingsPage(15) } }
+    }
+}
+
+@Composable
+internal fun AdvancedEngineTools(uiState: PanduUiState, viewModel: PanduViewModel) {
+    val core by MasterIntelligenceCore.snapshot.collectAsState()
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        CommandCenterBentoCard(core, uiState, viewModel)
+        PerformanceAnalyticsCard(core, uiState.telemetry)
+        RenderPolicyPanel()
+        CapabilityRegistryPanel()
+    }
+}
+
+@Composable
+internal fun AdvancedHardwareTools() {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        OwnedIrControlCard()
+        OwnedUsbBridgeCard()
+        IrProfileMatchingCard()
+        WebsiteWatchCard()
     }
 }
 

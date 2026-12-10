@@ -29,7 +29,10 @@ internal object SettingsSearchPolicy {
         Destination("Wake & Persona", "JARVIS and FRIDAY", "wake friday lock", JarvisTab.SETTINGS, 8),
         Destination("Appearance", "Rendering and animation", "orb quality gpu saver", JarvisTab.SETTINGS, 10),
         Destination("Engine Diagnostics", "Local health evidence", "diagnostic engine crash", JarvisTab.SETTINGS, 11),
-        Destination("Configuration Export", "Non-secret backup", "backup file export", JarvisTab.SETTINGS, 12)
+        Destination("Configuration Export", "Non-secret backup", "backup file export document workspace", JarvisTab.SETTINGS, 12),
+        Destination("Advanced Settings", "Optional tools and reports", "advanced reports market", JarvisTab.SETTINGS, 14),
+        Destination("Advanced Tools", "IR, USB and website monitoring", "infrared usb website watch", JarvisTab.SETTINGS, 15),
+        Destination("Engine Details", "Runtime diagnostics and execution", "registry gpu performance graph", JarvisTab.SETTINGS, 16)
     )
 
     internal fun findDestinations(query: String): List<Destination> =
