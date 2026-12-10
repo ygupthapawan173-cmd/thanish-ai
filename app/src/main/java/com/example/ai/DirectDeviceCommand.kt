@@ -223,7 +223,8 @@ internal object DirectDeviceCommand {
     /** Exact, low-risk commands use the local backend before general AI routing. */
     internal fun priorityLocalCommand(raw: String): Boolean =
         parsePlan(raw)?.singleOrNull()?.tool in setOf("toggle_flashlight", "open_app", "open_app_instance",
-            "set_media_volume", "adjust_media_volume", "navigate_device", "scroll_screen", "social_feed_control")
+            "set_media_volume", "adjust_media_volume", "set_brightness", "adjust_brightness",
+            "navigate_device", "scroll_screen", "social_feed_control")
 
     /** Confirmed ordinary priority actions may preempt premature native speech, never replay a tool. */
     internal fun priorityLiveHandoff(raw: String): Boolean = parsePlan(raw)?.let { plan ->
@@ -397,7 +398,7 @@ internal object DirectDeviceCommand {
         }
 
         val nav = when(q) {
-            "go home","home screen","press home","home ki vellu","home screen ki vellu","home chey","హోమ్‌కి వెళ్ళు","హోమ్ కి వెళ్ళు","హోమ్ కి వెళ్లు","హోమ్ చేయి" -> "home"
+            "go home","home screen","press home","home ki vellu","home screen ki vellu","home chey","హోమ్‌కి వెళ్ళు","హోమ్కి వెళ్ళు","హోమ్కి వెళ్లు","హోమ్ కి వెళ్ళు","హోమ్ కి వెళ్లు","హోమ్ స్క్రీన్ కి వెళ్ళు","హోమ్ స్క్రీన్ కి వెళ్లు","హోమ్ చేయి" -> "home"
             "go back","press back","back","back ki vellu","back chey","back cheyyi","వెనక్కి వెళ్ళు","వెనక్కి వెళ్లు","బ్యాక్ చేయి" -> "back"
             "open recent apps","recent apps","recents","press recents","రీసెంట్ యాప్స్ తెరువు" -> "recents"
             "open notifications","show notifications","నోటిఫికేషన్స్ తెరువు","నోటిఫికేషన్స్ ఓపెన్ చేయి" -> "notifications"
@@ -697,6 +698,9 @@ internal object DirectDeviceCommand {
         when (core) {
             "stop auto scroll", "stop auto scrolling", "stop scroll", "stop scrolling", "stop auto scroll now", "ఆటో స్క్రోల్ ఆపు", "స్క్రోల్ ఆపు", "ఆటో స్క్రోలింగ్ ఆపు", "స్క్రోలింగ్ ఆపేయ్", "స్క్రోలింగ్ ఆపు", "స్క్రోల్ ఆపేయ్", "ఆటో స్క్రోలింగ్ ఆపేయ్", "scroll aapu", "auto scroll aapu" -> return Action("social_feed_control", "stop")
             "auto scroll", "auto scrolling", "start auto scroll", "start auto scrolling", "auto scroll chey", "auto scrolling start chey", "ఆటో స్క్రోల్ చేయి", "ఆటో స్క్రోల్ చెయ్", "ఆటో స్క్రోలింగ్ స్టార్ట్ చేయి", "ఆటో స్క్రోలింగ్ స్టార్ట్ చెయ్", "ఆటో స్క్రోలింగ్ చేయి", "ఆటో స్క్రోలింగ్ చెయ్", "ఆటో స్క్రోల్ స్టార్ట్ చెయ్" -> return Action("social_feed_control", "start")
+            "resume auto scroll", "resume auto scrolling", "continue auto scroll", "auto scroll resume", "ఆటో స్క్రోల్ మళ్ళీ మొదలు పెట్టు", "ఆటో స్క్రోలింగ్ కొనసాగించు" -> return Action("social_feed_control", "resume")
+            "auto scroll faster", "faster auto scroll", "increase auto scroll speed", "ఆటో స్క్రోల్ స్పీడ్ పెంచు" -> return Action("social_feed_control", "faster")
+            "auto scroll slower", "slower auto scroll", "decrease auto scroll speed", "ఆటో స్క్రోల్ స్పీడ్ తగ్గించు" -> return Action("social_feed_control", "slower")
             "next reel", "next short", "నెక్స్ట్ రీల్", "నెక్స్ట్ షార్ట్" -> return Action("social_feed_control", "next")
             "like this reel", "like this short", "ఈ రీల్ లైక్ చేయి", "ఈ షార్ట్ లైక్ చేయి" -> return Action("social_feed_control", "like")
             "close current app", "close this app", "exit current app", "ఈ యాప్ క్లోజ్ చేయి", "యాప్ క్లోజ్ చెయ్", "యాప్ క్లోజ్ చేయి" -> return Action("navigate_device", "home")
@@ -942,7 +946,10 @@ internal object DirectDeviceCommand {
         val app = (Regex("^$openWord (?:the )?($label)$").matchEntire(appCommand)?.groupValues?.get(1)
             ?: Regex("^($label) $openWord$suffix$").matchEntire(appCommand)?.groupValues?.get(1)
             ?: Regex("^($label) (?:pettu|petti|open chesey|open cheseyi|పెట్టు|తెరిచి పెట్టు|ఓపెన్ చేసేయ్|ఓపెన్ చేసేయి|ఓపెన్ చెయ్యి|ఓపెన్ చేయండి|ఓపెన్ చెయ్యండి|ఓపెన్ చెయ్యరా|ఓపెన్ చేయరా)$").matchEntire(appCommand)?.groupValues?.get(1))
+            ?.replace(Regex("^my\\s+"), "")
+            ?.replace(Regex("\\s+(?:ni|ని)$"), "")
             ?.replace(Regex("\\s+(?:app|application|please|for me|now|యాప్|అప్)$"), "")?.trim()
+            ?.takeIf { it.isNotBlank() }
         if (app != null && app !in setOf("door", "window", "gate", "bottle", "box", "bag",
                 "something", "anything", "background", "tab", "website", "site") &&
             !Regex("\\b(and|then|or|not|chesi|after|before|if|to|what|how|delete|send|pay)\\b").containsMatchIn(app) &&

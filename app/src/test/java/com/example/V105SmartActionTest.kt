@@ -368,4 +368,37 @@ class V105SmartActionTest {
         assertFalse(p.isScreenMutation("task_completed"))
     }
 
+
+    @Test fun universalCommandNormalizationAndFeedControls() {
+        val p = com.example.ai.DirectDeviceCommand
+        val examples = mapOf(
+            "open my WhatsApp" to p.parse("open WhatsApp"),
+            "WhatsApp ni open chey" to p.parse("open WhatsApp"),
+            "వాట్సాప్ ని ఓపెన్ చెయ్" to p.parse("open WhatsApp"),
+            "హోమ్‌కి వెళ్ళు" to p.parse("go home"),
+            "హోమ్ స్క్రీన్ కి వెళ్ళు" to p.parse("go home"),
+            "resume auto scroll" to com.example.ai.DirectDeviceCommand.Action("social_feed_control", "resume"),
+            "auto scroll faster" to com.example.ai.DirectDeviceCommand.Action("social_feed_control", "faster"),
+            "auto scroll slower" to com.example.ai.DirectDeviceCommand.Action("social_feed_control", "slower"),
+            "ఆటో స్క్రోల్ స్పీడ్ పెంచు" to com.example.ai.DirectDeviceCommand.Action("social_feed_control", "faster"),
+            "ఆటో స్క్రోలింగ్ ఆపు" to com.example.ai.DirectDeviceCommand.Action("social_feed_control", "stop")
+        )
+        examples.forEach { (command, expected) ->
+            assertNotNull(command, expected)
+            assertEquals(command, expected, p.parse(command))
+            assertTrue(command, p.priorityLocalCommand(command))
+        }
+        assertTrue(p.priorityLocalCommand("బ్రైట్‌నెస్ తగ్గించు"))
+        assertNull(p.parse("don't open my WhatsApp"))
+        assertNull(p.parse("వాట్సాప్ ని ఓపెన్ చేయకు"))
+        assertNull(p.parse("open door"))
+        assertNull(p.parse("do not resume auto scroll"))
+        val status = com.example.ai.AgentExecutionPolicy
+        assertEquals("verified", status.resultStatus("social_feed_control", "Auto scroll interval set to 8 seconds."))
+        assertEquals("verified", status.resultStatus("social_feed_control", "Auto scroll already running."))
+        assertEquals("unverified", status.resultStatus("social_feed_control", "Auto scroll interval set to 0 seconds."))
+        assertEquals("blocked", status.resultStatus("social_feed_control", "Feed action blocked: start auto scroll in this app first."))
+        assertEquals("dispatched_unverified", status.resultStatus("social_feed_control", "Auto scroll started; continues until stopped or the active app changes."))
+    }
+
 }

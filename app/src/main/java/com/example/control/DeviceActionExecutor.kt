@@ -391,7 +391,7 @@ class DeviceActionExecutor(
                     val appName = args.optString("app_name")
                     val number = args.optInt("app_number", 0)
                     if (number in 1..2) phoneControl.openAppInstance(appName, number)
-                    else phoneControl.openAppVerified(appName)
+                    else phoneControl.openAppVerified(appName, explicitAuthorization)
                 }
                 "open_app_instance" -> phoneControl.openAppInstance(args.optString("app_name"),args.optInt("app_number",0))
                 "open_app_info" -> phoneControl.inspectInstalledApp(args.optString("app_name"), openInfo = true)

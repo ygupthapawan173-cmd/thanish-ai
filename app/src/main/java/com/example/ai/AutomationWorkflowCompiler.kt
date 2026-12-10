@@ -304,7 +304,7 @@ internal object AutomationWorkflowCompiler {
                 if (!canWriteSettings) "Missing WRITE_SETTINGS access: grant Modify system settings in Android App Info." else null
             "set_dnd_mode" ->
                 if (!dndAccess) "Missing Do Not Disturb access: allow Notification Policy access in Android Settings." else null
-            "navigate_device", "scroll_screen", "click_ui_element", "type_text", "long_press_screen", "pinch_zoom_screen", "edit_focused_text" ->
+            "navigate_device", "scroll_screen", "social_feed_control", "click_ui_element", "type_text", "long_press_screen", "pinch_zoom_screen", "edit_focused_text" ->
                 if (!accessibilityConnected) "Accessibility service is disconnected: enable JARVIS V1000 Automation in Accessibility settings." else null
             "read_notifications", "reply_notification", "get_playback_status", "get_media_queue", "skip_media_queue" ->
                 if (!notificationAccess) "Notification Listener is disconnected: grant Notification Access to JARVIS." else null

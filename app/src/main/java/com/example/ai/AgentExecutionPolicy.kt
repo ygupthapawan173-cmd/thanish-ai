@@ -147,7 +147,9 @@ object AgentExecutionPolicy {
             "edit_focused_text" -> if (m == "text updated and verified." || m.startsWith("selection updated (")) "verified" else "dispatched_unverified"
             "workflow_control" -> if (m.startsWith("workflow status: ")) "verified" else "dispatched_unverified"
             "social_feed_control" -> when {
-                m == "auto scroll stopped." || m == "reel is already liked." -> "verified"
+                m == "auto scroll stopped." || m == "reel is already liked." ||
+                    m == "auto scroll already running." ||
+                    Regex("auto scroll interval set to (?:[2-9]|[12][0-9]|30) seconds[.]").matches(m) -> "verified"
                 m.startsWith("feed action blocked:") -> "blocked"
                 m.startsWith("feed swipe completed") || m.startsWith("reel like requested") || m.startsWith("auto scroll started") -> "dispatched_unverified"
                 else -> "unverified"

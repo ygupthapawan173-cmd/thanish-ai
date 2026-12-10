@@ -770,7 +770,8 @@ class PhoneControlManager(private val context: Context) {
     }
 
     /** Verify a launch against the actual active accessibility window when consented. */
-    suspend fun openAppVerified(appName: String): String = withContext(Dispatchers.Main) {
+    suspend fun openAppVerified(appName: String, authorized: () -> Boolean = { true }): String = withContext(Dispatchers.Main) {
+        if (!authorized()) return@withContext "App launch authorization expired."
         val canonical = SmartActionPolicy.canonicalAppLabel(appName).let { if (it == "cam") "camera" else it }
         if (canonical in setOf("camera","gallery","settings")) {
             val unlocked = runCatching { context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked == false }.getOrDefault(false)
@@ -780,7 +781,9 @@ class PhoneControlManager(private val context: Context) {
                 "gallery" -> Intent(Intent.ACTION_VIEW).setType("image/*")
                 else -> Intent(Settings.ACTION_SETTINGS)
             }
-            if (startNative(native)) return@withContext "App launch requested: $canonical; foreground not verified."
+            if (!authorized()) return@withContext "App launch authorization expired."
+            if (AgentHudBus.isAppInForeground.value && startNative(native))
+                return@withContext "App launch requested: $canonical; foreground not verified."
         }
         val matches = launchMatches(appName)
         if (matches.isEmpty()) return@withContext "No installed app matched '$appName'."
@@ -794,10 +797,12 @@ class PhoneControlManager(private val context: Context) {
             ?: return@withContext "Unable to launch '${match.label}'."
         val svc = PanduAccessibilityService.instance
         if (svc?.foregroundPackageMatches(match.packageId) == true) return@withContext "App foreground verified: ${match.label}."
+        if (!authorized()) return@withContext "App launch authorization expired."
         // Prefer the visible activity route when JARVIS is foreground; otherwise use the enabled service.
         val launchedFromForeground = AgentHudBus.isAppInForeground.value && startNative(launch)
-        val launchedByService = !launchedFromForeground && svc?.launchResolvedApp(match.packageId) == true
+        val launchedByService = !launchedFromForeground && authorized() && svc?.launchResolvedApp(match.packageId) == true
         if (!launchedFromForeground && !launchedByService) try {
+            if (!authorized()) return@withContext "App launch authorization expired."
             if (context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked != false)
                 return@withContext "Device locked; app launch blocked."
             context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

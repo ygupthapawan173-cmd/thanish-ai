@@ -38,6 +38,8 @@ class PanduAccessibilityService : AccessibilityService() {
     private var serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var feedJob: kotlinx.coroutines.Job? = null
     private var feedPackage: String? = null
+    private var lastFeedPackage: String? = null
+    private var feedIntervalMs = 10_000L
     private val feedPackages = setOf("com.instagram.android", "com.google.android.youtube")
     private val actionMemory = LinkedHashMap<String, String>()
 
@@ -62,6 +64,13 @@ class PanduAccessibilityService : AccessibilityService() {
         val pkg = rootInActiveWindow?.packageName?.toString().orEmpty()
         if (!feedAllowed(pkg)) return@withContext "Feed action blocked: open an unlocked, launcher-visible app first."
         when (action) {
+            "faster", "slower" -> {
+                if (feedJob?.isActive != true || feedPackage != pkg)
+                    return@withContext "Feed action blocked: start auto scroll in this app first."
+                feedIntervalMs = (feedIntervalMs + if (action == "faster") -2_000L else 2_000L)
+                    .coerceIn(2_000L, 30_000L)
+                "Auto scroll interval set to ${feedIntervalMs / 1_000L} seconds."
+            }
             "next" -> {
                 stopFeed()
                 feedSwipe(pkg, authorized)
@@ -78,17 +87,22 @@ class PanduAccessibilityService : AccessibilityService() {
                     "Reel like requested; state not verified."
                 else "Could not find a unique visible Like control."
             }
-            "start" -> {
+            "start", "resume" -> {
+                if (action == "resume" && lastFeedPackage != pkg)
+                    return@withContext "Feed action blocked: resume in the previous app or say start auto scroll."
+                if (feedJob?.isActive == true && feedPackage == pkg)
+                    return@withContext "Auto scroll already running."
                 stopFeed()
                 val generation = AgentHudBus.currentAbortGeneration()
                 feedPackage = pkg
+                lastFeedPackage = pkg
                 // Assign the job before its first swipe so Stop can always cancel it.
                 feedJob = serviceScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
                     try {
                         while (true) {
                             if (!feedAllowed(pkg) || generation != AgentHudBus.currentAbortGeneration()) return@launch
                             if (!feedSwipe(pkg) { generation == AgentHudBus.currentAbortGeneration() }.startsWith("Feed swipe completed")) return@launch
-                            delay(10_000L)
+                            delay(feedIntervalMs)
                         }
                     } finally { if (feedJob === coroutineContext[kotlinx.coroutines.Job]) { feedPackage = null; feedJob = null } }
                 }
@@ -133,6 +147,8 @@ class PanduAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         stopFeed()
+        lastFeedPackage = null
+        feedIntervalMs = 10_000L
         runCatching { serviceScope.cancel() }
         serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         instance = this
