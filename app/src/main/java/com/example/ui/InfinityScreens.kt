@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.key
@@ -106,108 +107,35 @@ fun HomeTabScreen(
     viewModel: PanduViewModel,
     onOpenCamera: () -> Unit
 ) {
-    val reduced = com.example.ui.components.LocalReducedRendering.current
-    val active = uiState.isListening || uiState.isThinking || uiState.isSpeaking ||
-        uiState.aiActivityState != com.example.ai.AiActivityState.STANDBY ||
-        uiState.liveDuplexState.isConnected
-    val title = when {
-        uiState.isListening -> uiState.liveTranscript.ifBlank { "నమస్కారం, చెప్పండి..." }
-        uiState.isSpeaking -> uiState.streamingReply.ifBlank { uiState.lastAiReply }.ifBlank { "మాట్లాడుతున్నాను..." }
-        uiState.aiActivityState == com.example.ai.AiActivityState.SEARCHING -> "తాజా సమాచారం వెతుకుతున్నాను..."
-        uiState.isThinking -> uiState.streamingReply.ifBlank { "ఆలోచిస్తున్నాను..." }
-        else -> uiState.lastAiReply.ifBlank { "నమస్కారం, చెప్పండి..." }
-    }
-    val detail = when {
-        uiState.isListening -> "Listening to your voice..."
-        uiState.isSpeaking -> "Speaking"
-        uiState.aiActivityState == com.example.ai.AiActivityState.SEARCHING -> "Live web search"
-        uiState.isThinking -> "Thinking"
-        else -> "Voice assistant active"
-    }
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
-    val replyVisible = active || uiState.lastAiReply.isNotBlank() || uiState.streamingReply.isNotBlank()
-    val neuralActive = uiState.isThinking || uiState.aiActivityState == com.example.ai.AiActivityState.SEARCHING
     val friday = uiState.settings.activePersona.displayName.equals("FRIDAY", ignoreCase = true)
-    val matrixAccent = if (friday) Color(0xFFCA9BFF) else Color(0xFF68DDF6)
-    val telemetryColor = if (uiState.isSpeaking) Color(0xFF23E6B2) else matrixAccent
-    val voiceActive = uiState.isListening || uiState.isSpeaking
-    val visible by com.example.control.AgentHudBus.isAppInForeground.collectAsState()
-    val interactive = com.example.ui.components.LocalScreenInteractive.current
-    val wakeMetrics by com.example.omega.OfflineWakeSession.metrics.collectAsState()
-    val wakeStatus = when {
-        wakeMetrics.androidSilenced -> "Wake mic silenced"
-        wakeMetrics.captureActive -> "Wake listening"
-        else -> "Wake standby"
-    }
-    val connectionStatus = when {
-        uiState.liveDuplexState.isConnected -> "Live connected"
-        uiState.liveDuplexState.isConnecting -> "Live connecting"
-        !uiState.liveDuplexState.error.isNullOrBlank() -> "Live error"
-        else -> "Live standby"
-    }
     androidx.compose.foundation.layout.BoxWithConstraints(
-        modifier = Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 14.dp),
-        contentAlignment = Alignment.TopCenter
+        modifier = Modifier.fillMaxSize().background(Color.Black),
+        contentAlignment = Alignment.Center
     ) {
-        val orbSize = minOf(maxWidth * 0.82f, maxHeight - (if (replyVisible) 190.dp else 125.dp), 300.dp).coerceAtLeast(96.dp)
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically) {
-                Text(if (uiState.internetValidated) "ONLINE" else "OFFLINE", color = if (uiState.internetValidated) Color(0xFF44E4B9) else OmegaColors.MutedSlate, fontSize = 11.sp)
-                Text(connectionStatus, color = matrixAccent, fontSize = 11.sp)
+        // An invisible background gesture preserves access to settings without drawing controls.
+        Box(Modifier.matchParentSize().pointerInput(viewModel) {
+            detectTapGestures(onLongPress = {
+                viewModel.navigateTo(JarvisTab.SETTINGS)
+            })
+        })
+        SapphireMicOrb(
+            rawAmplitude = uiState.audioAmplitude,
+            listeningState = uiState.aiActivityState,
+            orbSize = minOf(maxWidth, maxHeight) * 0.86f,
+            pureOrb = false,
+            neuralMatrix = true,
+            fridayIdentity = friday,
+            onOrbClick = {
+                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                if (uiState.isListening || uiState.isSpeaking || uiState.isThinking ||
+                    uiState.liveDuplexState.isConnected || uiState.liveDuplexState.isConnecting) {
+                    viewModel.stopAllActivity()
+                } else viewModel.toggleVoiceListening()
             }
-            Spacer(Modifier.height(8.dp))
-            SapphireMicOrb(
-                rawAmplitude = uiState.audioAmplitude,
-                listeningState = uiState.aiActivityState,
-                orbSize = orbSize,
-                pureOrb = false,
-                neuralMatrix = true,
-                fridayIdentity = friday,
-                onOrbClick = {
-                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                    viewModel.toggleVoiceListening()
-                }
-            )
-            Text(wakeStatus, color = OmegaColors.MutedSlate, fontSize = 11.sp,
-                modifier = Modifier.clickable { viewModel.openSettingsPage(8) }.padding(4.dp))
-        com.example.ui.components.ParticleRibbonWaveform(
-            isActive = voiceActive && visible && interactive,
-            audioAmplitude = uiState.audioAmplitude,
-            activityState = uiState.aiActivityState,
-            accent = matrixAccent,
-            height = 20.dp,
-            modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
         )
-        Text(if (active) detail else "HEY ${uiState.settings.activePersona.displayName.uppercase()}", color = matrixAccent,
-            fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            NeuralMatrixZone("AI BRAIN", if (neuralActive) "Thinking" else "Chat", "", neuralActive, matrixAccent, Modifier.weight(1f)) { viewModel.navigateTo(JarvisTab.AI_BRAIN) }
-            NeuralMatrixZone("VISION", "Camera", "", uiState.visionBitmap != null, matrixAccent, Modifier.weight(1f)) { onOpenCamera() }
-            NeuralMatrixZone("CONTROLS", "Device", "", false, matrixAccent, Modifier.weight(1f)) { viewModel.navigateTo(JarvisTab.CONTROL) }
-        }
-        androidx.compose.animation.AnimatedVisibility(
-            visible = replyVisible,
-            modifier = Modifier.fillMaxWidth(0.88f).padding(top = 10.dp),
-            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(if (reduced) 0 else 180)),
-            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(if (reduced) 0 else 240))
-        ) {
-            Column(
-                Modifier.fillMaxWidth().omegaGlassCard(22.dp, highlighted = true).padding(horizontal = 18.dp, vertical = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(title, color = OmegaColors.IceWhite, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(4.dp))
-                Text(detail, color = telemetryColor, fontSize = 12.sp, textAlign = TextAlign.Center)
-            }
-        }
-        }
     }
 }
-
 
 /** Expire recent-completion indicators independently of voice or animation activity. */
 internal fun neuralEventRemainingMs(eventAtMs: Long, nowMs: Long): Long {
