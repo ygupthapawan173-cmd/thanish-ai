@@ -60,7 +60,8 @@ fun SapphireMicOrb(
     orbSize: Dp = 188.dp,
     pureOrb: Boolean = false,
     fridayIdentity: Boolean = false,
-    neuralMatrix: Boolean = false
+    neuralMatrix: Boolean = false,
+    onRendererStatus: (String) -> Unit = {}
 ) {
     val frame by com.example.voice.AudioSpectrumBus.frame.collectAsState()
     var spectrumFresh by remember { androidx.compose.runtime.mutableStateOf(false) }
@@ -70,12 +71,14 @@ fun SapphireMicOrb(
         if (spectrumFresh) { kotlinx.coroutines.delay(250L); spectrumFresh = false }
     }
     val realSpectrum = if (spectrumFresh) frame.bands.maxOrNull()?.takeIf { it.isFinite() } ?: 0f else 0f
+    val neuralBands = neuralSpectrumBands(listeningState, frame.playback, spectrumFresh, frame.bands)
+    val neuralSource = if (neuralMatrix && spectrumFresh && listeningState == AiActivityState.LISTENING && !frame.playback) "mic" else if (neuralMatrix && spectrumFresh && listeningState == AiActivityState.SPEAKING && frame.playback) "playback" else "none"
     val raw = rawAmplitude.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
     val amplitude by androidx.compose.animation.core.animateFloatAsState(
         targetValue = when (listeningState) {
             AiActivityState.STANDBY -> 0f
-            AiActivityState.SPEAKING -> if (frame.playback) realSpectrum.coerceIn(0f, 1f) else 0f
-            AiActivityState.LISTENING -> maxOf(raw, realSpectrum).coerceIn(0f, 1f)
+            AiActivityState.SPEAKING -> if (neuralMatrix && !pureOrb) neuralBands.maxOrNull() ?: 0f else if (frame.playback) realSpectrum.coerceIn(0f, 1f) else 0f
+            AiActivityState.LISTENING -> if (neuralMatrix && !pureOrb) neuralBands.maxOrNull() ?: 0f else maxOf(raw, realSpectrum).coerceIn(0f, 1f)
             else -> 0f
         },
         animationSpec = androidx.compose.animation.core.tween(100), label = "voice energy"
@@ -89,6 +92,20 @@ fun SapphireMicOrb(
     val isActive = listeningState != AiActivityState.STANDBY
     var rendererFailed by remember { androidx.compose.runtime.mutableStateOf(false) }
     var retryUsed by remember { androidx.compose.runtime.mutableStateOf(false) }
+    var rendererReady by remember { androidx.compose.runtime.mutableStateOf(false) }
+    val neuralWeb = neuralMatrix && !pureOrb && !reduced && foreground && screenInteractive && LocalView.current.isHardwareAccelerated && !rendererFailed
+    val statusCallback by rememberUpdatedState(onRendererStatus)
+    LaunchedEffect(neuralWeb, rendererReady, rendererFailed, retryUsed, reduced, foreground, screenInteractive) {
+        if (!neuralWeb) rendererReady = false
+        if (neuralMatrix && !pureOrb) statusCallback(when {
+            !foreground || !screenInteractive -> "PAUSED"
+            rendererFailed -> if (retryUsed) "NATIVE FALLBACK" else "FALLBACK / RETRY PENDING"
+            !neuralWeb -> if (reduced) "ECO FALLBACK" else "NATIVE FALLBACK"
+            rendererReady -> "WEBGL ACTIVE"
+            retryUsed -> "WEBGL RECOVERING"
+            else -> "WEBGL STARTING"
+        })
+    }
     // One bounded retry during foreground standby only; never recreate WebGL during a voice turn.
     LaunchedEffect(neuralMatrix, pureOrb, rendererFailed, retryUsed, isActive, foreground, screenInteractive, reduced) {
         if (neuralMatrix && !pureOrb && rendererFailed && !retryUsed && !isActive && foreground && screenInteractive && !reduced) {
@@ -110,7 +127,7 @@ fun SapphireMicOrb(
         if (gpuEligible && android.os.Build.VERSION.SDK_INT >= 33)
             runCatching { LiquidMetalShader() }.getOrNull() else null
     }
-    if (!rendererFailed && ((pureOrb && gpuRenderer == null) || (neuralMatrix && !reduced && foreground && screenInteractive && LocalView.current.isHardwareAccelerated))) {
+    if (!rendererFailed && ((pureOrb && gpuRenderer == null) || neuralWeb)) {
         OriginalEliteOrb(
             modifier = modifier.size(orbSize),
             state = when (listeningState.label.lowercase()) { "listening" -> "listening"; "thinking" -> "thinking"; "searching" -> "searching"; "speaking" -> "speaking"; else -> "idle" },
@@ -120,8 +137,12 @@ fun SapphireMicOrb(
             pixelLimit = if (pureOrb) (if (reduced) 1f else 2f) else pixelLimit,
             neuralMatrix = neuralMatrix && !pureOrb,
             fridayIdentity = fridayIdentity,
+            bands = neuralBands,
+            audioSource = neuralSource,
+            frameToken = if (neuralSource == "none") 0L else frame.time,
+            onReady = { rendererReady = true },
             onClick = { currentClick() },
-            onFailure = { rendererFailed = true }
+            onFailure = { rendererReady = false; rendererFailed = true }
         )
         return
     }
@@ -191,6 +212,14 @@ fun SapphireMicOrb(
                     listeningState, rendered, fridayIdentity)
             }
         }
+    }
+}
+
+/** Only fresh FFT from the matching audio direction may deform the neural core. */
+internal fun neuralSpectrumBands(state: AiActivityState, playback: Boolean, fresh: Boolean, bands: List<Float>): List<Float> {
+    val matching = fresh && ((state == AiActivityState.LISTENING && !playback) || (state == AiActivityState.SPEAKING && playback))
+    return List(16) { index ->
+        if (matching) bands.getOrNull(index)?.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f else 0f
     }
 }
 
@@ -394,11 +423,17 @@ private fun OriginalEliteOrb(
     pixelLimit: Float,
     neuralMatrix: Boolean,
     fridayIdentity: Boolean,
+    bands: List<Float>,
+    audioSource: String,
+    frameToken: Long,
+    onReady: () -> Unit,
     onClick: () -> Unit,
     onFailure: () -> Unit
 ) {
     val click by rememberUpdatedState(onClick)
     val fail by rememberUpdatedState(onFailure)
+    val reportReady by rememberUpdatedState(onReady)
+    var bridgeBusy by remember { androidx.compose.runtime.mutableStateOf(false) }
     var ready by remember { androidx.compose.runtime.mutableStateOf(false) }
     LaunchedEffect(neuralMatrix, ready) {
         if (neuralMatrix && !ready) {
@@ -408,7 +443,10 @@ private fun OriginalEliteOrb(
     }
     val safeAmp = amplitude.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
     val orbUrl = if (neuralMatrix) "file:///android_asset/orb.html#neural" else "file:///android_asset/orb.html"
-    val command = "window.JarvisOrb && window.JarvisOrb.update('$state', $safeAmp, $running, ${frameMs.coerceIn(16L, 100L)}, ${pixelLimit}, $fridayIdentity);"
+    val command = if (neuralMatrix) {
+        val values = bands.joinToString(",", "[", "]")
+        "window.JarvisOrb && window.JarvisOrb.update('$state', $safeAmp, $running, ${frameMs.coerceIn(16L, 100L)}, $pixelLimit, $fridayIdentity, $values, '$audioSource', $frameToken);"
+    } else "window.JarvisOrb && window.JarvisOrb.update('$state', $safeAmp, $running, ${frameMs.coerceIn(16L, 100L)}, ${pixelLimit}, $fridayIdentity);"
     AndroidView(
         modifier = modifier,
         factory = { context ->
@@ -447,8 +485,11 @@ private fun OriginalEliteOrb(
                     }
                     override fun onPageFinished(view: WebView, url: String) {
                         if (url == orbUrl || url == "file:///android_asset/orb.html") {
-                            view.evaluateJavascript("typeof window.JarvisOrb === 'object'") { result ->
-                                if (result == "true") ready = true else fail()
+                            val probe = if (neuralMatrix) "typeof window.JarvisOrb === 'object' && window.JarvisOrb.diagnostics().painted > 0" else "typeof window.JarvisOrb === 'object'"
+                            view.evaluateJavascript(probe) { result ->
+                                if (view.parent === host) {
+                                    if (result == "true") { ready = true; if (neuralMatrix) reportReady() } else fail()
+                                }
                             }
                         }
                     }
@@ -514,9 +555,19 @@ private fun OriginalEliteOrb(
         },
         update = { host ->
             val web = host.getChildAt(0) as? WebView
-            if (ready && web != null && web.tag != command) {
+            if (ready && web != null && web.tag != command && (!neuralMatrix || !bridgeBusy)) {
                 web.tag = command
-                runCatching { web.evaluateJavascript(command, null) }.onFailure { fail() }
+                if (neuralMatrix) {
+                    bridgeBusy = true
+                    runCatching {
+                        web.evaluateJavascript(command) { result ->
+                            if (web.parent === host) {
+                                bridgeBusy = false
+                                if (result != "true") fail()
+                            }
+                        }
+                    }.onFailure { bridgeBusy = false; fail() }
+                } else runCatching { web.evaluateJavascript(command, null) }.onFailure { fail() }
             }
         }
     )

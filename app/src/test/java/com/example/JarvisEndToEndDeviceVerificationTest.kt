@@ -9,6 +9,21 @@ import java.io.File
 
 /** JVM routing and source-contract regressions; hardware behavior requires instrumentation. */
 class JarvisEndToEndDeviceVerificationTest {
+    @Test
+    fun neuralSpectrumBridgeFiltersDirectionFreshnessAndInvalidSamples() {
+        val listening = com.example.ai.AiActivityState.LISTENING
+        val speaking = com.example.ai.AiActivityState.SPEAKING
+        val samples = listOf(0.5f, Float.NaN, -1f, 2f)
+        val mic = com.example.ui.components.neuralSpectrumBands(listening, false, true, samples)
+        assertEquals(16, mic.size)
+        assertEquals(listOf(0.5f, 0f, 0f, 1f), mic.take(4))
+        assertEquals(mic, com.example.ui.components.neuralSpectrumBands(speaking, true, true, samples))
+        assertTrue(com.example.ui.components.neuralSpectrumBands(listening, true, true, samples).all { it == 0f })
+        assertTrue(com.example.ui.components.neuralSpectrumBands(speaking, false, true, samples).all { it == 0f })
+        assertTrue(com.example.ui.components.neuralSpectrumBands(listening, false, false, samples).all { it == 0f })
+        assertTrue(com.example.ui.components.neuralSpectrumBands(com.example.ai.AiActivityState.STANDBY, false, true, samples).all { it == 0f })
+    }
+
     @Test fun smsSentCallbackDoesNotClaimRecipientDelivery() {
         assertEquals("dispatched_unverified", AgentExecutionPolicy.resultStatus("send_sms",
             "SMS sent confirmed by Android; recipient delivery not verified."))
