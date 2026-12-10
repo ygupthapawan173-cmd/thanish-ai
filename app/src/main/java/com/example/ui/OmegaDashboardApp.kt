@@ -180,7 +180,6 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                 .navigationBarsPadding()
                 .imePadding()
         ) {
-            if (uiState.currentTab != JarvisTab.HOME) {
             val identityLayout = when (uiState.currentTab) {
                 JarvisTab.HOME -> 0
                 JarvisTab.SETTINGS, JarvisTab.AI_BRAIN -> 2
@@ -241,7 +240,6 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
 
             }
                 }
-            }
             }
             if (uiState.currentTab == JarvisTab.DASHBOARD || uiState.currentTab == JarvisTab.CONTROL) {
                 TextButton(onClick = { paletteOpen = true }, modifier = Modifier.align(Alignment.End).padding(end = 12.dp)) {
@@ -312,8 +310,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                     }
                 }
             }
-            // Navigation stays available outside the orb-only Home screen.
-            if (uiState.currentTab != JarvisTab.HOME) {
+            // Original five-position ELITE dock. Centre is an action, not a dummy screen.
             val selectedIndex = SettingsSearchPolicy.dockIndex(uiState.currentTab, uiState.settingsCategoryPage)
             val micActive = uiState.isListening || uiState.isSpeaking || uiState.isThinking ||
                 uiState.liveDuplexState.isConnected || uiState.liveDuplexState.isConnecting
@@ -407,7 +404,6 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                         }
                     }
                 }
-            }
             }
         }
     }
