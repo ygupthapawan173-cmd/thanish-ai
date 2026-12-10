@@ -187,7 +187,9 @@ internal class WebResearchClient(private val context: Context? = null) {
                         if (type == null || type.type != "text" || type.subtype !in setOf("html", "plain"))
                             throw IOException("Unsupported cited page content type")
                         val raw = response.boundedJsonText(256L * 1024L)
-                        articleEvidenceExcerpt(query, stripHtmlToPlainText(raw))
+                        val body = stripHtmlToPlainText(raw)
+                        val indexQuery = SmartAiTaskRouter.englishIndexSearchQuery(query) ?: query
+                        articleEvidenceExcerpt(indexQuery, body) ?: articleEvidenceExcerpt(query, body)
                     }
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { null }
@@ -915,28 +917,76 @@ internal class WebResearchClient(private val context: Context? = null) {
             val unit: String, val amount: java.math.BigDecimal)
 
         /** Deterministic answer from exact cited rows. Grounding metadata is not independent proof. */
+        private fun parseScopedMarketQuote(scope: CurrentMarketScope, source: WebSourceReference,
+            raw: String, date: String): MarketQuote? {
+            // One bounded statement only; do not join facts from separate citations or dates.
+            if (raw.length !in 10..1200 || raw.contains('\n') || raw.contains('\r')) return null
+            val expected = runCatching { java.time.LocalDate.parse(date) }.getOrNull() ?: return null
+            var text = raw.lowercase(java.util.Locale.ROOT).replace("\u200C", "").replace("\u200D", "")
+                .replace("**", "").replace("__", "").replace("`", "")
+            val aliases = listOf("ఆంధ్రప్రదేశ్" to "andhra pradesh", "ఆంధ్ర ప్రదేశ్" to "andhra pradesh",
+                "విజయవాడ" to "vijayawada", "గుంటూరు" to "guntur", "హైదరాబాద్" to "hyderabad",
+                "తెలంగాణ" to "telangana", "విశాఖపట్నం" to "visakhapatnam", "తిరుపతి" to "tirupati",
+                "భారతదేశం" to "india", "ఇండియా" to "india", "బంగారం" to "gold", "గోల్డ్" to "gold",
+                "వెండి" to "silver", "క్యారెట్ల" to "k", "క్యారెట్స్" to "k", "క్యారెట్లు" to "k", "క్యారెట్" to "k",
+                "పది గ్రాములకు" to "per 10 grams", "10 గ్రాములకు" to "per 10 grams", "గ్రాముకు" to "per gram",
+                "గ్రాముకి" to "per gram", "కిలోకు" to "per kg", "రూ." to "INR ")
+            for ((from, to) in aliases) text = text.replace(from, " $to ")
+            text = text.replace(Regex("""\s+"""), " ").trim()
+            val loc = scope.location.lowercase(java.util.Locale.ROOT)
+            fun hasWord(word: String): Boolean = Regex("""(?<![\p{L}\p{M}\p{N}])${Regex.escape(word)}(?![\p{L}\p{M}\p{N}])""").containsMatchIn(text)
+            if (!hasWord(loc) || !hasWord(scope.metal)) return null
+            val knownPlaces = listOf("andhra pradesh", "vijayawada", "guntur", "hyderabad", "telangana", "visakhapatnam", "tirupati", "india", "usa", "london", "mumbai", "delhi", "chennai", "bangalore", "bengaluru")
+            if (knownPlaces.any { it != loc && hasWord(it) }) return null
+            if (hasWord(if (scope.metal == "gold") "silver" else "gold")) return null
+            // Reject mixed or unclear scope, historical/forecast/comparative language and publication-only dates.
+            if (Regex("""(?i)\b(?:yesterday|tomorrow|forecast|prediction|previous|last|expected|projected|published|publication|compared|versus|was|not)\b|నిన్న|రేపు|ప్రచురణ|కాదు""").containsMatchIn(text)) return null
+            val datePattern = Regex("""(?i)(?<!\d)(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{4}|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2},?\s+\d{4})(?!\d)""")
+            val dateTokens = datePattern.findAll(text).map { it.value }.distinct().toList()
+            if (dateTokens.size != 1) return null
+            val token = dateTokens.single()
+            val formats = listOf("uuuu-MM-dd", "d MMM uuuu", "d MMMM uuuu", "MMM d uuuu", "MMMM d uuuu")
+            val actual = formats.firstNotNullOfOrNull { pattern ->
+                runCatching { java.time.LocalDate.parse(token.replace(",", ""),
+                    java.time.format.DateTimeFormatterBuilder().parseCaseInsensitive().appendPattern(pattern)
+                        .toFormatter(java.util.Locale.ENGLISH).withResolverStyle(java.time.format.ResolverStyle.STRICT)) }.getOrNull()
+            } ?: return null
+            if (actual != expected) return null
+            val purities = Regex("""(?i)\b(18|22|24)\s*(?:karats?|carats?|kt|k)\b""").findAll(text)
+                .map { it.groupValues[1] + "K" }.distinct().toList()
+            if (scope.metal == "gold" && purities.size != 1 || scope.metal == "silver" && purities.isNotEmpty()) return null
+            val purity = purities.singleOrNull().orEmpty()
+            if (scope.purity != null && scope.purity != purity) return null
+            if (Regex("""(?i)\b(?:usd|eur|gbp|dollars?)\b|\$|€|£""").containsMatchIn(text)) return null
+            val price = Regex("""(?i)(?:₹|\binr\b|\brs\.?)[ ]*(\d{1,9}(?:,\d{2,3})*(?:\.\d{1,2})?)(?![\d,.])""")
+            val matches = price.findAll(text).toList()
+            if (matches.size != 1) return null
+            val match = matches.single()
+            val unitMatch = Regex("""(?i)^\s*(?:per\s+|/\s*)(10\s+grams?|grams?|kilograms?|kg|g)\b""")
+                .find(text.substring(match.range.last + 1)) ?: return null
+            val unit = when (unitMatch.groupValues[1].replace(Regex("""\s+"""), " ")) {
+                "10 gram", "10 grams" -> "10 grams"
+                "kg", "kilogram", "kilograms" -> "kg"
+                else -> "gram"
+            }
+            if (scope.unit != null && scope.unit != unit) return null
+            val amount = match.groupValues[1].replace(",", "").toBigDecimalOrNull()?.stripTrailingZeros() ?: return null
+            if (amount.signum() <= 0) return null
+            return MarketQuote(source, purity, unit, amount)
+        }
+
         internal fun scopedMarketAnswer(query: String, result: WebResearchResult, date: String,
             telugu: Boolean): WebResearchResult? {
             val scope = currentMarketScope(query) ?: return null
-            val row = Regex("""(?i)^${Regex.escape(scope.location)}\s+${scope.metal}(?:\s+(18K|22K|24K))?\s+${Regex.escape(date)}\s+(?:INR\s*|₹\s*|Rs\.?\s*)(\d{1,9}(?:,\d{2,3})*(?:\.\d{1,2})?)\s+per\s+(gram|10 grams?|kg|kilogram)$""")
             val quotes = result.sources.asSequence().filter { it.provider == "Google Search" }
-                .flatMap { source -> source.groundedClaims.asSequence().flatMap { it.lineSequence() }.mapNotNull { raw ->
-                    val m = row.matchEntire(raw.trim().trimStart('-', '*', '•', ' ').trimEnd('.')) ?: return@mapNotNull null
-                    val purity = m.groupValues[1].uppercase(java.util.Locale.ROOT)
-                    if ((scope.metal == "gold" && purity.isEmpty()) ||
-                        (scope.metal == "silver" && purity.isNotEmpty()) ||
-                        (scope.purity != null && purity != scope.purity)) return@mapNotNull null
-                    val unit = when (m.groupValues[3].lowercase(java.util.Locale.ROOT)) {
-                        "10 gram", "10 grams" -> "10 grams"
-                        "kg", "kilogram" -> "kg"
-                        else -> "gram"
-                    }
-                    if (scope.unit != null && scope.unit != unit) return@mapNotNull null
-                    val amount = m.groupValues[2].replace(",", "").toBigDecimalOrNull()?.stripTrailingZeros()
-                        ?: return@mapNotNull null
-                    if (amount.signum() <= 0) return@mapNotNull null
-                    MarketQuote(source, purity, unit, amount)
-                } }.distinctBy { listOf(it.source.url, it.purity, it.unit, it.amount.toPlainString()) }.take(12).toList()
+                .flatMap { source ->
+                    val article = source.excerpt.takeIf { it.isNotBlank() }
+                        ?.let { parseScopedMarketQuote(scope, source, it, date) }
+                    if (article != null) sequenceOf(article) else
+                        source.groundedClaims.asSequence().flatMap { it.lineSequence() }
+                            .mapNotNull { parseScopedMarketQuote(scope, source, it, date) }
+                }
+                .distinctBy { listOf(it.source.url, it.purity, it.unit, it.amount.toPlainString()) }.take(12).toList()
             val header = if (telugu) "${scope.location} — $date (IST): మూలాలకు జోడించిన ధరలు; ప్రత్యక్ష స్వతంత్ర నిర్ధారణ కాదు."
                 else "${scope.location} — $date (IST): source-attributed quotes, not independently verified live prices."
             if (quotes.isEmpty()) {
@@ -1273,7 +1323,8 @@ internal class WebResearchClient(private val context: Context? = null) {
                 message.contains("Private, oversized or opted-out search query", true) ->
                     "Public search blocked by query privacy policy"
                 message.contains("empty", true) -> "Provider returned empty search response"
-                error is java.net.SocketTimeoutException || error is java.io.InterruptedIOException -> "Search connection timed out"
+                message.contains("timed out", true) || error is java.net.SocketTimeoutException ||
+                    error is java.io.InterruptedIOException -> "Search connection timed out"
                 else -> "Search request failed; check connection and provider permissions"
             }
         }

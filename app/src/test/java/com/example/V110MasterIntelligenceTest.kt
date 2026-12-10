@@ -780,6 +780,30 @@ class V110MasterIntelligenceTest {
         assertEquals("gram", WebResearchClient.currentMarketScope("24k gold price per gram today in Guntur")?.unit)
     }
 
+    @Test fun marketGroundingAcceptsNaturalCitedStatementsWithoutGuessing() {
+        val query = "24k gold price today in Andhra Pradesh"
+        val date = "2026-12-10"
+        val valid = listOf(
+            "Andhra Pradesh gold 24K 2026-12-10 INR 13101 per gram",
+            "The 24K gold price in Andhra Pradesh on 2026-12-10 is ₹13,101 per gram.",
+            "**Andhra Pradesh gold 24K 2026-12-10 INR 13101 per gram**",
+            "Andhra Pradesh 24 karat gold on 10 December 2026: ₹13,101/gram",
+            "ఆంధ్రప్రదేశ్ 24 క్యారెట్ల బంగారం 2026-12-10 ₹13,101 గ్రాముకు")
+        val invalid = listOf(
+            "Andhra Pradesh gold 22K 2026-12-10 INR 99999 per gram",
+            "Andhra Pradesh gold 24K 2026-12-09 INR 99999 per gram",
+            "Guntur gold 24K 2026-12-10 INR 99999 per gram",
+            "Andhra Pradesh gold 24K 2026-12-10 INR 99999 per gram or INR 88888 per gram",
+            "Andhra Pradesh gold 24K yesterday INR 99999 per gram published 2026-12-10")
+        fun checked(statement: String): String {
+            val src = com.example.ai.WebSourceReference("Fixture", "https://example.org/rate", "Google Search", groundedClaims = listOf(statement))
+            val res = com.example.ai.WebResearchResult("Not used", listOf(src), "Google")
+            return WebResearchClient.scopedMarketAnswer(query, res, date, false)!!.answerText
+        }
+        valid.forEach { assertTrue(it, checked(it).contains("13101")) }
+        invalid.forEach { assertFalse(it, checked(it).contains("99999")) }
+    }
+
     @Test fun saturatedQuotaHasStrongerRankingPenalty() {
         val policy = com.example.ai.GeminiModelSelectionPolicy
         assertEquals(0.0, policy.quotaRankingPenalty(0.0), 0.0)

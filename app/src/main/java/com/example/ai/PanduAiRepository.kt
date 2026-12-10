@@ -1311,9 +1311,10 @@ class PanduAiRepository(
         val research = s.deepResearchEnabled && (plan.prefersDeepResearch ||
             plan.domain in setOf(KnowledgeDomain.DEEP_RESEARCH, KnowledgeDomain.FACT_VERIFICATION,
                 KnowledgeDomain.MULTI_SOURCE_ANALYSIS))
-        val enriched = if (!liveLookup && research && settingsProvider().webSearchGrounding) {
+        val currentLookup = SmartAiTaskRouter.requiresFreshEvidence(query)
+        val enriched = if (!liveLookup && (research || currentLookup) && settingsProvider().webSearchGrounding) {
             webResearch.enrichResearchArticles(query, result, plan.responseLanguage == "te-IN") {
-                settingsProvider().webSearchGrounding && settingsProvider().deepResearchEnabled
+                settingsProvider().webSearchGrounding && (currentLookup || settingsProvider().deepResearchEnabled)
             }
         } else result
         val market = WebResearchClient.scopedMarketAnswer(query, enriched, WebResearchClient.currentMarketDate(), plan.responseLanguage == "te-IN")
@@ -1347,6 +1348,7 @@ class PanduAiRepository(
         fun withinRequestBudget(): Boolean = CostProtectionPolicy.evaluateRequest(
             ApiQuotaTracker.requestsToday(), ApiQuotaTracker.snapshot.value.knownCostUsd,
             0.0, true).allowed
+        var groundingFailure: Throwable? = null
         var allowModelAssistance = s.geminiEnabled && groundedSlot != null && withinRequestBudget()
         if (allowModelAssistance && groundedSlot != null) {
             val slot = groundedSlot
@@ -1410,7 +1412,9 @@ class PanduAiRepository(
                 }
                 return Result.success(grounded)
             }
-            MasterIntelligenceCore.recordFailure(EngineId.INTERNET_SEARCH, WebResearchClient.searchFailureDetail(failure), elapsed)
+            groundingFailure = if (groundedModel != null && failure.message == "Gemini Google Search unavailable")
+                IOException("Search connection timed out") else failure
+            MasterIntelligenceCore.recordFailure(EngineId.INTERNET_SEARCH, WebResearchClient.searchFailureDetail(groundingFailure), elapsed)
             val reason = failure.message.orEmpty()
             if (parseHttpCode(reason) in setOf(401, 403) ||
                 GeminiModelSelectionPolicy.isProjectWideQuota(reason)) {
@@ -1521,12 +1525,12 @@ class PanduAiRepository(
             // Honest source excerpts remain available even when the AI synthesis fails.
             return Result.success(evidence)
         }
-        var failure = builtIn.exceptionOrNull() ?: IOException("Search returned no grounding sources")
+        val failure = builtIn.exceptionOrNull() ?: IOException("Search returned no grounding sources")
         val detail = WebResearchClient.searchFailureDetail(failure)
         MasterIntelligenceCore.recordFailure(EngineId.INTERNET_SEARCH, detail, searchElapsed)
-        // If authorized grounding did not supply better evidence, retain honest excerpts.
+        // Keep the primary cause visible; do not replace a quota/authentication failure with an RSS error.
         if (evidence != null && evidence.sources.isNotEmpty()) return Result.success(evidence)
-        return Result.failure(failure)
+        return Result.failure(groundingFailure ?: failure)
     }
 
     /** Optional independent model critique of a text-only deep answer. No tools, history,

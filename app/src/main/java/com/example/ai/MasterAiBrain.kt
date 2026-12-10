@@ -79,6 +79,7 @@ object MasterAiBrain {
 
     private fun needsCurrentFacts(query: String): Boolean =
         SmartAiTaskRouter.explicitPublicSearchQuery(query) != null ||
+            Regex("""(?i)\b(?:currently|presently|as of now|right now|breaking|real[- ]time)\b|ప్రస్తుతం|ప్రస్తుత|నేడు|ప్రెసెంట్|లేటెస్ట్""").containsMatchIn(query) ||
             LIVE_NEWS_OR_WEB.containsMatchIn(query) ||
             TELUGU_LIVE_WORDS.any { it in query } ||
             MARKET_RATE_QUERY.containsMatchIn(query) ||
