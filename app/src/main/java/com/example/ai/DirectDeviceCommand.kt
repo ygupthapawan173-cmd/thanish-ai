@@ -226,14 +226,13 @@ internal object DirectDeviceCommand {
         if (plan.size > 1) return plan.all { it.tool in ordinaryTools }
         return plan.singleOrNull()?.tool in setOf("toggle_flashlight", "open_app", "open_app_instance",
             "set_media_volume", "adjust_media_volume", "set_brightness", "adjust_brightness",
-            "navigate_device", "scroll_screen", "social_feed_control")
+            "navigate_device", "scroll_screen", "social_feed_control", "get_battery_status",
+            "media_control", "open_system_settings")
     }
 
-    /** Confirmed ordinary priority actions may preempt premature native speech, never replay a tool. */
-    internal fun priorityLiveHandoff(raw: String): Boolean = parsePlan(raw)?.let { plan ->
-        plan.isNotEmpty() && (plan.all { it.tool in setOf("toggle_flashlight", "open_app") } ||
-            (plan.size == 1 && priorityLocalCommand(raw)))
-    } == true
+    /** Confirmed ordinary actions hand off to the existing local route; the native
+     * tool validator and attempted-tool replay guard remain unchanged. */
+    internal fun priorityLiveHandoff(raw: String): Boolean = priorityLocalCommand(raw)
 
     /** No app launch, screen access, private data, communications or model-proposed tool calls. */
     internal fun lockedHardwareAction(raw: String): Action? {
@@ -670,6 +669,49 @@ internal object DirectDeviceCommand {
         return Action("set_alarm", Alarm(hour24, minute))
     }
 
+    private fun eliteRegionalAlias(q: String): Action? {
+        val command = q.replace(Regex("""^(?:సరే|okay|ok|sare)\s*[, ]\s*"""), "")
+            .replace(Regex("""\s+(?:boss|బాస్)$"""), "").trim()
+        when (command) {
+            "torch chey", "torch cheyyi", "flashlight chey", "టార్చ్ చెయ్",
+            "టార్చ్ చేయ్", "టార్చ్ చేయి", "ఫ్లాష్ లైట్ వేయి", "వెలుతురు కావాలి" ->
+                return Action("toggle_flashlight", true)
+            "torch aapey", "torch bandh", "టార్చ్ బంద్", "ఫ్లాష్ ఆపేయ్" ->
+                return Action("toggle_flashlight", false)
+            "వాల్యూం పెంచు", "శబ్దం పెంచు", "sound ekkuva chey", "volume ekkuva chey" ->
+                return Action("adjust_media_volume", "up")
+            "వాల్యూం తగ్గించు", "శబ్దం తగ్గించు", "sound takkuva chey", "volume takkuva chey" ->
+                return Action("adjust_media_volume", "down")
+            "వెలుతురు పెంచు", "బ్రైట్ నెస్ పెంచు", "brightness ekkuva chey" ->
+                return Action("adjust_brightness", "up")
+            "వెలుతురు తగ్గించు", "బ్రైట్ నెస్ తగ్గించు", "brightness takkuva chey" ->
+                return Action("adjust_brightness", "down")
+            "battery status", "check battery", "charge entha", "బ్యాటరీ స్టేటస్",
+            "ఛార్జింగ్ ఎంత", "చార్జ్ ఎంత", "ఛార్జ్ ఎంత" -> return Action("get_battery_status")
+            "back vellu", "బ్యాక్ వెళ్ళు", "బ్యాక్ వెళ్లు" -> return Action("navigate_device", "back")
+            "home ki po", "హోమ్ స్క్రీన్" -> return Action("navigate_device", "home")
+            "open recents", "recents open", "ఇటీవలి యాప్స్", "రీసెంట్స్" -> return Action("navigate_device", "recents")
+            "notifications open", "notification panel", "నోటిఫికేషన్ ప్యానెల్", "నోటిఫికేషన్స్ ఓపెన్" ->
+                return Action("navigate_device", "notifications")
+            "wifi settings", "wifi open chey", "వైఫై తెరువు", "వై ఫై సెట్టింగ్స్" ->
+                return Action("open_system_settings", "wifi")
+            "bluetooth settings", "bluetooth open chey", "బ్లూటూత్ తెరువు", "బ్లూ టూత్ సెట్టింగ్స్" ->
+                return Action("open_system_settings", "bluetooth")
+            "hotspot settings", "హాట్ స్పాట్ సెట్టింగ్స్" -> return Action("open_system_settings", "internet")
+        }
+        // Only the known ELITE CAM app names may use shorthand like "start" or
+        // bare Telugu imperatives; other apps retain the explicit launch grammar.
+        val known = setOf("youtube", "whatsapp", "instagram", "chrome", "camera",
+            "gallery", "photos", "phone", "dialer", "messages", "settings")
+        val verb = "(?:start|open|launch|theruvu|teruvu|chey|cheyi|cheyyi|చెయ్|చేయ్|చేయి|తెరువు|స్టార్ట్|ఓపెన్)"
+        val target = (Regex("^$verb (.+)$").matchEntire(command)?.groupValues?.get(1)
+            ?: Regex("^(.+?) $verb(?: (?:chey|cheyyi|చెయ్|చేయ్|చేయి))?$").matchEntire(command)?.groupValues?.get(1))
+            ?.trim()?.let(SmartActionPolicy::canonicalAppLabel) ?: return null
+        if (target !in known) return null
+        return if (target == "settings") Action("open_system_settings", "general")
+            else Action("open_app", target)
+    }
+
     fun parse(raw: String): Action? {
         if (raw.length > 400) return null
         val original = raw.trim().trimEnd('.', '!', '?', ':', ';').trim()
@@ -910,6 +952,9 @@ internal object DirectDeviceCommand {
         if (routine != null) return Action("run_routine", routine.groupValues[1].trim())
         val extra = parseEliteCommand(core.trimEnd('?').trim(), original)
         if (extra != null) return extra
+        // ELITE CAM-style short regional commands, bounded to an explicit whole
+        // utterance. Do not restore the old substring-based action inference.
+        eliteRegionalAlias(core)?.let { return it }
         val torch = "(?:flash[ -]?(?:light|lite)|flash|torch(?: light)?|light|batti|టార్చ్(?: లైట్)?|లైట్|ఫ్లాష్[ -]?లైట్|ఫ్లాష్[ -]?లైటు|ఫ్లాష్ లైటు|ఫ్లాష్‌లైట్|టార్చి)"
         val on = "(?:on|ఆన్|chalu)"; val off = "(?:off|ఆఫ్|bandh|band|బంద్|బండ్)"
         val suffix = "(?: (?:chey|cheyi|cheyyi|cheyu|chesey|cheyandi|karo|pannu|veyi|veyyi|చేయి|చెయ్|చెయ్యి|చేయండి|వేయి|వెయ్యి|వేసేయ్|వేయండి|చెయ్యండి|చేసేయ్|పెట్టు))?"

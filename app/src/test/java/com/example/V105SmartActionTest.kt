@@ -419,4 +419,41 @@ class V105SmartActionTest {
         assertEquals("blocked", com.example.ai.AgentExecutionPolicy.resultStatus("open_app", "App launch authorization expired."))
     }
 
+
+    @Test fun eliteCamRegionalCommandParityWithoutSubstringExecution() {
+        val p = com.example.ai.DirectDeviceCommand
+        val equivalents = mapOf(
+            "YouTube start" to "open YouTube",
+            "వాట్సాప్ చేయ్" to "open WhatsApp",
+            "Instagram theruvu" to "open Instagram",
+            "టార్చ్ చెయ్" to "turn on flashlight",
+            "టార్చ్ బంద్" to "turn off flashlight",
+            "వాల్యూం పెంచు" to "volume up",
+            "వెలుతురు తగ్గించు" to "brightness down",
+            "బ్యాటరీ స్టేటస్" to "battery",
+            "back vellu" to "go back",
+            "home ki po" to "go home",
+            "recents open" to "recent apps",
+            "notifications open" to "open notifications",
+            "wifi open chey" to "open wifi settings"
+        )
+        equivalents.forEach { (regional, canonical) ->
+            val expected = p.parse(canonical)
+            assertNotNull(canonical, expected)
+            assertEquals(regional, expected, p.parse(regional))
+            assertTrue(regional, p.priorityLocalCommand(regional))
+        }
+        val mixed = "open WhatsApp then volume 30"
+        assertTrue(p.priorityLiveHandoff(mixed))
+        assertFalse(com.example.ai.LiveSearchProtocol.safeDevicePlan(mixed, mixed))
+        assertTrue(com.example.ai.LiveSearchProtocol.canHandoffConfirmedInput(mixed,
+            true, false, false, false, false, false, audioStarted = true, allowLateDeviceRoute = true))
+        assertFalse(com.example.ai.LiveSearchProtocol.canHandoffConfirmedInput(mixed,
+            true, false, false, false, false, true, audioStarted = true, allowLateDeviceRoute = true))
+        assertNull(p.parse("do not start YouTube"))
+        assertNull(p.parse("YouTube గురించి చెప్పు"))
+        assertNull(p.parse("start something"))
+        assertNull(p.lockedHardwareAction("YouTube start"))
+    }
+
 }

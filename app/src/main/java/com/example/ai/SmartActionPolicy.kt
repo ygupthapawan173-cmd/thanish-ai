@@ -137,6 +137,10 @@ object SmartActionPolicy {
         "టెలిగ్రామ్" -> "telegram"
         "ప్లేస్టోర్", "గూగుల్ప్లేస్టోర్" -> "play store"
         "గ్యాలరీ", "గాలరీ" -> "gallery"
+        "ఫోటోలు", "ఫోటోస్", "photos" -> "photos"
+        "బ్రౌజర్", "browser" -> "chrome"
+        "ఫోన్", "డయలర్", "dialer" -> "dialer"
+        "మెసేజెస్", "మెసేజ్", "ఎస్ఎంఎస్", "messages" -> "messages"
         "కాలిక్యులేటర్", "క్యాలిక్యులేటర్" -> "calculator"
         "సెట్టింగ్స్", "సెట్టింగ్సు" -> "settings"
         else -> raw.trim().lowercase(Locale.ROOT)
