@@ -522,9 +522,25 @@ class JarvisEndToEndDeviceVerificationTest {
         action("యూట్యూబ్ ఓపెన్ చెయ్", "open_app", "youtube")
         assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("వాట్సాప్ ఓపెన్ చెయ్"))
         assertTrue(SmartAiTaskRouter.requiresPriorityLocalRoute("open YouTube"))
-        assertTrue(source("control/PhoneControlManager.kt").contains("svc?.launchResolvedApp(match.packageId)"))
-        assertTrue(source("control/PanduAccessibilityService.kt").contains("intent.component?.packageName != packageId"))
+        assertTrue(source("control/PhoneControlManager.kt").contains("svc?.launchResolvedApp(match.packageId, authorized)"))
+        assertTrue(source("control/PanduAccessibilityService.kt").contains("intent.component?.packageName != packageId || !available() || !authorized()"))
+        assertTrue(source("MainActivity.kt").contains("fun launchVisibleDeviceActivity(intent: Intent): Boolean"))
     }
+    @Test fun explicitCommandAuthorizationSurvivesDispatchOnlyWhileActive() {
+        val executor = source("control/DeviceActionExecutor.kt")
+        val service = source("control/PanduAccessibilityService.kt")
+        val repository = source("ai/PanduAiRepository.kt")
+        assertTrue(executor.contains("performDeviceNavigation(args.optString(\"action\"), explicitAuthorization)"))
+        assertTrue(executor.contains("args.optString(\"distance\", \"small\"), explicitAuthorization)"))
+        assertTrue(service.contains("rootInActiveWindow?.packageName?.toString() != activePackage"))
+        assertTrue(repository.contains("commandJob?.isActive != false && settingsProvider().nativeLiveDeviceControl && allowExplicitLocal()"))
+        assertTrue(repository.contains("!explicitScreen || com.example.control.AgentHudBus.isAppInForeground.value"))
+        assertEquals("blocked", AgentExecutionPolicy.resultStatus("navigate_device", "Device action authorization expired."))
+        assertEquals("unverified", AgentExecutionPolicy.resultStatus("scroll_screen", "Scroll cancelled."))
+        assertNull(DirectDeviceCommand.lockedHardwareAction("open WhatsApp"))
+        assertFalse(DirectDeviceCommand.priorityLocalCommand("do not open WhatsApp"))
+    }
+
     @Test fun s18WakeAckNotCommand() {
         assertTrue(HandsFreeWakePolicy.isWakeOnly("Hey JARVIS"))
         assertFalse(AntiGhostWakePolicy.acceptsCommand("Yes Boss"))

@@ -607,7 +607,7 @@ class DeviceActionExecutor(
                     if (args.has("y")) args.optInt("y") else null)
                     ?: "Accessibility Automation Service is OFF."
                 "press_key" -> withContext(Dispatchers.Main) {
-                    PanduAccessibilityService.instance?.performDeviceNavigation(args.optString("key"))
+                    PanduAccessibilityService.instance?.performDeviceNavigation(args.optString("key"), explicitAuthorization)
                         ?: "Accessibility Automation Service is OFF."
                 }
                 "task_completed" -> {
@@ -633,10 +633,10 @@ class DeviceActionExecutor(
                     ?: "Accessibility Automation Service is OFF."
                 "scroll_screen" -> PanduAccessibilityService.instance?.scrollScreen(
                     args.optString("direction", "down"),
-                    args.optString("distance", "small"))
+                    args.optString("distance", "small"), explicitAuthorization)
                     ?: "Accessibility Automation Service is OFF."
                 "navigate_device" -> withContext(Dispatchers.Main) {
-                    PanduAccessibilityService.instance?.performDeviceNavigation(args.optString("action"))
+                    PanduAccessibilityService.instance?.performDeviceNavigation(args.optString("action"), explicitAuthorization)
                         ?: "Accessibility Automation Service is OFF."
                 }
                 "capture_screen_vision" -> {

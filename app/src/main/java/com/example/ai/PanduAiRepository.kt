@@ -596,15 +596,19 @@ class PanduAiRepository(
 
     suspend fun answerBackgroundQuestion(prompt: String, allowExplicitLocal: () -> Boolean = { false }, onSpeechPartial: (String) -> Unit = {}): Result<BackgroundSearchReply> = withContext(Dispatchers.IO) {
         val localSettings = settingsProvider()
+        val commandJob = coroutineContext[kotlinx.coroutines.Job]
+        val commandAllowed: () -> Boolean = {
+            commandJob?.isActive != false && settingsProvider().nativeLiveDeviceControl && allowExplicitLocal()
+        }
         if (DirectDeviceCommand.priorityLocalCommand(prompt)) {
             if (!localSettings.nativeLiveDeviceControl) return@withContext Result.success(BackgroundSearchReply("Native Live Device Control is OFF. Enable it in Settings."))
             if (!allowExplicitLocal()) return@withContext Result.success(BackgroundSearchReply("Device command blocked: unlock the phone and start a new voice command.", offlineSpeechOnly = true))
             coroutineContext.ensureActive()
             return@withContext runCatching {
-                val hit = localRouter.executeExplicit(prompt) {
-                    settingsProvider().nativeLiveDeviceControl && allowExplicitLocal()
-                }
-                BackgroundSearchReply(hit?.replyText ?: "Device command result unavailable; repeat if needed.", offlineSpeechOnly = true)
+                val hit = localRouter.executeExplicit(prompt, commandAllowed)
+                // Use the normal configured speech engine, including its permitted
+                // fallback; do not force local-only TTS for every hardware reply.
+                BackgroundSearchReply(hit?.replyText ?: "Device command result unavailable; repeat if needed.")
             }.onFailure { if (it is CancellationException) throw it }
         }
         JarvisCapabilityManifest.engineeringAnswer(prompt,
@@ -648,7 +652,7 @@ class PanduAiRepository(
                 return@withContext Result.success(BackgroundSearchReply("Native Live Device Control is OFF. Enable it in Settings."))
             if (!allowExplicitLocal()) return@withContext Result.success(BackgroundSearchReply("Unlock and open JARVIS for this command."))
             coroutineContext.ensureActive()
-            val hit = localRouter.executeExplicit(prompt, allowExplicitLocal)
+            val hit = localRouter.executeExplicit(prompt, commandAllowed)
             return@withContext Result.success(BackgroundSearchReply(hit?.replyText ?: "Contact selection expired. Please repeat the command."))
         }
         if (explicit != null) {
@@ -661,14 +665,21 @@ class PanduAiRepository(
                 actionExecutor.explicitCommunicationAllowed()
             val explicitRoutine = explicit.size == 1 && explicit.single().tool == "run_routine" &&
                 actionExecutor.foregroundActionAllowed()
-            if ((!explicitCommunication && !explicitRoutine && explicit.any { it.tool !in DirectDeviceCommand.ordinaryTools }) || !allowExplicitLocal()) {
+            // Apply the same visible-JARVIS requirement used by the interactive
+            // route, without promoting screen mutations to ordinary hardware.
+            val explicitScreen = DirectDeviceCommand.foregroundDirectScreenCommand(prompt)
+            val authorizedCommand: () -> Boolean = {
+                commandAllowed() && (!explicitScreen || com.example.control.AgentHudBus.isAppInForeground.value)
+            }
+            if ((!explicitCommunication && !explicitRoutine && !explicitScreen &&
+                    explicit.any { it.tool !in DirectDeviceCommand.ordinaryTools }) || !authorizedCommand()) {
                 return@withContext Result.success(BackgroundSearchReply("Unlock and open JARVIS for this command."))
             }
             coroutineContext.ensureActive()
-            if (!allowExplicitLocal()) return@withContext Result.failure(IllegalStateException("Device action no longer authorized"))
+            if (!authorizedCommand()) return@withContext Result.success(BackgroundSearchReply("Device action no longer authorized."))
             val engineResult = com.example.control.DeviceControlEngine.tryExecute(
                 transcript = prompt,
-                allowed = allowExplicitLocal
+                allowed = authorizedCommand
             ) { cmd, ok ->
                 localRouter.executeExplicit(cmd, ok)?.let { hit ->
                     com.example.control.DeviceControlEngine.ControlResult.Handled(
@@ -683,10 +694,10 @@ class PanduAiRepository(
                 return@withContext Result.success(BackgroundSearchReply(engineResult.reply))
             }
             // PassThrough means the facade did not claim or dispatch this command.
-            if (!allowExplicitLocal()) return@withContext Result.success(
+            if (!authorizedCommand()) return@withContext Result.success(
                 BackgroundSearchReply("Device action no longer authorized.")
             )
-            return@withContext runCatching { BackgroundSearchReply(requireNotNull(localRouter.executeExplicit(prompt, allowExplicitLocal)).replyText) }
+            return@withContext runCatching { BackgroundSearchReply(requireNotNull(localRouter.executeExplicit(prompt, authorizedCommand)).replyText) }
                 .onFailure { if (it is CancellationException) throw it }
         }
         val s = settingsProvider()

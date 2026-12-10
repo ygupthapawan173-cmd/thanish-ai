@@ -473,7 +473,9 @@ class PanduAccessibilityService : AccessibilityService() {
     }
 
     /** ELITE CAM scroll distances: small (gentle line-by-line), medium (half screen), large (full page). */
-    suspend fun scrollScreen(direction: String, distance: String = "small"): String = withContext(Dispatchers.Main) {
+    suspend fun scrollScreen(direction: String, distance: String = "small",
+        authorized: () -> Boolean = { true }): String = withContext(Dispatchers.Main) {
+        if (!authorized()) return@withContext "Device action authorization expired."
         val dir = direction.lowercase(java.util.Locale.ROOT)
         val size = distance.lowercase(java.util.Locale.ROOT)
         if (!available() || dir !in setOf("up", "down", "left", "right") ||
@@ -507,9 +509,16 @@ class PanduAccessibilityService : AccessibilityService() {
                 endX = m.widthPixels * (0.5f + fraction / 2); endY = startY
             }
         }
+        if (!authorized() || !available()) return@withContext "Device action authorization expired."
+        val activePackage = rootInActiveWindow?.packageName?.toString()
+            ?: return@withContext "Scroll unavailable: no active window."
         AgentHudBus.emitEvent(HudVisualEvent.SwipeTrail(startX, startY, endX, endY))
         val ok = withTimeoutOrNull(3_000L) {
             suspendCancellableCoroutine<Boolean> { cont ->
+                if (!authorized() || !available() || rootInActiveWindow?.packageName?.toString() != activePackage) {
+                    cont.resume(false)
+                    return@suspendCancellableCoroutine
+                }
                 runCatching {
                     val path = Path().apply { moveTo(startX, startY); lineTo(endX, endY) }
                     val gesture = GestureDescription.Builder()
@@ -1011,7 +1020,8 @@ class PanduAccessibilityService : AccessibilityService() {
         }.getOrElse { "Control tap interrupted: ${it.message ?: "retry"}" }
     }
 
-    fun performDeviceNavigation(action: String): String {
+    fun performDeviceNavigation(action: String, authorized: () -> Boolean = { true }): String {
+        if (!authorized()) return "Device action authorization expired."
         if (!available()) return "Accessibility unavailable or device locked."
         val code = when (action.lowercase()) {
             "back" -> GLOBAL_ACTION_BACK
@@ -1025,6 +1035,7 @@ class PanduAccessibilityService : AccessibilityService() {
         }
         if (Build.VERSION.SDK_INT >= 30 && runCatching { systemActions.none { it.id == code } }.getOrDefault(true))
             return "Navigation unavailable on this device."
+        if (!authorized() || !available()) return "Device action authorization expired."
         return if (runCatching { performGlobalAction(code) }.getOrDefault(false))
             "Navigation requested: $action; resulting screen not verified." else "Failed $action."
     }
