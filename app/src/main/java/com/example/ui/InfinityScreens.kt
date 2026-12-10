@@ -139,7 +139,7 @@ fun HomeTabScreen(
         uiState.liveDuplexState.isConnecting -> "CONNECTING"
         !uiState.liveDuplexState.error.isNullOrBlank() -> "LIVE ERROR"
         !uiState.internetValidated -> "NETWORK UNVALIDATED"
-        else -> "DISCONNECTED"
+        else -> "LIVE STANDBY"
     }
     val wakeMetrics by com.example.omega.OfflineWakeSession.metrics.collectAsState()
     val wakeActive = wakeMetrics.captureActive && !wakeMetrics.androidSilenced
@@ -176,19 +176,18 @@ fun HomeTabScreen(
         contentAlignment = Alignment.Center
     ) {
         val wideMatrix = maxWidth >= 600.dp
-        val orbSize = if (wideMatrix) minOf((maxWidth - 16.dp) * 0.48f, maxHeight * 0.70f, 320.dp).coerceAtLeast(96.dp) else minOf(maxWidth * 0.92f, maxHeight * (if (replyVisible) 0.46f else 0.56f), 300.dp).coerceAtLeast(96.dp)
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Column {
-                Text("${uiState.settings.activePersona.displayName.uppercase()} V1000 // NEURAL MATRIX", color = OmegaColors.IceWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Text(if (active) "CORE ACTIVE" else "CORE READY // STANDBY", color = if (neuralActive) Color(0xFFB69CFF) else OmegaColors.NeonCyan, fontSize = 10.sp)
+        val orbSize = if (wideMatrix) minOf((maxWidth - 16.dp) * 0.48f, maxHeight * 0.63f, 280.dp).coerceAtLeast(96.dp) else minOf(maxWidth * 0.72f, maxHeight * (if (replyVisible) 0.27f else 0.34f), 210.dp).coerceAtLeast(96.dp)
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(if (uiState.internetValidated) "NETWORK ONLINE" else "NETWORK UNVALIDATED", color = if (uiState.internetValidated) Color(0xFF44E4B9) else OmegaColors.MutedSlate, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                Text(connectionStatus, color = matrixAccent, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Text(connectionStatus, color = if (uiState.liveDuplexState.isConnected) Color(0xFF10B981) else OmegaColors.MutedSlate, fontSize = 10.sp, maxLines = 2)
-        }
-        OutlinedButton(onClick = { viewModel.captureScreenVisionAndAsk() }) {
-            Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Analyze Screen", fontSize = 12.sp)
+            Row(Modifier.clip(RoundedCornerShape(10.dp)).clickable { viewModel.captureScreenVisionAndAsk() }.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Visibility, contentDescription = null, tint = matrixAccent, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Analyze Screen", color = matrixAccent, fontSize = 11.sp)
+            }
         }
         val coreContent: @Composable () -> Unit = {
             SapphireMicOrb(
@@ -248,20 +247,18 @@ fun HomeTabScreen(
             isActive = voiceActive && visible && interactive,
             audioAmplitude = uiState.audioAmplitude,
             activityState = uiState.aiActivityState,
-            height = 38.dp,
-            modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+            height = 24.dp,
+            modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
         )
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("WhatsApp", "Instagram", "YouTube").forEach { app ->
-                Box(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(Color(0xFF14171D)).clickable { viewModel.askAssistant("open $app") }.padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(Color(0xFF14171D)).clickable { viewModel.askAssistant("open $app") }.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
                     Text(app, color = OmegaColors.IceWhite, fontSize = 12.sp)
                 }
             }
         }
         Text(if (active) uiState.liveDuplexState.statusText.takeIf { uiState.liveDuplexState.isConnected || uiState.liveDuplexState.isConnecting } ?: detail else "HEY ${uiState.settings.activePersona.displayName.uppercase()}", color = matrixAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
-        Spacer(Modifier.height(6.dp))
-        Text(if (neuralActive) "COGNITIVE CORE ACTIVE" else "NEURAL SYNC", color = telemetryColor,
-            fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.8.sp)
+        if (neuralActive) Text("COGNITIVE CORE ACTIVE", color = telemetryColor, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
         if (uiState.isListening && !acousticFrame.playback && acousticFrame.vocalPitchHz > 0 &&
             android.os.SystemClock.elapsedRealtime() - acousticFrame.pitchAtMs in 0L..500L) {
             Text("VOICE PITCH ~${acousticFrame.vocalPitchHz} Hz • VARIATION ${acousticFrame.pitchVariationPercent}%",
@@ -334,7 +331,8 @@ private fun NeuralMatrixLinks(modifier: Modifier, accent: Color, states: List<Bo
                     moveTo(x0, y0)
                     cubicTo(x1, y1, x2, y2, x3, y3)
                 }
-                drawPath(path, accent.copy(alpha = if (active) 0.30f else 0.15f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))
+                drawPath(path, accent.copy(alpha = if (active) 0.20f else 0.06f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 4.dp.toPx()))
+                drawPath(path, accent.copy(alpha = if (active) 0.85f else 0.38f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))
                 if (active && animate) {
                     val t = (phase + i * 0.22f + if (side < 0f) 0.0f else 0.13f) % 1f
                     val q = 1f - t
@@ -364,8 +362,8 @@ private fun NeuralMatrixZone(
     onClick: () -> Unit
 ) {
     Column(
-        modifier.fillMaxWidth().heightIn(min = 64.dp).omegaGlassCard(12.dp, highlighted = active).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+        modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(9.dp)).background(accent.copy(alpha = if (active) 0.12f else 0.045f)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(1.dp)
     ) {
         Text(label, color = accent, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(1.dp)) {
@@ -373,7 +371,7 @@ private fun NeuralMatrixZone(
                 androidx.compose.ui.geometry.Offset(size.width, size.height / 2f), strokeWidth = size.height)
         }
         Text(value, color = OmegaColors.IceWhite, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(detail, color = OmegaColors.MutedSlate, fontSize = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(detail, color = OmegaColors.MutedSlate, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

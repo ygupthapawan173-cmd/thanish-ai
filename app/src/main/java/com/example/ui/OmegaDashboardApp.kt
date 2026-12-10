@@ -109,7 +109,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
     val navigationShiftPx = with(androidx.compose.ui.platform.LocalDensity.current) { 18.dp.roundToPx() }
     val persona = uiState.settings.activePersona
     val personaAccent = if (persona == com.example.cognitive.AssistantPersonaMode.FRIDAY)
-        OmegaColors.FridayGold else Color(0xFFFF1E42)
+        Color(0xFFCA9BFF) else Color(0xFF68DDF6)
     val tabState = rememberSaveableStateHolder()
     val haptic = LocalHapticFeedback.current
     val foregroundLive by viewModel.foregroundLiveState.collectAsState()
@@ -197,9 +197,9 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                     if (layout == 0) {
                         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = "JARVIS V1000 • TITANIUM IR-MK2",
-                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp, bottom = 4.dp),
-                    color = OmegaColors.MutedSlate, fontSize = 11.sp, letterSpacing = 1.2.sp
+                    text = "${persona.displayName} V1000 • NEURAL MATRIX",
+                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 5.dp, bottom = 2.dp),
+                    color = OmegaColors.MutedSlate, fontSize = 10.sp, letterSpacing = 1.2.sp
                 )
                 Text(
                     text = "${persona.displayName} • ${uiState.settings.assistantSelection.name} MODE",
@@ -208,7 +208,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                         .clip(RoundedCornerShape(16.dp))
                         .background(personaAccent.copy(alpha = 0.10f))
                         .border(1.dp, personaAccent.copy(alpha = 0.40f), RoundedCornerShape(16.dp))
-                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                        .padding(horizontal = 12.dp, vertical = 3.dp),
                     color = personaAccent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
