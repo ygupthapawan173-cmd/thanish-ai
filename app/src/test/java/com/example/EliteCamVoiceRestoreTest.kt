@@ -403,4 +403,40 @@ class EliteCamVoiceRestoreTest {
         assertEquals(listOf("en-IN" to "IN:en", "te-IN" to "IN:te"), p.publicNewsEditions("gold news"))
     }
 
+
+    @Test fun confirmedLocalDispatchDoesNotRequireNetworkAfterRecognition() {
+        val commands = com.example.ai.DirectDeviceCommand
+        for (command in listOf("turn on flashlight", "open WhatsApp", "volume 30",
+            "open WhatsApp then volume 30", "stop auto scroll", "go back")) {
+            assertTrue(command, commands.connectionIndependentLocalCommand(command))
+            assertTrue(command, commands.priorityLocalCommand(command))
+        }
+        for (command in listOf("send SMS to Ravi", "click \"Search\"", "play songs on youtube",
+            "do not open WhatsApp", "what is the gold price", "like this reel")) {
+            assertFalse(command, commands.connectionIndependentLocalCommand(command))
+        }
+        val policy = com.example.voice.HandsFreeWakePolicy
+        assertTrue(policy.confirmedLocalDispatchAllowed(true, true, true, true, true, false))
+        assertFalse(policy.confirmedLocalDispatchAllowed(false, true, true, true, true, false))
+        assertFalse(policy.confirmedLocalDispatchAllowed(true, false, true, true, true, false))
+        assertFalse(policy.confirmedLocalDispatchAllowed(true, true, false, true, true, false))
+        assertFalse(policy.confirmedLocalDispatchAllowed(true, true, true, false, true, false))
+        assertFalse(policy.confirmedLocalDispatchAllowed(true, true, true, true, false, false))
+        assertFalse(policy.confirmedLocalDispatchAllowed(true, true, true, true, true, true))
+    }
+
+    @Test fun exactLocalLiveHandoffRequiresFinalCurrentUnattemptedCommand() {
+        val p = com.example.ai.LiveSearchProtocol
+        val command = "open WhatsApp then volume 30"
+        assertTrue(p.canHandoffConfirmedInput(command, true, false, false, false, false, false,
+            audioStarted = true, allowLateDeviceRoute = true))
+        assertFalse(p.canHandoffConfirmedInput(command, false, false, false, false, false, false))
+        assertFalse(p.canHandoffConfirmedInput(command, true, true, false, false, false, false))
+        assertFalse(p.canHandoffConfirmedInput(command, true, false, false, true, false, false))
+        assertFalse(p.canHandoffConfirmedInput(command, true, false, false, false, false, true))
+        assertFalse(p.canHandoffConfirmedInput(command, true, false, false, false, true, false))
+        assertFalse(p.pendingToolBlocksLocalCommand(command, true, true, false, false))
+        assertTrue(p.pendingToolBlocksLocalCommand(command, true, true, true, false))
+    }
+
 }

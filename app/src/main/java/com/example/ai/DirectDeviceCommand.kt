@@ -228,6 +228,20 @@ internal object DirectDeviceCommand {
         return plan.isNotEmpty() && plan.all { it.tool in ordinaryTools }
     }
 
+    /** Only previously recognized, exact local hardware/navigation requests may
+     * finish dispatch after network loss. This is not an offline speech recognizer. */
+    internal fun connectionIndependentLocalCommand(raw: String): Boolean {
+        val plan = parsePlan(raw) ?: return false
+        return plan.isNotEmpty() && plan.all { action ->
+            action.tool in setOf("toggle_flashlight", "set_media_volume", "adjust_media_volume",
+                "get_battery_status", "set_brightness", "adjust_brightness", "open_app",
+                "open_app_instance", "open_system_settings", "navigate_device", "scroll_screen",
+                "set_alarm", "set_timer") ||
+                (action.tool == "social_feed_control" && action.argument in
+                    setOf("start", "stop", "resume", "faster", "slower"))
+        }
+    }
+
     // Explicit screen mutations still use the existing foreground and biometric
     // authorization path, not the ordinary background-device allowlist.
     internal fun foregroundDirectScreenCommand(raw: String): Boolean =
