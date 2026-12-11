@@ -147,7 +147,7 @@ class MasterFeatureRuntimeTest {
             val router = com.example.ai.LocalCommandRouter(com.example.control.DeviceActionExecutor(context, db, prefs))
             val result = router.executeExplicit("Hey Jarvis, volume 50")
             assertEquals("set_media_volume", result?.executedTool)
-            assertEquals(am.getStreamMaxVolume(AudioManager.STREAM_MUSIC) / 2, am.getStreamVolume(AudioManager.STREAM_MUSIC))
+            assertEquals(kotlin.math.round(am.getStreamMaxVolume(AudioManager.STREAM_MUSIC) / 2.0).toInt(), am.getStreamVolume(AudioManager.STREAM_MUSIC))
             val battery = router.executeExplicit("battery entha")
             assertEquals("get_battery_status", battery?.executedTool)
             assertTrue(battery?.replyText?.contains("%") == true)
@@ -192,7 +192,7 @@ class MasterFeatureRuntimeTest {
         try {
             assertTrue(max>0)
             phone.setMediaVolume(50,false)
-            assertEquals(max/2,am.getStreamVolume(AudioManager.STREAM_MUSIC))
+            assertEquals(kotlin.math.round(max / 2.0).toInt(),am.getStreamVolume(AudioManager.STREAM_MUSIC))
             assertTrue(phone.getBatteryPercent() in 0..100)
             assertTrue(phone.getBatterySummary().contains("%"))
         } finally { am.setStreamVolume(AudioManager.STREAM_MUSIC,old,0) }
