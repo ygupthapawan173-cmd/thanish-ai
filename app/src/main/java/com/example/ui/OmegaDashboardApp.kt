@@ -115,14 +115,6 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
     val foregroundLive by viewModel.foregroundLiveState.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
     var liveCameraOpen by remember { mutableStateOf(false) }
-    var paletteOpen by remember { mutableStateOf(false) }
-    if (paletteOpen) {
-        DashboardCommandPalette(onDismiss = { paletteOpen = false }, onSelect = { destination ->
-            paletteOpen = false
-            if (destination.page >= 0) viewModel.openSettingsPage(destination.page)
-            else viewModel.navigateTo(destination.tab)
-        })
-    }
     val liveCameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted && viewModel.foregroundLiveState.value.isConnected && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) liveCameraOpen = true
     }
@@ -180,6 +172,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                 .navigationBarsPadding()
                 .imePadding()
         ) {
+            if (uiState.currentTab != JarvisTab.HOME) {
             val identityLayout = when (uiState.currentTab) {
                 JarvisTab.HOME -> 0
                 JarvisTab.SETTINGS, JarvisTab.AI_BRAIN -> 2
@@ -241,10 +234,6 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
             }
                 }
             }
-            if (uiState.currentTab == JarvisTab.DASHBOARD || uiState.currentTab == JarvisTab.CONTROL) {
-                TextButton(onClick = { paletteOpen = true }, modifier = Modifier.align(Alignment.End).padding(end = 12.dp)) {
-                    Text("Find screen or setting", color = personaAccent, fontSize = 12.sp)
-                }
             }
             if (uiState.currentTab == JarvisTab.VOICE && foregroundLive.isConnected) {
                 TextButton(onClick = {
@@ -253,7 +242,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                 }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Start Live Camera (shares frames with Gemini)") }
             }
             // Keep direct device-action feedback; avoid routine global status popups.
-            uiState.statusBanner?.takeIf { uiState.currentTab == JarvisTab.CONTROL }?.let { banner ->
+            uiState.statusBanner?.takeIf { uiState.currentTab == JarvisTab.AI_BRAIN }?.let { banner ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -302,7 +291,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                             JarvisTab.DASHBOARD -> DashboardTabScreen(uiState = uiState, viewModel = viewModel, onOpenCamera = openCameraSafely)
                             JarvisTab.AI_BRAIN -> AiBrainTabScreen(uiState = uiState, viewModel = viewModel, onOpenCamera = openCameraSafely)
                             JarvisTab.VOICE -> VoiceTabScreen(uiState = uiState, viewModel = viewModel)
-                            JarvisTab.CONTROL -> ControlTabScreen(uiState = uiState, viewModel = viewModel, onOpenCamera = openCameraSafely)
+                            JarvisTab.CONTROL -> SettingsTabScreen(uiState = uiState, viewModel = viewModel)
                             JarvisTab.SETTINGS -> SettingsTabScreen(uiState = uiState, viewModel = viewModel)
                             JarvisTab.HOME -> Unit
                         }
@@ -310,7 +299,8 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                     }
                 }
             }
-            // Original five-position ELITE dock. Centre is an action, not a dummy screen.
+            // Keep navigation available off Home; Home itself draws only the orb.
+            if (uiState.currentTab != JarvisTab.HOME) {
             val selectedIndex = SettingsSearchPolicy.dockIndex(uiState.currentTab, uiState.settingsCategoryPage)
             val micActive = uiState.isListening || uiState.isSpeaking || uiState.isThinking ||
                 uiState.liveDuplexState.isConnected || uiState.liveDuplexState.isConnecting
@@ -344,7 +334,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                     .border(1.2.dp, personaAccent.copy(alpha = 0.36f), RoundedCornerShape(24.dp)))
                 Row(Modifier.fillMaxWidth().padding(vertical = 3.dp).selectableGroup(),
                     horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                    listOf("Home", "Chat", "Mic", "Auto", "Settings").forEachIndexed { index, label ->
+                    listOf("Home", "Chat", "Mic", "Status", "Settings").forEachIndexed { index, label ->
                         if (index == 2) {
                             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                                 Box(Modifier.offset(y = (-8).dp).size(56.dp).clip(RoundedCornerShape(28.dp))
@@ -405,6 +395,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                     }
                 }
             }
+            }
         }
     }
 
@@ -436,37 +427,4 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
             }
         )
     }
-}
-
-/** Navigation-only palette: selecting a destination never executes a phone command. */
-@Composable
-private fun DashboardCommandPalette(onDismiss: () -> Unit, onSelect: (SettingsSearchPolicy.Destination) -> Unit) {
-    var query by remember { mutableStateOf("") }
-    val matches = remember(query) { SettingsSearchPolicy.findDestinations(query) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Command palette") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                androidx.compose.material3.OutlinedTextField(value = query,
-                    onValueChange = { query = it.take(SettingsSearchPolicy.MAX_QUERY) },
-                    singleLine = true, label = { Text("Search screens and settings") },
-                    modifier = Modifier.fillMaxWidth())
-                Text("${matches.size} destinations · navigation only", fontSize = 11.sp, color = OmegaColors.MutedSlate)
-                if (matches.isEmpty()) Text("No matching destination.")
-                androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                    items(matches.size) { index ->
-                        val item = matches[index]
-                        TextButton(onClick = { onSelect(item) }, modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.fillMaxWidth()) {
-                                Text(item.title, fontWeight = FontWeight.SemiBold)
-                                Text(item.subtitle, fontSize = 11.sp, color = OmegaColors.MutedSlate)
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
-    )
 }

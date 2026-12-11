@@ -101,7 +101,6 @@ private val SETTINGS_SECTIONS = listOf(
     SettingsSectionMeta(12, "Export Configuration", "Export non-secret preferences", "backup export share config"),
     SettingsSectionMeta(13, "Market Headlines", "Opt-in daily public news alerts", "gold silver petrol diesel usd dollar market alerts"),
     SettingsSectionMeta(14, "Advanced Settings", "Diagnostics, reports and optional tools", "advanced telemetry registry reports"),
-    SettingsSectionMeta(15, "Advanced Tools", "Optional IR, USB and website tools", "infrared usb watch remote"),
     SettingsSectionMeta(16, "Engine Details", "Advanced runtime metrics and execution", "performance graph gpu registry")
 )
 
@@ -110,7 +109,8 @@ fun SettingsTabScreen(
     uiState: PanduUiState,
     viewModel: PanduViewModel
 ) {
-    val page = uiState.settingsCategoryPage
+    val page = if (uiState.settingsCategoryPage == 15) 14 else uiState.settingsCategoryPage
+    var quickExpanded by rememberSaveable { mutableStateOf(false) }
     if (page == SettingsSearchPolicy.UPDATE_PAGE) {
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -162,7 +162,8 @@ fun SettingsTabScreen(
             item {
                 AssistantModeCard(uiState, viewModel)
             }
-            item {
+            item { CompactSettingsRow(if (quickExpanded) "Hide quick settings" else "Quick settings", Icons.Rounded.Tune) { quickExpanded = !quickExpanded } }
+            if (quickExpanded) item {
                 val s = uiState.settings
                 Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(horizontal = 14.dp, vertical = 6.dp)) {
                     Text("QUICK CONTROLS", color = OmegaColors.NeonCyan, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
@@ -227,9 +228,9 @@ fun SettingsTabScreen(
                 }
             }
             item { CompactSettingsRow("API Connections", Icons.Rounded.Memory) { viewModel.openSettingsPage(0) } }
-            item { CompactSettingsRow("Device Control", Icons.Rounded.Tune) { viewModel.navigateTo(JarvisTab.CONTROL) } }
             item { CompactSettingsRow("Accessibility & Permissions", Icons.Rounded.Notifications) { viewModel.openSettingsPage(4) } }
             item { CompactSettingsRow("Voice & Language", Icons.Rounded.GraphicEq) { viewModel.openSettingsPage(1) } }
+            item { CompactSettingsRow("Wake & Background", Icons.Rounded.GraphicEq) { viewModel.openSettingsPage(8) } }
             item { CompactSettingsRow("App Updates", Icons.Rounded.Settings) { viewModel.openSettingsPage(SettingsSearchPolicy.UPDATE_PAGE) } }
             item { CompactSettingsRow("Privacy & Security", Icons.Rounded.Tune) { viewModel.openSettingsPage(5) } }
             item { CompactSettingsRow("Advanced Settings", Icons.Rounded.Tune) { viewModel.openSettingsPage(14) } }
@@ -262,14 +263,12 @@ fun SettingsTabScreen(
             14 -> {
                 item { CompactSettingsRow("Engine diagnostics", Icons.Rounded.Memory) { viewModel.openSettingsPage(11) } }
                 item { CompactSettingsRow("Engine details & execution", Icons.Rounded.Tune) { viewModel.openSettingsPage(16) } }
-                item { CompactSettingsRow("Advanced tools", Icons.Rounded.Tune) { viewModel.openSettingsPage(15) } }
                 item { CompactSettingsRow("AI models", Icons.Rounded.Memory) { viewModel.openSettingsPage(2) } }
                 item { CompactSettingsRow("Appearance", Icons.Rounded.Settings) { viewModel.openSettingsPage(10) } }
                 item { CompactSettingsRow("Configuration & documents", Icons.Rounded.Settings) { viewModel.openSettingsPage(12) } }
                 item { CompactSettingsRow("Market headlines", Icons.Rounded.Notifications) { viewModel.openSettingsPage(13) } }
                 item { DailyTeluguReportSettings() }
             }
-            15 -> item { AdvancedHardwareTools() }
             16 -> item { AdvancedEngineTools(uiState, viewModel) }
             10 -> item {
                 Column(Modifier.fillMaxWidth().omegaGlassCard(16.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

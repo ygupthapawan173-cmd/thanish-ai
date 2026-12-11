@@ -9,10 +9,25 @@ import java.io.File
 
 /** JVM routing and source-contract regressions; hardware behavior requires instrumentation. */
 class JarvisEndToEndDeviceVerificationTest {
+    @Test fun minimalHomeAndBottomComposerRetireManualPanels() {
+        val ui = source("ui/InfinityScreens.kt")
+        val home = ui.substringAfter("fun HomeTabScreen(").substringBefore("/** Expire recent-completion")
+        assertTrue(home.contains("SapphireMicOrb("))
+        assertTrue(home.contains("Color.Black"))
+        assertTrue(home.contains("JarvisTab.SETTINGS"))
+        assertFalse(home.contains("Text("))
+        assertFalse(home.contains("ParticleRibbonWaveform("))
+        assertFalse(ui.contains("fun ControlTabScreen("))
+        assertFalse(ui.contains("fun AdvancedHardwareTools("))
+        val chat = ui.substringAfter("fun AiBrainTabScreen(").substringBefore("private fun ChatComposer(")
+        assertTrue(chat.indexOf("LazyColumn(Modifier.weight(1f)") in 0 until chat.indexOf("ChatComposer("))
+        assertFalse(source("ui/OmegaDashboardApp.kt").contains("DashboardCommandPalette("))
+    }
+
     @Test fun advancedSettingsRoutesRemainDiscoverable() {
         val policy = com.example.ui.SettingsSearchPolicy
         assertTrue(policy.findDestinations("advanced settings").any { it.page == 14 })
-        assertTrue(policy.findDestinations("website watch").any { it.page == 15 })
+        assertTrue(policy.findDestinations("website watch").isEmpty())
         assertTrue(policy.findDestinations("gpu performance").any { it.page == 16 })
     }
 
@@ -122,7 +137,7 @@ class JarvisEndToEndDeviceVerificationTest {
         assertEquals(all.size, all.map { it.tab to it.page }.distinct().size)
         assertTrue(all.all { it.page == -1 || it.tab == com.example.ui.JarvisTab.SETTINGS })
         assertEquals(6, policy.findDestinations("signed updates").single().page)
-        assertEquals(com.example.ui.JarvisTab.CONTROL, policy.findDestinations("flashlight").single().tab)
+        assertTrue(policy.findDestinations("flashlight").isEmpty())
         assertTrue(policy.findDestinations("తెలుగు").any { it.page == 1 })
         assertTrue(policy.findDestinations("delete all files").isEmpty())
     }

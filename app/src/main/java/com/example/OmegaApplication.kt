@@ -10,6 +10,13 @@ class OmegaApplication : Application() {
         // Synchronous startup migration; no retired token is read into application state.
         runCatching { com.example.data.OmegaPreferences.purgeRetiredRepositoryCredentials(this) }
             .onFailure { CrashRecoveryHandler.reportEngineFailure("Retired repository credential cleanup", it) }
+        // Retire only the removed optional hardware and public-page schedules.
+        runCatching { com.example.control.OwnedIrSleepTimer.cancel(this) }
+            .onFailure { CrashRecoveryHandler.reportEngineFailure("Retired IR timer cleanup", it) }
+        runCatching { com.example.evo.WebsiteWatchPolicy.stop(this) }
+            .onFailure { CrashRecoveryHandler.reportEngineFailure("Retired website watch cleanup", it) }
+        runCatching { getSystemService(android.app.NotificationManager::class.java)?.cancel(79104) }
+            .onFailure { CrashRecoveryHandler.reportEngineFailure("Retired website notification cleanup", it) }
         // Durable once-per-day Telugu report delivery through the verified speech pipeline.
         runCatching { com.example.evo.TeluguReportScheduling.schedule(this) }
             .onFailure { CrashRecoveryHandler.reportEngineFailure("Daily Telugu report scheduling", it) }

@@ -17,7 +17,6 @@ internal object SettingsSearchPolicy {
         Destination("AI Chat", "Conversation and questions", "chat text question చాట్", JarvisTab.AI_BRAIN),
         Destination("Voice Studio", "Live voice session", "voice mic వాయిస్", JarvisTab.VOICE),
         Destination("Dashboard", "System and engine health", "dashboard health డాష్‌బోర్డ్", JarvisTab.DASHBOARD),
-        Destination("Control Center", "Device quick controls", "torch volume flashlight ఫ్లాష్ లైట్", JarvisTab.CONTROL),
         Destination("Settings", "All preferences", "settings సెట్టింగ్స్", JarvisTab.SETTINGS),
         Destination("API Connections", "Provider slots", "gemini api key quota", JarvisTab.SETTINGS, 0),
         Destination("Voice & Language", "Speech preferences", "telugu english తెలుగు భాష", JarvisTab.SETTINGS, 1),
@@ -31,7 +30,6 @@ internal object SettingsSearchPolicy {
         Destination("Engine Diagnostics", "Local health evidence", "diagnostic engine crash", JarvisTab.SETTINGS, 11),
         Destination("Configuration Export", "Non-secret backup", "backup file export document workspace", JarvisTab.SETTINGS, 12),
         Destination("Advanced Settings", "Optional tools and reports", "advanced reports market", JarvisTab.SETTINGS, 14),
-        Destination("Advanced Tools", "IR, USB and website monitoring", "infrared usb website watch", JarvisTab.SETTINGS, 15),
         Destination("Engine Details", "Runtime diagnostics and execution", "registry gpu performance graph", JarvisTab.SETTINGS, 16)
     )
 

@@ -3,15 +3,14 @@ package com.example.ui
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.animateContentSize
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.key
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,73 +25,42 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Clear
-import androidx.compose.material.icons.rounded.FlashlightOn
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.Phone
-import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ai.CoreDepartmentDirectory
 import com.example.ai.EngineId
-import com.example.ai.EngineReadiness
 import com.example.ai.MasterIntelligenceCore
-import com.example.ai.GeminiModelSelectionPolicy
-import com.example.ai.CatalogVerificationState
-import com.example.ai.KnowledgeDomain
-import com.example.ai.ModelCatalogPolicy
-import com.example.control.NotificationInbox
-import com.example.data.AiProvider
-import com.example.data.IntelligenceMode
-import com.example.omega.TimeAutomationScheduler
 import com.example.ui.components.SapphireMicOrb
-import com.example.ui.components.MicTelemetryPanels
-import com.example.ui.components.MicEngineCommandCenter
 import com.example.ui.theme.OmegaColors
 import com.example.ui.theme.omegaGlassCard
-import com.example.ui.theme.omegaSwitchColors
 import com.example.ui.theme.CosmicSwitch
 import com.example.ui.theme.cosmicClickable
 import com.example.ui.theme.omegaTextFieldColors
@@ -106,131 +74,42 @@ fun HomeTabScreen(
     viewModel: PanduViewModel,
     onOpenCamera: () -> Unit
 ) {
-    val reduced = com.example.ui.components.LocalReducedRendering.current
-    val active = uiState.isListening || uiState.isThinking || uiState.isSpeaking ||
-        uiState.aiActivityState != com.example.ai.AiActivityState.STANDBY ||
-        uiState.liveDuplexState.isConnected
-    val title = when {
-        uiState.isListening -> uiState.liveTranscript.ifBlank { "నమస్కారం, చెప్పండి..." }
-        uiState.isSpeaking -> uiState.streamingReply.ifBlank { uiState.lastAiReply }.ifBlank { "మాట్లాడుతున్నాను..." }
-        uiState.aiActivityState == com.example.ai.AiActivityState.SEARCHING -> "తాజా సమాచారం వెతుకుతున్నాను..."
-        uiState.isThinking -> uiState.streamingReply.ifBlank { "ఆలోచిస్తున్నాను..." }
-        else -> uiState.lastAiReply.ifBlank { "నమస్కారం, చెప్పండి..." }
-    }
-    val detail = when {
-        uiState.isListening -> "Listening to your voice..."
-        uiState.isSpeaking -> "Speaking"
-        uiState.aiActivityState == com.example.ai.AiActivityState.SEARCHING -> "Live web search"
-        uiState.isThinking -> "Thinking"
-        else -> "Voice assistant active"
-    }
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
-    val replyVisible = active || uiState.lastAiReply.isNotBlank() || uiState.streamingReply.isNotBlank()
-    val neuralActive = uiState.isThinking || uiState.aiActivityState == com.example.ai.AiActivityState.SEARCHING
     val friday = uiState.settings.activePersona.displayName.equals("FRIDAY", ignoreCase = true)
-    val matrixAccent = if (friday) Color(0xFFCA9BFF) else Color(0xFF68DDF6)
-    val telemetryColor = if (uiState.isSpeaking) Color(0xFF23E6B2) else matrixAccent
-    val voiceActive = uiState.isListening || uiState.isSpeaking
-    val visible by com.example.control.AgentHudBus.isAppInForeground.collectAsState()
-    val interactive = com.example.ui.components.LocalScreenInteractive.current
-    val wakeMetrics by com.example.omega.OfflineWakeSession.metrics.collectAsState()
-    val wakeStatus = when {
-        wakeMetrics.androidSilenced -> "Wake mic silenced"
-        wakeMetrics.captureActive -> "Wake listening"
-        else -> "Wake standby"
-    }
-    val connectionStatus = when {
-        uiState.liveDuplexState.isConnected -> "Live connected"
-        uiState.liveDuplexState.isConnecting -> "Live connecting"
-        !uiState.liveDuplexState.error.isNullOrBlank() -> "Live error"
-        else -> "Live standby"
-    }
     androidx.compose.foundation.layout.BoxWithConstraints(
-        modifier = Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 14.dp),
-        contentAlignment = Alignment.TopCenter
+        modifier = Modifier.fillMaxSize().background(Color.Black),
+        contentAlignment = Alignment.Center
     ) {
-        val orbSize = minOf(maxWidth * 0.82f, maxHeight - (if (replyVisible) 190.dp else 125.dp), 300.dp).coerceAtLeast(96.dp)
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically) {
-                Text(if (uiState.internetValidated) "ONLINE" else "OFFLINE", color = if (uiState.internetValidated) Color(0xFF44E4B9) else OmegaColors.MutedSlate, fontSize = 11.sp)
-                Text(connectionStatus, color = matrixAccent, fontSize = 11.sp)
+        Box(Modifier.matchParentSize().pointerInput(viewModel) {
+            detectTapGestures(onLongPress = { viewModel.navigateTo(JarvisTab.SETTINGS) })
+        }.semantics {
+            onLongClick(label = "Open settings") {
+                viewModel.navigateTo(JarvisTab.SETTINGS)
+                true
             }
-            Spacer(Modifier.height(8.dp))
-            SapphireMicOrb(
-                rawAmplitude = uiState.audioAmplitude,
-                listeningState = uiState.aiActivityState,
-                orbSize = orbSize,
-                pureOrb = false,
-                neuralMatrix = true,
-                fridayIdentity = friday,
-                onOrbClick = {
-                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                    viewModel.toggleVoiceListening()
-                }
-            )
-            Text(wakeStatus, color = OmegaColors.MutedSlate, fontSize = 11.sp,
-                modifier = Modifier.clickable { viewModel.openSettingsPage(8) }.padding(4.dp))
-        com.example.ui.components.ParticleRibbonWaveform(
-            isActive = voiceActive && visible && interactive,
-            audioAmplitude = uiState.audioAmplitude,
-            activityState = uiState.aiActivityState,
-            accent = matrixAccent,
-            height = 20.dp,
-            modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
+        })
+        SapphireMicOrb(
+            rawAmplitude = uiState.audioAmplitude,
+            listeningState = uiState.aiActivityState,
+            orbSize = minOf(maxWidth * 0.82f, maxHeight, 300.dp),
+            pureOrb = false,
+            neuralMatrix = true,
+            fridayIdentity = friday,
+            onOrbClick = {
+                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                if (uiState.isListening || uiState.isSpeaking || uiState.isThinking ||
+                    uiState.liveDuplexState.isConnected || uiState.liveDuplexState.isConnecting) {
+                    viewModel.stopAllActivity()
+                } else viewModel.toggleVoiceListening()
+            }
         )
-        Text(if (active) detail else "HEY ${uiState.settings.activePersona.displayName.uppercase()}", color = matrixAccent,
-            fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            NeuralMatrixZone("AI BRAIN", if (neuralActive) "Thinking" else "Chat", "", neuralActive, matrixAccent, Modifier.weight(1f)) { viewModel.navigateTo(JarvisTab.AI_BRAIN) }
-            NeuralMatrixZone("VISION", "Camera", "", uiState.visionBitmap != null, matrixAccent, Modifier.weight(1f)) { onOpenCamera() }
-            NeuralMatrixZone("CONTROLS", "Device", "", false, matrixAccent, Modifier.weight(1f)) { viewModel.navigateTo(JarvisTab.CONTROL) }
-        }
-        androidx.compose.animation.AnimatedVisibility(
-            visible = replyVisible,
-            modifier = Modifier.fillMaxWidth(0.88f).padding(top = 10.dp),
-            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(if (reduced) 0 else 180)),
-            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(if (reduced) 0 else 240))
-        ) {
-            Column(
-                Modifier.fillMaxWidth().omegaGlassCard(22.dp, highlighted = true).padding(horizontal = 18.dp, vertical = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(title, color = OmegaColors.IceWhite, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(4.dp))
-                Text(detail, color = telemetryColor, fontSize = 12.sp, textAlign = TextAlign.Center)
-            }
-        }
-        }
     }
 }
-
 
 /** Expire recent-completion indicators independently of voice or animation activity. */
 internal fun neuralEventRemainingMs(eventAtMs: Long, nowMs: Long): Long {
     if (eventAtMs <= 0L || nowMs < eventAtMs) return 0L
     return (2000L - (nowMs - eventAtMs)).coerceIn(0L, 2000L)
-}
-
-@Composable
-private fun rememberRecentNeuralEvent(event: com.example.ai.EngineTelemetry?): Boolean {
-    val timestamp = event?.updatedAtMs ?: 0L
-    val healthy = event?.health == com.example.ai.EngineHealthState.OPTIMAL
-    var recent by remember(timestamp, healthy) {
-        mutableStateOf(healthy && neuralEventRemainingMs(timestamp, System.currentTimeMillis()) > 0L)
-    }
-    androidx.compose.runtime.LaunchedEffect(timestamp, healthy) {
-        val remaining = if (healthy) neuralEventRemainingMs(timestamp, System.currentTimeMillis()) else 0L
-        recent = remaining > 0L
-        if (remaining > 0L) {
-            kotlinx.coroutines.delay(remaining)
-            recent = false
-        }
-    }
-    return recent
 }
 
 /** Reserve room for status panels, navigation and waveform; scroll remains available for accessibility and replies. */
@@ -241,85 +120,11 @@ internal fun neuralPortraitOrbSize(widthDp: Float, heightDp: Float, replyVisible
     return minOf(width * 0.70f, height - reserved, 200f).coerceAtLeast(96f)
 }
 
-/** Connect the measured panel bounds to the measured core; activity is a visual indicator, not network traffic. */
-@Composable
-private fun NeuralMatrixLinks(
-    modifier: Modifier,
-    accent: Color,
-    states: List<Boolean>,
-    animate: Boolean,
-    phase: Float,
-    anchors: Map<Int, androidx.compose.ui.geometry.Rect>,
-    origin: androidx.compose.ui.geometry.Offset
-) {
-    androidx.compose.foundation.Canvas(modifier) {
-        val core = anchors[7] ?: return@Canvas
-        val center = core.center - origin
-        val radius = minOf(core.width, core.height) * 0.36f
-        if (radius <= 0f) return@Canvas
-        for (i in 0..6) {
-            val panel = anchors[i] ?: continue
-            val start = androidx.compose.ui.geometry.Offset(
-                center.x.coerceIn(panel.left - origin.x, panel.right - origin.x),
-                center.y.coerceIn(panel.top - origin.y, panel.bottom - origin.y)
-            )
-            val delta = start - center
-            val distance = kotlin.math.sqrt(delta.x * delta.x + delta.y * delta.y)
-            if (distance <= radius + 1f) continue
-            val end = center + delta * (radius / distance)
-            val control = androidx.compose.ui.geometry.Offset(start.x, end.y)
-            val path = androidx.compose.ui.graphics.Path().apply {
-                moveTo(start.x, start.y)
-                quadraticBezierTo(control.x, control.y, end.x, end.y)
-            }
-            val active = states.getOrElse(i) { false }
-            drawPath(path, accent.copy(alpha = if (active) 0.24f else 0.08f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 4.dp.toPx()))
-            drawPath(path, accent.copy(alpha = if (active) 0.9f else 0.42f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))
-            drawCircle(accent.copy(alpha = if (active) 0.9f else 0.45f), 2.dp.toPx(), start)
-            if (active && animate) {
-                val t = (phase + i * 0.13f) % 1f
-                val q = 1f - t
-                val point = start * (q*q) + control * (2f*q*t) + end * (t*t)
-                drawCircle(accent.copy(alpha = 0.24f), 5.dp.toPx(), point)
-                drawCircle(accent, 1.7.dp.toPx(), point)
-            }
-        }
-    }
-}
-
-/** Compact runtime telemetry, not synthetic model-readiness scores. */
-@Composable
-private fun NeuralMatrixZone(
-    label: String,
-    value: String,
-    detail: String,
-    active: Boolean,
-    accent: Color,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Column(
-        modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(9.dp)).background(accent.copy(alpha = if (active) 0.16f else 0.065f)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(1.dp)
-    ) {
-        Text(label, color = accent, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(1.dp)) {
-            drawLine(accent.copy(alpha = if (active) 0.95f else 0.25f), androidx.compose.ui.geometry.Offset(0f, size.height / 2f),
-                androidx.compose.ui.geometry.Offset(size.width, size.height / 2f), strokeWidth = size.height)
-        }
-        Text(value, color = OmegaColors.IceWhite, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (detail.isNotBlank()) Text(detail, color = OmegaColors.MutedSlate, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 private fun androidx.compose.foundation.lazy.LazyListScope.conversationItems(
     uiState: PanduUiState,
     viewModel: PanduViewModel,
-    onOpenCamera: () -> Unit,
-    context: android.content.Context,
-    promptDraft: String,
-    onPromptChange: (String) -> Unit
+    context: android.content.Context
 ) {
         // Attached Camera/Vision Preview
         uiState.visionBitmap?.let { bmp ->
@@ -348,48 +153,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.conversationItems(
                     IconButton(onClick = { viewModel.clearVisionBitmap() }) {
                         Icon(Icons.Rounded.Clear, contentDescription = "Remove", tint = OmegaColors.MutedSlate)
                     }
-                }
-            }
-        }
-
-        // Direct Query / Voice Command Input Box
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = promptDraft,
-                    onValueChange = onPromptChange,
-                    label = { Text("Ask JARVIS") },
-                    placeholder = { Text("Telugu or English", color = OmegaColors.MutedSlate) },
-                    colors = omegaTextFieldColors(),
-                    modifier = Modifier.weight(1f),
-                    singleLine = true
-                )
-                IconButton(
-                    onClick = onOpenCamera,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(OmegaColors.SurfaceNavy)
-                ) {
-                    Icon(Icons.Rounded.CameraAlt, contentDescription = "Camera Vision", tint = OmegaColors.NeonCyan)
-                }
-                IconButton(
-                    enabled = promptDraft.isNotBlank() && !uiState.isThinking,
-                    onClick = {
-                        if (promptDraft.isNotBlank()) {
-                            val send = promptDraft
-                            onPromptChange("")
-                            viewModel.askAssistant(send)
-                        }
-                    },
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(OmegaColors.NeonBlue)
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send", tint = OmegaColors.IceWhite)
                 }
             }
         }
@@ -499,7 +262,6 @@ fun DashboardTabScreen(uiState: PanduUiState, viewModel: PanduViewModel, onOpenC
             }
         }
         item { DeviceHealthCard(uiState, viewModel::refreshSystemMetrics, viewModel::openUsageAccessSettings) }
-        item { CoreDirectoryRow("Device controls", "Flashlight, volume and camera") { viewModel.navigateTo(JarvisTab.CONTROL) } }
         item { CoreDirectoryRow("Advanced settings", "Engine details, tools and diagnostics") { viewModel.openSettingsPage(14) } }
         item { Spacer(Modifier.height(12.dp)) }
     }
@@ -847,40 +609,71 @@ fun AiBrainTabScreen(
     viewModel: PanduViewModel,
     onOpenCamera: () -> Unit
 ) {
-    val s = uiState.settings
     val context = LocalContext.current
+    val persona = uiState.settings.activePersona.displayName
     var promptDraft by rememberSaveable { mutableStateOf("") }
-
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(uiState.settings.activePersona.displayName + if (uiState.internetValidated) " • ONLINE" else " • OFFLINE",
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(persona, color = OmegaColors.IceWhite, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (uiState.internetValidated) "Online" else "Offline",
                     color = if (uiState.internetValidated) OmegaColors.NeonCyan else OmegaColors.AmberWarn,
-                    fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.omegaGlassCard(18.dp, highlighted = true).padding(horizontal = 12.dp, vertical = 8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { viewModel.captureScreenVisionAndAsk() }) {
-                        Icon(Icons.Rounded.Visibility, contentDescription = "Analyze Screen", tint = OmegaColors.NeonCyan)
-                    }
-                    OutlinedButton(onClick = { viewModel.stopAllActivity(); viewModel.clearSessionContext(); promptDraft = "" }) { Text("New Chat") }
-                }
+                    fontSize = 11.sp)
+            }
+            IconButton(onClick = { viewModel.captureScreenVisionAndAsk() }) {
+                Icon(Icons.Rounded.Visibility, contentDescription = "Analyze Screen", tint = OmegaColors.NeonCyan)
+            }
+            OutlinedButton(onClick = {
+                viewModel.stopAllActivity(); viewModel.clearSessionContext(); promptDraft = ""
+            }, shape = RoundedCornerShape(20.dp)) { Text("New Chat") }
+        }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            conversationItems(uiState, viewModel, context)
+            item { Spacer(Modifier.height(8.dp)) }
+        }
+        ChatComposer(uiState, viewModel, onOpenCamera, promptDraft) { promptDraft = it }
+    }
+}
+
+@Composable
+private fun ChatComposer(
+    uiState: PanduUiState,
+    viewModel: PanduViewModel,
+    onOpenCamera: () -> Unit,
+    promptDraft: String,
+    onPromptChange: (String) -> Unit
+) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).omegaGlassCard(22.dp).padding(8.dp)) {
+        OutlinedTextField(
+            value = promptDraft,
+            onValueChange = onPromptChange,
+            label = { Text("Ask " + uiState.settings.activePersona.displayName) },
+            placeholder = { Text("Telugu or English", color = OmegaColors.MutedSlate) },
+            colors = omegaTextFieldColors(),
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth(),
+            minLines = 1,
+            maxLines = 4
+        )
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onOpenCamera) {
+                Icon(Icons.Rounded.CameraAlt, contentDescription = "Camera Vision", tint = OmegaColors.NeonCyan)
+            }
+            Spacer(Modifier.weight(1f))
+            IconButton(
+                enabled = promptDraft.isNotBlank() && !uiState.isThinking,
+                onClick = {
+                    val send = promptDraft.trim()
+                    if (send.isNotEmpty()) { onPromptChange(""); viewModel.askAssistant(send) }
+                },
+                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(24.dp)).background(OmegaColors.NeonBlue)
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send", tint = OmegaColors.IceWhite)
             }
         }
-        if (uiState.isSpeaking && (uiState.streamingReply.isNotBlank() || uiState.lastAiReply.isNotBlank())) {
-            item {
-                Column(Modifier.fillMaxWidth().omegaGlassCard(14.dp, highlighted = true).padding(12.dp)) {
-                    Text("LIVE REPLY CAPTIONS", color = OmegaColors.NeonCyan, fontSize = 11.sp)
-                    Text(uiState.streamingReply.ifBlank { uiState.lastAiReply }.take(500), color = OmegaColors.IceWhite, fontSize = 14.sp)
-                }
-            }
-        }
-        conversationItems(uiState, viewModel, onOpenCamera, context, promptDraft) { promptDraft = it }
-        item { Spacer(Modifier.height(10.dp)) }
     }
 }
 
@@ -901,15 +694,6 @@ fun VoiceTabScreen(uiState: PanduUiState, viewModel: PanduViewModel) {
 // 5. CONTROL SCREEN (Apps, Hardware, Calls/SMS, Accessibility, Notifications, Schedule, Vision)
 // ---------------------------------------------------------------------------
 @Composable
-fun ControlTabScreen(uiState: PanduUiState, viewModel: PanduViewModel, onOpenCamera: () -> Unit) {
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { DeviceQuickControls(uiState, viewModel, onOpenCamera) }
-        item { CoreDirectoryRow("Advanced tools", "IR, USB and website monitoring") { viewModel.openSettingsPage(15) } }
-    }
-}
-
-@Composable
 internal fun AdvancedEngineTools(uiState: PanduUiState, viewModel: PanduViewModel) {
     val core by MasterIntelligenceCore.snapshot.collectAsState()
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -917,334 +701,6 @@ internal fun AdvancedEngineTools(uiState: PanduUiState, viewModel: PanduViewMode
         PerformanceAnalyticsCard(core, uiState.telemetry)
         RenderPolicyPanel()
         CapabilityRegistryPanel()
-    }
-}
-
-@Composable
-internal fun AdvancedHardwareTools() {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OwnedIrControlCard()
-        OwnedUsbBridgeCard()
-        IrProfileMatchingCard()
-        WebsiteWatchCard()
-    }
-}
-
-@Composable
-private fun OwnedIrControlCard() {
-    val context = LocalContext.current
-    val manager = remember(context) { com.example.control.PhoneControlManager(context.applicationContext) }
-    val scope = rememberCoroutineScope()
-    val supported = remember(manager) { manager.hasIrEmitter() }
-    val sleepStatus by com.example.control.OwnedIrSleepTimer.status.collectAsState()
-    var codes by remember { mutableStateOf("") }
-    var result by remember { mutableStateOf("") }
-    var sending by remember { mutableStateOf(false) }
-    var profile by remember { mutableStateOf("") }
-    var minutes by remember { mutableStateOf("30") }
-    var lux by remember { mutableStateOf("20") }
-    var timer by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    val local = remember(context) { context.getSharedPreferences("owned_ir_scene", android.content.Context.MODE_PRIVATE) }
-    var shutter by remember(local) { mutableStateOf(local.getString("dslr_shutter", "").orEmpty()) }
-    Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("IR REMOTE & ROOM SCENE", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
-        Text(if (supported) "Use known raw codes for your own appliances. One line per command, up to four commands."
-            else "No Android-supported IR emitter detected. An external bridge is not configured.",
-            color = OmegaColors.MutedSlate, fontSize = 12.sp)
-        if (supported) {
-            OutlinedTextField(value = codes, onValueChange = { if (it.length <= 12000) codes = it },
-                label = { Text("Frequency (Hz): on,off pulses (µs)") },
-                modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 6, enabled = !sending)
-            Button(enabled = !sending && timer == null && com.example.control.IrPulsePolicy.parse(codes) != null,
-                onClick = {
-                    val request = codes
-                    val generation = com.example.control.AgentHudBus.currentAbortGeneration()
-                    sending = true
-                    scope.launch {
-                        try { result = manager.transmitOwnedIr(request, generation) }
-                        finally { sending = false }
-                    }
-                }) { Text(if (sending) "TRANSMITTING…" else "SEND OWNED DEVICE CODES") }
-            OutlinedTextField(value = profile, onValueChange = { if (it.length <= 24000) profile = it },
-                label = { Text("Paste raw .ir profile") }, modifier = Modifier.fillMaxWidth(), maxLines = 4)
-            OutlinedButton(enabled = !sending && timer == null && profile.isNotBlank(), onClick = {
-                val imported = com.example.control.IrPulsePolicy.importRaw(profile)
-                if (imported == null) result = "Invalid or unsupported raw IR profile."
-                else { codes = imported; result = "Raw profile imported. Review your device codes before sending." }
-            }) { Text("IMPORT RAW PROFILE") }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(enabled = !sending && timer == null && com.example.control.IrPulsePolicy.parse(codes) != null,
-                    onClick = {
-                        local.edit().putString("scene", codes).apply()
-                        result = "Scene saved locally."
-                    }) { Text("SAVE SCENE") }
-                OutlinedButton(enabled = !sending && timer == null, onClick = {
-                    val saved = local.getString("scene", "").orEmpty()
-                    if (com.example.control.IrPulsePolicy.parse(saved) != null) { codes = saved; result = "Scene loaded." }
-                    else result = "No saved scene."
-                }) { Text("LOAD SCENE") }
-            }
-            Text("Optional delayed send for your own AC/remote codes. Cancels when leaving this screen or locking the device.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
-            OutlinedTextField(value = minutes, onValueChange = { if (it.length <= 3 && it.all(Char::isDigit)) minutes = it },
-                label = { Text("Delay minutes (1–120)") }, enabled = timer == null, modifier = Modifier.fillMaxWidth())
-            val delayMinutes = minutes.toIntOrNull()
-            if (timer == null) {
-                OutlinedButton(enabled = !sending && delayMinutes != null && delayMinutes in 1..120 &&
-                    com.example.control.IrPulsePolicy.parse(codes) != null,
-                    onClick = {
-                        val request = codes
-                        val seconds = (delayMinutes ?: 1) * 60
-                        val generation = com.example.control.AgentHudBus.currentAbortGeneration()
-                        timer = scope.launch {
-                            try {
-                                for (remaining in seconds downTo 1) {
-                                    if (!manager.irSessionAllowed() || com.example.control.AgentHudBus.currentAbortGeneration() != generation) {
-                                        result = "Timer stopped: session ended or emergency stop."; return@launch
-                                    }
-                                    result = "Delayed send in ${remaining}s"
-                                    kotlinx.coroutines.delay(1000L)
-                                }
-                                result = manager.transmitOwnedIr(request, generation)
-                            } finally { timer = null }
-                        }
-                    }) { Text("ARM DELAYED SEND") }
-            } else OutlinedButton(onClick = { timer?.cancel(); result = "Automation cancelled." }) { Text("CANCEL AUTOMATION") }
-            Text("Background AC sleep: use only a known single appliance OFF frame. Android timing is approximate; a process restart cancels consent.",
-                color = OmegaColors.MutedSlate, fontSize = 12.sp)
-            OutlinedButton(enabled = !sending && timer == null && delayMinutes != null &&
-                delayMinutes in 1..120 && com.example.control.IrPulsePolicy.parse(codes)?.size == 1,
-                onClick = {
-                    val accepted = com.example.control.OwnedIrSleepTimer.arm(context.applicationContext, codes, delayMinutes ?: 30)
-                    result = if (accepted) "Background OFF timer armed." else "Timer not armed; check existing timer, code and hardware."
-                }) { Text("ARM BACKGROUND OFF TIMER") }
-            OutlinedButton(onClick = { com.example.control.OwnedIrSleepTimer.cancel(context.applicationContext) }) {
-                Text("CANCEL BACKGROUND TIMER")
-            }
-            Text(sleepStatus, color = OmegaColors.MutedSlate, fontSize = 12.sp)
-            Text("Sensor IR: arm one scene for a measured bright-to-dark crossing within 60 seconds. Remain on this screen.",
-                color = OmegaColors.MutedSlate, fontSize = 12.sp)
-            OutlinedTextField(value = lux, onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) lux = it },
-                label = { Text("Darkness threshold (lux, 1–1000)") }, modifier = Modifier.fillMaxWidth(),
-                enabled = timer == null && !sending)
-            val threshold = lux.toFloatOrNull()
-            OutlinedButton(enabled = !sending && timer == null && threshold != null && threshold in 1f..1000f &&
-                com.example.control.IrPulsePolicy.parse(codes) != null, onClick = {
-                val request = codes
-                val generation = com.example.control.AgentHudBus.currentAbortGeneration()
-                val target = threshold ?: 20f
-                result = "Waiting for light to cross below the threshold…"
-                timer = scope.launch {
-                    try { result = manager.awaitDarknessAndTransmit(request, target, generation) }
-                    finally { timer = null }
-                }
-            }) { Text("ARM SENSOR SCENE") }
-            Text("DSLR shutter: save one known compatible IR shutter frame. No camera brand is inferred.",
-                color = OmegaColors.MutedSlate, fontSize = 12.sp)
-            OutlinedButton(enabled = !sending && timer == null && com.example.control.IrPulsePolicy.parse(codes)?.size == 1,
-                onClick = { local.edit().putString("dslr_shutter", codes).apply(); shutter = codes; result = "Shutter frame saved." }) {
-                Text("SAVE DSLR SHUTTER")
-            }
-             OutlinedButton(enabled = !sending && timer == null && com.example.control.IrPulsePolicy.parse(shutter)?.size == 1,
-                onClick = {
-                    val generation = com.example.control.AgentHudBus.currentAbortGeneration()
-                    sending = true
-                    scope.launch {
-                        try { result = manager.transmitOwnedIr(shutter, generation) }
-                        finally { sending = false }
-                    }
-                }) { Text("SEND DSLR SHUTTER") }
-            if (result.isNotBlank()) Text(result, color = OmegaColors.MutedSlate, fontSize = 12.sp)
-        }
-    }
-}
-
-@Composable
-private fun IrProfileMatchingCard() {
-    val context = LocalContext.current
-    val store = remember(context) { context.getSharedPreferences("owned_ir_reference_profiles", android.content.Context.MODE_PRIVATE) }
-    var label by remember { mutableStateOf("") }
-    var reference by remember { mutableStateOf("") }
-    var observed by remember { mutableStateOf("") }
-    var result by remember { mutableStateOf("") }
-    fun references(): Map<String, String> = store.all.mapNotNull { (key, value) ->
-        (value as? String)?.let { key to it }
-    }.toMap()
-    Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("IR PROFILE IDENTIFICATION", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
-        Text("Compare a captured raw signal with your labeled references. A match is a candidate, not verified manufacturer identification.",
-            color = OmegaColors.MutedSlate, fontSize = 12.sp)
-        OutlinedTextField(value = label, onValueChange = { if (it.length <= 64) label = it },
-            label = { Text("Reference brand / model label") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = reference, onValueChange = { if (it.length <= 12000) reference = it },
-            label = { Text("Known raw frame") }, modifier = Modifier.fillMaxWidth(), maxLines = 3)
-        OutlinedButton(enabled = label.isNotBlank() && com.example.control.IrPulsePolicy.parse(reference)?.singleOrNull()?.pulses?.size?.let { it >= 8 } == true,
-            onClick = {
-                val existing = references()
-                val key = label.trim()
-                if (existing.size < 16 || key in existing) {
-                    store.edit().putString(key, reference).apply()
-                    result = "Reference saved."
-                } else result = "16-reference limit reached. Clear references first."
-            }) { Text("SAVE REFERENCE") }
-        OutlinedTextField(value = observed, onValueChange = { if (it.length <= 12000) observed = it },
-            label = { Text("Observed raw frame") }, modifier = Modifier.fillMaxWidth(), maxLines = 3)
-        Button(enabled = com.example.control.IrPulsePolicy.parse(observed)?.size == 1, onClick = {
-            val candidates = com.example.control.IrPulsePolicy.matchingProfiles(observed, references())
-            result = when (candidates.size) {
-                0 -> "No matching reference; brand unknown."
-                1 -> "Candidate: " + candidates.first() + " (not verified)."
-                else -> "Ambiguous candidates: " + candidates.joinToString(", ")
-            }
-        }) { Text("MATCH SIGNAL") }
-        OutlinedButton(onClick = { store.edit().clear().apply(); result = "References cleared." }) { Text("CLEAR REFERENCES") }
-        Text(result, color = OmegaColors.MutedSlate, fontSize = 12.sp)
-    }
-}
-
-@Composable
-private fun OwnedUsbBridgeCard() {
-    val context = LocalContext.current
-    val app = context.applicationContext
-    val scope = rememberCoroutineScope()
-    val bridge = com.example.control.OwnedUsbIrBridge
-    var devices by remember { mutableStateOf(bridge.devices(app)) }
-    var selected by remember { mutableStateOf<com.example.control.OwnedUsbIrBridge.Device?>(null) }
-    var permitted by remember { mutableStateOf(false) }
-    var codes by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf("") }
-    // Permission callback never dispatches a command. Re-read actual OS permission.
-    androidx.compose.runtime.DisposableEffect(app) {
-        val receiver = object : android.content.BroadcastReceiver() {
-            override fun onReceive(c: android.content.Context?, intent: android.content.Intent?) {
-                if (intent?.action == bridge.PERMISSION_ACTION) {
-                    devices = bridge.devices(app)
-                    permitted = selected?.let { bridge.permitted(app, it) } == true
-                    result = if (permitted) "USB access granted; press Send to transmit." else "USB access not granted."
-                }
-            }
-        }
-        val registered = runCatching {
-            androidx.core.content.ContextCompat.registerReceiver(app, receiver,
-                android.content.IntentFilter(bridge.PERMISSION_ACTION),
-                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
-        }.isSuccess
-        onDispose { if (registered) runCatching { app.unregisterReceiver(receiver) } }
-    }
-    Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("DIY USB IR BRIDGE", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
-        Text("Requires owner-built JARVIS_IR_V1 firmware (vendor interface 255/74/1, bulk IN/OUT). Not a generic USB or ESP32 driver.",
-            color = OmegaColors.MutedSlate, fontSize = 12.sp)
-        OutlinedButton(enabled = !busy, onClick = {
-            devices = bridge.devices(app)
-            if (selected !in devices) selected = null
-            permitted = selected?.let { bridge.permitted(app, it) } == true
-        }) { Text("REFRESH USB DEVICES") }
-        if (devices.isEmpty()) Text("No compatible bridge detected.", color = OmegaColors.MutedSlate, fontSize = 12.sp)
-        devices.forEach { device ->
-            OutlinedButton(enabled = !busy, onClick = {
-                selected = device; permitted = bridge.permitted(app, device)
-            }) {
-                Text((if (selected == device) "Selected: " else "") + "USB " + device.vendor + ":" + device.product + " #" + device.id)
-            }
-        }
-        val device = selected
-        OutlinedButton(enabled = !busy && device != null, onClick = {
-            if (device != null) {
-                result = if (bridge.requestPermission(app, device)) "Check Android USB permission, then refresh."
-                    else "USB permission request unavailable."
-            }
-        }) { Text("REQUEST USB ACCESS") }
-        OutlinedTextField(value = codes, onValueChange = { if (it.length <= 12000) codes = it },
-            label = { Text("Single owned-device raw IR frame") }, modifier = Modifier.fillMaxWidth(), enabled = !busy)
-        Button(enabled = !busy && permitted && device != null && bridge.payload(codes) != null, onClick = {
-            if (device != null) {
-                val raw = codes
-                val generation = com.example.control.AgentHudBus.currentAbortGeneration()
-                busy = true
-                scope.launch {
-                    try { result = bridge.transmit(app, device, raw, generation) }
-                    finally { busy = false }
-                }
-            }
-        }) { Text(if (busy) "BRIDGE BUSY" else "SEND ONE FRAME") }
-        Text(result, color = OmegaColors.MutedSlate, fontSize = 12.sp)
-    }
-}
-
-@Composable
-private fun WebsiteWatchCard() {
-    val context = LocalContext.current
-    val app = context.applicationContext
-    val scope = rememberCoroutineScope()
-    var url by remember { mutableStateOf(com.example.evo.WebsiteWatchPolicy.currentUrl(app)) }
-    var status by remember { mutableStateOf(com.example.evo.WebsiteWatchPolicy.status(app)) }
-    var busy by remember { mutableStateOf(false) }
-    androidx.compose.runtime.LaunchedEffect(app) {
-        while (true) {
-            status = com.example.evo.WebsiteWatchPolicy.status(app)
-            kotlinx.coroutines.delay(5000L)
-        }
-    }
-    Column(Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("WEBSITE CHANGE WATCH", color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
-        Text("Monitor public HTTPS page text every 15 minutes or later (Android scheduling). No login, cookies or AI execution.",
-            color = OmegaColors.MutedSlate, fontSize = 12.sp)
-        OutlinedTextField(value = url, onValueChange = { if (it.length <= 500) url = it },
-            label = { Text("Public HTTPS URL") }, modifier = Modifier.fillMaxWidth(), enabled = !busy)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(enabled = !busy && com.example.evo.WebsiteWatchPolicy.normalizedUrl(url) != null, onClick = {
-                busy = true
-                val selected = url
-                scope.launch {
-                    try {
-                        val accepted = com.example.evo.WebsiteWatchPolicy.start(app, selected)
-                        status = if (accepted) "Scheduled; initial fingerprint pending." else "Invalid, unavailable or non-public HTTPS address."
-                    } finally { busy = false }
-                }
-            }) { Text("START WATCH") }
-            OutlinedButton(enabled = !busy, onClick = {
-                com.example.evo.WebsiteWatchPolicy.stop(app)
-                status = com.example.evo.WebsiteWatchPolicy.status(app)
-            }) { Text("STOP") }
-        }
-        Text(status, color = OmegaColors.MutedSlate, fontSize = 12.sp)
-    }
-}
-
-@Composable
-private fun DeviceQuickControls(uiState: PanduUiState, viewModel: PanduViewModel, onOpenCamera: () -> Unit) {
-    var volSlider by remember(uiState.mediaVolumePercent) { mutableFloatStateOf(uiState.mediaVolumePercent.toFloat()) }
-    Column(modifier = Modifier.fillMaxWidth().omegaGlassCard(18.dp).padding(14.dp)) {
-        Text("DEVICE QUICK CONTROLS", color = OmegaColors.IceWhite, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            Button(
-                onClick = { viewModel.toggleFlashlight(!uiState.flashlightOn) },
-                colors = ButtonDefaults.buttonColors(containerColor = if (uiState.flashlightOn) OmegaColors.NeonCyan else OmegaColors.NeonBlue),
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(Icons.Rounded.FlashlightOn, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(if (uiState.flashlightOn) "Flashlight ON" else "Flashlight OFF")
-            }
-            OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = OmegaColors.NeonCyan), onClick = onOpenCamera, modifier = Modifier.weight(1f)) {
-                Icon(Icons.Rounded.CameraAlt, contentDescription = null, tint = OmegaColors.NeonCyan, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Camera", color = OmegaColors.NeonCyan)
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-        Text("Media Volume: ${volSlider.toInt()}%", color = OmegaColors.IceWhite, fontSize = 12.sp)
-        Slider(
-            value = volSlider,
-            onValueChange = { volSlider = it },
-            onValueChangeFinished = { viewModel.setMediaVolume(volSlider.toInt()) },
-            valueRange = 0f..100f,
-            colors = SliderDefaults.colors(thumbColor = OmegaColors.NeonCyan, activeTrackColor = OmegaColors.NeonBlue)
-        )
     }
 }
 

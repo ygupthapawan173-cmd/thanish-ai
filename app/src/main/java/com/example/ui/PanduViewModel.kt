@@ -579,17 +579,20 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
 
     fun navigateTo(tab: JarvisTab, settingsCategory: Int = -1) {
         navigationHistory.clear()
-        _uiState.update { it.copy(currentTab = tab, settingsCategoryPage = settingsCategory) }
+        val target = if (tab == JarvisTab.CONTROL) JarvisTab.SETTINGS else tab
+        val page = if (tab == JarvisTab.CONTROL) 4 else if (target == JarvisTab.SETTINGS && settingsCategory == 15) 14 else settingsCategory
+        _uiState.update { it.copy(currentTab = target, settingsCategoryPage = page) }
     }
 
     fun openSettingsPage(pageIndex: Int) {
+        val page = if (pageIndex == 15) 14 else pageIndex
         val current = _uiState.value
-        if (current.currentTab == JarvisTab.SETTINGS && current.settingsCategoryPage == pageIndex) return
-        if (pageIndex >= 0) {
+        if (current.currentTab == JarvisTab.SETTINGS && current.settingsCategoryPage == page) return
+        if (page >= 0) {
             if (navigationHistory.size >= 24) navigationHistory.removeFirst()
             navigationHistory.addLast(current.currentTab to current.settingsCategoryPage)
         }
-        _uiState.update { it.copy(currentTab = JarvisTab.SETTINGS, settingsCategoryPage = pageIndex) }
+        _uiState.update { it.copy(currentTab = JarvisTab.SETTINGS, settingsCategoryPage = page) }
     }
 
     fun openCorePage(pageIndex: Int) {
@@ -607,7 +610,9 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             JarvisTab.SETTINGS to -1 else if (current.currentTab == JarvisTab.VOICE && current.settingsCategoryPage >= 0)
             JarvisTab.VOICE to -1 else if (current.currentTab == JarvisTab.DASHBOARD && current.settingsCategoryPage >= 0)
             JarvisTab.DASHBOARD to -1 else JarvisTab.HOME to -1
-        _uiState.update { it.copy(currentTab = destination.first, settingsCategoryPage = destination.second) }
+        val target = if (destination.first == JarvisTab.CONTROL) JarvisTab.SETTINGS else destination.first
+        val page = if (destination.first == JarvisTab.CONTROL) 4 else if (target == JarvisTab.SETTINGS && destination.second == 15) 14 else destination.second
+        _uiState.update { it.copy(currentTab = target, settingsCategoryPage = page) }
     }
 
     fun clearBanner() {
