@@ -299,8 +299,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                     }
                 }
             }
-            // Keep navigation available off Home; Home itself draws only the orb.
-            if (uiState.currentTab != JarvisTab.HOME) {
+            // Keep the original five-position navigation dock visible on every tab.
             val selectedIndex = SettingsSearchPolicy.dockIndex(uiState.currentTab, uiState.settingsCategoryPage)
             val micActive = uiState.isListening || uiState.isSpeaking || uiState.isThinking ||
                 uiState.liveDuplexState.isConnected || uiState.liveDuplexState.isConnecting
@@ -334,7 +333,7 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                     .border(1.2.dp, personaAccent.copy(alpha = 0.36f), RoundedCornerShape(24.dp)))
                 Row(Modifier.fillMaxWidth().padding(vertical = 3.dp).selectableGroup(),
                     horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                    listOf("Home", "Chat", "Mic", "Status", "Settings").forEachIndexed { index, label ->
+                    listOf("Home", "Chat", "Mic", "Auto", "Settings").forEachIndexed { index, label ->
                         if (index == 2) {
                             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                                 Box(Modifier.offset(y = (-8).dp).size(56.dp).clip(RoundedCornerShape(28.dp))
@@ -394,7 +393,6 @@ fun OmegaDashboardApp(viewModel: PanduViewModel) {
                         }
                     }
                 }
-            }
             }
         }
     }
