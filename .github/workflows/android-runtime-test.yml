@@ -44,10 +44,8 @@ jobs:
             mkdir -p runtime-report
             adb shell getprop ro.build.version.sdk
             adb install -r app/build/outputs/apk/debug/app-debug.apk
-            adb shell monkey -p com.aistudio.pandubabu.omega.v19ultra -c android.intent.category.LAUNCHER 1
-            adb shell pidof com.aistudio.pandubabu.omega.v19ultra
-            adb logcat -d > runtime-report/logcat.txt
-            gradle :app:connectedDebugAndroidTest --no-daemon --stacktrace
+            bash -c 'trap "adb logcat -d > runtime-report/logcat.txt || true" EXIT; adb shell am start -W -n com.aistudio.pandubabu.omega.v19ultra/com.example.MainActivity && for i in $(seq 1 30); do if adb shell pidof com.aistudio.pandubabu.omega.v19ultra; then exit 0; fi; sleep 1; done; exit 1'
+            bash -c 'trap "adb logcat -d > runtime-report/logcat.txt || true" EXIT; gradle :app:connectedDebugAndroidTest --no-daemon --stacktrace'
       - name: Upload diagnostics
         if: always()
         uses: actions/upload-artifact@v6
