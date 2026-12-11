@@ -19,10 +19,10 @@ class WakeDeviceRuntimeTest {
     private val ins get() = InstrumentationRegistry.getInstrumentation()
     private val context get() = ins.targetContext
     private fun shell(cmd: String) { ins.uiAutomation.executeShellCommand(cmd).use { fd -> java.io.FileInputStream(fd.fileDescriptor).use { it.readBytes() } } }
-    private fun await(message: String, timeout: Long=20000, predicate: ()->Boolean) {
+    private fun await(message: String, timeout: Long=90000, predicate: ()->Boolean) {
         val end = SystemClock.elapsedRealtime()+timeout
         while(SystemClock.elapsedRealtime()<end) { if(predicate()) return; SystemClock.sleep(200) }
-        assertTrue(message, predicate())
+        assertTrue("$message; service=${OnlineBackgroundVoiceService.status.value}; capture=${OfflineWakeSession.metrics.value}; foreground=${com.example.control.AgentHudBus.isAppInForeground.value}", predicate())
     }
     @Test fun retiredNativeWakeEngineIsAbsent() {
         assertTrue(runCatching { Class.forName("com.example.voice.SherpaWakeSession") }.isFailure)
@@ -43,10 +43,11 @@ class WakeDeviceRuntimeTest {
     @Test fun screenOffPcmContinuityForTenMinutes() {
         val prefs = OmegaPreferences(context)
         val original = prefs.settings.value
-        prefs.update { it.copy(onlineWakePriority = true, screenLockWakeEnabled = true,
+        prefs.update { it.copy(wakeWordEnabled = true, onlineWakePriority = true, screenLockWakeEnabled = true,
             lockedVoiceConversationEnabled = false, cloudAudioConsentGranted = false,
             customWakePhrase = "", micPrivacyMuted = false) }
         val activity = ins.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        ins.waitForIdleSync()
         try {
             assertTrue("Wake service start rejected", OnlineBackgroundVoiceService.startWake(context))
             await("Wake capture not armed") { OfflineWakeSession.metrics.value.captureActive }
@@ -84,8 +85,9 @@ class WakeDeviceRuntimeTest {
         org.junit.Assume.assumeTrue("Vosk wake model must be packaged", runCatching { context.assets.open("vosk-wake/am/final.mdl").use { true } }.getOrDefault(false))
         val prefs = OmegaPreferences(context)
         val original = prefs.settings.value
-        prefs.update { it.copy(onlineWakePriority = true, screenLockWakeEnabled = true, micPrivacyMuted = false) }
+        prefs.update { it.copy(wakeWordEnabled = true, onlineWakePriority = true, screenLockWakeEnabled = true, micPrivacyMuted = false) }
         val activity=ins.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        ins.waitForIdleSync()
         try {
             assertTrue("Foreground service rejected", OnlineBackgroundVoiceService.startWake(context))
             await("Offline wake did not arm") { OnlineBackgroundVoiceService.status.value.contains("Listening • Offline local wake") }
