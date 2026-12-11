@@ -41,15 +41,21 @@ class WakeDeviceRuntimeTest {
     }
 
     @Test fun screenOffPcmContinuityForTenMinutes() {
+        OnlineBackgroundVoiceService.stop(context)
+        ins.waitForIdleSync()
+        await("Previous wake service did not stop") { OnlineBackgroundVoiceService.status.value in setOf("Idle", "Stopped") && !OfflineWakeSession.metrics.value.captureActive }
         val prefs = OmegaPreferences(context)
         val original = prefs.settings.value
-        prefs.update { it.copy(wakeWordEnabled = true, onlineWakePriority = true, screenLockWakeEnabled = true,
+        context.getSharedPreferences("wake_recovery_guard", android.content.Context.MODE_PRIVATE).edit().putBoolean("pending", false).commit()
+        prefs.update { it.copy(wakeWordEnabled = false, onlineWakePriority = true, screenLockWakeEnabled = true,
             lockedVoiceConversationEnabled = false, cloudAudioConsentGranted = false,
             customWakePhrase = "", micPrivacyMuted = false) }
         val activity = ins.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         ins.waitForIdleSync()
         try {
-            assertTrue("Wake service start rejected", OnlineBackgroundVoiceService.startWake(context))
+            var accepted = false
+            ins.runOnMainSync { accepted = OnlineBackgroundVoiceService.startWake(activity) }
+            assertTrue("Wake service start rejected", accepted)
             await("Wake capture not armed") { OfflineWakeSession.metrics.value.captureActive }
             shell("input keyevent KEYCODE_HOME")
             shell("input keyevent 223")
@@ -83,13 +89,19 @@ class WakeDeviceRuntimeTest {
 
     @Test fun foregroundServiceSurvivesBackgroundAndScreenOff() {
         org.junit.Assume.assumeTrue("Vosk wake model must be packaged", runCatching { context.assets.open("vosk-wake/am/final.mdl").use { true } }.getOrDefault(false))
+        OnlineBackgroundVoiceService.stop(context)
+        ins.waitForIdleSync()
+        await("Previous wake service did not stop") { OnlineBackgroundVoiceService.status.value in setOf("Idle", "Stopped") && !OfflineWakeSession.metrics.value.captureActive }
         val prefs = OmegaPreferences(context)
         val original = prefs.settings.value
-        prefs.update { it.copy(wakeWordEnabled = true, onlineWakePriority = true, screenLockWakeEnabled = true, micPrivacyMuted = false) }
+        context.getSharedPreferences("wake_recovery_guard", android.content.Context.MODE_PRIVATE).edit().putBoolean("pending", false).commit()
+        prefs.update { it.copy(wakeWordEnabled = false, onlineWakePriority = true, screenLockWakeEnabled = true, micPrivacyMuted = false) }
         val activity=ins.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         ins.waitForIdleSync()
         try {
-            assertTrue("Foreground service rejected", OnlineBackgroundVoiceService.startWake(context))
+            var accepted = false
+            ins.runOnMainSync { accepted = OnlineBackgroundVoiceService.startWake(activity) }
+            assertTrue("Foreground service rejected", accepted)
             await("Offline wake did not arm") { OnlineBackgroundVoiceService.status.value.contains("Listening • Offline local wake") }
             shell("input keyevent KEYCODE_HOME")
             SystemClock.sleep(3000)
