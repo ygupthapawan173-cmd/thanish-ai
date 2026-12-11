@@ -804,6 +804,51 @@ class V110MasterIntelligenceTest {
         invalid.forEach { assertFalse(it, checked(it).contains("99999")) }
     }
 
+    @Test fun externalResearchProvidersAreOptInAndBounded() {
+        val settings = com.example.data.OmegaSettings()
+        assertFalse(settings.externalResearchEnabled)
+        assertTrue(WebResearchClient.externalResearchKeys(settings).isEmpty())
+        val key = "test-key-1234567890"
+        val configured = settings.copy(researchExaKey = key, researchTavilyKey = key,
+            researchFirecrawlKey = key, researchSerpApiKey = key)
+        assertEquals(listOf("Exa", "Tavily", "Firecrawl", "SerpApi"),
+            WebResearchClient.externalResearchKeys(configured).map { it.first })
+        val exa = WebResearchClient.externalResearchRequest("Exa", key, "gold price in India")!!
+        assertEquals("api.exa.ai", exa.url.host)
+        assertEquals(key, exa.header("x-api-key"))
+        val tavily = WebResearchClient.externalResearchRequest("Tavily", key, "weather in Guntur")!!
+        assertEquals("Bearer " + key, tavily.header("Authorization"))
+        assertEquals("api.firecrawl.dev", WebResearchClient.externalResearchRequest("Firecrawl", key, "public news")!!.url.host)
+        assertEquals("serpapi.com", WebResearchClient.externalResearchRequest("SerpApi", key, "public news")!!.url.host)
+        assertNull(WebResearchClient.externalResearchRequest("Other", key, "public news"))
+        assertNull(WebResearchClient.externalResearchRequest("Exa", key, "my password"))
+        assertNull(WebResearchClient.externalResearchRequest("Exa", "bad\nkey", "public news"))
+        assertEquals(0, WebResearchClient.externalMonthlyLimit("Unknown"))
+        assertTrue(WebResearchClient.externalMonthlyLimit("Firecrawl") < 500)
+    }
+
+    @Test fun externalResearchResponseKeepsOnlyPairedPublicSources() {
+        val safe = JSONObject().put("title", "Source").put("url", "https://example.org/news")
+            .put("text", "Relevant public news information from the publisher.")
+        val unsafe = JSONObject().put("title", "Private").put("url", "http://127.0.0.1/a")
+            .put("text", "This private source should never be returned.")
+        val json = JSONObject().put("results", JSONArray().put(safe).put(unsafe))
+        val result = WebResearchClient.parseExternalResearchResponse("Exa", "public news", json)
+        assertEquals(1, result.size)
+        assertEquals("https://example.org/news", result.single().url)
+        assertEquals("Exa", result.single().provider)
+        assertTrue(result.single().excerpt.contains("public news"))
+        val serp = JSONObject().put("organic_results", JSONArray().put(JSONObject()
+            .put("title", "Report").put("link", "https://example.com/report")
+            .put("snippet", "Public report about the current news.")))
+        assertEquals("SerpApi", WebResearchClient.parseExternalResearchResponse("SerpApi", "public news", serp).single().provider)
+        val fire = JSONObject().put("data", JSONObject().put("web", JSONArray().put(JSONObject()
+            .put("title", "Report").put("url", "https://example.com/report")
+            .put("markdown", "Public report about the current news."))))
+        assertEquals("Firecrawl", WebResearchClient.parseExternalResearchResponse("Firecrawl", "public news", fire).single().provider)
+        assertTrue(WebResearchClient.parseExternalResearchResponse("Exa", "my password", json).isEmpty())
+    }
+
     @Test fun saturatedQuotaHasStrongerRankingPenalty() {
         val policy = com.example.ai.GeminiModelSelectionPolicy
         assertEquals(0.0, policy.quotaRankingPenalty(0.0), 0.0)

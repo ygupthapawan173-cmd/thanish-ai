@@ -69,7 +69,12 @@ data class OmegaSettings(
     val activePersona: com.example.cognitive.AssistantPersonaMode = com.example.cognitive.AssistantPersonaMode.JARVIS,
     val savedJarvisVoice: String = "",
     val llmGatewayKey: String = "",
-    val llmGatewayEnabled: Boolean = false
+    val llmGatewayEnabled: Boolean = false,
+    val researchExaKey: String = "",
+    val researchTavilyKey: String = "",
+    val researchFirecrawlKey: String = "",
+    val researchSerpApiKey: String = "",
+    val externalResearchEnabled: Boolean = false
 ) {
     fun selectAssistant(selection: com.example.cognitive.AssistantSelection): OmegaSettings {
         val target = when (selection) {
@@ -161,6 +166,11 @@ class OmegaPreferences(context: Context) {
             freeModelPriority = true,
             allowPaidModels = false,
             webSearchGrounding = prefs.getBoolean(KEY_WEB_GROUNDING, true),
+            researchExaKey = KeystoreCryptoManager.decrypt(prefs.getString("enc_research_exa_v1", "").orEmpty()),
+            researchTavilyKey = KeystoreCryptoManager.decrypt(prefs.getString("enc_research_tavily_v1", "").orEmpty()),
+            researchFirecrawlKey = KeystoreCryptoManager.decrypt(prefs.getString("enc_research_firecrawl_v1", "").orEmpty()),
+            researchSerpApiKey = KeystoreCryptoManager.decrypt(prefs.getString("enc_research_serpapi_v1", "").orEmpty()),
+            externalResearchEnabled = prefs.getBoolean("external_research_free_enabled_v1", false),
             deepResearchEnabled = prefs.getBoolean(KEY_DEEP_RESEARCH, true),
             autoSpeak = prefs.getBoolean(KEY_AUTO_SPEAK, true),
             voicePlaybackSpeed = prefs.getFloat("voice_playback_speed", 1f).takeIf { it.isFinite() }?.coerceIn(0.8f, 1.2f) ?: 1f,
@@ -238,6 +248,11 @@ class OmegaPreferences(context: Context) {
             .putString(KEY_PROVIDER, u.activeProvider.name)
             .putString(KEY_GEMINI_KEY, geminiEnc)
             .putString("enc_llm_gateway_key", gatewayEnc)
+            .putString("enc_research_exa_v1", keepOrProtect(u.researchExaKey, old.researchExaKey, "enc_research_exa_v1"))
+            .putString("enc_research_tavily_v1", keepOrProtect(u.researchTavilyKey, old.researchTavilyKey, "enc_research_tavily_v1"))
+            .putString("enc_research_firecrawl_v1", keepOrProtect(u.researchFirecrawlKey, old.researchFirecrawlKey, "enc_research_firecrawl_v1"))
+            .putString("enc_research_serpapi_v1", keepOrProtect(u.researchSerpApiKey, old.researchSerpApiKey, "enc_research_serpapi_v1"))
+            .putBoolean("external_research_free_enabled_v1", u.externalResearchEnabled)
             .putBoolean("llm_gateway_enabled", u.llmGatewayEnabled)
             .remove("enc_evolution_actions_token")
             .remove("enc_gh_token")

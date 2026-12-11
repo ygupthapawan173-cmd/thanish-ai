@@ -1343,7 +1343,21 @@ class PanduAiRepository(
         onActivityChange: (AiActivityState, String) -> Unit,
         liveLookup: Boolean = false
     ): Result<WebResearchResult> {
-        val raw = runSearchPipelineRaw(orderedSlots, query, plan, s, onActivityChange, liveLookup)
+        val external = if (s.webSearchGrounding && s.externalResearchEnabled)
+            webResearch.searchExternalResearch(query, s, liveLookup, settingsProvider) else null
+        val marketExternal = external?.let { WebResearchClient.scopedMarketAnswer(query, it,
+            WebResearchClient.currentMarketDate(), plan.responseLanguage == "te-IN") }
+        if (marketExternal != null && marketExternal.sources.isNotEmpty()) return Result.success(marketExternal)
+        val raw = if (external != null && marketExternal == null)
+            runSearchPipelineRaw(orderedSlots, query, plan, s, onActivityChange, liveLookup, external)
+        else {
+            val fallback = if (liveLookup && s.externalResearchEnabled && WebResearchClient.externalResearchKeys(s).isNotEmpty())
+                kotlinx.coroutines.withTimeoutOrNull(4_500L) {
+                    runSearchPipelineRaw(orderedSlots, query, plan, s, onActivityChange, liveLookup)
+                } ?: Result.failure(IOException("Live research fallback timed out"))
+            else runSearchPipelineRaw(orderedSlots, query, plan, s, onActivityChange, liveLookup)
+            if (fallback.isFailure && external != null) Result.success(external) else fallback
+        }
         val result = raw.getOrNull() ?: return raw
         val research = s.deepResearchEnabled && (plan.prefersDeepResearch ||
             plan.domain in setOf(KnowledgeDomain.DEEP_RESEARCH, KnowledgeDomain.FACT_VERIFICATION,
@@ -1371,7 +1385,8 @@ class PanduAiRepository(
         plan: BrainTaskPlan,
         s: OmegaSettings,
         onActivityChange: (AiActivityState, String) -> Unit,
-        liveLookup: Boolean = false
+        liveLookup: Boolean = false,
+        externalEvidence: WebResearchResult? = null
     ): Result<WebResearchResult> {
         // Send only the current public query to the built-in search providers.
         if (!WebResearchClient.safeSearchPair(query, query))
@@ -1387,7 +1402,7 @@ class PanduAiRepository(
             0.0, true).allowed
         var groundingFailure: Throwable? = null
         var allowModelAssistance = s.geminiEnabled && groundedSlot != null && withinRequestBudget()
-        if (allowModelAssistance && groundedSlot != null) {
+        if (externalEvidence == null && allowModelAssistance && groundedSlot != null) {
             val slot = groundedSlot
             val started = System.nanoTime()
             var failure: Throwable = IOException("Gemini Google Search unavailable")
@@ -1467,7 +1482,7 @@ class PanduAiRepository(
         // Cache only successful zero-quota public evidence, never model actions or contextual requests.
         val refresh = SmartAiTaskRouter.isExplicitSearchRefresh(query) ||
             SmartAiTaskRouter.requiresFreshEvidence(query)
-        val cacheKey = if (s.webSearchGrounding && !canAssist() && !refresh &&
+        val cacheKey = if (externalEvidence == null && s.webSearchGrounding && !canAssist() && !refresh &&
             plan.extractedUrl == null && !SmartAiTaskRouter.isFollowUpQuestion(query))
             "${plan.responseLanguage}|$multiSource|${query.trim().replace(Regex("\\s+"), " ")}" else null
         if (MasterIntelligenceCore.currentResources().lowMemory) publicEvidenceCache.clear()
@@ -1487,16 +1502,17 @@ class PanduAiRepository(
         onActivityChange(AiActivityState.SEARCHING, "Searching the web with built-in search...")
         val searchQuery = SmartAiTaskRouter.normalizeVoiceSearchQuery(query)
         val normalized = SmartAiTaskRouter.englishIndexSearchQuery(query) ?:
-            if (!canAssist()) searchQuery else normalizePublicSearchQuery(searchQuery, orderedSlots, s)
+            if (externalEvidence != null || !canAssist()) searchQuery else normalizePublicSearchQuery(searchQuery, orderedSlots, s)
         val searchStarted = System.nanoTime()
-        val builtIn = if (liveLookup) kotlinx.coroutines.withTimeoutOrNull(2_500L) {
+        val builtIn = if (externalEvidence != null) Result.success(externalEvidence)
+        else if (liveLookup) kotlinx.coroutines.withTimeoutOrNull(2_500L) {
             webResearch.searchKeyless(normalized, originalQuery = query, multiSource = multiSource)
         } ?: Result.failure(IOException("Live public search timed out"))
         else webResearch.searchKeyless(normalized, originalQuery = query, multiSource = multiSource)
         val searchElapsed = ((System.nanoTime() - searchStarted) / 1_000_000L).coerceAtLeast(1L)
         val evidence = builtIn.getOrNull()
         if (evidence != null && evidence.sources.isNotEmpty() &&
-            (!canAssist() || evidence.evidenceSufficient)) {
+            (!canAssist() || evidence.evidenceSufficient || WebResearchClient.isExternalResearch(evidence))) {
             if (evidence.evidenceSufficient) {
                 MasterIntelligenceCore.recordSuccess(EngineId.INTERNET_SEARCH, searchElapsed, "Keyless excerpts retrieved; factual agreement unverified")
             } else {
@@ -1519,7 +1535,7 @@ class PanduAiRepository(
                 onActivityChange(AiActivityState.SEARCHING,
                     "FRIDAY evidence: ${graph.sourceCount} distinct URLs, ${graph.hostCount} hosts; agreement unverified")
             }
-            if (!canAssist() || !evidence.evidenceSufficient) return Result.success(evidence)
+            if (!canAssist() || (!evidence.evidenceSufficient && !WebResearchClient.isExternalResearch(evidence))) return Result.success(evidence)
             // Synthesis is text-only: untrusted snippets cannot invoke device tools.
             val payload = JSONObject()
                 .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text",

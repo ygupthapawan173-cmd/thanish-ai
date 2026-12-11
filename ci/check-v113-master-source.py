@@ -129,7 +129,11 @@ assert 'https://news.google.com/rss/search' in search_source
 assert 'searchKeyless' in (root / 'java/com/example/ai/WebResearchClient.kt').read_text()
 for p in root.rglob('*.kt'):
     text = p.read_text()
-    assert 'api.sarvam.ai' not in text and 'api.tavily.com' not in text and 'api.exa.ai' not in text, f'Retired provider endpoint in {p}'
+    assert 'api.sarvam.ai' not in text, f'Retired voice endpoint in {p}'
+    if p != root / 'java/com/example/ai/WebResearchClient.kt':
+        assert all(host not in text for host in ('api.tavily.com', 'api.exa.ai', 'api.firecrawl.dev', 'serpapi.com/search.json')), f'Research endpoint outside approved client: {p}'
+assert 'externalResearchEnabled' in prefs_source and 'reserveExternalResearch' in search_source
+assert all(host in search_source for host in ('api.tavily.com', 'api.exa.ai', 'api.firecrawl.dev', 'serpapi.com/search.json'))
 assert 'KotlinPcmVad' in (root / 'java/com/example/voice/PcmVadWindow.kt').read_text()
 input_source = (root / 'java/com/example/voice/VoiceInputController.kt').read_text()
 wake_source = (root / 'java/com/example/omega/OnlineBackgroundVoiceService.kt').read_text()

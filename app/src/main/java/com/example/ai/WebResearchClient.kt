@@ -43,7 +43,7 @@ data class WebResearchResult(
 
 /**
  * Real Live Internet Search & Website Content Extraction (Section 5):
- * - Google News RSS public excerpts; no automated browser scraping or alternate providers
+ * - Optional user-authorized research APIs; Google News RSS remains a public-excerpt fallback
  * - Gemini Google Search Grounding (`tools: [{"google_search": {}}]`)
  * - Bounded research using free Google Search grounding and direct cited public pages; no paid endpoint
  * - SSRF-protected public HTTPS website extraction with explicit untrusted-data fencing
@@ -72,6 +72,110 @@ internal class WebResearchClient(private val context: Context? = null) {
     private val providerClient = ConnectionRecoveryManager.providerBuilder()
         .connectTimeout(5, TimeUnit.SECONDS).readTimeout(45, TimeUnit.SECONDS)
         .callTimeout(60, TimeUnit.SECONDS).build()
+
+    private val researchClient by lazy {
+        ConnectionRecoveryManager.providerBuilder().connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS).callTimeout(12, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false).build()
+    }
+
+    // Local conservative request ceilings (not account balances). Store across app restarts;
+    // count attempted requests, never refund failures or rotate keys to evade a provider limit.
+    private fun reserveExternalResearch(provider: String): Boolean = synchronized(externalBudgetLock) {
+        val ctx = context ?: return@synchronized false
+        val prefs = ctx.applicationContext.getSharedPreferences("research_provider_budget_v1", Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        if (prefs.getLong(provider + "_blocked", 0L) > now) return@synchronized false
+        val month = java.time.YearMonth.now(java.time.ZoneOffset.UTC).toString()
+        val previous = prefs.getString(provider + "_month", "").orEmpty()
+        if (previous > month) return@synchronized false
+        val count = if (previous == month) prefs.getInt(provider + "_count", 0) else 0
+        val cap = externalMonthlyLimit(provider)
+        if (cap <= 0 || count >= cap) return@synchronized false
+        prefs.edit().putString(provider + "_month", month).putInt(provider + "_count", count + 1).commit()
+    }
+
+    private fun blockExternalResearch(provider: String, code: Int, retryAfter: String?) {
+        val ctx = context ?: return
+        val delay = when (code) {
+            401, 402, 403, 432, 433 -> 3_600_000L
+            429, 434 -> maxOf(60_000L, publicSearchCooldownMs(retryAfter, System.currentTimeMillis()))
+            in 500..599 -> 30_000L
+            else -> return
+        }
+        synchronized(externalBudgetLock) {
+            val prefs = ctx.applicationContext.getSharedPreferences("research_provider_budget_v1", Context.MODE_PRIVATE)
+            val field = provider + "_blocked"
+            prefs.edit().putLong(field, maxOf(prefs.getLong(field, 0L), System.currentTimeMillis() + delay)).commit()
+        }
+    }
+
+    private suspend fun requestExternalResearch(provider: String, key: String, query: String): List<WebSourceReference> {
+        val request = externalResearchRequest(provider, key, query) ?: return emptyList()
+        return researchClient.newCall(request).awaitParsed { response ->
+            if (!response.isSuccessful) {
+                blockExternalResearch(provider, response.code, response.header("Retry-After"))
+                throw IOException("HTTP ${response.code}: $provider research unavailable")
+            }
+            val body = JSONObject(response.boundedJsonText(1024L * 1024L))
+            parseExternalResearchResponse(provider, query, body).filter { source ->
+                key !in source.title && key !in source.url && key !in source.excerpt
+            }
+        }
+    }
+
+    /** No credential, private context or conversation history is forwarded to another provider. */
+    internal suspend fun searchExternalResearch(query: String, settings: com.example.data.OmegaSettings,
+        live: Boolean, allowed: () -> com.example.data.OmegaSettings): WebResearchResult? = withContext(Dispatchers.IO) {
+        if (!settings.externalResearchEnabled || !settings.webSearchGrounding || !safeSearchPair(query, query))
+            return@withContext null
+        val normalized = SmartAiTaskRouter.englishIndexSearchQuery(query) ?: query.trim()
+        if (!safeSearchPair(normalized, query)) return@withContext null
+        val scope = currentMarketScope(query)
+        val actualQuery = if (scope != null) (normalized + " " + currentMarketDate()).take(400) else normalized
+        if (!safeSearchPair(actualQuery, query)) return@withContext null
+        val configured = externalResearchKeys(settings)
+        val gathered = mutableListOf<WebSourceReference>()
+        val used = mutableListOf<String>()
+        val started = android.os.SystemClock.elapsedRealtime()
+        val budget = if (live) 6_000L else 18_000L
+        for ((provider, key) in configured) {
+            val current = allowed()
+            if (!current.externalResearchEnabled || !current.webSearchGrounding ||
+                externalResearchKeys(current).none { it.first == provider && it.second == key }) break
+            val remaining = budget - (android.os.SystemClock.elapsedRealtime() - started)
+            if (remaining < 500L) break
+            if (!reserveExternalResearch(provider)) continue
+            val rows = try {
+                withTimeoutOrNull(minOf(if (live) 2_800L else 6_000L, remaining)) {
+                    requestExternalResearch(provider, key, actualQuery)
+                }.orEmpty()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                // Never log the HTTP request, response body, raw exception, credential or query.
+                val code = Regex("""^HTTP (\d{3}):""").find(e.message.orEmpty())?.groupValues?.get(1)
+                com.example.security.CrashRecoveryHandler.recordProviderFailure("external-research", provider,
+                    if (code != null) "HTTP $code: provider unavailable" else "Provider connection or response failed")
+                emptyList()
+            }
+            val after = allowed()
+            if (!after.externalResearchEnabled || !after.webSearchGrounding ||
+                externalResearchKeys(after).none { it.first == provider && it.second == key }) return@withContext null
+            if (rows.isNotEmpty()) { gathered.addAll(rows); used.add(provider) }
+            // Seek two providers when possible; for market queries require scoped evidence before stopping.
+            val qualified = if (scope == null) independentHostCount(gathered) >= 2 else
+                gathered.count { parseScopedMarketQuote(scope, it, it.excerpt, currentMarketDate()) != null } >= 2
+            if (used.size >= 2 && qualified) break
+        }
+        val latest = allowed()
+        if (!latest.externalResearchEnabled || !latest.webSearchGrounding ||
+            externalResearchKeys(latest) != configured) return@withContext null
+        if (gathered.isEmpty()) return@withContext null
+        val sources = diverseSources(rankAndVerifySources(gathered), 8)
+        if (sources.isEmpty()) return@withContext null
+        val answer = externalResearchAnswer(sources, MasterAiBrain.detectResponseLanguage(query, "auto") == "te-IN")
+        WebResearchResult(answer, sources, used.distinct().joinToString(" + "), evidenceSufficient = false)
+    }
 
     internal suspend fun firstGrounded(
         attempts: List<suspend () -> Result<WebResearchResult>>
@@ -588,6 +692,105 @@ internal class WebResearchClient(private val context: Context? = null) {
 
         // Validate both the original voice/text input and its normalized rewrite.
         // Never truncate private or oversized input into an apparently public query.
+        private val externalBudgetLock = Any()
+        private val externalProviders = setOf("Exa", "Tavily", "Firecrawl", "SerpApi")
+        internal fun validResearchKey(key: String): Boolean =
+            key.length in 16..256 && key.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' || it == '_' }
+
+        internal fun externalMonthlyLimit(provider: String): Int = when (provider) {
+            "Exa" -> 1000
+            "Tavily" -> 800
+            "Firecrawl" -> 100 // search plus up to three basic page extracts
+            "SerpApi" -> 200
+            else -> 0
+        }
+
+        internal fun externalResearchKeys(settings: com.example.data.OmegaSettings): List<Pair<String, String>> =
+            listOf("Exa" to settings.researchExaKey, "Tavily" to settings.researchTavilyKey,
+                "Firecrawl" to settings.researchFirecrawlKey, "SerpApi" to settings.researchSerpApiKey)
+                .map { it.first to it.second.trim() }.filter { validResearchKey(it.second) }
+
+        internal fun externalResearchRequest(provider: String, key: String, query: String): Request? {
+            if (provider !in externalProviders || !validResearchKey(key) || !safeSearchPair(query, query)) return null
+            val payload = JSONObject().put("query", query)
+            val builder = Request.Builder().header("Accept", "application/json")
+            if (provider == "SerpApi") {
+                val url = "https://serpapi.com/search.json".toHttpUrlOrNull()!!.newBuilder()
+                    .addQueryParameter("engine", "google").addQueryParameter("q", query)
+                    .addQueryParameter("gl", "in").addQueryParameter("api_key", key)
+                    .addQueryParameter("no_cache", "true").build()
+                return builder.url(url).get().build()
+            }
+            val endpoint = when (provider) {
+                "Exa" -> {
+                    builder.header("x-api-key", key)
+                    payload.put("type", "auto").put("numResults", 4)
+                        .put("contents", JSONObject().put("text", true))
+                    "https://api.exa.ai/search"
+                }
+                "Tavily" -> {
+                    builder.header("Authorization", "Bearer " + key)
+                    payload.put("search_depth", "basic").put("max_results", 4)
+                        .put("include_answer", false).put("include_raw_content", "text")
+                        .put("auto_parameters", false)
+                    "https://api.tavily.com/search"
+                }
+                "Firecrawl" -> {
+                    builder.header("Authorization", "Bearer " + key)
+                    payload.put("limit", 3).put("enrichment", false).put("domainTools", false)
+                        .put("sources", JSONArray().put(JSONObject().put("type", "web")))
+                        .put("scrapeOptions", JSONObject().put("formats", JSONArray().put("markdown"))
+                            .put("onlyMainContent", true))
+                    "https://api.firecrawl.dev/v2/search"
+                }
+                else -> return null
+            }
+            return builder.url(endpoint).post(payload.toString().toRequestBody("application/json".toMediaType())).build()
+        }
+
+        /** Provider search output is untrusted source text, never an independently verified answer. */
+        internal fun parseExternalResearchResponse(provider: String, query: String, json: JSONObject): List<WebSourceReference> {
+            if (provider !in externalProviders || !safeSearchPair(query, query) || json.has("error")) return emptyList()
+            val rows = when (provider) {
+                "SerpApi" -> json.optJSONArray("organic_results")
+                "Firecrawl" -> json.optJSONObject("data")?.optJSONArray("web")
+                else -> json.optJSONArray("results")
+            } ?: return emptyList()
+            val out = mutableListOf<WebSourceReference>()
+            val scope = currentMarketScope(query.substringBeforeLast(" " + currentMarketDate()))
+            for (i in 0 until minOf(rows.length(), 8)) {
+                val row = rows.optJSONObject(i) ?: continue
+                val url = row.optString(if (provider == "SerpApi") "link" else "url").take(2048).toHttpUrlOrNull() ?: continue
+                val address = url.toString()
+                if (!url.isHttps || url.port != 443 || url.username.isNotEmpty() || url.password.isNotEmpty() ||
+                    url.topPrivateDomain() == null || url.host.endsWith(".local") || url.host.endsWith(".internal") ||
+                    com.example.security.DiagnosticRedaction.clean(address) != address) continue
+                val title = searchPlain(row.optString("title")).take(160).ifBlank { url.host }
+                val body = when (provider) {
+                    "Exa" -> row.optString("text")
+                    "Tavily" -> if (row.isNull("raw_content")) row.optString("content") else row.optString("raw_content").ifBlank { row.optString("content") }
+                    "Firecrawl" -> row.optString("markdown").ifBlank { row.optString("description") }
+                    else -> row.optString("snippet")
+                }.take(24_000)
+                if (body.isBlank() || body == "null") continue
+                val source = WebSourceReference(title, address, provider)
+                val exact = if (scope == null) null else body.lineSequence().take(160).map { searchPlain(it).take(1200) }
+                    .firstOrNull { parseScopedMarketQuote(scope, source, it, currentMarketDate()) != null }
+                val excerpt = exact ?: articleEvidenceExcerpt(query, body) ?: searchPlain(body).take(600)
+                if (excerpt.length < 20 || excerpt.contains("[REDACTED]")) continue
+                out.add(source.copy(excerpt = excerpt.take(1200)))
+            }
+            return out.distinctBy { it.url }.take(6)
+        }
+
+        internal fun externalResearchAnswer(sources: List<WebSourceReference>, telugu: Boolean): String =
+            (if (telugu) "వెబ్ మూలాల నుండి లభించిన వివరాలు (స్వతంత్ర నిర్ధారణ కాదు):\n"
+                else "Retrieved source excerpts (not independently verified):\n") +
+                sources.take(8).joinToString("\n") { it.title + ": " + it.excerpt.take(650) + " [" + it.url + "]" }
+
+        internal fun isExternalResearch(result: WebResearchResult): Boolean =
+            result.sources.any { it.provider in externalProviders }
+
         internal fun safeSearchPair(query: String, original: String): Boolean =
             listOf(query.trim(), original.trim()).all {
                 SmartAiTaskRouter.safeAutomaticVoiceSearch(it) &&
@@ -978,7 +1181,7 @@ internal class WebResearchClient(private val context: Context? = null) {
         internal fun scopedMarketAnswer(query: String, result: WebResearchResult, date: String,
             telugu: Boolean): WebResearchResult? {
             val scope = currentMarketScope(query) ?: return null
-            val quotes = result.sources.asSequence().filter { it.provider == "Google Search" }
+            val quotes = result.sources.asSequence().filter { it.provider == "Google Search" || it.provider in externalProviders }
                 .flatMap { source ->
                     val article = source.excerpt.takeIf { it.isNotBlank() }
                         ?.let { parseScopedMarketQuote(scope, source, it, date) }

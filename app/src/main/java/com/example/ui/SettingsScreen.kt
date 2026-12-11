@@ -537,12 +537,57 @@ private fun ApiSlotManagerSection(uiState: PanduUiState, viewModel: PanduViewMod
             }
             if (status.isNotBlank()) Text(status, color = OmegaColors.MutedSlate, fontSize = 11.sp)
         }
+        ResearchProviderSection(uiState, viewModel)
         LlmGatewaySlotSection(uiState, viewModel)
         uiState.diagnosticResult?.let { diag -> Text(DiagnosticRedaction.clean(diag.summary), color = if (diag.isSuccess) OmegaColors.EmeraldLive else OmegaColors.CrimsonErr, fontSize = 12.sp) }
     }
     if (remove) androidx.compose.material3.AlertDialog(onDismissRequest = { remove = false }, title = { Text("Remove API key?") },
         confirmButton = { Button(onClick = { slot?.let { if (!viewModel.deleteSlot(it.id)) status = "Could not remove key" }; keyDraft = ""; visible = false; remove = false }) { Text("Remove") } },
         dismissButton = { OutlinedButton(onClick = { remove = false }) { Text("Cancel") } })
+}
+
+@Composable
+private fun ResearchProviderSection(uiState: PanduUiState, viewModel: PanduViewModel) {
+    val s = uiState.settings
+    var expanded by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().omegaGlassCard(14.dp).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Internet Research APIs", modifier = Modifier.weight(1f), color = OmegaColors.IceWhite, fontWeight = FontWeight.Bold)
+            OutlinedButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Hide" else "Manage") }
+        }
+        BrainToggleRow("Enable free-account search providers", s.externalResearchEnabled) { enabled ->
+            viewModel.updateSettings { it.copy(externalResearchEnabled = enabled) }
+        }
+        Text("Enable only with free accounts and billing/automatic top-up disabled. Public search queries go to enabled providers. Device limits do not verify provider billing.",
+            color = OmegaColors.MutedSlate, fontSize = 11.sp)
+        if (expanded) {
+            ResearchCredentialField("Exa", s.researchExaKey) { value -> viewModel.updateSettings { it.copy(researchExaKey = value, externalResearchEnabled = false) } }
+            ResearchCredentialField("Tavily", s.researchTavilyKey) { value -> viewModel.updateSettings { it.copy(researchTavilyKey = value, externalResearchEnabled = false) } }
+            ResearchCredentialField("Firecrawl", s.researchFirecrawlKey) { value -> viewModel.updateSettings { it.copy(researchFirecrawlKey = value, externalResearchEnabled = false) } }
+            ResearchCredentialField("SerpApi", s.researchSerpApiKey) { value -> viewModel.updateSettings { it.copy(researchSerpApiKey = value, externalResearchEnabled = false) } }
+            Text("Save keys, then enable the switch. Blank + Save removes a key. Keys are encrypted on-device; no billing is activated by JARVIS.",
+                color = OmegaColors.MutedSlate, fontSize = 11.sp)
+        }
+    }
+}
+
+@Composable
+private fun ResearchCredentialField(label: String, saved: String, save: (String) -> Unit) {
+    var draft by remember(saved) { mutableStateOf(saved) }
+    var status by remember(saved) { mutableStateOf("") }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(value = draft, onValueChange = { draft = it.take(256); status = "" },
+            label = { Text(label + " API key") }, singleLine = true,
+            visualTransformation = PasswordVisualTransformation(), colors = omegaTextFieldColors(),
+            modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(6.dp))
+        OutlinedButton(onClick = {
+            val key = draft.trim()
+            if (key.isNotEmpty() && !com.example.ai.WebResearchClient.validResearchKey(key)) status = "Invalid key format"
+            else runCatching { save(key) }.onSuccess { status = "Saved · not tested" }.onFailure { status = "Secure storage failed" }
+        }, enabled = draft.trim() != saved) { Text("Save") }
+    }
+    if (status.isNotEmpty()) Text(status, color = OmegaColors.MutedSlate, fontSize = 11.sp)
 }
 
 @Composable
