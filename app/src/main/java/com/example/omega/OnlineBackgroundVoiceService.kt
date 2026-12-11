@@ -200,15 +200,6 @@ class OnlineBackgroundVoiceService : Service() {
             HandsFreeWakePolicy.onlineConversationAllowed(screenReady(), lockedVoiceSession, lockedConversationAllowed())) &&
         prefs.settings.value.geminiEnabled && prefs.settings.value.cloudAudioConsentGranted && hasValidatedInternet()
 
-    // This gate is used only after accept() has validated a completed command.
-    // The wake detector, microphone capture and online recognition gates stay intact.
-    private fun confirmedLocalDispatchAllowed(): Boolean {
-        val s = prefs.settings.value
-        return HandsFreeWakePolicy.confirmedLocalDispatchAllowed(wakeAllowed(),
-            s.cloudAudioConsentGranted, s.geminiEnabled, s.nativeLiveDeviceControl,
-            screenReady(), lockedVoiceSession)
-    }
-
     private fun offlineWakeAllowed(): Boolean {
         val s = prefs.settings.value
         return wakeAllowed() && wakeMode && HandsFreeWakePolicy.offlineCaptureAllowed(
@@ -966,11 +957,7 @@ class OnlineBackgroundVoiceService : Service() {
             return
         }
         val current = prefs.settings.value
-        val localPlan = com.example.ai.DirectDeviceCommand.parsePlan(command)
-        val connectionIndependent = com.example.ai.DirectDeviceCommand.connectionIndependentLocalCommand(command)
-        // A recognized device command must not change the selected voice/persona.
-        if (localPlan == null && current.selectTaskPersona(command) != current)
-            prefs.update { it.selectTaskPersona(command) }
+        if (current.selectTaskPersona(command) != current) prefs.update { it.selectTaskPersona(command) }
         validatedStage?.let(::voiceStage)
         com.example.ai.OmegaSupremeOrchestrator.recordVoiceInput()
         voiceStage("Command transcript captured; AI request started")
@@ -995,15 +982,14 @@ class OnlineBackgroundVoiceService : Service() {
                             runCatching { getSystemService(KeyguardManager::class.java)?.isDeviceLocked == true }.getOrDefault(false)
                     }?.let { return@withTimeoutOrNull it }
                 }
-                val explicitPlan = localPlan
+                val explicitPlan = com.example.ai.DirectDeviceCommand.parsePlan(command)
                 val ordinaryCommand = explicitPlan?.all { it.tool in com.example.ai.DirectDeviceCommand.ordinaryTools } == true
                 val explicitCommunication = explicitPlan?.singleOrNull()?.tool in com.example.ai.DirectDeviceCommand.explicitCommunicationTools
                 val explicitRoutine = explicitPlan?.singleOrNull()?.tool == "run_routine" && AgentHudBus.isAppInForeground.value
                 val unifiedControl = com.example.control.DeviceControlEngine.isSupportedCommand(command)
                 repository.answerBackgroundQuestion(command.take(1_000), allowExplicitLocal = {
                     requestJob?.isActive != false && responseToken == responseGeneration &&
-                        phase in listOf("Thinking", "Speaking") &&
-                        (allowedOnlineAction() || (connectionIndependent && confirmedLocalDispatchAllowed())) &&
+                        phase in listOf("Thinking", "Speaking") && allowedOnlineAction() &&
                         HandsFreeWakePolicy.localActionAllowed(screenReady(), lockedVoiceSession, !ordinaryCommand && !explicitCommunication && !explicitRoutine && prefs.settings.value.biometricSafetyLock && !unifiedControl)
                 }) { partial ->
                     main.post {
@@ -1026,8 +1012,6 @@ class OnlineBackgroundVoiceService : Service() {
             if (responseToken != responseGeneration) return@launch
             awaitingFinalReply = false
             if (!allowedOnlineAction()) {
-                if (connectionIndependent && confirmedLocalDispatchAllowed() && reply != null)
-                    voiceStage("Local command result received; online voice reply unavailable")
                 returnToWake("Session paused")
                 return@launch
             }

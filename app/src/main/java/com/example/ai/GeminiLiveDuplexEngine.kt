@@ -24,9 +24,6 @@ import com.example.voice.VoiceMic
 import com.example.voice.AudioSpectrumBus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.async
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
@@ -373,7 +370,6 @@ class GeminiLiveDuplexEngine(
     @Volatile private var singleTurnComplete = false
     @Volatile private var activeSingleTurn = singleTurn
     @Volatile private var continuousReplyDraining = false
-    @Volatile private var ownerOnlyBargeIn = false
     @Volatile private var lastNativeAudioActivityAt = 0L
     @Volatile private var wakeGreetingPending = false
     @Volatile private var wakeGreetingSent = false
@@ -560,8 +556,6 @@ class GeminiLiveDuplexEngine(
         wakeGreetingAudioStarted = false
         wakeStartedAtMs = SystemClock.elapsedRealtime()
         activeSingleTurn = singleTurnMode
-        // Enrollment is opt-in and sampled only when a new Live session starts.
-        ownerOnlyBargeIn = com.example.omega.OwnerBargeInProfile.enabled(appContext)
         wanted = true
         if (!backgroundOwned && AgentHudBus.isAppInForeground.value &&
             Looper.myLooper() == Looper.getMainLooper()) {
@@ -1488,7 +1482,7 @@ class GeminiLiveDuplexEngine(
                     if (playbackQueue?.offer(playbackEpoch, ByteArray(0)) != true) {
                         fail(session, "Live playback completion queue unavailable")
                     }
-                } else if ((backgroundOwned || ownerOnlyBargeIn) && hadNativeAudio) {
+                } else if (backgroundOwned && hadNativeAudio) {
                     continuousReplyDraining = true
                     _state.value = _state.value.copy(isAiSpeaking = true, statusText = "Finishing audio")
                     if (playbackQueue?.offer(playbackEpoch, ByteArray(0)) != true)
@@ -1612,7 +1606,7 @@ class GeminiLiveDuplexEngine(
                             }
                             // The actual command uses the same socket and playback worker.
                             continue
-                        } else if ((backgroundOwned || ownerOnlyBargeIn) && continuousReplyDraining && !singleTurnComplete) {
+                        } else if (backgroundOwned && continuousReplyDraining && !singleTurnComplete) {
                             synchronized(this@GeminiLiveDuplexEngine) {
                                 if (playbackSession == session && epoch == playbackEpoch && isAllowed() &&
                                     continuousReplyDraining && !singleTurnComplete) {
@@ -1847,13 +1841,6 @@ class GeminiLiveDuplexEngine(
                 return token == session && isAllowed() && ws.queueSize() <= 256 * 1024L && ws.send(frame.toString())
             }
             var bargeInFrames = 0
-            val ownerWindow = if (ownerOnlyBargeIn) com.example.voice.OwnerInterruptionWindow() else null
-            var ownerVerification: Deferred<ByteArray?>? = null
-            var ownerWasSpeaking = false
-            var ownerEpoch = Long.MIN_VALUE
-            var ownerSequence = 0L
-            var verificationSequence = -1L
-            var verificationStartedAt = 0L
             while (isActive && webSocket === ws && token == session) {
                 if (!isAllowed()) { fail(token, "Live session paused by privacy policy"); break }
                 val read = if (micRecoveryRequested) AudioRecord.ERROR_INVALID_OPERATION else try { rec.read(buf, 0, buf.size, AudioRecord.READ_NON_BLOCKING) } catch (e: Exception) {
@@ -1912,64 +1899,10 @@ class GeminiLiveDuplexEngine(
                     if (!_state.value.isConnected) {
                         preconnect.offer(buf, read)
                     } else {
-                        // Optional local verifier: no additional mic and no neural inference on the PCM worker.
-                        val ownerSpeaking = ownerWindow != null && !wakeGreetingPending && !searchPending &&
-                            (_state.value.isAiSpeaking || continuousReplyDraining)
-                        if (ownerWindow != null && (ownerWasSpeaking != ownerSpeaking || ownerEpoch != playbackEpoch)) {
-                            ownerWindow.reset()
-                            ownerSequence++
-                            ownerEpoch = playbackEpoch
-                            ownerWasSpeaking = ownerSpeaking
-                        }
-                        var acceptedOwnerAudio: ByteArray? = null
-                        val completed = ownerVerification
-                        if (completed != null && completed.isCompleted) {
-                            val audio = completed.await()
-                            ownerVerification = null
-                            if (ownerSpeaking && verificationSequence == ownerSequence &&
-                                sampleNow - verificationStartedAt in 0L..4_000L) acceptedOwnerAudio = audio
-                            else audio?.fill(0)
-                        }
-                        if (ownerSpeaking && ownerVerification == null && acceptedOwnerAudio == null) {
-                            ownerWindow?.offer(buf, read, rms)?.let { sample ->
-                                verificationSequence = ownerSequence
-                                verificationStartedAt = sampleNow
-                                ownerVerification = async(Dispatchers.Default) {
-                                    var keep = false
-                                    try {
-                                        if (com.example.omega.OwnerBargeInProfile.verify(appContext, sample)) {
-                                            ensureActive()
-                                            keep = true
-                                            sample
-                                        } else null
-                                    } finally { if (!keep) sample.fill(0) }
-                                }
-                            }
-                        }
                         // Serialize the gate with tool replies and cancellations.
-                        val forwarded = try { synchronized(this@GeminiLiveDuplexEngine) {
+                        val forwarded = synchronized(this@GeminiLiveDuplexEngine) {
                             if (token != session || singleTurnComplete || !isAllowed()) false
-                            else if (ownerOnlyBargeIn && !wakeGreetingPending &&
-                                (_state.value.isAiSpeaking || continuousReplyDraining)) {
-                                preconnect.clear()
-                                deferredToolAudio.clear()
-                                val verified = acceptedOwnerAudio
-                                if (verified != null && !searchPending && ownerEpoch == playbackEpoch &&
-                                    com.example.omega.OwnerBargeInProfile.enabled(appContext)) {
-                                    bargeInFrames = 0
-                                    continuousReplyDraining = false
-                                    interruptPlayback()
-                                    _state.value = _state.value.copy(isAiSpeaking = false, statusText = "Listening — owner voice matched")
-                                    var offset = 0
-                                    var sent = true
-                                    while (sent && offset < verified.size) {
-                                        val end = minOf(offset + 3200, verified.size)
-                                        sent = sendPcm(verified.copyOfRange(offset, end))
-                                        offset = end
-                                    }
-                                    sent
-                                } else true
-                            } else if (backgroundOwned && !activeSingleTurn &&
+                            else if (backgroundOwned && !activeSingleTurn &&
                                 (_state.value.isAiSpeaking || continuousReplyDraining)) {
                                 if (rms >= 1100f) { bargeInFrames++; if (bargeInFrames >= 3) { bargeInFrames = 0; continuousReplyDraining = false; interruptPlayback(); _state.value = _state.value.copy(isAiSpeaking = false, statusText = "Listening..."); preconnect.clear(); deferredToolAudio.clear(); sendPcm(buf.copyOf(read)) } else { preconnect.clear(); deferredToolAudio.clear(); true } } else { bargeInFrames = 0; preconnect.clear(); deferredToolAudio.clear(); true }
                             } else if (searchPending) {
@@ -2001,7 +1934,7 @@ class GeminiLiveDuplexEngine(
                                     } else sent
                                 }
                             }
-                        } } finally { acceptedOwnerAudio?.fill(0) }
+                        }
                         if (!forwarded) {
                             if (token == session && !singleTurnComplete) fail(token, "Live audio stopped")
                             break
@@ -2018,9 +1951,6 @@ class GeminiLiveDuplexEngine(
                     }
                     recoveryAttempts++
                     healthyCaptureSince = 0L
-                    // Never accept an owner-verification result from before mic recreation.
-                    ownerWindow?.reset()
-                    ownerSequence++
                     deferredToolAudio.clear()
                     micRecoveryRequested = false
                     lastFrameAt = SystemClock.elapsedRealtime()
