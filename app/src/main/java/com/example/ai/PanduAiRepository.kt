@@ -475,7 +475,10 @@ class PanduAiRepository(
     internal suspend fun executeLiveTool(name: String, args: JSONObject, allowed: () -> Boolean): LocalRouteResult? {
         if (!settingsProvider().nativeLiveDeviceControl || !allowed() ||
             !com.example.ai.EliteCamTools.isElite(name)) return null
-        val out = actionExecutor.executeLiveTool(name, args, allowed) ?: return null
+        val requestJob = coroutineContext[kotlinx.coroutines.Job]
+        val out = actionExecutor.executeLiveTool(name, args) {
+            requestJob?.isActive != false && settingsProvider().nativeLiveDeviceControl && allowed()
+        } ?: return null
         return LocalRouteResult(
             replyText = out.responseJson.optString("result"),
             executedTool = name,
@@ -979,7 +982,11 @@ class PanduAiRepository(
                     replyText = "Native Live Device Control is OFF. Enable it in Settings.",
                     usedModel = "android-direct", providerUsed = "Android Direct Control",
                     intelligenceMode = IntelligenceMode.FAST))
-            localRouter.executeExplicit(userMessage, actionExecutor::foregroundActionAllowed)?.let { hit ->
+            val directJob = coroutineContext[kotlinx.coroutines.Job]
+            localRouter.executeExplicit(userMessage) {
+                directJob?.isActive != false && actionExecutor.foregroundActionAllowed() &&
+                    (!fastVoice || settingsProvider().nativeLiveDeviceControl)
+            }?.let { hit ->
                 coroutineContext.ensureActive()
                 onActivityChange(AiActivityState.EXECUTING, "Device command: ${hit.status}")
                 if (hit.executedTool !in DirectDeviceCommand.sensitiveTools &&

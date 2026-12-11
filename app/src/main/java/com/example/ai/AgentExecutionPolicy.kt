@@ -105,6 +105,8 @@ object AgentExecutionPolicy {
             m.startsWith("multiple apps matched") || m.contains("missing or ambiguous")) return "failed"
         return when (effective) {
             "open_app" -> if (m.startsWith("app foreground verified: ")) "verified" else "dispatched_unverified"
+            "open_system_settings" -> if (m.startsWith("requested ") && m.endsWith("settings; no setting changed."))
+                "dispatched_unverified" else "unverified"
             "get_app_version" -> if (m.startsWith("installed app version verified: ")) "verified" else "unverified"
             "get_app_package" -> if (m.startsWith("installed package verified: ")) "verified" else "unverified"
             "get_app_permissions" -> if (m.startsWith("installed app permission flags verified: ")) "verified" else "unverified"

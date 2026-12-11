@@ -525,6 +525,8 @@ class JarvisEndToEndDeviceVerificationTest {
         assertTrue(source("control/PhoneControlManager.kt").contains("svc?.launchResolvedApp(match.packageId, authorized)"))
         assertTrue(source("control/PanduAccessibilityService.kt").contains("intent.component?.packageName != packageId || !available() || !authorized()"))
         assertTrue(source("MainActivity.kt").contains("fun launchVisibleDeviceActivity(intent: Intent): Boolean"))
+        assertTrue(source("control/PhoneControlManager.kt").contains("PackageManager.MATCH_SYSTEM_ONLY"))
+        assertTrue(source("control/PanduAccessibilityService.kt").contains("launchResolvedSystemSettings(intent: android.content.Intent, authorized: () -> Boolean)"))
     }
     @Test fun explicitCommandAuthorizationSurvivesDispatchOnlyWhileActive() {
         val executor = source("control/DeviceActionExecutor.kt")

@@ -242,7 +242,9 @@ class MainActivity : ComponentActivity() {
         /** Launch a locally resolved activity through the actual visible owner Activity. */
         internal fun launchVisibleDeviceActivity(intent: Intent): Boolean {
             if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) return false
-            val host = activeHost?.get()?.takeIf { it.permissionHostReady() && it.hasWindowFocus() } ?: return false
+            // A resumed, unlocked Activity may temporarily lose window focus
+            // to the volume panel. Only permission dialogs require focus.
+            val host = activeHost?.get()?.takeIf { it.permissionHostReady() } ?: return false
             return runCatching {
                 host.startActivity(intent)
                 true

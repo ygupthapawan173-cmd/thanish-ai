@@ -577,7 +577,8 @@ class DeviceActionExecutor(
                 "lookup_contact" -> phoneControl.lookupContact(args.optString("name"))
                 "read_calendar" -> phoneControl.readUpcomingCalendarEvents(args.optInt("days", 2))
                 "create_calendar_event" -> phoneControl.createCalendarEvent(args.optString("title"), args.optString("description"))
-                "open_system_settings" -> phoneControl.openSystemSetting(args.optString("section", "general"))
+                "open_system_settings" -> phoneControl.openSystemSettingForCommand(
+                    args.optString("section", "general"), explicitAuthorization)
                 "read_notifications" -> NotificationInbox.formatForAgent(args.optInt("limit", 6))
                 "reply_notification" -> {
                     val sender = args.optString("sender_or_app")

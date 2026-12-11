@@ -223,15 +223,9 @@ internal object DirectDeviceCommand {
     /** Exact, low-risk commands use the local backend before general AI routing. */
     internal fun priorityLocalCommand(raw: String): Boolean {
         val plan = parsePlan(raw) ?: return false
-        if (plan.size > 1) return plan.all { it.tool in ordinaryTools }
-        return plan.singleOrNull()?.tool in setOf("toggle_flashlight", "open_app", "open_app_instance",
-            "set_media_volume", "adjust_media_volume", "set_brightness", "adjust_brightness",
-            "navigate_device", "scroll_screen", "social_feed_control", "get_battery_status",
-            "media_control", "open_system_settings", "set_alarm", "set_timer",
-            "youtube_play", "youtube_search", "browser_search", "open_website",
-            "youtube_fullscreen", "youtube_first_result", "youtube_skip_ad",
-            "set_auto_rotation", "set_adaptive_brightness", "set_screen_timeout",
-            "set_ring_volume", "set_alarm_volume", "get_display_status")
+        // The existing explicit ordinary-tool policy is the single source of
+        // truth; do not maintain a narrower, drifting fast-path allowlist.
+        return plan.isNotEmpty() && plan.all { it.tool in ordinaryTools }
     }
 
     // Explicit screen mutations still use the existing foreground and biometric
@@ -967,7 +961,7 @@ internal object DirectDeviceCommand {
         eliteRegionalAlias(core)?.let { return it }
         val torch = "(?:flash[ -]?(?:light|lite)|flash|torch(?: light)?|light|batti|టార్చ్(?: లైట్)?|లైట్|ఫ్లాష్[ -]?లైట్|ఫ్లాష్[ -]?లైటు|ఫ్లాష్ లైటు|ఫ్లాష్‌లైట్|టార్చి)"
         val on = "(?:on|ఆన్|chalu)"; val off = "(?:off|ఆఫ్|bandh|band|బంద్|బండ్)"
-        val suffix = "(?: (?:chey|cheyi|cheyyi|cheyu|chesey|cheyandi|karo|pannu|veyi|veyyi|చేయి|చెయ్|చెయ్యి|చేయండి|వేయి|వెయ్యి|వేసేయ్|వేయండి|చెయ్యండి|చేసేయ్|పెట్టు))?"
+        val suffix = "(?: (?:chey|cheyi|cheyyi|cheyu|chesey|cheyandi|karo|pannu|veyi|veyyi|చేయి|చెయ్|చేయ్|చెయ్యి|చేయండి|వేయి|వెయ్యి|వేసేయ్|వేయండి|చెయ్యండి|చేసేయ్|పెట్టు))?"
         val torchCommand = core.trimEnd('?').trim()
             .replace(Regex("\\btorch of chain\\b", RegexOption.IGNORE_CASE), "torch off")
             .replace(Regex("^(?:సరే|okay|ok|sare)\\s*[, ]\\s*"), "")

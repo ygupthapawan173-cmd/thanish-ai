@@ -791,7 +791,7 @@ class PanduViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         // Confirmed device commands do not need a persona change or voice-session restart.
-        if (!com.example.ai.DirectDeviceCommand.priorityLocalCommand(text) &&
+        if (com.example.ai.DirectDeviceCommand.parsePlan(text) == null &&
             preferences.settings.value.assistantSelection == com.example.cognitive.AssistantSelection.AUTO) {
             val current = preferences.settings.value
             val next = current.selectTaskPersona(text)

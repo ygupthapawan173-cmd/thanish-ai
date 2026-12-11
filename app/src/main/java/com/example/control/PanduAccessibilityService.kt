@@ -179,6 +179,22 @@ class PanduAccessibilityService : AccessibilityService() {
         }.getOrDefault(false)
     }
 
+    /** Only an explicit, system-resolved Android Settings activity; no setting is changed. */
+    internal fun launchResolvedSystemSettings(intent: android.content.Intent, authorized: () -> Boolean): Boolean {
+        if (!available() || !authorized() || intent.action?.startsWith("android.settings.") != true ||
+            intent.data != null || intent.selector != null) return false
+        val component = intent.component ?: return false
+        val info = runCatching { packageManager.getActivityInfo(component, 0) }.getOrNull() ?: return false
+        val systemFlags = android.content.pm.ApplicationInfo.FLAG_SYSTEM or
+            android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
+        if (!info.exported || (info.applicationInfo.flags and systemFlags) == 0) return false
+        if (!available() || !authorized()) return false
+        return runCatching {
+            startActivity(android.content.Intent(intent).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        }.getOrDefault(false)
+    }
+
     /** Exact, locally resolved WhatsApp draft only. Never launches an arbitrary URI. */
     internal suspend fun launchWhatsAppDraft(packageId: String, number: String, message: String): Boolean =
         withContext(Dispatchers.Main.immediate) {

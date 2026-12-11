@@ -2269,8 +2269,7 @@ class PhoneControlManager(private val context: Context) {
         else "WhatsApp chat requested. Select the intended message, then choose $mode."
     }
 
-    fun openSystemSetting(section: String): String {
-        val action = when (section.lowercase(Locale.ROOT)) {
+    private fun systemSettingAction(section: String): String? = when (section.lowercase(Locale.ROOT)) {
             "wifi", "wi-fi" -> Settings.ACTION_WIFI_SETTINGS
             "internet" -> Settings.ACTION_WIRELESS_SETTINGS
             "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
@@ -2303,10 +2302,12 @@ class PhoneControlManager(private val context: Context) {
             "night display" -> Settings.ACTION_NIGHT_DISPLAY_SETTINGS
             "do not disturb access" -> Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS
             "general" -> Settings.ACTION_SETTINGS
-            else -> return "Invalid settings section."
+            else -> null
         }
-        // OEMs may omit particular settings activities. Never claim a toggle or
-        // substitute an unrelated activity when the requested page is unavailable.
+
+    fun openSystemSetting(section: String): String {
+        val action = systemSettingAction(section) ?: return "Invalid settings section."
+        // Existing visible settings buttons retain their original entry point.
         return try {
             context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             "Requested $section settings; no setting changed."
@@ -2314,4 +2315,30 @@ class PhoneControlManager(private val context: Context) {
             "Settings error: requested page unavailable."
         }
     }
+
+    /** Explicit command dispatch: only a locally mapped Android Settings page. */
+    internal suspend fun openSystemSettingForCommand(section: String, authorized: () -> Boolean): String =
+        withContext(Dispatchers.Main.immediate) {
+            val action = systemSettingAction(section) ?: return@withContext "Invalid settings section."
+            fun allowed(): Boolean = authorized() && runCatching {
+                context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked == false
+            }.getOrDefault(false)
+            if (!allowed()) return@withContext "Device action authorization expired."
+            val intent = Intent(action)
+            val info = runCatching {
+                context.packageManager.resolveActivity(intent, PackageManager.MATCH_SYSTEM_ONLY)?.activityInfo
+            }.getOrNull() ?: return@withContext "Settings error: requested page unavailable."
+            if (!info.exported) return@withContext "Settings error: requested page unavailable."
+            intent.setClassName(info.packageName, info.name)
+            if (!allowed()) return@withContext "Device action authorization expired."
+            val foreground = AgentHudBus.isAppInForeground.value &&
+                com.example.MainActivity.launchVisibleDeviceActivity(intent)
+            val service = !foreground && allowed() &&
+                PanduAccessibilityService.instance?.launchResolvedSystemSettings(intent, ::allowed) == true
+            if (foreground || service) "Requested $section settings; no setting changed."
+            else if (!allowed()) "Device action authorization expired."
+            else if (PanduAccessibilityService.instance == null)
+                "Accessibility Automation Service is OFF or reconnecting. Open JARVIS or enable Accessibility and repeat."
+            else "Settings error: Android restricted the requested page."
+        }
 }

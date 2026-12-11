@@ -477,4 +477,24 @@ class V105SmartActionTest {
         assertEquals("dispatched_unverified", status.resultStatus("open_app", "App launch requested: WhatsApp; foreground not verified."))
     }
 
+
+    @Test fun ordinaryDeviceCommandsUseOnePriorityPolicy() {
+        val p = com.example.ai.DirectDeviceCommand
+        val commands = listOf("turn on flashlight", "టార్చ్ ఆన్ చేయ్", "వాట్సాప్ ఓపెన్ చేయ్",
+            "wifi status", "screen refresh rate", "do not disturb status",
+            "open WiFi settings", "volume 30", "stop auto scroll")
+        for (command in commands) {
+            val plan = requireNotNull(p.parsePlan(command)) { command }
+            assertTrue(command, plan.all { it.tool in p.ordinaryTools })
+            assertTrue(command, p.priorityLocalCommand(command))
+            assertTrue(command, p.priorityLiveHandoff(command))
+        }
+        assertFalse(p.priorityLocalCommand("send SMS to Ravi"))
+        assertFalse(p.priorityLocalCommand("click \"Search\""))
+        assertFalse(p.priorityLocalCommand("do not open WhatsApp"))
+        assertNull(p.lockedHardwareAction("open WiFi settings"))
+        assertEquals("dispatched_unverified", com.example.ai.AgentExecutionPolicy.resultStatus(
+            "open_system_settings", "Requested wifi settings; no setting changed."))
+    }
+
 }
