@@ -24,7 +24,7 @@ class V113ExpandedRuntimeTest {
                 val reopened=OmegaPreferences(context)
                 try {
                     val s=reopened.settings.value
-                    assertEquals(enabled,s.continuousConversation)
+                    assertFalse("Continuous conversation is disabled by production policy", s.continuousConversation)
                     assertEquals(quality,s.renderQuality)
                     assertEquals(enabled,s.autoSpeak)
                     assertEquals(enabled,s.screenLockWakeEnabled)
