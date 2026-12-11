@@ -278,6 +278,14 @@ class DeviceActionExecutor(
     internal suspend fun executeExplicitTool(name: String, args: JSONObject, allowed: () -> Boolean, approvedDraft: Boolean = false, draftOnly: Boolean = false): ToolExecutionOutput {
         if (!allowed() || !deviceUnlocked()) return blocked("Device action no longer authorized.")
         val (tool, toolArgs) = com.example.ai.EliteCamTools.normalize(name, args)
+        // IAP: explicit torch requests take the verified native path, without model routing.
+        if (tool == "toggle_flashlight" && toolArgs.opt("enabled") is Boolean && deviceUnlocked()) {
+            if (!phoneControl.ensureRuntimePermission(android.Manifest.permission.CAMERA))
+                return blocked("Android Camera permission is not granted.")
+            coroutineContext.ensureActive()
+            if (!allowed() || !deviceUnlocked()) return blocked("Device action authorization expired.")
+            return executeToolInternal(tool, toolArgs, explicitAuthorization = allowed)
+        }
         // Explicit, local, low-risk user commands already carry the user's intent.
         val directHardware = tool in com.example.ai.DirectDeviceCommand.ordinaryTools
         if (tool !in com.example.ai.DirectDeviceCommand.explicitAllowedTools)
