@@ -95,6 +95,39 @@ class LocalCommandRouter(
     }
 
     internal companion object {
+        internal fun teluguDeviceReply(action: DirectDeviceCommand.Action, reply: String, verified: Boolean): String {
+            val message = reply.lowercase(java.util.Locale.ROOT)
+            return when {
+                verified && action.tool == "toggle_flashlight" ->
+                    if (action.argument == true) "బాస్, టార్చ్ ఆన్ అయింది." else "బాస్, టార్చ్ ఆఫ్ అయింది."
+                verified && action.tool == "open_app" -> "బాస్, ${action.argument} ఓపెన్ చేశాను."
+                action.tool == "toggle_flashlight" && "permission" in message ->
+                    "బాస్, Android టార్చ్ అనుమతిని నిరాకరించింది. యాప్ అనుమతులు చెక్ చేసి మళ్లీ చెప్పండి."
+                action.tool == "toggle_flashlight" && ("authorized" in message || "authorization" in message) ->
+                    "బాస్, కమాండ్ అనుమతి ముగిసింది. మళ్లీ చెప్పండి."
+                action.tool == "toggle_flashlight" && "no rear flashlight" in message ->
+                    "బాస్, ఉపయోగించగల టార్చ్ కనిపించలేదు."
+                action.tool == "toggle_flashlight" && "flashlight unavailable" in message ->
+                    "బాస్, టార్చ్ అందుబాటులో లేదు. కెమెరా వాడుతున్న యాప్ మూసి మళ్లీ చెప్పండి."
+                action.tool == "toggle_flashlight" -> "బాస్, టార్చ్ స్థితి నిర్ధారణ కాలేదు."
+                action.tool in setOf("open_app", "scroll_screen", "social_feed_control", "navigate_device") &&
+                    "accessibility" in message && ("off" in message || "unavailable" in message || "reconnecting" in message) ->
+                    "బాస్, Accessibility Service కనెక్ట్ కాలేదు. Android సెట్టింగ్స్ చెక్ చేయండి."
+                action.tool == "open_app" && "no installed app" in message ->
+                    "బాస్, ${action.argument} యాప్ కనిపించలేదు."
+                action.tool == "open_app" && "foreground not verified" in message ->
+                    "బాస్, యాప్ ఓపెన్ చేయమని పంపాను. తెరుచుకుందో నిర్ధారణ కాలేదు."
+                action.tool == "social_feed_control" && message == "auto scroll stopped." -> "బాస్, ఆటో స్క్రోల్ ఆపాను."
+                action.tool == "social_feed_control" && message.startsWith("auto scroll started;") ->
+                    "బాస్, ఆటో స్క్రోల్ ప్రారంభించాను."
+                action.tool == "social_feed_control" && message == "auto scroll already running." ->
+                    "బాస్, ఆటో స్క్రోల్ ఇప్పటికే నడుస్తోంది."
+                !verified && action.tool in setOf("open_app", "scroll_screen", "social_feed_control", "navigate_device") ->
+                    "బాస్, కమాండ్ పూర్తయిందో నిర్ధారణ కాలేదు. ఫోన్ చెక్ చేయండి."
+                else -> reply
+            }
+        }
+
         // Receipts deliberately contain only tool identifiers and outcome states.
         // Never persist command text, contacts, messages or tool arguments here.
         internal data class StepReceipt(val tool: String, val status: String, val verified: Boolean)
@@ -224,6 +257,7 @@ class LocalCommandRouter(
             }
         }
         val plan = DirectDeviceCommand.parsePlan(rawPrompt) ?: return null
+        val telugu = com.example.voice.VoiceSpeechPolicy.recognizedLocale(rawPrompt) == "te-IN"
         val messages = mutableListOf<String>()
         val executed = mutableListOf<String>()
         var verifiedCount = 0
@@ -241,7 +275,10 @@ class LocalCommandRouter(
             coroutineContext.ensureActive()
             if (!stepAllowed()) {
                 status = if (generation != AgentHudBus.currentAbortGeneration()) "cancelled" else "blocked"
-                messages.add(if (status == "cancelled") "Command cancelled by owner; completed actions were not undone."
+                messages.add(if (telugu) {
+                    if (status == "cancelled") "బాస్, కమాండ్ ఆపేశాను. అప్పటికే జరిగిన పనులు అలాగే ఉన్నాయి."
+                    else "బాస్, కమాండ్ అనుమతి ముగిసింది. మళ్లీ చెప్పండి."
+                } else if (status == "cancelled") "Command cancelled by owner; completed actions were not undone."
                     else "Device action no longer authorized.")
                 break
             }
@@ -285,19 +322,15 @@ class LocalCommandRouter(
             val reply = out.responseJson.optString("result")
             val verified = out.responseJson.optBoolean("verified")
             if (sequence) evidence.add(StepReceipt(action.tool, status, verified))
-            val telugu = com.example.voice.VoiceSpeechPolicy.recognizedLocale(rawPrompt) == "te-IN"
-            messages.add(if (verified && telugu && action.tool == "toggle_flashlight") {
-                if (action.argument == true) "Boss, టార్చ్ ఆన్ అయింది." else "Boss, టార్చ్ ఆఫ్ అయింది."
-            } else if (verified && telugu && action.tool == "open_app") {
-                "Boss, ${action.argument} ఓపెన్ చేశాను."
-            } else reply)
+            messages.add(if (telugu) teluguDeviceReply(action, reply, verified) else reply)
             if (!out.responseJson.optBoolean("verified")) {
                 if (status in setOf("failed","blocked")) {
                     com.example.security.CrashRecoveryHandler.recordProviderFailure(
                         "native-device", "Device command", "${action.tool}: $status")
                 }
                 if (sequence && executed.size < plan.size)
-                    messages.add("Remaining actions stopped; previous outcome not verified. ${verifiedCount}/${plan.size} steps verified.")
+                    messages.add(if (telugu) "బాస్, ముందు పని నిర్ధారణ కాలేదు. మిగిలిన పనులు ఆపాను. ${verifiedCount}/${plan.size} పూర్తి."
+                        else "Remaining actions stopped; previous outcome not verified. ${verifiedCount}/${plan.size} steps verified.")
                 break
             }
             verifiedCount++
@@ -307,7 +340,8 @@ class LocalCommandRouter(
             throw e
         } catch (e: Exception) {
             status = "failed"
-            messages.add("Device command failed; outcome may be incomplete. Repeat only after checking the device.")
+            messages.add(if (telugu) "బాస్, కమాండ్ పూర్తయిందో నిర్ధారణ కాలేదు. ఫోన్ చెక్ చేసి మళ్లీ చెప్పండి."
+                else "Device command failed; outcome may be incomplete. Repeat only after checking the device.")
         } finally {
             if (sequence) {
                 try {

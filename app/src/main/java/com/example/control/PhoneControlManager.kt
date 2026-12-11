@@ -419,12 +419,14 @@ class PhoneControlManager(private val context: Context) {
         }
 
     fun setFlashlight(enabled: Boolean): String {
-        if (!torchCameraPermissionGranted()) return requestMissingTorchCameraPermission()
         return try {
             val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
             val camId = rearTorchId(cm) ?: return "No rear flashlight found."
             cm.setTorchMode(camId, enabled)
             "Flashlight request submitted; state not verified."
+        } catch (e: SecurityException) {
+            if (!torchCameraPermissionGranted()) requestMissingTorchCameraPermission()
+            else "Flashlight error: Android denied torch access."
         } catch (e: Exception) {
             "Flashlight error: ${e.message}"
         }
@@ -437,9 +439,8 @@ class PhoneControlManager(private val context: Context) {
     internal suspend fun setFlashlightVerified(enabled: Boolean, allowPermissionRequest: Boolean,
         authorized: () -> Boolean): String = torchMutex.withLock {
         if (!authorized()) return@withLock "Flashlight command no longer authorized."
-        if (!torchCameraPermissionGranted() && (!allowPermissionRequest || !ensureRuntimePermission(Manifest.permission.CAMERA))) {
-            return@withLock "Camera permission not granted. Enable Camera permission in Android app settings."
-        }
+        // Torch mode does not open the camera. Let Android enforce actual access.
+        // Only request CAMERA after a real platform denial; never replay the command.
         withContext(Dispatchers.IO) {
             val cm = context.getSystemService(CameraManager::class.java)
                 ?: return@withContext "Flashlight error: camera service unavailable."
@@ -463,7 +464,7 @@ class PhoneControlManager(private val context: Context) {
                 val before = withTimeoutOrNull(1000L) { events.receive() }
                 val success = if (enabled) "Flashlight turned ON." else "Flashlight turned OFF."
                 kotlin.coroutines.coroutineContext.ensureActive()
-                if (!authorized() || !torchCameraPermissionGranted()) return@withContext "Flashlight command no longer authorized."
+                if (!authorized()) return@withContext "Flashlight command no longer authorized."
                 // Even an already-OFF callback is not a substitute for the explicit OFF request.
                 cm.setTorchMode(id, enabled)
                 val confirmed = if (before == enabled) {
@@ -482,6 +483,16 @@ class PhoneControlManager(private val context: Context) {
             } catch (e: CancellationException) { throw e }
             catch (e: android.hardware.camera2.CameraAccessException) {
                 "Flashlight unavailable: close other apps using the camera and retry."
+            }
+            catch (e: SecurityException) {
+                if (!torchCameraPermissionGranted()) {
+                    if (allowPermissionRequest && authorized()) {
+                        withContext(Dispatchers.Main) {
+                            if (authorized()) requestMissingTorchCameraPermission()
+                        }
+                    }
+                    "Camera permission not granted by Android. Check app permissions and repeat the flashlight command."
+                } else "Flashlight error: Android denied torch access."
             }
             catch (e: Exception) { "Flashlight error: " + e.message.orEmpty() }
             finally {

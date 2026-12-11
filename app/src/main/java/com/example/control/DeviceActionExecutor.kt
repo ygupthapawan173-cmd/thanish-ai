@@ -303,7 +303,7 @@ class DeviceActionExecutor(
         if (tool == "toggle_flashlight" && toolArgs.opt("enabled") !is Boolean)
             return blocked("Invalid flashlight argument.")
         val permission = when (tool) {
-            "toggle_flashlight", "set_torch_strength", "get_torch_status" -> android.Manifest.permission.CAMERA
+            "set_torch_strength", "get_torch_status" -> android.Manifest.permission.CAMERA
             "dial_contact" -> android.Manifest.permission.CALL_PHONE
             "send_sms" -> android.Manifest.permission.SEND_SMS
             else -> null

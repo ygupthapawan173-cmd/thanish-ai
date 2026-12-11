@@ -973,12 +973,15 @@ internal object DirectDeviceCommand {
         // ELITE CAM-style short regional commands, bounded to an explicit whole
         // utterance. Do not restore the old substring-based action inference.
         eliteRegionalAlias(core)?.let { return it }
-        val torch = "(?:flash[ -]?(?:light|lite)|flash|torch(?: light)?|light|batti|టార్చ్(?: లైట్)?|లైట్|ఫ్లాష్[ -]?లైట్|ఫ్లాష్[ -]?లైటు|ఫ్లాష్ లైటు|ఫ్లాష్‌లైట్|టార్చి)"
+        val torch = "(?:flash[ -]?(?:light|lite)|flash|(?:torch|tourch|tarch)(?: light)?|light|batti|టార్చ్(?: లైట్)?|లైట్|ఫ్లాష్[ -]?లైట్|ఫ్లాష్[ -]?లైటు|ఫ్లాష్ లైటు|ఫ్లాష్‌లైట్|టార్చి)"
         val on = "(?:on|ఆన్|chalu)"; val off = "(?:off|ఆఫ్|bandh|band|బంద్|బండ్)"
         val suffix = "(?: (?:chey|cheyi|cheyyi|cheyu|chesey|cheyandi|karo|pannu|veyi|veyyi|చేయి|చెయ్|చేయ్|చెయ్యి|చేయండి|వేయి|వెయ్యి|వేసేయ్|వేయండి|చెయ్యండి|చేసేయ్|పెట్టు))?"
         val torchCommand = core.trimEnd('?').trim()
             .replace(Regex("\\btorch of chain\\b", RegexOption.IGNORE_CASE), "torch off")
             .replace(Regex("^(?:సరే|okay|ok|sare)\\s*[, ]\\s*"), "")
+            .replace(Regex("^(?:నాకు|మాకు|naaku|naku)\\s+"), "")
+            .replace(Regex("\\s+(?:boss|బాస్)$"), "").trim()
+            .replace(Regex("^($torch)(?:\\s+(?:ని|ni)|ని)\\s+"), "$1 ")
         if (Regex("^(?:open|enable) (?:the )?$torch$suffix$").matches(torchCommand)) return Action("toggle_flashlight", true)
         if (Regex("^(?:close|disable) (?:the )?$torch$suffix$").matches(torchCommand)) return Action("toggle_flashlight", false)
         if (Regex("^(?:turn |switch )?$on (?:the )?$torch$suffix$").matches(torchCommand) || Regex("^(?:turn |switch )?(?:the )?$torch $on$suffix$").matches(torchCommand)) return Action("toggle_flashlight", true)
@@ -1023,6 +1026,8 @@ internal object DirectDeviceCommand {
         val openWord = "(?:open|launch|ఓపెన్ చెయ్|ఓపెన్ చేయి|ఓపెన్ చెయ్యి|ఓపెన్ చేయండి|ఓపెన్ చెయ్యండి|ఓపెన్ చేసేయ్|ఓపెన్ చేసేయి|ఓపెన్|తెరువు|తెరవండి|తెరుచు)"
         val appCommand = core.trimEnd('?').trim()
             .replace(Regex("^(?:సరే|okay|ok|sare)\\s*[, ]\\s*"), "")
+            .replace(Regex("^(?:నాకు|మాకు|naaku|naku)\\s+"), "")
+            .replace(Regex("\\s+(?:boss|బాస్)$"), "").trim()
         val app = (Regex("^$openWord (?:the )?($label)$").matchEntire(appCommand)?.groupValues?.get(1)
             ?: Regex("^($label) $openWord$suffix$").matchEntire(appCommand)?.groupValues?.get(1)
             ?: Regex("^($label) (?:pettu|petti|open chesey|open cheseyi|పెట్టు|తెరిచి పెట్టు|ఓపెన్ చేసేయ్|ఓపెన్ చేసేయి|ఓపెన్ చెయ్యి|ఓపెన్ చేయండి|ఓపెన్ చెయ్యండి|ఓపెన్ చెయ్యరా|ఓపెన్ చేయరా)$").matchEntire(appCommand)?.groupValues?.get(1))

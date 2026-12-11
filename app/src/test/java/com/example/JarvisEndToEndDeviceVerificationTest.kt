@@ -955,4 +955,29 @@ class JarvisEndToEndDeviceVerificationTest {
     private fun root(): File = generateSequence(File(requireNotNull(System.getProperty("user.dir"))).absoluteFile) { it.parentFile }
         .first { File(it, "ci/check-v113-master-source.py").isFile }
     private fun source(path: String): String = File(root(), "app/src/main/java/com/example/$path").readText()
+
+    @Test fun referenceStyleTorchAndTeluguLocalFeedback() {
+        val on = com.example.ai.DirectDeviceCommand.Action("toggle_flashlight", true)
+        val off = com.example.ai.DirectDeviceCommand.Action("toggle_flashlight", false)
+        for (command in listOf("torch on boss", "నాకు టార్చ్ ని ఆన్ చేయి", "tourch on", "tarch on")) {
+            assertEquals(command, on, com.example.ai.DirectDeviceCommand.parse(command))
+        }
+        assertEquals(off, com.example.ai.DirectDeviceCommand.parse("టార్చ్ ని ఆఫ్ చేయి"))
+        assertNull(com.example.ai.DirectDeviceCommand.parse("don't turn on flashlight boss"))
+        val denied = com.example.ai.LocalCommandRouter.teluguDeviceReply(on, "Camera permission not granted.", false)
+        assertTrue(denied.contains("అనుమతి"))
+        assertFalse(denied.contains("ఆన్ అయింది"))
+        assertEquals("బాస్, టార్చ్ ఆన్ అయింది.",
+            com.example.ai.LocalCommandRouter.teluguDeviceReply(on, "Flashlight turned ON.", true))
+        assertEquals("blocked", com.example.ai.AgentExecutionPolicy.resultStatus("toggle_flashlight",
+            "Flashlight command no longer authorized."))
+        val controller = source("control/PhoneControlManager.kt")
+        val torchMethod = controller.substringAfter("internal suspend fun setFlashlightVerified")
+            .substringBefore("internal suspend fun inspectOrSetTorchStrength")
+        assertTrue(torchMethod.indexOf("cm.setTorchMode(id, enabled)") < torchMethod.indexOf("catch (e: SecurityException)"))
+        assertFalse(torchMethod.contains("!allowPermissionRequest || !ensureRuntimePermission"))
+        assertTrue(torchMethod.contains("if (!authorized()) return@withContext"))
+        assertTrue(torchMethod.contains("unregisterTorchCallback"))
+    }
+
 }

@@ -88,6 +88,7 @@ object AgentExecutionPolicy {
         }
         val m = message.trim().lowercase(java.util.Locale.ROOT)
         if (m == "app launch authorization expired." || m == "device action authorization expired." ||
+            m == "flashlight command no longer authorized." ||
             m.startsWith("accessibility automation service is off or reconnecting.")) return "blocked"
         if (m == "scroll cancelled." || m == "tap cancelled or blocked.") return "unverified"
         if (m.isBlank() || (m.startsWith("action ") && m.contains(" failed:")) ||
